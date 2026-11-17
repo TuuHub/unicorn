@@ -1,0 +1,14 @@
+{
+  // Throwaway spike: Codex subscription OAuth + one Pi turn inside a Durable Object.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "unicorn-spike-codex",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "SPIKE", "class_name": "CodexSpike" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodexSpike"] }]
+}
