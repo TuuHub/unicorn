@@ -22,7 +22,7 @@ Status legend: **Accepted** = decided in the grilling session on 2026-07-06.
 
 ## ADR-0002 — Worker runtime & client code: pure TypeScript, reimplement the needed subset
 
-**Status:** Accepted
+**Status:** Accepted, then **superseded by ADR-0029**: the sibling CLIs are TypeScript and publish their clients as `/core` exports, so unicorn imports them instead of reimplementing. Kept for history.
 
 **Context.** The Worker needs Ed and Moodle API access. `edstem-cli/client.py` is a thin REST wrapper (~533 lines); the Moodle side we need is timeline/assessment calls, but `moodle-cli` carries ~1700 lines of scraper/parser/BeautifulSoup logic. Options considered: reuse Python via CF Python Workers, or rewrite in TS.
 
@@ -129,7 +129,7 @@ Refresh failure or a rejected token auto-falls-back to a user-configured API key
 
 ## ADR-0005 — Data model: unified Course / Assessment / Event; agent-proposed cross-platform matching
 
-**Status:** Accepted, then **generalized by ADR-0016**. Course/Assessment/Event are no longer the universal schema — they are facets the campus plugin declares over the generic Item model. The cross-platform matching decision below still holds *within the campus plugin*.
+**Status:** Accepted, then **generalized by ADR-0016**. Course/Assessment/Event are no longer the universal schema — they are facets the campus plugin declares over the generic Item model. The cross-platform matching decision below still holds *within the campus plugin*, **amended by ADR-0029**: Units are derived from shared unit codes, and confirmation is needed only for exceptions.
 
 **Context.** Multi-course, multi-platform (Ed + Moodle). Same real course appears in both with different names/ids ("COMP1234" vs "Intro to Programming").
 
@@ -453,7 +453,7 @@ Three engineering rules are **v1 foundations, not optimizations**, because they 
 
 ## ADR-0026 — Surfaces: pull/push two faces around the agent; UI is output, not asset
 
-**Status:** Accepted (amends ADR-0009; ADR-0010's notifier layer is unchanged)
+**Status:** Accepted (amends ADR-0009; ADR-0010's notifier layer is unchanged), then **amended by ADR-0029**: the CLI becomes a face over the Operation registry.
 
 **Context.** ADR-0009's three faces predate the agent reframe. A maintained web dashboard duplicates what any MCP client renders on demand; a daily-driver CLI duplicates what MCP clients (Claude Code included) already are. Generated views are near-free in the LLM era; maintained views are inventory that rots.
 
@@ -474,7 +474,7 @@ Explicitly not built: a maintained dashboard; a daily-driver CLI (the setup inst
 
 ## ADR-0027 — Onboarding: one in-repo setup script, shared by humans and agents
 
-**Status:** Accepted (completes ADR-0006's onboarding sketch; upholds ADR-0022's no-self-mutation)
+**Status:** Accepted (completes ADR-0006's onboarding sketch; upholds ADR-0022's no-self-mutation), then **amended by ADR-0029**: unicorn ships as an npm package and `unicorn setup` deploys from it.
 
 **Context.** Self-deploy is currently a README command list (login, D1 create, jsonc edit, migrate, secrets, session push, deploy, schedule start). Every manual step is an abandonment point. There are two audiences: humans in a terminal, and coding agents (Claude Code) told "deploy this."
 
@@ -517,3 +517,37 @@ The existing `TextGenerator` interface stays as the one-shot seam for digest, tr
 - `nodejs_compat` becomes part of the Worker runtime contract and must be verified by Wrangler dry-run and production smoke tests.
 - Workers AI becomes a first-class Worker binding; no model secret is required for the default edge deployment.
 - Pi version changes are explicit upgrades, not floating dependency updates, because message and event semantics sit on a persistence seam.
+
+---
+
+## ADR-0029 — One Operation catalog from the source cores; the CLI becomes a face
+
+**Status:** Accepted (2026-11-29). Supersedes ADR-0002; amends ADR-0005, ADR-0026 and ADR-0027.
+
+**Context.** Personal agents that run on a laptop or a VPS work through a shell and skills more reliably than through a remote MCP endpoint with a bearer token. The goal is for unicorn to replace moodle-cli, edstem-cli and ontrack as the student's daily tool: one install, one sign-in, every source. Units differ in which sources they use (Ed with Moodle, Ed with OnTrack, …), so the tool cannot assume a fixed set.
+
+The sibling CLIs are now TypeScript and publish fetch-only clients as `moodle-cli/core` and `edstem-cli/core`. Their complete action sets already exist as catalogs inside the CLI layers (moodle-cli's `intentContracts` plus `createIntentService`, edstem-cli's MCP tool catalog), which render each CLI's commands, MCP tools and SKILL.md. The Worker meanwhile reimplements a subset (ADR-0002) and therefore misses grades and exact submission state.
+
+Rejected:
+- **Forwarding to the sibling CLI binaries** (`unicorn moodle …` spawning `moodle`). Still two programs underneath, with no cross-source verbs, so nothing is gained over installing the CLIs.
+- **A unicorn-owned verb layer over the bare clients.** It covers the common verbs and leaves the long tail behind, so the sibling CLIs stay necessary.
+- **Running source Operations in the Worker on the CLI's behalf.** File transfer would pass through the Worker, every call would take two hops, and any machine that runs the CLI can hold its own credentials anyway.
+
+**Decision.**
+
+1. **Source cores export Operations.** Each sibling package's `/core` exports its client plus its Operation catalog: name, description, input and output schemas, whether the Operation mutates, whether it needs a local filesystem, and a handler bound to a client. The sibling CLIs render themselves from the same export. unicorn depends on these packages at pinned versions and reimplements nothing.
+2. **One registry.** unicorn composes the source catalogs with its own kernel Operations (items, changes, relations, memory, ask). MCP tools, Pi tools, CLI commands and the generated SKILL.md are all rendered from this registry. Pi's tool set stays the read-only subset ADR-0028 allows.
+3. **Where an Operation runs.** A source Operation runs in-process on the host that holds the credentials: the CLI on a laptop or a VPS, or the Worker during ingestion and resident turns. A kernel Operation needs D1 and always runs in the Worker; the CLI reaches it over `/mcp`. The CLI never routes a source Operation through the Worker. Operations that read or write local files (`submit`, `download`) exist only on CLI hosts.
+4. **Two CLI layers.** Unit-first verbs (`unicorn`, `due`, `find`, `grades`, `news`, `submit`, `download`, `unicorn UNIT`) span every source and route each call to the source that owns its target. Per-source namespaces (`unicorn moodle …`, `unicorn ed …`, `unicorn ontrack …`) are generated from the source catalogs and expose every Operation. When a target matches in two sources, the call returns candidates instead of guessing.
+5. **Units are derived, not configured.** A Unit is the set of current-term source courses that share a unit code. Which sources a Unit uses follows from enrolment; the only global setting is which sources have credentials. Exceptions (a shared Ed course, a code mismatch, a source course to hide) are recorded as confirmed relations in the Worker. This replaces ADR-0005's agent-proposed matching for the cases a code match settles.
+6. **Distribution.** unicorn ships as a published npm package with a `unicorn` binary. `unicorn setup` deploys the Worker from the installed package, carrying its migrations and Wrangler template, so deployment no longer needs a clone. ADR-0027's reason for not publishing (no second deployer) no longer holds. ADR-0026's ban on a daily-driver CLI is lifted: the CLI is a face over the same registry, not a second implementation.
+
+**Consequences.**
+
+- Work starts upstream: moodle-cli, edstem-cli and ontrack must export their catalogs and handlers from `/core`; ontrack has no `/core` export yet.
+- Sign-in flows (browser cookie import, Okta, CDP login) live in the sibling CLI layers today. They must move into exports too, or unicorn cannot replace the CLIs.
+- Credentials exist on each host that runs Operations. `unicorn auth` signs in locally and can push credentials to the Worker; the Worker still only reports whether a secret exists (ADR-0022).
+- A new upstream Operation reaches every unicorn face with a dependency bump. Upgrades stay explicit because Operation schemas sit on the MCP and skill contract.
+- The Worker's campus plugins ingest through the cores, which brings grades and submission state into the facet model.
+- Unit-code matching assumes institutional codes such as `FIT2004`; sources without them fall back to explicit relations.
+- The sibling CLIs remain usable on their own; unicorn users no longer need them.

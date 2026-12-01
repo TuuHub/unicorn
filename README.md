@@ -1,132 +1,99 @@
 # unicorn
 
-> An AI-native information aggregation platform. Plugins bring the sources; unicorn ingests everything into one model, tracks what matters, and lets your own AI agent query it — all on a single Cloudflare Worker, on your own free account. Campus (Ed Discussion + Moodle) is the flagship plugin.
+**One campus Operation catalog, split across two execution localities, with zero AI inside.**
 
-**Status:** v1 alpha is deployed. The original Moodle feasibility work is recorded in [the authentication spike](docs/SPIKE-0001-MOODLE-AUTH.md). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the end-state picture, [docs/ADR.md](docs/ADR.md) for the decision trail, and [docs/GLOSSARY.md](docs/GLOSSARY.md) for the vocabulary.
+Campus data scatters across incompatible systems. One course keeps its syllabus and grades in Moodle, its task portfolio in OnTrack, its Q&A in Ed Discussion, its announcements in Canvas, and its deadline extensions in Gmail. An AI agent reading those pages live sees only a frozen snapshot of one platform at a time. It forgets by the next conversation, misses what changed yesterday, and guesses links between systems that share zero identifiers.
 
-## Current v1
+unicorn resolves that split with one unified architecture: a single Operation registry compiled from runtime-neutral `/core` packages, executed across two localities, backed by a zero-LLM memory kernel that any AI agent and human can inspect, steer, and override.
 
-The Worker runtime now includes:
+![Unicorn system architecture](docs/diagrams/system-architecture.svg)
 
-- D1-backed Item, facet, capability, Event, relation, settings, and manifest storage
-- Moodle and Ed Discussion Campus plugins
-- Tier-1 declarative JSON and RSS/Atom plugins
-- authenticated Streamable HTTP MCP tools, including capped agent-memory notes
-- protected settings, retention, and Discord / Telegram / email notifications through a durable outbox
-- a Pi-backed resident agent over authenticated HTTP and Telegram, with D1 conversation history and per-conversation Durable Object serialization
-- an hourly Durable Object scheduler, a resident triage job, and opt-in model jobs backed by Workers AI or BYOK with measured token caps
+## The design philosophy
 
-Production deployment: [unicorn.bunizao.workers.dev](https://unicorn.bunizao.workers.dev/health)
+Five structural choices govern every module in unicorn:
 
-## Deploy
+1. **One Operation catalog, zero reimplemented clients.** `moodle-cli/core`, `edstem-cli/core`, and `ontrack/core` publish runtime-neutral fetch clients, typed Zod Operation catalogs, and sign-in flows. unicorn pins those packages, composes them with its memory-kernel Operations into one registry, and renders the local CLI, generated `SKILL.md`, and remote MCP Door from that single source. Upstream improvements and long-tail commands reach every surface on a dependency bump.
+2. **Execution follows locality.** Source Operations run in-process on whichever host holds credentials. Live actions and local file transfers (`submit`, `download`) execute on your laptop or VPS against Moodle, Ed, and OnTrack with zero Worker hop. Temporal memory Operations (`changes_since`, `course`, `memory`, `save_plan`) require SQLite/D1 history and run in the cloud host; the CLI reaches them over `/mcp`. Neither host proxies the other's domain.
+3. **Zero LLM inside unicorn.** Reasoning runs in the AI client you already use: Claude Code, Codex, Cursor, claude.ai, ChatGPT, or Cowork. Hourly ingestion, change diffing, Unit derivation, bucket labeling, daily digests, and retention execute with deterministic code and zero model cost.
+4. **Dual-substrate storage split by reader, zero vectors.** Machines diff SQL rows and evaluate exact timestamps; language models read concise prose. World state lives in SQLite/D1. Agent memory lives in four bounded markdown stores totaling under 4,000 tokens, read in full at every session start. Full reads eliminate probabilistic retrieval misses and make every belief auditable and editable.
+5. **Explicit ambiguity and mechanical trust boundaries.** Matching targets in two sources return `candidates` with zero guesswork; unplaced items stay `unlabeled`. Safety holds in code: cloud surfaces stay read-only on campus platforms, user-defined SQL tools pass a hand-rolled tokenizer (`validateSql`) over five read-only views (`v_*`, max 6 view references, paren-depth proof, definition-time `EXPLAIN`, `LIMIT 200`), Cloudflare's `global_fetch_strictly_public` blocks SSRF across OAuth CIMD and Tier-1 manifests, and hosted multi-tenant mode isolates each student in a separate SQLite file.
 
-One command handles the whole path (ADR-0027) — see [SETUP.md](SETUP.md) for the step list and the coding-agent notes:
+## How heterogeneous data composes into one model
 
-```bash
-npm run setup
-```
+Unifying Moodle timelines and gradebooks, OnTrack tasks, Ed threads, Canvas courses, Gmail mail, and custom Tier-1 RSS/JSON/MCP manifests demands open intake without degenerating into an opaque JSON dump. unicorn composes every source through four deterministic layers:
 
-It runs `wrangler login`, creates D1 and writes the `database_id` back into `wrangler.jsonc`, applies migrations, generates random `ADMIN_TOKEN`/`MCP_TOKEN` secrets, optionally pushes Ed and Moodle credentials, deploys, and starts the scheduler.
+![Dual-substrate world state and sovereign memory](docs/diagrams/data-and-memory-model.svg)
 
-<details>
-<summary>Manual path</summary>
+1. **Generic `Item` + open `Facet` + five finite primitives.** Every plugin emits a generic `Item` carrying open typed facets whose fields bind onto five irreducible kernel primitives: `temporal` (`due_at` -> timelines and `deadline.changed`), `state` (transitions -> `state.changed`), `relation` (threads and `course-mention` links), `actor` (staff vs peer -> `notice.posted`), and `scalar` (grades -> `grade.changed` and grade-scale bands). Adding a domain concept takes a facet declaration, zero kernel code. Volatile counters (such as Ed view counts) strip before diffing so noise never churns history.
+2. **Enrolment-derived Units.** You never configure which platforms a course uses. The Unit resolver joins courses sharing a normalised unit code and term (`course-identity` facet), letting confirmed cross-source relations (`link_items`) override institutional edge cases and returning `ambiguous: true` with `matches` on ties.
+3. **Five semantic buckets with provenance (`labeled_by`).** Assessments create per-assignment buckets (`course/<CODE>/<assignment>`); matching Ed categories join them at ingest (`structure`). General notices land in `course/<CODE>/general`; non-course mail lands in `life/events`, `life/admin`, or `life/other`. Free text stays `unlabeled` (`NULL`) until the harness `triage` playbook files it (`triage`) or the student moves it in `/panel/units` (`client`), which future syncs and triage runs preserve.
+4. **The lossless derivative over time.** Live tools return current state. Hourly diffing produces an append-only ledger of eight typed change events (`item.added`, `item.archived`, `item.restored`, `deadline.changed`, `state.changed`, `grade.changed`, `content.changed`, `notice.posted`) behind a monotonic `changes_since(cursor)` cursor. Retention archives old items (`item.archived`) while preserving every event forever.
 
-```bash
-npm install
-npx wrangler login
-npx wrangler d1 create unicorn
-# Put the returned database_id into wrangler.jsonc, then:
-npm run db:migrate
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put MCP_TOKEN
-npx wrangler secret put ED_API_TOKEN       # optional
-npm run moodle:push                         # optional; reads okta-auth session
-npm run deploy
-# Start the persistent hourly scheduler with ADMIN_TOKEN:
-curl -X POST https://<your-worker>/schedule -H "Authorization: Bearer <ADMIN_TOKEN>"
-```
+## The dual-loop workflow
 
-</details>
+![Execution locality and cross-face flows](docs/diagrams/execution-locality.svg)
 
-Generate separate random values for `ADMIN_TOKEN` and `MCP_TOKEN`. `ADMIN_TOKEN` is the password for HTTP Basic user `unicorn` at `/settings` and the bearer token for `/sync` and `/agent`; `MCP_TOKEN` protects `/mcp`. Reusing them needlessly turns one leaked client credential into full operator access.
+- **Fast live loop (local host, zero cloud required):** You or a terminal coding agent run Unit-first verbs (`unicorn due`, `unicorn grades UNIT`, `unicorn submit "UNIT TASK" report.pdf`) or auto-generated per-source namespaces (`unicorn moodle ...`, `unicorn ed ...`, `unicorn ontrack ...`). Reads print aligned tables on TTY and compact JSON on pipes. Mutating Operations preview their exact write plan under `--dry-run` and require explicit `--yes` or `--final` confirmation before executing straight from your machine.
+- **Continuous memory loop (hourly cloud cycle):** A self-renewing Durable Object alarm (or in-process loop in hosted mode) runs read-only `/core` plugins and Tier-1 manifests against an injected `now` clock and `settings.timezone`. If you opt into Okta + TOTP sign-in, an isolated alarm step refreshes Moodle and OnTrack together under one Okta session, capping at 6 sign-ins per day and halting on a rejected `SHA-256` credential fingerprint to prevent account lockouts. Each cycle updates Units, buckets, `term` memory, and retention; at `07:00` local time it writes one zero-LLM daily digest brief whenever something happened.
 
-MCP clients connect to `https://<your-worker>/mcp` with `Authorization: Bearer <MCP_TOKEN>`.
+## How unicorn collaborates with agents and humans
 
-The `resident-agent`, `daily-digest`, and `triage` jobs are disabled by default. The built-in Cloudflare Workers AI binding needs no model secret; enable a job through the `configure_agent_job` MCP tool with a Workers AI model such as `@cf/openai/gpt-oss-20b` and a monthly token cap. Setting `AI_API_KEY` and an optional OpenAI-compatible `AI_BASE_URL` overrides Workers AI for BYOK deployments. Actual input/output usage and measured monthly projections are exposed through MCP. Reaching a cap rejects new resident turns or pauses the scheduled model path without ever stopping ingestion.
+unicorn operates as a three-party closed loop across your AI agents, the memory kernel, and the Pearl & Ink `/panel`.
 
-The resident HTTP surface uses the operator token:
+- **Every AI agent arrives briefed (`/mcp` + `SKILL.md`):** On `initialize`, the MCP Door serves `prompts/SOUL.md` plus a frozen timestamped snapshot of four bounded memory stores (`user` 1,400 chars, `notes` 2,200 chars, `term` 1,000 chars, `corrections` 1,400 chars) and recent rejections. Every door tool result appends a `Memory:` steering line (onboarding, 80% consolidation, 21-day stale-note review, or 24-hour panel-edit reload) above its `Next:` follow-up line. Seven shared playbooks (`onboard`, `catch-up`, `weekly-plan`, `decompose-assignment`, `exam-prep`, `forum-brief`, `triage`) run on demand or on client schedules; six `ui://unicorn/*` MCP Apps widgets render native cards in Claude and ChatGPT with complete plain-text fallback and capability-gated `ui/message` and `ui/update-model-context` handoffs.
+- **The human holds final authority (Pearl & Ink `/panel`):** Every MCP tool call and sync logs to a 30-day `activity_log` (`/panel/activity`, never logging credentials). Memory writes pass injection and bidirectional-Unicode screening before saving. In `/panel/memory`, every agent edit displays a diff and its stated `reason` beside your stores: click any entry to edit inline, or click **Undo** to restore it and mark `rejected: true` (**Sticky Undo**). For 30 days, every AI client receives that rejection in its session snapshot, active sessions get a 24-hour reload nudge, and both `memory` and `remember` refuse to write rejected text back. Plan ticks in `/panel/plans` verify the exact line text against concurrent edits, and bucket moves in `/panel/units` lock placement across future syncs.
+
+## Start local, add cloud memory when ready
+
+### Stage 1: Unified local CLI (zero cloud)
 
 ```bash
-curl https://<your-worker>/agent \
-  -H "Authorization: Bearer <ADMIN_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"conversationId":"operator","message":"What matters today?","idempotencyKey":"request-1"}'
+npm install -g unicorn
+unicorn auth
+unicorn units
+unicorn due --days 14
 ```
 
-`DELETE /agent?conversationId=operator` clears only that conversation. Pi can call compact read-only tools for items, deadlines, changes, memory, and sync status; it has no arbitrary fetch, SQL, shell, secret, or source-write capability.
+Run `unicorn skills generate` to emit `SKILL.md` for Claude Code, Codex, or Cursor.
 
-## What it is
+### Stage 2: Continuous cloud memory (optional)
 
-unicorn is a **plugin platform first**. Plugins ingest from any source; the kernel normalizes everything into a **generic Item + optional typed facets** model, detects changes, and drives all downstream behavior (tracking, jobs, notifications) generically off those facets. The **campus plugin** (Ed + Moodle) is the flagship that dogfoods the kernel — it's how v1 keeps a real pain point (tracking assessments across platforms) pulling on the design.
+```bash
+unicorn setup
+```
 
-On top of the kernel, unicorn is becoming a **resident secretary agent** (ADR-0023): an event-driven triage loop that watches every facet event, suppresses noise, speaks only when something matters, and remembers your corrections in a capped notes memory (ADR-0024). Two faces over one kernel (ADR-0026):
+Deploys your single-user Cloudflare Worker straight from the npm package (or use [SETUP.md](SETUP.md) for a source checkout or a Docker + Caddy hosted multi-tenant server serving one SQLite file per student).
 
-- **MCP server** *(v1)* — the pull face: your own Claude / ChatGPT client consults unicorn's structured data and memory; your agent does the open-ended reasoning.
-- **IM** *(v1)* — proactive alerts and digests plus a persistent Pi conversation in Telegram.
+## Four faces, one registry
 
-There is deliberately no maintained web dashboard and no daily-driver CLI — views are rendered reports (`/settings`, `/digest`) or generated on demand by your MCP client.
+| Face | Where it runs | Primary consumer | What it exposes |
+| --- | --- | --- | --- |
+| **`unicorn` CLI** | Local host (laptop or VPS) | Students, scripts, shell pipelines | Layer 1 Unit-first verbs, Layer 2 per-source namespaces, local `submit` / `download`, kernel commands over `/mcp` |
+| **Generated `SKILL.md`** | Local host | Claude Code, Codex, Cursor | Deterministic shell contract rendered from the Operation registry |
+| **MCP Door (`/mcp`)** | Cloudflare Worker or Hosted Node server | Claude, ChatGPT, Cowork, Cursor, mobile | OAuth 2.1, `SOUL.md` + memory snapshot, 16 fixed tools, up to 20 user SQL tools, 7 playbooks, 6 `ui://` widgets |
+| **Pearl & Ink Panel (`/panel`)** | Cloudflare Worker or Hosted Node server | Student in a browser | 30-day activity log, inline memory edits with Sticky Undo, changes feed, unit regrouping, plans, `.ics` export, settings |
 
-Server-side agent jobs (triage, daily digest, planning) run on the native Workers AI binding by default or an optional BYOK provider, with hard budget caps and a degradation chain so ingestion never dies when an LLM does. The **resident triage job** (ADR-0023) is the v1 secretary: deterministic reflexes decide the clear cases with zero LLM, a cheap model judges only the ambiguous middle, and it remembers your corrections in a capped notes memory (ADR-0024) your MCP client can edit.
+Self-deployed Workers also expose `POST /mcp/admin` (bearer `ADMIN_TOKEN`) for confirmed relations, Tier-1 manifests, and SQL tool lifecycle.
 
-## Design principles
+## Documentation
 
-- **Plugin platform, campus as proof.** The kernel is designed for arbitrary sources; Ed/Moodle is the flagship plugin, not the product's ceiling.
-- **Thick body, thin brain.** The kernel (deterministic perception, facets, scheduling) is the moat; the resident triage loop stays thin and commodity. Every feature passes the weekend test: if a generic agent framework could copy it in a weekend, keep it thin.
-- **Hybrid data model.** Generic Item base means 海纳百川; optional capability-typed facets mean the platform can actually *do* things (deadline tracking, unread, threads). The LLM supplies missing structure at read time — that's what "AI-native" means here.
-- **Facets are the contract.** Plugins only ingest + declare which facets they emit. Change detection, jobs, notifications, and retention bind to facet *capabilities*, not to plugins — so a new source that emits a `has-deadline` facet inherits ddl tracking for free.
-- **Two plugin tiers.** Declarative manifests (AI generates the field mapping from a sample response) for the many API/RSS sources; in-repo code plugins for the few needing real logic (campus).
-- **Single-user self-deploy.** Your own Worker on your own free Cloudflare account. No multi-tenant service, no shared quota, credentials stay yours.
-- **LLM-optional pipeline.** Ingestion runs with zero LLM. Reasoning happens in your own MCP client, or in opt-in server jobs you budget.
+| Document | Audience & Scope |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Complete technical specification: Operation registry, execution locality, dual-substrate storage, SQL tokenizer guard, security boundaries, and build status |
+| [docs/INTERACTION.md](docs/INTERACTION.md) | Interaction design across all four faces: CLI grammar, `SKILL.md`, MCP Door, playbooks, widgets, Pearl & Ink `/panel`, and closed loops |
+| [SETUP.md](SETUP.md) | Progressive installation and operations guide for humans and coding agents (local CLI, Cloudflare Worker self-deploy, hosted Docker server) |
+| [docs/GLOSSARY.md](docs/GLOSSARY.md) | Authoritative domain vocabulary, avoided terms, and retired historical concepts |
+| [docs/ADR.md](docs/ADR.md) | Append-only architecture decision trail recording why each design choice happened |
 
-## Architecture
+User guides and live command references publish at [unicorn.tuuhub.com/docs](https://unicorn.tuuhub.com/docs).
 
-Read the decision records in order — they're the source of truth:
+## Source core packages
 
-| ADR | Decision |
-|-----|----------|
-| 0001 | Single-user self-deploy template |
-| 0002 | Pure TypeScript Worker; reimplement the needed subset (Moodle is clean AJAX JSON) |
-| 0003 | Moodle auth: layered keep-alive + optional full-auto |
-| 0004 | Server-side LLM with degradation chain |
-| 0005 | Course / Assessment / Event data model *(generalized by 0016 → now campus-plugin facets)* |
-| 0006 | v1 scope: MCP + cron + D1 |
-| 0007 | Original LLM layer choice *(superseded by 0028)* |
-| 0008 | Agent job registry with metering + hard budget caps |
-| 0009 | Surfaces: shared kernel, three faces |
-| 0010 | Pluggable notifier abstraction |
-| 0011 | Data retention: hot current term, cold archive |
-| 0012 | Source-adapter abstraction *(subsumed by 0017/0018)* |
-| 0013 | Secrets: CF Secrets baseline, sensitive items quarantined |
-| 0014 | Single flat repo, no workspaces |
-| **0015** | **Reframe: AI-native aggregation platform; campus is the flagship plugin** |
-| **0016** | **Universal data model: hybrid generic Item + optional typed facets** |
-| **0017** | **Plugin runtime: two tiers (declarative manifests + code plugins)** |
-| **0018** | **Plugin contract: ingestion + facet declaration only; downstream is facet-driven** |
-| **0019** | **Facet vocabulary: open facets, behavior bound to declared capabilities** |
-| **0020** | **Five behavior primitives form the finite kernel surface** |
-| **0021** | **Durable Object alarm provides account-independent scheduling** |
-| **0022** | **Settings never self-mutate Worker Secrets** |
-| **0023** | **Reframe: unicorn is a resident agent; thick body, thin brain** |
-| **0024** | **Agent memory: facts in D1, judgment in capped notes; no vectors** |
-| **0025** | **Event-driven serverless is load-bearing; capability ladder for heavy work** |
-| **0026** | **Surfaces: IM push/converse + MCP pull; UI is output, not asset** |
-| **0027** | **Onboarding: one in-repo setup script shared by humans and agents** |
-| **0028** | **Pi resident brain behind a narrow runtime seam** |
+The sibling CLIs remain usable standalone and supply unicorn's upstream `/core` packages:
 
-## Related projects
-
-- [edstem-cli](https://github.com/bunizao/edstem-cli) — terminal-first Ed Discussion client
-- [moodle-cli](https://github.com/bunizao/moodle-cli) — terminal-first Moodle client
+- [moodle-cli](https://github.com/bunizao/moodle-cli) (`moodle-cli/core`)
+- [edstem-cli](https://github.com/bunizao/edstem-cli) (`edstem-cli/core`)
+- [ontrack](https://github.com/bunizao/ontrack-cli) (`ontrack/core`)
 
 ## License
 

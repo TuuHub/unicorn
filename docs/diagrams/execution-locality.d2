@@ -1,0 +1,126 @@
+# DIAGRAM TYPE: Sequence Diagram
+# AUDIENCE: Engineers and AI agent builders integrating with Unicorn
+# Shows: Execution locality across three flows: zero-hop local source mutation, CLI-to-Worker kernel memory query, and remote AI client widget collaboration.
+
+vars: {
+  d2-config: {
+    sketch: false
+    theme-id: 0
+  }
+  paper: "#f5f4ef"
+  inset: "#ecebe4"
+  surface: "#ffffff"
+  ink: "#121212"
+  ink-2: "#55534d"
+  rule: "#cfcdc4"
+  widget: "#5b5bd6"
+  opal: "#148f94"
+  lms: "#d94b4e"
+}
+
+flows: "Execution Locality and Cross-Face Flows" {
+  shape: sequence_diagram
+  style: {
+    font-color: ${ink}
+    bold: true
+    font-size: 18
+  }
+
+  # Predeclare actors left-to-right in deliberate flow order
+  actor_user: "Student / Coding Agent" {
+    style: { fill: ${surface}; stroke: ${ink}; stroke-width: 2; font-color: ${ink}; bold: true }
+  }
+  cli: "unicorn CLI (Local Host)" {
+    style: { fill: ${surface}; stroke: ${ink}; stroke-width: 2; font-color: ${ink}; bold: true }
+  }
+  source_api: "Moodle / Ed / OnTrack" {
+    style: { fill: ${surface}; stroke: ${lms}; stroke-width: 2; font-color: ${ink}; bold: true }
+  }
+  worker: "Unicorn Cloud (/mcp + D1)" {
+    style: { fill: ${surface}; stroke: ${opal}; stroke-width: 2; font-color: ${ink}; bold: true }
+  }
+  ai_client: "Claude / ChatGPT (Web or Mobile)" {
+    style: { fill: ${surface}; stroke: ${widget}; stroke-width: 2; font-color: ${ink}; bold: true }
+  }
+
+  # Flow 1: Live source operation executes in-process on local host
+  live_local: "1. Live Source Operation: In-Process on Local Host (Zero Worker Hop)" {
+    style: { fill: ${paper}; stroke: ${rule}; font-color: ${ink}; bold: true }
+    actor_user -> cli.submit: 'unicorn submit "UNIT A2" report.pdf' {
+      style: { stroke: ${ink}; font-color: ${ink} }
+    }
+    cli.submit."Resolves Unit from enrolment; checks local file" {
+      style: { fill: ${surface}; stroke: ${rule}; font-color: ${ink} }
+    }
+    cli.submit -> source_api: "dry-run plan via moodle-cli/core (local creds)" {
+      style: { stroke: ${lms}; stroke-width: 2; font-color: ${ink} }
+    }
+    source_api -> cli.submit: "upload limits + submission preview" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+    cli.submit -> actor_user: "prints plan; waits for --yes / --final" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+    actor_user -> cli.submit: "confirms mutation" {
+      style: { stroke: ${ink}; font-color: ${ink} }
+    }
+    cli.submit -> source_api: "uploads report.pdf directly (never via Worker)" {
+      style: { stroke: ${lms}; stroke-width: 2; font-color: ${ink} }
+    }
+    source_api -> cli.submit: "receipt JSON" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+    cli.submit -> actor_user: "prints receipt (JSON on pipe, table on TTY)" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+  }
+
+  # Flow 2: Kernel memory operation routes from CLI to Worker /mcp
+  kernel_query: "2. Kernel Memory Operation: CLI to Cloud over /mcp" {
+    style: { fill: ${paper}; stroke: ${rule}; font-color: ${ink}; bold: true }
+    actor_user -> cli.mem: "unicorn changes --since Tue" {
+      style: { stroke: ${ink}; font-color: ${ink} }
+    }
+    cli.mem -> worker.mcp: "POST /mcp  changes_since(cursor)" {
+      style: { stroke: ${widget}; stroke-width: 2; font-color: ${ink} }
+    }
+    worker.mcp."Reads lossless events; logs call in activity_log" {
+      style: { fill: ${surface}; stroke: ${rule}; font-color: ${ink} }
+    }
+    worker.mcp -> cli.mem: "{ events[], nextCursor, Memory:, Next: }" {
+      style: { stroke: ${opal}; stroke-width: 2; font-color: ${ink} }
+    }
+    cli.mem -> actor_user: "renders chronological diffs (deadline, grade, state)" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+  }
+
+  # Flow 3: Remote AI client session with SOUL.md, widgets, and state update
+  remote_widget: "3. Remote AI Client: Briefed Session and Interactive Widget Loop" {
+    style: { fill: ${paper}; stroke: ${rule}; font-color: ${ink}; bold: true }
+    ai_client -> worker.door: "MCP initialize (OAuth 2.1)" {
+      style: { stroke: ${widget}; stroke-width: 2; font-color: ${ink} }
+    }
+    worker.door -> ai_client: "instructions: SOUL.md + frozen memory snapshot" {
+      style: { stroke: ${opal}; stroke-width: 2; font-color: ${ink} }
+    }
+    ai_client -> worker.door: "get_briefs() + get_plan()" {
+      style: { stroke: ${widget}; stroke-width: 2; font-color: ${ink} }
+    }
+    worker.door -> ai_client: "text fallback + ui://unicorn/plan-checklist" {
+      style: { stroke: ${ink-2}; font-color: ${ink} }
+    }
+    ai_client."Student ticks item inside interactive widget card" {
+      style: { fill: ${surface}; stroke: ${rule}; font-color: ${ink} }
+    }
+    ai_client -> worker.door: "save_plan() with stale-line check" {
+      style: { stroke: ${widget}; stroke-width: 2; font-color: ${ink} }
+    }
+    worker.door -> ai_client: "persisted (Unicorn state only; sources read-only)" {
+      style: { stroke: ${opal}; stroke-width: 2; font-color: ${ink} }
+    }
+    ai_client -> ai_client: "ui/update-model-context" {
+      style: { stroke-dash: 5; stroke: ${ink-2}; font-color: ${ink} }
+    }
+  }
+}

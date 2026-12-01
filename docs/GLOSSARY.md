@@ -1,32 +1,64 @@
-# Glossary — unicorn
+# Glossary
 
-Terms as we use them in this project. When code and this file disagree, fix one of them.
+Domain terms as unicorn uses them. If code and this file disagree, update one of them.
 
-- **unicorn** — An AI-native information aggregation platform, Cloudflare-deployed. Plugins ingest from arbitrary sources into a generic Item + facet model; the kernel tracks, detects changes, and exposes everything to the user's own LLM client over MCP. Campus (Ed + Moodle) is the flagship plugin. (ADR-0015)
-- **Platform / kernel** — The source-agnostic core: scheduled ingestion, D1 storage, the Item + facet model, change detection, job registry, notifier, retention. Everything a plugin can't touch. The product *is* the kernel; plugins bring sources. (ADR-0015)
-- **Plugin** — A source integration. Declares identity, auth, fetch, mapping, and which facets it emits — **ingestion only**, no downstream logic (ADR-0018). Two tiers: declarative manifest (Tier 1) or in-repo code (Tier 2). (ADR-0017)
-- **Campus plugin** — The flagship Tier-2 code plugin bundling Ed Discussion + Moodle. Dogfoods the kernel and keeps a real pain point (assessment tracking) steering the design. Reimplements the API subset it needs in TS; does **not** import the sibling Python CLIs (ADR-0002).
-- **Item** — The generic record every plugin produces: `id, source, kind, title, timestamp, url, body, raw`. The universal base of the data model. (ADR-0016)
-- **Facet** — An optional typed structure a plugin attaches to an Item (`deadline`, `thread`, `grade`, …). Facets are the **contract** between plugins and platform features. Open vocabulary. (ADR-0016, ADR-0018)
-- **Capability** — A dynamic declaration that binds one facet field to a behavior primitive, such as `has-deadline` binding `due_at` to `temporal`. New capabilities do not require kernel changes; only a genuinely new primitive does. (ADR-0019, ADR-0020)
-- **Tier 1 / Tier 2 plugin** — Tier 1 = declarative manifest (source + auth + fetch + field→Item/facet mapping) run by a generic engine; an AI agent generates the mapping from a sample response. Tier 2 = in-repo TS implementing the Plugin interface, for sources needing real logic (OAuth, sesskey, scraping). Campus is Tier 2. (ADR-0017)
-- **edstem-cli / moodle-cli** — The existing sibling Python CLIs. They stay independent and keep serving the local/terminal/agent use case. The campus plugin does **not** import them; it reimplements the small subset of API calls it needs (see ADR-0002).
-- **Worker** — A single Cloudflare Worker (TypeScript). Owns scheduled ingestion, D1 storage, the MCP endpoint, a scheduler Durable Object, and a small password-protected settings page. The whole product is this one deployable.
-- **Runner (local)** — *Rejected.* An earlier idea: a long-running process on the user's machine pulling LLM tasks to run against a locally-logged-in Claude/Codex. Superseded — the Worker calls subscription quota directly via custom AI SDK providers (ADR-0007), so no local process is needed. Kept here only as a historical fallback note.
-- **Ingestion** — The scheduler-driven pull: fetch enabled sources, normalize, diff against the last snapshot, and write Events.
-- **BYOK** — Bring Your Own Key. User supplies an Anthropic/OpenAI/OpenRouter/DeepSeek/Google API key, used for server-side LLM work when a subscription token isn't available. Implemented via official Vercel AI SDK providers — free breadth, zero maintenance. (ADR-0007)
-- **Subscription token** — An OAuth/session credential from a Claude or Codex *subscription* (not an API key), stored in Worker secrets so cron jobs can call the model on the user's plan quota. Higher reward, higher fragility — see ADR-0004 risk register.
-- **AI SDK interface** — The Vercel AI SDK (`generateText` etc.). *All* job code talks only to this; providers are swappable instances behind it. Workers-native. (ADR-0007)
-- **Custom subscription provider** — A self-written AI SDK provider (`claude-subscription`, `codex-subscription`) that does OAuth refresh + official-client-mimicking fetch to use subscription quota. Protocol reference is OpenClaw; code is ours and Workers-compatible. The fragile mimicry is quarantined here — when a provider changes fingerprints, only this package changes. Community `ai-sdk-provider-claude-code`-style packages don't work: they spawn a CLI subprocess, which Workers lack. (ADR-0007)
-- **Degradation chain** — Subscription token → BYOK → skip LLM step + notify. Mechanically, this is provider-instance swapping behind the AI SDK interface. The data pipeline never fails because of an LLM outage; only the LLM step is skipped. (ADR-0004, ADR-0007)
-- **Job registry** — The open catalog of server-side agent jobs (daily digest, Ed↔assessment association, real-time post triage, study planning, …). Each entry has an enable toggle, its own schedule, a credential preference, and metered usage. None are hardcoded-on; users select. (ADR-0008)
-- **Hard cap** — User-set monthly ceiling (tokens or $). On breach, LLM jobs auto-pause + notify; ingestion keeps running. Backed by real metered usage from API responses, not static estimates. (ADR-0008)
-- **notifier** — Pluggable outbound-notification interface with built-in Telegram / Discord / email adapters. User supplies their own webhook/token. The IM-bot surface reuses it. (ADR-0010)
-- **Source adapter** — Historical name for what is now a Tier-2 code plugin. Plugins emit generic Items + facets, not the superseded universal Course/Assessment/Event schema. (ADR-0012, ADR-0017)
-- **hot / archived** — Retention states. Current data is hot; old non-course Items become `archived` and leave normal query results. A freshly pulled Item becomes hot again before retention is re-evaluated. (ADR-0011)
-- **Course (unified)** — One row in D1 representing a single real course, even when it appears in both Ed and Moodle. The Ed↔Moodle link is proposed by the user's MCP agent and confirmed by the user (ADR-0005).
-- **Assessment** — A unified tracked entity: name, course, due date, submission/completion status, `source` field. Primary source is Moodle timeline; Ed posts annotate it.
-- **Event** — A timeline row recording a *change*: new assessment, due-date shift, status change, or a relevant new Ed post. What "change detection" produces and what the user queries against.
-- **keep-alive** — A scheduler cycle that loads Moodle `/my/`, keeping the session warm and deriving a fresh `sesskey` for AJAX calls. (ADR-0003, ADR-0021)
-- **MCP endpoint** — The v1 face of the product. The Worker exposes an MCP server; the user connects from Claude Desktop/Code or ChatGPT. This is how "Claude or Codex account access" is satisfied for *interactive* use — the user's own client does the reasoning, so the Worker needs no LLM for querying.
-- **Settings page** — A password-protected operator page for non-secret behavior and connection status. Credentials are set out-of-band as Worker Secrets; values are never rendered or stored in D1. (ADR-0022)
+## Core and Operation architecture
+
+- **unicorn:** A unified campus CLI and optional zero-LLM memory layer. One Operation registry compiled from runtime-neutral source cores drives local live actions, generated agent skills, a remote MCP Door with widgets, and the Pearl & Ink web panel. Reasoning always runs in the student's own AI agent.
+- **Operation:** A named, schema-typed action on a source (read a thread, submit an assignment) or on the memory kernel (`changes_since`, `course`, `memory`). Each Operation declares Zod input/output schemas, descriptions, a `mutates` flag, a `needsLocalFilesystem` flag, and a bound handler. *Avoid:* capability (reserved for facet bindings), intent, command.
+- **Operation Registry:** The single composed catalog merging imported source Operations with unicorn's kernel Operations. The CLI, `SKILL.md`, and MCP Door render from this registry.
+- **Source Core (`/core`):** The runtime-neutral TypeScript package exported by each sibling tool (`moodle-cli/core`, `edstem-cli/core`, `ontrack/core`) containing its fetch client, Operation catalog, and sign-in helpers. unicorn pins these packages and reimplements zero upstream client code.
+- **Execution Locality:** The rule governing where an Operation runs. Source Operations run in-process on whichever host holds credentials (the local CLI for live reads and file mutations; the cloud host for hourly read-only ingestion). Kernel Operations require SQLite/D1 state and run in the cloud host; the CLI reaches them over `/mcp`.
+- **Kernel:** The source-agnostic cloud core owning the Item + Facet model, five behavior primitives, lossless event ledger, derived Unit resolver, five buckets, zero-LLM 07:00 digest, retention, and bounded memory.
+- **Plugin:** A cloud ingestion integration declaring identity, auth, fetch, mapping, and emitted facets with zero downstream logic. **Tier 1** plugins are declarative JSON manifests (HTTPS JSON, RSS/Atom, or Streamable HTTP MCP) stored in SQLite/D1. **Tier 2** plugins are in-repo TypeScript modules powered by `/core` packages (Moodle, Ed, OnTrack) plus Canvas.
+- **Unit:** One real course of study spanning every source that carries it, derived from enrolment via normalised unit codes (`course-identity` facet, term-aware). Confirmed relations (`link_items`) handle exceptions. *Avoid:* unified course, subject.
+
+## Data, primitives, and change model
+
+- **Item:** The generic normalized record emitted by every plugin: `id`, `source`, `kind`, `title`, `timestamp`, `url`, `body`, `raw`, `bucket`, `topic`, `labeled_by`, and `facets[]`.
+- **Facet:** An open-vocabulary typed payload attached to an Item (such as `deadline`, `course-identity`, `course-mention`, `author`, `grade`). Facets form the contract between plugins and the kernel.
+- **Capability:** A dynamic declaration inside a Facet binding one data field onto one of the five behavior primitives. Adding a new capability requires zero kernel code changes.
+- **Behavior Primitives:** The five irreducible kernel concepts: `temporal` (point in time), `state` (discrete state set), `relation` (reference to another item or unit), `actor` (person or role), and `scalar` (number).
+- **Event:** An immutable row in the lossless change ledger (`item.added`, `item.archived`, `item.restored`, `deadline.changed`, `state.changed`, `grade.changed`, `content.changed`, `notice.posted`). Each row carries a monotonic integer `id` used as the stateless `changes_since` cursor. Events never prune.
+- **Bucket:** A two-level filing path on an Item: `course/<code>/<assignment>`, `course/<code>/general`, `life/events`, `life/admin`, or `life/other`.
+- **`labeled_by`:** Provenance column recording who assigned an Item's bucket: `structure` (deterministic ingest), `triage` (scheduled harness playbook), `client` (agent on-the-spot or student panel regrouping), or `NULL` (returned with `unlabeled: true`).
+- **Daily Digest:** A zero-LLM brief written at 07:00 in `settings.timezone` (bound against an injected `now` clock) listing new changes, seven-day deadlines, and staff notices. Skipped when nothing happened.
+- **hot / archived:** Retention states on Items. Old non-course Items flip to `archived` and emit `item.archived`; re-appearing Items flip back to hot and emit `item.restored`.
+
+## Memory and agent protocol
+
+- **`SOUL.md`:** The system prompt served as MCP `instructions` at session initialization, defining tone, session-start steps, memory rules, live-vs-memory routing, and untrusted-body defense, followed by a frozen memory snapshot.
+- **Memory Stores:** Four bounded Hermes-style markdown stores in `agent_notes` totaling under 4,000 tokens: `user` (1,400 chars), `notes` (2,200 chars, entries older than 21 days flagged stale), `term` (1,000 chars, kernel-only), and `corrections` (1,400 chars).
+- **Sticky Undo / Rejection:** Clicking Undo on an agent memory edit in `/panel/memory` restores the store and logs `rejected: true` in `activity_log`. Future `memory` and `remember` calls refuse to re-add rejected text, and session snapshots list recent rejections for 30 days.
+- **Brief:** A durable inbox entry (`briefs` table) written by the 07:00 digest, kernel term changes, or scheduled routines (`write_brief`). Read via `get_briefs`, acknowledged via `ack_briefs`, and inspectable (read or unread) in `/panel/briefs`.
+- **Plan:** A shared per-subject Markdown checklist (`plans` table) read via `get_plan`, written via `save_plan`, and tickable across devices and `/panel/plans` behind a stale-line guard.
+- **Playbook:** A named Markdown procedure (`onboard`, `catch-up`, `weekly-plan`, `decompose-assignment`, `exam-prep`, `forum-brief`, `triage`) served as an MCP prompt and via `run_playbook`. Executed by the user's own AI agent.
+- **Routine:** A scheduled run of a playbook executed by the client harness (Claude Code routines, Cowork scheduled tasks) against `/mcp`.
+- **Activity Log:** The 30-day audit table (`activity_log`) recording every MCP tool call (client name, tool, arguments, timing, error), source sync, and memory diff (actor, reason, added/removed entries, rejection flag). Unreachable by user-defined SQL tools.
+
+## Surfaces and protocols
+
+- **`unicorn` CLI:** The published npm terminal binary rendering Layer 1 Unit-first cross-source verbs, Layer 2 auto-generated per-source namespaces, local file transfers, and cloud kernel commands over `/mcp`.
+- **`SKILL.md`:** The machine-generated agent skill emitted by `unicorn skills generate` from the Operation registry so terminal coding agents drive `unicorn` over the shell.
+- **Door (`POST /mcp`):** The primary remote MCP endpoint mounted by AI clients: OAuth 2.1, `SOUL.md`, 16 fixed tools, up to 20 user-defined SQL tools, 7 playbooks, and 6 interactive widgets. Read-only on campus sources.
+- **Admin MCP (`POST /mcp/admin`):** Self-deployed operator surface behind `ADMIN_TOKEN` for `link_items`, Tier-1 manifests, and SQL tool lifecycle. Disabled on hosted servers.
+- **Widget (`ui://unicorn/*`):** One of six static HTML MCP Apps resources (`brief card`, `course view`, `changes feed`, `plan checklist`, `deadline timeline`, `connection status`) paired with full text fallback and capability-gated `ui/message` and `ui/update-model-context` handoffs. Mutates unicorn state only.
+- **User-Defined Tool:** A read-only query tool defined as data (`name`, `description`, `inputSchema`, `sql`) over the five `v_*` views, validated by a hand-rolled SQL tokenizer guard (`MAX_VIEW_REFERENCES = 6`, paren-depth check, definition-time `EXPLAIN`, forced `LIMIT 200`). Shareable via `unicorn-tools` GitHub PRs.
+- **Panel (`/panel`, `/settings`):** The Pearl & Ink server-rendered web surface for inspecting activity logs, editing memory with Sticky Undo, regrouping Unit items, managing sources, and connecting AI clients.
+- **DCR / CIMD:** OAuth 2.1 client onboarding methods on `/mcp`. Dynamic Client Registration (RFC 7591, capped at 20 clients) works in both cloud modes. Client ID Metadata Documents (`https://` `client_id`) run on Cloudflare Workers only, gated on `global_fetch_strictly_public`.
+
+## Deployment and auth
+
+- **Self-Deployed Worker:** A single-user Cloudflare Worker + D1 + Durable Object scheduler deployed to the student's free Cloudflare account via `unicorn setup`.
+- **Hosted Mode:** A multi-tenant Node 22.19+ server (`dist/server.mjs`, Docker + Caddy) running the identical Worker handlers with structural isolation (one SQLite file per student under `tenants/<id>.sqlite`).
+- **Identity Provider Sign-In:** Optional Worker-side Okta + TOTP sign-in via `okta-auth` running in an isolated alarm step, reusing one Okta session across Moodle and OnTrack, capped at 6/day, and fingerprint-locked (`SHA-256`) on rejection to prevent account lockouts.
+- **Credential Precedence:** Environment Worker Secrets win over AES-256-GCM encrypted D1 credentials keyed via HKDF-SHA256 from `ADMIN_TOKEN` (self-deploy) or `HMAC(UNICORN_SECRET, tenant)` (hosted). Tier-1 manifests access only `PLUGIN_SECRET_*`.
+- **Cloudflare Access Sign-In:** Optional "Continue with email" on self-deployed Workers, scoped to `/login/access` alone so `/mcp` and OAuth stay unaffected.
+
+## Retired and historical
+
+- **Resident Pi agent / `POST /agent` / `ask`:** Retired (ADR-0034). Reasoning moved out of the Worker into the student's own AI clients.
+- **Server-side LLM / Workers AI / BYOK / Subscription Token / Degradation Chain / Job Registry:** Retired (ADR-0034). unicorn calls zero models.
+- **Notifier / Outbox / Telegram Converse:** Retired (ADR-0032, ADR-0034). Scheduled output lands in durable briefs read through `/mcp`, CLI, or `/panel`.
+- **Local Credential Broker (`PUT /credentials/:source`):** Unbuilt proposal (PR #1) superseded by local `unicorn auth push` and optional Worker-side Identity Provider sign-in.
+- **Source Adapter:** Historical term (ADR-0012) superseded by Tier-2 code plugins powered by `/core` packages.
