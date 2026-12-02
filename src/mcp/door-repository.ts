@@ -287,6 +287,7 @@ interface CourseCandidate {
 // Union-find over confirmed `same-course` relations: two course-identity
 // items land in the same group when a relation links them, regardless of
 // term — a confirmed relation always wins (resolver rung 1, ADR-0036).
+// Candidates that share a normalized term are grouped too.
 function groupByRelation(candidates: CourseCandidate[], relations: RelationRow[]): CourseCandidate[][] {
   const key = (source: string, itemId: string) => `${source}\u0000${itemId}`;
   const parent = new Map<string, string>();
@@ -306,6 +307,18 @@ function groupByRelation(candidates: CourseCandidate[], relations: RelationRow[]
     if (parent.has(from) && parent.has(to)) {
       parent.set(find(from), find(to));
     }
+  }
+  // ADR-0036 rung 2: same code and same term is one offering seen from two systems (Moodle
+  // and Ed both list FIT2004 for S2 2026). Without this, every unit with two
+  // sources stays ambiguous until an agent links them, and the unit page and
+  // `course()` come back empty.
+  const byTerm = new Map<string, string>();
+  for (const candidate of candidates) {
+    if (!candidate.term) continue;
+    const node = key(candidate.source, candidate.itemId);
+    const first = byTerm.get(candidate.term);
+    if (first === undefined) byTerm.set(candidate.term, node);
+    else parent.set(find(node), find(first));
   }
   const groups = new Map<string, CourseCandidate[]>();
   for (const candidate of candidates) {

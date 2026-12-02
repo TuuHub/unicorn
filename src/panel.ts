@@ -463,6 +463,7 @@ const OVERVIEW_STYLE = `<style>
 .sync-stopped{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;color:var(--fg);font-size:14px;font-weight:500}
 .sync-stopped:hover{background:var(--default)}
 .sync-stopped .dot{width:7px;height:7px;border-radius:50%;background:var(--danger)}
+@media (max-width:640px){.sync-stopped{flex-basis:100%;padding:0;height:28px}}
 .h-overdue{text-decoration:underline;text-decoration-color:var(--danger);text-decoration-thickness:2px;text-underline-offset:6px}
 .due-row .urgency{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
 .agenda li.soon .urgency{background:var(--warning)}

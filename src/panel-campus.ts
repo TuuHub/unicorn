@@ -388,7 +388,11 @@ export async function renderUnit(runtime: PanelRuntime, code: string, url?: URL)
     ["life/other", "Not this unit"],
   ];
   const move = (item: ItemSummary) => moveControl(item, targets, csrf, unitCode);
-  const buckets = view.buckets.filter((bucket) => bucket.items.length).map((bucket) => renderBucket(bucket, zone, at, move)).join("");
+  // The course pages themselves land in General; they are the unit, not something in it.
+  const buckets = view.buckets
+    .map((bucket) => ({ ...bucket, items: bucket.items.filter((item) => item.kind !== "course") }))
+    .filter((bucket) => bucket.items.length)
+    .map((bucket) => renderBucket(bucket, zone, at, move)).join("");
   const unlabeled = view.unlabeled.length
     ? `<section class="card"><div class="card-head row"><div class="card-title">${icon("spark")}<h2>Not grouped yet</h2></div><span class="muted small tabular">${view.unlabeled.length}</span></div><div class="card-body"><p class="small muted" style="margin:0 0 8px">Your agent's triage playbook files these under an assignment or General.</p><ul class="list">${view.unlabeled
         .slice(0, 12)
@@ -413,12 +417,20 @@ export async function renderUnit(runtime: PanelRuntime, code: string, url?: URL)
   return renderPage({
     title: `unicorn — ${view.code}`,
     active: "/panel/units",
-    heading: `${escapeHtml(view.code)} <span class="muted-h">${escapeHtml(view.title ?? "")}</span>`,
+    heading: `${escapeHtml(view.code)} <span class="muted-h">${escapeHtml(unitName(view.title, view.code, view.term))}</span>`,
     subtitle: `${escapeHtml(view.term ?? "")}${view.term ? " · " : ""}Grouped by assignment, the way your agent sees it with <code>course("${escapeHtml(view.code)}")</code>.`,
     body,
     wide: true,
     actions: `<a class="button secondary" href="/panel/units">${icon("units")}All units</a>`,
   });
+}
+
+/** "FIT3171 Databases - S2 2026" reads "Databases" beside the code and term the page already shows. */
+export function unitName(title: string | null, code: string, term: string | null): string {
+  let name = (title ?? "").trim();
+  if (name.toUpperCase().startsWith(code.toUpperCase())) name = name.slice(code.length).replace(/^[\s:–—-]+/, "");
+  if (term) name = name.replace(new RegExp(`\\s*[-–—(]\\s*${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)?\\s*$`, "i"), "");
+  return name.trim();
 }
 
 function renderBucket(bucket: BucketGroup, zone: string, at: Date, move: (item: ItemSummary) => string): string {
@@ -741,7 +753,9 @@ export const CAMPUS_STYLE = `<style>
 .changes>li{align-items:flex-start}
 .change-row{display:flex;gap:12px;align-items:flex-start;min-width:0}
 .change-text{display:flex;flex-direction:column;min-width:0;gap:3px}
-.change-title{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px}
+.change-title{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:14px;line-height:20px}
+.change-title .badge{flex-shrink:0}
+.change-title .truncate{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .change-meta{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .change-meta .src-dot{width:6px;height:6px}
 .delta s{color:var(--faint)}
