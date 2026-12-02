@@ -906,7 +906,7 @@ Unchanged from the original policy and still enforced: `SELECT`/`WITH` only as t
 
 ## ADR-0046 — A hosted, multi-tenant unicorn alongside self-deploy
 
-**Status:** Accepted (2026-11-06; amends ADR-0001, which stays the default for anyone who wants it), then **amended by ADR-0055**: PostgreSQL with row-level security replaces the SQLite file per tenant, envelope encryption replaces keys derived from `UNICORN_SECRET`, and a job queue replaces the in-process scheduler.
+**Status:** Accepted (2026-11-06; amends ADR-0001, which stays the default for anyone who wants it), then **amended by ADR-0056**: PostgreSQL with row-level security replaces the SQLite file per tenant, envelope encryption replaces keys derived from `UNICORN_SECRET`, and a job queue replaces the in-process scheduler.
 
 **Context.** ADR-0001 chose a single-user self-deploy template so that no one but the student ever holds their tokens. The cost has shown up where it matters most: setup. A student has to clone the repository, run `npm run setup`, own a Cloudflare account and paste secrets through wrangler before they can see what unicorn does at all. Deployment friction is the first thing that stops people, and there is no way to try it. Meanwhile everything a hosted instance needs already exists in the code: the Worker's handlers are plain `fetch(request, env, ctx)` functions, every store sits behind a D1 interface, the test suite already runs that interface on `node:sqlite`, and the OAuth provider runs under Node.
 
@@ -1052,7 +1052,7 @@ Two ways to remove the weekly human step were weighed.
    - answers `409 shadowed_by_secret` when an env secret for that source is set, instead of storing a value the resolver would ignore;
    - answers `409 account_changed` when `account` differs from the stored credential's (when both are known); switching accounts goes through `/settings`;
    - tests the credential upstream and stores nothing on `422 credential_rejected` or `502 upstream_unreachable`, so a dead credential never replaces a live one;
-   - stores `{ baseUrl: base_url, ...fields }` encrypted as ADR-0039 does, `account` and `expires_at` in new plaintext columns (migration `0018`), and returns `{"source", "expires_at", "updated_at"}`.
+   - stores `{ baseUrl: base_url, ...fields }` encrypted as ADR-0039 does, `account` and `expires_at` in new plaintext columns (a new migration), and returns `{"source", "expires_at", "updated_at"}`.
 
    There are no revision numbers. moodle-cli needs `expectedRevision` because its Worker rewrites the session itself (a keep-alive that rotates the cookie, mobile-token renewal, remote sign-in). unicorn's Worker never writes a source credential, and `/settings` is a manual writer, so the broker is the only automatic one.
 
@@ -1168,7 +1168,30 @@ Rejected:
 
 ---
 
-## ADR-0055 — Hosted mode on self-hosted PostgreSQL: row-level security, envelope encryption, an outbound proxy
+## ADR-0055 — Notifications are back, as rules: one message per sync, five channels, no model
+
+**Status:** Accepted (2026-12-02; amends ADR-0034, which retired the notifier of ADR-0010/0032; numbered after ADR-0052..0054 from the architecture docs PR)
+
+**Context.** ADR-0034 deleted the notifier and outbox together with the model layer, because every message they carried was model-written and the model was the least reliable part. That left unicorn with nothing that reaches the student between agent sessions: a deadline moved on Tuesday is seen when they next open Claude. The reason for removal was the author of the messages, not the delivery. Everything needed to decide what is news already exists without a model: ADR-0036's typed events (`deadline.changed`, `grade.changed`, `notice.posted`, `item.added`) and the upcoming-deadline query.
+
+**Decision.**
+- **Rules, not a model.** After each cycle's sync and labelling, `src/notify/rules.ts` turns the changes since a cursor into lines: new deadline (an `item.added` with a future due date), moved deadline (before → after), grade released or changed (including a Moodle grade row that first appears already marked), staff post, a source that starts failing (the transition only), and reminders before an unsubmitted deadline at user-chosen lead times (72 h, 48 h, 24 h, 3 h; once per threshold per due time, so a moved deadline starts its reminders over). A source's first sync is an import and announces nothing. Each switch is on the panel.
+- **One message per cycle.** All lines from one cycle become one message, so a bulk edit is one buzz. A single line is its own title.
+- **Outbox.** `notification_outbox` holds one row per message per channel; the row id is a hash of the cursor range and content, so a cycle that reruns enqueues nothing. Enqueue, reminder marks and the cursor commit in one D1 batch. Delivery claims rows with a compare-and-swap lease, retries at 5, 15, 60 and 240 minutes, then parks the row as failed. Quiet hours (user timezone) hold delivery, not composition.
+- **Channels**, configured per deployment (and so per tenant on the hosted server) in `/panel/notifications`, secrets AES-GCM encrypted as in ADR-0039: Web Push to the browser, ntfy, Telegram bot, Discord webhook, and email through Resend. All plain text, so ingested titles can't become markup or mentions.
+- **Web Push without a dependency.** VAPID (RFC 8292) and aes128gcm payload encryption (RFC 8291) are written against WebCrypto in `src/notify/webpush.ts`, so the same code runs in a Worker and in Node. The VAPID key pair is generated on first visit and never rotated, because browsers bind subscriptions to it. The service worker is served publicly at `/unicorn-sw.js` and scoped to `/panel/`; the Notifications page alone widens the CSP to `connect-src 'self'; worker-src 'self'`.
+- **The hosted server is shared**, so a URL a student types must not reach the operator's network: channel URLs must be https on a public hostname, the Discord URL must be a Discord webhook, and a push subscription's endpoint must be one of the browsers' push services (FCM, Mozilla, WNS, Apple).
+- Telegram stays a delivery channel only; ADR-0032's retirement of the conversation loop stands.
+
+**Consequences.**
+- unicorn can reach a student without their agent open, and no model ever writes what it says.
+- Reminders fire within the hour after their mark, because the cycle is hourly.
+- An ntfy topic is a bearer secret on the public ntfy.sh server; the panel suggests a random one and refuses short ones.
+- iOS delivers Web Push only to a panel added to the Home Screen; the page says so.
+
+---
+
+## ADR-0056 — Hosted mode on self-hosted PostgreSQL: row-level security, envelope encryption, an outbound proxy
 
 **Status:** Accepted (2026-12-02; amends ADR-0046's storage, key and scheduler decisions; ADR-0046's single-shell rule, accounts, OAuth flow and honesty rules stand). Two questions are left open at the end. The hosted server stays experimental and closed to the public until the audit in the last consequence passes.
 

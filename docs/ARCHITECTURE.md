@@ -202,7 +202,7 @@ User-defined tools live in SQLite as data (`{ name, description, inputSchema, sq
 
 Hosted mode runs the identical Worker handlers (`handleDoor`, `defaultFetch`, `runCycle`) inside a Node 22.19+ server (`dist/server.mjs`) backed by `node:sqlite`. Each student receives an isolated SQLite file (`tenants/<id>.sqlite`) alongside a separate `control.sqlite` for accounts (scrypt) and sessions. User-defined SQL tools execute against a single tenant file and cannot cross file boundaries.
 
-ADR-0055 replaces this storage before hosted mode opens to the public: one self-hosted PostgreSQL database with `FORCE ROW LEVEL SECURITY` keyed on `tenant_id`, sync workers behind an egress proxy that refuses private addresses, and envelope encryption with one data key per tenant under a master key kept off the database host.
+ADR-0056 replaces this storage before hosted mode opens to the public: one self-hosted PostgreSQL database with `FORCE ROW LEVEL SECURITY` keyed on `tenant_id`, sync workers behind an egress proxy that refuses private addresses, and envelope encryption with one data key per tenant under a master key kept off the database host.
 
 ## 8. Deployment modes
 
@@ -210,7 +210,7 @@ ADR-0055 replaces this storage before hosted mode opens to the public: one self-
 | --- | --- | --- | --- |
 | Install / Provision | `npm install -g @tuuhub/unicorn && unicorn auth` | `unicorn setup` (from npm package) | Sign up on operator URL + paste/push tokens |
 | Compute | User's laptop or VPS | User's free Cloudflare account | Operator's Node 22.19+ host (Docker + Caddy) |
-| Storage | Local auth cache + filesystem | Single-user Cloudflare D1 | `control.sqlite` + `tenants/<id>.sqlite` today; self-hosted PostgreSQL with row-level security per ADR-0055 |
+| Storage | Local auth cache + filesystem | Single-user Cloudflare D1 | `control.sqlite` + `tenants/<id>.sqlite` today; self-hosted PostgreSQL with row-level security per ADR-0056 |
 | Capabilities | All live Source Operations, `submit`, `download`, Unit verbs, `SKILL.md` | Local + hourly memory, change ledger, digests, `/mcp`, `/mcp/admin`, widgets, `/panel` | Same memory, `/mcp`, widgets, `/panel` (no `/mcp/admin`; DCR + PAT) |
 | Credential custody | Device only | User's own Cloudflare account | Encrypted per-tenant under operator's `UNICORN_SECRET` |
 
@@ -218,7 +218,7 @@ ADR-0055 replaces this storage before hosted mode opens to the public: one self-
 
 unicorn converges its shipped memory-layer PR stack with the Operation-catalog CLI architecture:
 
-- **Built in the memory-layer PR stack (`#2` through `#4`), recorded in ADR-0046–0053:** Zero-LLM Worker kernel, five behavior primitives, lossless event ledger, derived course resolver and five buckets, Tier-1 manifests (JSON/RSS/MCP + Gmail preset), Tier-2 plugins (Ed via `edstem-cli/core`, Moodle via `moodle-cli/core` with gradebooks and Okta sign-in, Canvas), MCP Door (16 tools, 7 playbooks, 6 interactive widgets with capability-gated collaboration loop), Admin MCP, tokenizer-guarded user SQL tools, OAuth 2.1 (DCR + CIMD + `global_fetch_strictly_public`), Hermes-style Memory v2 with `SOUL.md`, 30-day `activity_log`, Sticky Undo (`rejected: true`), full Pearl & Ink `/panel`, Cloudflare Access email sign-in, and Hosted Multi-Tenant Node server (`dist/server.mjs`).
+- **Built in the memory-layer PR stack (`#2` through `#4`, plus `#8`), recorded in ADR-0046–0053 and ADR-0055:** Zero-LLM Worker kernel, five behavior primitives, lossless event ledger, derived course resolver and five buckets, Tier-1 manifests (JSON/RSS/MCP + Gmail preset), Tier-2 plugins (Ed via `edstem-cli/core`, Moodle via `moodle-cli/core` with gradebooks and Okta sign-in, Canvas), MCP Door (16 tools, 7 playbooks, 6 interactive widgets with capability-gated collaboration loop), Admin MCP, tokenizer-guarded user SQL tools, OAuth 2.1 (DCR + CIMD + `global_fetch_strictly_public`), Hermes-style Memory v2 with `SOUL.md`, 30-day `activity_log`, Sticky Undo (`rejected: true`), full Pearl & Ink `/panel`, Cloudflare Access email sign-in, deterministic notifications over five channels with an outbox (`src/notify/`, ADR-0055), and Hosted Multi-Tenant Node server (`dist/server.mjs`).
 - **Not built yet: the Operation-catalog unification (ADR-0054).** Sections 2, 3, 6 and 8 describe the CLI, `SKILL.md` and `/core` catalogs in their target form. The order:
   1. Export typed Operation catalogs and sign-in flows from `moodle-cli/core`, `edstem-cli/core`, and a new `ontrack/core` package.
   2. Assemble unicorn's unified Operation registry and ship the `unicorn` binary as the npm package `@tuuhub/unicorn` (`unicorn` Layer 1 Unit-first verbs, Layer 2 per-source namespaces, `unicorn auth`, `unicorn setup` from package assets, and generated `SKILL.md`).
