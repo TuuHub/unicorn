@@ -6,7 +6,7 @@ Status legend: **Accepted** = decided in the grilling session on 2026-07-06.
 
 ## ADR-0001 — Deployment model: single-user self-deploy template
 
-**Status:** Accepted
+**Status:** Accepted, then **amended by ADR-0046**: a hosted multi-tenant server runs beside self-deploy, and self-deploy stays the default.
 
 **Context.** "Users fully deployed on Cloudflare free accounts." Two readings: a template each user deploys to their own CF account, or a multi-tenant service we operate.
 
@@ -22,7 +22,7 @@ Status legend: **Accepted** = decided in the grilling session on 2026-07-06.
 
 ## ADR-0002 — Worker runtime & client code: pure TypeScript, reimplement the needed subset
 
-**Status:** Accepted
+**Status:** Accepted, then **superseded by ADR-0054**: the sibling CLIs are TypeScript and publish their clients as `/core` exports, so unicorn imports them instead of reimplementing. Kept for history.
 
 **Context.** The Worker needs Ed and Moodle API access. `edstem-cli/client.py` is a thin REST wrapper (~533 lines); the Moodle side we need is timeline/assessment calls, but `moodle-cli` carries ~1700 lines of scraper/parser/BeautifulSoup logic. Options considered: reuse Python via CF Python Workers, or rewrite in TS.
 
@@ -129,7 +129,7 @@ Refresh failure or a rejected token auto-falls-back to a user-configured API key
 
 ## ADR-0005 — Data model: unified Course / Assessment / Event; agent-proposed cross-platform matching
 
-**Status:** Accepted, then **generalized by ADR-0016**. Course/Assessment/Event are no longer the universal schema — they are facets the campus plugin declares over the generic Item model. The cross-platform matching decision below still holds *within the campus plugin*.
+**Status:** Accepted, then **generalized by ADR-0016**. Course/Assessment/Event are no longer the universal schema — they are facets the campus plugin declares over the generic Item model. The cross-platform matching decision below still holds *within the campus plugin*, **amended by ADR-0054**: Units are derived from shared unit codes, and confirmation is needed only for exceptions.
 
 **Context.** Multi-course, multi-platform (Ed + Moodle). Same real course appears in both with different names/ids ("COMP1234" vs "Intro to Programming").
 
@@ -453,7 +453,7 @@ Three engineering rules are **v1 foundations, not optimizations**, because they 
 
 ## ADR-0026 — Surfaces: pull/push two faces around the agent; UI is output, not asset
 
-**Status:** Accepted (amends ADR-0009; ADR-0010's notifier layer is unchanged)
+**Status:** Accepted (amends ADR-0009; ADR-0010's notifier layer is unchanged), then **amended by ADR-0054**: the CLI becomes a face over the Operation registry.
 
 **Context.** ADR-0009's three faces predate the agent reframe. A maintained web dashboard duplicates what any MCP client renders on demand; a daily-driver CLI duplicates what MCP clients (Claude Code included) already are. Generated views are near-free in the LLM era; maintained views are inventory that rots.
 
@@ -474,7 +474,7 @@ Explicitly not built: a maintained dashboard; a daily-driver CLI (the setup inst
 
 ## ADR-0027 — Onboarding: one in-repo setup script, shared by humans and agents
 
-**Status:** Accepted (completes ADR-0006's onboarding sketch; upholds ADR-0022's no-self-mutation)
+**Status:** Accepted (completes ADR-0006's onboarding sketch; upholds ADR-0022's no-self-mutation), then **amended by ADR-0054**: unicorn ships as an npm package and `unicorn setup` deploys from it.
 
 **Context.** Self-deploy is currently a README command list (login, D1 create, jsonc edit, migrate, secrets, session push, deploy, schedule start). Every manual step is an abandonment point. There are two audiences: humans in a terminal, and coding agents (Claude Code) told "deploy this."
 
@@ -1013,3 +1013,155 @@ Unchanged from the original policy and still enforced: `SELECT`/`WITH` only as t
 - A unit page has a group picker on each item. The move is saved as `labeled_by = 'client'`, which the structure pass and the triage playbook (it only files unlabelled items) both leave alone.
 
 **Consequences.** A user label isn't distinguishable from an agent label; telling them apart would need `'user'` in the `labeled_by` CHECK constraint, which SQLite can only change by rebuilding `items`. An agent that relabels an already-labelled item on its own can still overwrite a user's move. The re-add guard matches whole entries only: an agent that rephrases a rejected entry gets past it, and the rejection text in its instructions is what stops it.
+
+---
+
+# Amendments — 2026-12-02
+
+ADR-0052 and ADR-0053 were drafted on 2026-10-27 and 2026-11-09 as ADR-0046 and ADR-0047, and the Operation-catalog decision as ADR-0029; all three were renumbered after ADR-0046–0051 landed with the hosted, memory and panel work.
+
+## ADR-0052 — Campus credentials: a local broker mints them, the Worker only receives
+
+**Status:** Accepted (2026-10-27; withdraws ADR-0003's opt-in full-auto layer and settles its open push question; amends ADR-0039), then **superseded by ADR-0053** before any seam was built. The Worker signs in itself; the broker, `okta login --stop-at` and `PUT /credentials/:source` are not built. Kept for history: its OnTrack analysis still holds.
+
+**Context.** OnTrack is the source no keep-alive can save. Doubtfire's refresh token is a server-side record with a fixed expiry, one week by upstream default and at Monash. `POST /api/auth/access-token` mints access tokens from it but never rotates or extends it ([doubtfire-api `c91418e`](https://github.com/doubtfire-lms/doubtfire-api/blob/c91418e128e97df1fb61d0f774715475b757d8f4/app/api/authentication_api.rb)). Anything that holds only the access and refresh tokens therefore dies seven days after the sign-in that issued them, however often it uses them, and only a fresh Okta sign-in with MFA issues another. There is nothing to measure here: the refresh cookie's `Expires` is copied from that server record. This is why OnTrack has no unicorn plugin and no hosted MCP; ADR-0034 counts it among the remote MCP servers, but it was deferred on exactly this problem. Moodle is easier because its session is idle-based and the hourly cycle keeps it warm (ADR-0003). Its re-push is still manual, though, and `npm run moodle:push` writes `MOODLE_SESSION` with `wrangler secret put`, which deploys a new Worker version per push and, as an env secret, shadows anything stored later (ADR-0039).
+
+Two ways to remove the weekly human step were weighed.
+
+- **Okta in the cloud**, ADR-0003's opt-in layer: password and TOTP secret as Worker secrets, re-login through Browser Run, whose free plan allows ten minutes a day. Rejected. Both factors in one Cloudflare secret store put the whole Monash identity (mail, Moodle, OnTrack, enrolment) behind one account, which is MFA in name only. `okta-auth` is Python Playwright and would need a TypeScript twin. A fresh datacenter browser on every login is what Okta risk policy flags, and a headless login that breaks when Okta changes its widget fails with nobody watching. moodle-cli's remote sign-in through Browser Run is a different thing: a human types the credentials and nothing is stored.
+- **A local broker.** The root credential stays on the laptop, in the keyring where `okta-auth` already keeps it. A scheduled job mints app credentials there and pushes only those: short-lived, scoped to one app, revocable on their own. moodle-cli already ships this shape for its own Worker (`moodle mcp renewal`, `PUT /session` behind a dedicated sync token).
+
+**Decision.** The local broker, behind three seams, each owned by the tool that understands it.
+
+1. **`okta login <url> --stop-at <regex> --json`** (okta-auth). Signs in as today, then aborts the first top-level navigation whose URL matches `<regex>` before the page loads, and prints `{"success": true, "stopped_at": "<url>"}`. Nothing is written to the session store. Exit 3 when a human must act (missing or rejected credentials, no TOTP factor, the URL never matched); exit 1 for anything worth retrying. okta-auth learns no app semantics. OnTrack needs the stop because Doubtfire's SAML callback redirects to `/sign_in?authToken=<one-time>&username=<user>`, and the SPA would spend that token on `POST /api/auth` the moment it loaded, with "Remember me" unticked in a fresh browser, so no refresh cookie.
+2. **`<cli> auth login --okta`** and **`<cli> auth export --json`** (ontrack-cli first). `auth login --okta` runs seam 1 with `--stop-at '/sign_in\?authToken='`, sends `POST /api/auth {username, auth_token, remember: true}` itself, and saves the result through the existing cache path, refusing a different account. `auth export` reads the cache, makes no network request, and prints the **credential envelope**:
+
+   ```json
+   {
+     "source": "ontrack",
+     "base_url": "https://ontrack.example.edu",
+     "account": "abcd0001",
+     "expires_at": "2026-11-03T02:10:00.000Z",
+     "fields": { "username": "abcd0001", "refresh_token": "…" }
+   }
+   ```
+
+   `account` and `expires_at` are `null` when the app does not say (Moodle). The envelope keeps the CLIs' snake_case because it is their output contract. Both commands exit 3 when a human must sign in, which is cli-kit's `auth` code. Export never renews and login never prints a secret, so running the two by hand shows exactly what the broker sees.
+3. **`PUT /credentials/:source`** (unicorn). The body is the envelope, verbatim. A new `CREDENTIAL_SYNC_TOKEN` Worker secret authorizes this route and nothing else; `npm run setup` generates it next to `ADMIN_TOKEN` and `MCP_TOKEN`. The broker never holds `ADMIN_TOKEN`, which since ADR-0039 is also key material. The Worker, in order:
+   - answers `404 unknown_source` for a source with no plugin, and `422 envelope_mismatch` when `source` differs from the path or `base_url` from the configured one;
+   - answers `409 shadowed_by_secret` when an env secret for that source is set, instead of storing a value the resolver would ignore;
+   - answers `409 account_changed` when `account` differs from the stored credential's (when both are known); switching accounts goes through `/settings`;
+   - tests the credential upstream and stores nothing on `422 credential_rejected` or `502 upstream_unreachable`, so a dead credential never replaces a live one;
+   - stores `{ baseUrl: base_url, ...fields }` encrypted as ADR-0039 does, `account` and `expires_at` in new plaintext columns (migration `0018`), and returns `{"source", "expires_at", "updated_at"}`.
+
+   There are no revision numbers. moodle-cli needs `expectedRevision` because its Worker rewrites the session itself (a keep-alive that rotates the cookie, mobile-token renewal, remote sign-in). unicorn's Worker never writes a source credential, and `/settings` is a manual writer, so the broker is the only automatic one.
+
+The broker itself is `scripts/sync-credentials.mjs`, installed by `npm run credentials:install` as a launchd agent that runs at load and every six hours; launchd folds runs missed during sleep into one on wake. For each configured source it runs export, and when `expires_at` is under 48 hours away or export exits 3, runs `auth login --okta` and exports again, then PUTs the envelope. An exit 3 from `auth login --okta`, or a `409` or `422` from the Worker, posts a macOS notification naming what to do by hand; a `502`, a network error or any other exit is logged and retried on the next run. It reads `CREDENTIAL_SYNC_TOKEN` from the login Keychain. With a seven-day refresh token and a 48-hour threshold, that is one Okta sign-in about every five days, a person's cadence.
+
+The scheduled sources start with OnTrack, together with its ingest plugin. Moodle's `moodle:push` keeps reading `okta cookies`, builds the envelope itself, and switches its transport from `wrangler secret put` to `PUT /credentials/moodle`. Moodle joins the schedule only if pushed sessions are seen dying under the hourly keep-alive, and if Monash's Moodle has the mobile app service on, moodle-cli's mobile-token renewal is the better fix to adopt first.
+
+ADR-0034 removed the notifier, so the remote side of failure is pull-only: `/settings` and the door's `status` / `get_sync_status` show the credential's `expires_at`, and the harness sees "OnTrack credential expires in 20 h" when the user next asks. The broker's local notification covers the case where the laptop is on but a human is needed.
+
+**Consequences.**
+- The Okta password and TOTP secret never leave the user's machine. What reaches Cloudflare is at most a seven-day OnTrack refresh token and a Moodle session cookie, each scoped to one app and validated before it is stored.
+- The new failure mode is the laptop: closed for more than about five days, OnTrack lapses, and opening it is the fix because the next run catches up. An always-on machine such as a home server removes even that without changing any seam.
+- The remaining MFA collapse is local and predates this ADR: okta-auth already keeps both factors in one keyring.
+- Work lands in order (seam 1, seam 2, the endpoint with the `moodle:push` migration, then the OnTrack plugin with the broker schedule), and each step is usable on its own.
+- A hosted ontrack MCP, if built, accepts the same envelope at its own `PUT /credentials/ontrack`; the broker gains a second sink, not a second job.
+- A deploy that already has `MOODLE_SESSION` set must delete it once (`wrangler secret delete MOODLE_SESSION`) before pushes take effect, and the `409` says so.
+- ADR-0003's full-auto layer is withdrawn, not deferred. Its open question of where the push lives is answered: the schedule and transport live in this repo, and app logic lives in each CLI.
+
+**Reversal condition.** Cloud-side login is reconsidered only if Monash issues a credential that Okta does not gate: a longer `DF_REFRESH_TOKEN_EXPIRY_SECONDS`, rotating refresh tokens, or a Moodle mobile-app token that unicorn can use the way moodle-cli's Worker does. Each of these would delete broker work rather than move secrets.
+
+---
+
+## ADR-0053 — Sign-in runs in the Worker: identity providers behind one seam, Okta first
+
+**Status:** Accepted (2026-11-09; supersedes ADR-0052; reinstates and replaces ADR-0003's full-auto layer)
+
+**Context.** ADR-0052 kept the Okta password and TOTP secret on the laptop and had a local broker push app credentials. Its cost is the laptop itself: closed for about five days, OnTrack lapses, and every Okta school needs a machine of the user's awake on a schedule. That contradicts what unicorn is (ADR-0001, ADR-0025): one Worker on a free account that keeps working while the user does not. ADR-0052 rejected cloud sign-in for four reasons. Two are gone:
+
+- *`okta-auth` is Python Playwright.* `okta-auth` is now a TypeScript library that signs in to Okta Identity Engine with plain HTTP and runs unchanged in Workers (fetch and WebCrypto only, no dependencies).
+- *Browser Run's ten free minutes a day.* No browser is involved.
+
+Two remain and are accepted, not refuted:
+
+- *Both factors in one store.* True, and equally true of the laptop keyring ADR-0052 relied on. What changes is which account guards both factors: the Cloudflare account instead of the laptop login. With a passkey or hardware key on the Cloudflare account, that login is the second factor in practice. Without one, the Monash identity is single-factor. The user owns this choice; setup states it.
+- *Datacenter sign-ins and Okta risk policy.* Unmeasured. Mitigated by keeping Okta's device token (`DT`) across sign-ins, so Okta sees one recurring device rather than a new one per sign-in. Settled by one manual sign-in from a deployed Worker before onboarding defaults to it; tests never touch a real Okta org.
+
+The third ADR-0052 worry, a headless sign-in breaking with nobody watching, is a reporting problem, handled below.
+
+Many Monash services sit behind the same Okta account (Moodle and OnTrack today), and other schools put Duo, Shibboleth or Entra ID in front instead. Sign-in therefore cannot live inside the Moodle plugin, and a Plugin (ADR-0018: ingestion only) is the wrong kind of thing to own it.
+
+**Decision.** A new seam beside plugins, in `src/auth/`, with three parts.
+
+1. **Identity provider.** One school login, independent of any app:
+
+   ```ts
+   interface IdentityProvider {
+     readonly id: string; // "okta"
+     signIn(entryUrl: string): Promise<SignedIn>; // cookies for the app host + where the SAML post landed
+   }
+   ```
+
+   Every provider maps its failures to three kinds, and the rest of the Worker sees only these: `rejected` (credentials or one-time code refused; `credentials_rejected`, `passcode_rejected`), `unsupported` (a factor or step it cannot answer; `mfa_unsupported`, `unexpected_step`), `transient` (`network`, `http_5xx`, `handoff_failed`). Okta is the only provider built. Duo, Shibboleth and Entra ID are each one more file when a real user needs one; push-only MFA cannot be automated by any of them.
+
+2. **App sign-in.** Per source, how a `SignedIn` becomes that source's stored credential fields, the same fields `/settings` and `moodle:push` write today (ADR-0039):
+   - **Moodle:** entry `<baseUrl>/login/index.php`; fields `{ session }` from the `MoodleSession` cookie. The keep-alive (ADR-0003) is unchanged; sign-in only runs when `/my/` no longer answers signed in.
+   - **OnTrack:** entry from `GET /api/auth/method` (`redirect_to`, an IdP-initiated Okta app URL); the landing URL carries `authToken` and `username`, exchanged with `POST /api/auth {remember: true}` for a refresh token; fields `{ username, refresh_token }` with `expires_at`. Re-signed when under 48 hours from expiry (ADR-0052's analysis of the fixed seven-day token).
+   - A school preset names its provider and apps: `monash = { identity: "okta", apps: ["moodle", "ontrack"] }`.
+
+3. **Sign-in policy**, owned by the cycle, not by plugins:
+   - **When:** a source's credential is missing, signed out, or near expiry, and identity credentials are configured. Env secrets keep precedence (ADR-0039): a set `MOODLE_SESSION` shadows anything the Worker mints, and `/settings` says so.
+   - **Own invocation:** sign-in runs in its own alarm step ahead of the sync that needs it, so its 10–15 subrequests never compete with ingestion for the per-invocation budget (ADR-0025).
+   - **One Okta session per step:** apps signed in in the same step reuse the Okta session instead of answering MFA again. A second TOTP sign-in inside the same 30-second window would reuse the code and be refused as `passcode_rejected`.
+   - **Never retry `rejected` or `unsupported`.** The identity is blocked under a fingerprint, `SHA-256(username, password, totpSecret)`; changing any of the three in Secrets or `/settings` changes the fingerprint and lifts the block. No retry can lock the account, and no unblock button exists.
+   - **`transient`** retries on the next hourly cycle only. A daily cap of six sign-ins per identity stops a loop where a fresh session is immediately signed out again.
+   - **Reporting is pull-only** (ADR-0032, ADR-0034): `/settings` and `get_sync_status` show last sign-in, next expiry and any block; a block also writes one brief (`signin:<identity>:<fingerprint prefix>`) so the user's harness surfaces it once.
+
+Identity credentials are `OKTA_USERNAME`, `OKTA_PASSWORD` and `OKTA_TOTP_SECRET`: env secrets from `npm run setup`, or encrypted in D1 from `/settings` under ADR-0039, env first. The TOTP authenticator must be Google Authenticator (or any standard TOTP app) with the base32 secret saved at enrollment; Okta Verify push cannot be answered. The device token and the block state live in a new `identity_state` table, the device token encrypted like a source credential.
+
+`okta-auth` gains what OnTrack needs, each with a scripted case in its fake Okta: starting at an Okta app URL (IdP-initiated SAML), returning the URL the SAML post landed on, and accepting and returning the Okta session so a step can sign in to several apps with one MFA answer.
+
+**Consequences.**
+- No machine of the user's is involved after setup. OnTrack becomes buildable as a Worker plugin; Moodle stops needing re-pushes.
+- The Monash identity is as safe as the Cloudflare account. Setup tells the user to put a passkey or hardware key on it before storing Okta credentials, and says plainly what storing them means.
+- `ADMIN_TOKEN` rotation (ADR-0039) also makes D1-stored Okta credentials undecryptable; the identity then reports as needing re-entry like any source.
+- `moodle:push` and the `/settings` session paste remain for users who will not store Okta credentials in Cloudflare. ADR-0052's broker, `okta login --stop-at` and `PUT /credentials/:source` are not built. ontrack-cli's `auth login --okta` stays useful to CLI users on its own.
+- Work lands in order: the `okta-auth` additions; `src/auth/` with Okta and the policy; Moodle on it; the OnTrack plugin.
+
+**Reversal condition.** Return to pushed credentials if Okta at Monash challenges or blocks Worker sign-ins, if Monash makes push the only allowed factor, or if a Cloudflare account compromise becomes a real rather than theoretical threat for the deployment. Each of these leaves the seam in place: the provider changes, the apps and the policy do not.
+
+---
+
+## ADR-0054 — One Operation catalog from the source cores; the CLI becomes a face
+
+**Status:** Accepted (2026-11-29; renumbered from a draft ADR-0029 on 2026-12-02). Supersedes ADR-0002; amends ADR-0005, ADR-0026 and ADR-0027. Builds on ADR-0034 (no model in unicorn) and ADR-0053 (sign-in in the Worker).
+
+**Context.** Personal agents that run on a laptop or a VPS work through a shell and skills more reliably than through a remote MCP endpoint with a bearer token. The goal is for unicorn to replace moodle-cli, edstem-cli and ontrack as the student's daily tool: one install, one sign-in, every source. Units differ in which sources they use (Ed with Moodle, Ed with OnTrack, …), so the tool cannot assume a fixed set.
+
+The sibling CLIs are now TypeScript and publish fetch-only clients as `moodle-cli/core` and `edstem-cli/core`. Their complete action sets already exist as catalogs inside the CLI layers (moodle-cli's `intentContracts` plus `createIntentService`, edstem-cli's MCP tool catalog), which render each CLI's commands, MCP tools and SKILL.md. The Worker meanwhile reimplements a subset (ADR-0002) and therefore misses grades and exact submission state.
+
+Rejected:
+- **Forwarding to the sibling CLI binaries** (`unicorn moodle …` spawning `moodle`). Still two programs underneath, with no cross-source verbs, so nothing is gained over installing the CLIs.
+- **A unicorn-owned verb layer over the bare clients.** It covers the common verbs and leaves the long tail behind, so the sibling CLIs stay necessary.
+- **Running source Operations in the Worker on the CLI's behalf.** File transfer would pass through the Worker, every call would take two hops, and any machine that runs the CLI can hold its own credentials anyway.
+
+**Decision.**
+
+1. **Source cores export Operations.** Each sibling package's `/core` exports its client plus its Operation catalog: name, description, input and output schemas, whether the Operation mutates, whether it needs a local filesystem, and a handler bound to a client. The sibling CLIs render themselves from the same export. unicorn depends on these packages at pinned versions and reimplements nothing.
+2. **One registry.** unicorn composes the source catalogs with its own kernel Operations (items, changes, relations, memory). MCP tools, CLI commands and the generated SKILL.md are all rendered from this registry.
+3. **Where an Operation runs.** A source Operation runs in-process on the host that holds the credentials: the CLI on a laptop or a VPS, or the Worker during ingestion. A kernel Operation needs D1 and always runs in the Worker; the CLI reaches it over `/mcp`. The CLI never routes a source Operation through the Worker. Operations that read or write local files (`submit`, `download`) exist only on CLI hosts.
+4. **Two CLI layers.** Unit-first verbs (`unicorn`, `due`, `find`, `grades`, `news`, `submit`, `download`, `unicorn UNIT`) span every source and route each call to the source that owns its target. Per-source namespaces (`unicorn moodle …`, `unicorn ed …`, `unicorn ontrack …`) are generated from the source catalogs and expose every Operation. When a target matches in two sources, the call returns candidates instead of guessing.
+5. **Units are derived, not configured.** A Unit is the set of current-term source courses that share a unit code. Which sources a Unit uses follows from enrolment; the only global setting is which sources have credentials. Exceptions (a shared Ed course, a code mismatch, a source course to hide) are recorded as confirmed relations in the Worker. This replaces ADR-0005's agent-proposed matching for the cases a code match settles.
+6. **Distribution.** unicorn ships as a published npm package with a `unicorn` binary. `unicorn setup` deploys the Worker from the installed package, carrying its migrations and Wrangler template, so deployment no longer needs a clone. ADR-0027's reason for not publishing (no second deployer) no longer holds. ADR-0026's ban on a daily-driver CLI is lifted: the CLI is a face over the same registry, not a second implementation.
+
+**Consequences.**
+
+- Work starts upstream: moodle-cli, edstem-cli and ontrack must export their catalogs and handlers from `/core`; ontrack has no `/core` export yet.
+- Sign-in flows (browser cookie import, Okta, CDP login) live in the sibling CLI layers today. They must move into exports too, or unicorn cannot replace the CLIs.
+- Credentials exist on each host that runs Operations. `unicorn auth` signs in locally and can push credentials to the Worker; the Worker still only reports whether a secret exists (ADR-0022). The push transport is open: ADR-0052's `PUT /credentials/:source` was superseded by ADR-0053 before it was built, so `unicorn auth` either revives that route or reuses `/settings` storage.
+- A new upstream Operation reaches every unicorn face with a dependency bump. Upgrades stay explicit because Operation schemas sit on the MCP and skill contract.
+- The Worker's campus plugins ingest through the cores, which brings grades and submission state into the facet model.
+- Unit-code matching assumes institutional codes such as `FIT2004`; sources without them fall back to explicit relations.
+- The sibling CLIs remain usable on their own; unicorn users no longer need them.
