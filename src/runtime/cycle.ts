@@ -7,7 +7,7 @@ import { DeclarativePlugin, pluginBindings } from "../plugins/declarative/plugin
 import { D1ManifestStore } from "../plugins/declarative/store";
 import { buildGmailQuery, defaultUniversityDomains, loadKnownCourseCodes, withGmailQuery } from "../plugins/gmail-query";
 import type { Plugin } from "../plugins/plugin";
-import { D1RetentionRepository, runRetention } from "../retention";
+import { archiveMissing, D1RetentionRepository, runRetention } from "../retention";
 import type { BrowserRunBinding } from "../moodle-browser";
 import { buildSourcePlugins, D1SourceCredentialStore, PLUGIN_ID } from "../sources";
 import { D1SettingsRepository, type AppSettings } from "../settings";
@@ -16,8 +16,10 @@ import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { D1MemoryStore } from "../memory";
 import { refreshTermMemory } from "../term";
+import { runNotifications, type NotifyOutcome } from "../notify/run";
 
-// ADR-0034: no model runtime, no notifier — this is the whole Env now.
+// ADR-0034: no model runtime. ADR-0055 brought notifications back as deterministic rules; their
+// channels are configured in the panel and stored in D1, so they need nothing here.
 export interface Env {
   ADMIN_TOKEN: string;
   DB: D1Database;
@@ -26,6 +28,10 @@ export interface Env {
   // Optional Cloudflare Access login for the human pages (src/access.ts).
   MOODLE_BASE_URL: string;
   MOODLE_SESSION?: string;
+  // Optional: the Worker signs in to Moodle through Okta by itself (src/moodle-okta.ts).
+  OKTA_USERNAME?: string;
+  OKTA_PASSWORD?: string;
+  OKTA_TOTP_SECRET?: string;
   CANVAS_BASE_URL?: string;
   PLUGIN_SECRET_CANVAS_TOKEN?: string;
   SCHEDULER: DurableObjectNamespace;
@@ -60,6 +66,7 @@ export interface CycleResult {
   labeled: number;
   digest: DigestOutcome;
   archived: number;
+  notify?: NotifyOutcome;
 }
 
 export class Scheduler {
@@ -99,6 +106,7 @@ export class Scheduler {
           labeled: cycle.labeled,
           digest: cycle.digest.status,
           archived: cycle.archived,
+          notified: cycle.notify?.delivered ?? 0,
           skipped: cycle.skipped,
         }),
       );
@@ -113,12 +121,12 @@ export class Scheduler {
   }
 }
 
-// Cycle shape (ADR-0034): sync sources -> ingest -> label structure -> digest
-// -> retention -> record last_cycle. No triage, no notifier, no playbooks —
-// those either don't exist anymore or moved out of the Worker.
+// Cycle shape (ADR-0034, ADR-0055): sync sources -> ingest -> label structure -> notify -> digest
+// -> retention -> record last_cycle. No triage, no playbooks — those moved out of the Worker.
 export async function runCycle(env: Env, forceSync: boolean, now: () => Date = () => new Date()): Promise<CycleResult> {
   const settings = await new D1SettingsRepository(env.DB).get();
   const skipped = !forceSync && !settings.syncEnabled;
+  const previousErrors = await loadPreviousErrors(env.DB);
   const sources = skipped ? [] : await syncSources(env, settings);
 
   const activity = new D1ActivityLog(env.DB, now);
@@ -153,6 +161,19 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
     }
   }
 
+  // ADR-0055: after labelling, so messages can name the unit. Never fails the cycle.
+  const notify = await runNotifications({
+    db: env.DB,
+    adminToken: env.ADMIN_TOKEN,
+    timeZone: settings.timezone,
+    sources,
+    previousErrors,
+    now: now(),
+  }).catch((error): NotifyOutcome | undefined => {
+    console.error(JSON.stringify({ event: "notify_failed", message: errorMessage(error) }));
+    return undefined;
+  });
+
   const digest = await runDailyDigest(env.DB, new D1BriefStore(env.DB), settings.timezone, now()).catch(
     (error): DigestOutcome => {
       console.error(JSON.stringify({ event: "digest_failed", message: errorMessage(error) }));
@@ -164,7 +185,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
 
-  const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived };
+  const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived, ...(notify ? { notify } : {}) };
   await recordCycle(env.DB, cycle);
   return cycle;
 }
@@ -185,6 +206,18 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
       .run();
   } catch (error) {
     console.error(JSON.stringify({ event: "cycle_record_failed", message: errorMessage(error) }));
+  }
+}
+
+// Each source's error from the last cycle, so a notification fires when a source starts failing
+// rather than every hour while it stays broken.
+async function loadPreviousErrors(db: D1Database): Promise<Record<string, string | null>> {
+  try {
+    const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
+    const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
+    return Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError]));
+  } catch {
+    return {};
   }
 }
 
@@ -234,6 +267,12 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
 
     try {
       const result = await kernel.ingest(items);
+      const complete = plugin.complete?.() ?? [];
+      if (complete.length > 0) {
+        await archiveMissing(env.DB, plugin.id, complete, items.map((item) => item.id), new Date().toISOString()).catch((error) => {
+          console.error(JSON.stringify({ event: "archive_missing_failed", plugin: plugin.id, message: errorMessage(error) }));
+        });
+      }
       results.push({
         plugin: plugin.id,
         lastSyncAt,
