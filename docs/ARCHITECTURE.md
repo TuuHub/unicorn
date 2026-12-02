@@ -202,13 +202,15 @@ User-defined tools live in SQLite as data (`{ name, description, inputSchema, sq
 
 Hosted mode runs the identical Worker handlers (`handleDoor`, `defaultFetch`, `runCycle`) inside a Node 22.19+ server (`dist/server.mjs`) backed by `node:sqlite`. Each student receives an isolated SQLite file (`tenants/<id>.sqlite`) alongside a separate `control.sqlite` for accounts (scrypt) and sessions. User-defined SQL tools execute against a single tenant file and cannot cross file boundaries.
 
+ADR-0055 replaces this storage before hosted mode opens to the public: one self-hosted PostgreSQL database with `FORCE ROW LEVEL SECURITY` keyed on `tenant_id`, sync workers behind an egress proxy that refuses private addresses, and envelope encryption with one data key per tenant under a master key kept off the database host.
+
 ## 8. Deployment modes
 
 | Dimension | Local-Only CLI | Self-Deployed Worker | Hosted Multi-Tenant Server |
 | --- | --- | --- | --- |
 | Install / Provision | `npm install -g @tuuhub/unicorn && unicorn auth` | `unicorn setup` (from npm package) | Sign up on operator URL + paste/push tokens |
 | Compute | User's laptop or VPS | User's free Cloudflare account | Operator's Node 22.19+ host (Docker + Caddy) |
-| Storage | Local auth cache + filesystem | Single-user Cloudflare D1 | `control.sqlite` + `tenants/<id>.sqlite` |
+| Storage | Local auth cache + filesystem | Single-user Cloudflare D1 | `control.sqlite` + `tenants/<id>.sqlite` today; self-hosted PostgreSQL with row-level security per ADR-0055 |
 | Capabilities | All live Source Operations, `submit`, `download`, Unit verbs, `SKILL.md` | Local + hourly memory, change ledger, digests, `/mcp`, `/mcp/admin`, widgets, `/panel` | Same memory, `/mcp`, widgets, `/panel` (no `/mcp/admin`; DCR + PAT) |
 | Credential custody | Device only | User's own Cloudflare account | Encrypted per-tenant under operator's `UNICORN_SECRET` |
 
