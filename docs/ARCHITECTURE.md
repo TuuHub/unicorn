@@ -256,7 +256,7 @@ Absent by decision, not omission:
 
 Everything below is shipped and covered by tests, not a plan. Section numbers point back to where each item is described above.
 
-- **The brain is gone (ADR-0034).** No model, no BYOK, no token ledger, no outbox, no notifier anywhere in `src/`. `npm run check` (`tsc --noEmit && vitest run`) is green with zero AI-provider dependency in `package.json`.
+- **The brain is gone (ADR-0034).** No model, no BYOK, no token ledger anywhere in `src/`. Notifications came back in ADR-0055 as deterministic rules over the change feed (`src/notify/`), with an outbox and five channels. `npm run check` (`tsc --noEmit && vitest run`) is green with zero AI-provider dependency in `package.json`.
 - **The body is unchanged and running**: hourly Durable Object alarm (§4), Ed + Moodle + Canvas ingest (§5), the zero-LLM daily digest (§4, `src/digest.ts`) bound to an injected clock rather than `julianday('now')` (ADR-0044), retention.
 - **Tier-1 declarative plugins** support pagination (`link-header`, cursor, page-number) and fan-out over a parent list (`src/plugins/declarative/plugin.ts`), plus the `mcp` transport for remote-MCP sources like Gmail (§5, ADR-0033).
 - **The door has 14 fixed tools** (§7, `src/mcp/door.ts`) — including `upcoming`, added past ADR-0035's original list (ADR-0040) — plus the four playbooks as MCP prompts and `run_playbook`, and up to 20 user-defined SQL tools with the hardened guard (§9, ADR-0042).

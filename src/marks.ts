@@ -16,7 +16,7 @@ function escapeHtml(value: string): string {
 type IconName =
   | "overview" | "activity" | "memory" | "connect" | "sources" | "account" | "docs" | "external"
   | "arrow" | "check" | "copy" | "key" | "clock" | "sync" | "spark" | "calendar" | "units" | "agents"
-  | "signout" | "alert" | "plus" | "horn" | "changes" | "brief" | "plan" | "search" | "playbook" | "server" | "download" | "chevron" | "grip" | "close" | "edit" | "github";
+  | "signout" | "alert" | "plus" | "horn" | "changes" | "brief" | "plan" | "search" | "playbook" | "server" | "download" | "chevron" | "grip" | "close" | "edit" | "github" | "bell";
 
 const ICON_PATHS: Record<IconName, string[]> = {
   horn: ["M12 2.5 17.5 20a5.5 2 0 0 1-11 0Z", "M8.4 14.4q3.6 1.9 7.4-.6M10.1 9q2.2 1.2 4.3-.4"],
@@ -41,6 +41,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   signout: ["M14 4.5h4.5a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H14", "M10 8l-4 4 4 4", "M6 12h9"],
   alert: ["M12 3.5 21 19.5H3z", "M12 10v4", "M12 16.8h.01"],
   plus: ["M12 5v14M5 12h14"],
+  bell: ["M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M10 20.5a2 2 0 0 0 4 0"],
   changes: ["M4 7h12.5", "M13.5 4l3 3-3 3", "M20 17H7.5", "M10.5 14l-3 3 3 3"],
   brief: ["M4.5 5.5h15v13h-15z", "M4.5 6 12 12l7.5-6"],
   plan: ["M5 4.5h14v15H5z", "M8.5 9l1.5 1.5 3-3", "M8.5 15h7"],
