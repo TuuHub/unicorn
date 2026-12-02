@@ -1,0 +1,283 @@
+# DIAGRAM TYPE: System Architecture (L2)
+# AUDIENCE: Engineers, architects, and technical readers of the Unicorn docs site
+# Shows: One Operation catalog composed from runtime-neutral source cores and Unicorn's memory kernel, executed across two localities and projected onto four faces.
+
+direction: down
+
+vars: {
+  d2-config: {
+    sketch: false
+    theme-id: 0
+    layout-engine: elk
+  }
+  paper: "#f5f4ef"
+  inset: "#ecebe4"
+  surface: "#ffffff"
+  ink: "#121212"
+  ink-2: "#55534d"
+  rule: "#cfcdc4"
+  lms: "#d94b4e"
+  ontrack: "#cf6f17"
+  ed: "#a67c00"
+  mail: "#228b4e"
+  widget: "#5b5bd6"
+  opal: "#148f94"
+}
+
+classes: {
+  zone: {
+    label.near: outside-top-center
+    style: {
+      fill: ${paper}
+      stroke: ${rule}
+      stroke-width: 2
+      border-radius: 14
+      font-color: ${ink}
+      bold: true
+      font-size: 16
+    }
+  }
+  subzone: {
+    label.near: outside-top-center
+    style: {
+      fill: ${inset}
+      stroke: ${rule}
+      stroke-width: 1
+      border-radius: 10
+      font-color: ${ink}
+      bold: true
+      font-size: 13
+    }
+  }
+  card: {
+    style: {
+      fill: ${surface}
+      stroke: ${ink}
+      stroke-width: 1
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+    }
+  }
+  core-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${ink-2}
+      stroke-width: 2
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+      bold: true
+    }
+  }
+  face-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${widget}
+      stroke-width: 2
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+      bold: true
+    }
+  }
+  datastore: {
+    shape: cylinder
+    style: {
+      fill: ${surface}
+      stroke: ${opal}
+      stroke-width: 2
+      font-color: ${ink}
+      font-size: 13
+      bold: true
+    }
+  }
+  client-node: {
+    style: {
+      fill: ${surface}
+      stroke: ${ink-2}
+      stroke-width: 1
+      stroke-dash: 4
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+      bold: true
+    }
+  }
+  sync-edge: {
+    style: {
+      stroke: ${ink}
+      stroke-width: 2
+      font-color: ${ink}
+      font-size: 12
+    }
+  }
+  data-edge: {
+    style: {
+      stroke: ${opal}
+      stroke-width: 2
+      font-color: ${opal}
+      font-size: 12
+    }
+  }
+  mcp-edge: {
+    style: {
+      stroke: ${widget}
+      stroke-width: 2
+      font-color: ${widget}
+      font-size: 12
+    }
+  }
+  catalog-edge: {
+    style: {
+      stroke: ${ink-2}
+      stroke-width: 1
+      stroke-dash: 5
+      font-color: ${ink-2}
+      font-size: 12
+    }
+  }
+}
+
+# Row 1: Bring Your Own Agent & Human
+consumers: "Bring Your Own Agent (Reasoning Runs Here)" {
+  class: zone
+  direction: right
+
+  coding_agents: "Terminal Agents\nClaude Code · Codex · Cursor" {
+    class: client-node
+  }
+  web_agents: "Web & Mobile AI Clients\nclaude.ai · ChatGPT · Cowork" {
+    class: client-node
+  }
+  student: "Student (Browser)\nInspect · Regroup · Sticky Undo" {
+    class: client-node
+  }
+}
+
+# Row 2: Two Execution Localities side by side
+runtime: "" {
+  direction: right
+  style: {
+    fill: transparent
+    stroke: transparent
+  }
+
+  local: "Local Host · Live Execution (Zero Cloud Required)" {
+    class: zone
+    direction: down
+
+    cli: "unicorn CLI (npm package)\nLayer 1: Unit-first verbs (due, grades, find, submit)\nLayer 2: Per-source namespaces (moodle, ed, ontrack)" {
+      class: face-card
+    }
+
+    skill: "Generated SKILL.md\nShell contract for personal agents" {
+      class: face-card
+    }
+
+    registry: "Unified Operation Registry\nSource Operations + Kernel Operations" {
+      class: card
+      style.stroke-width: 2
+    }
+
+    local_fs: "Local Filesystem & Auth\nsubmit · download · unicorn auth" {
+      class: card
+      style.fill: ${inset}
+    }
+  }
+
+  cloud: "Cloud Memory Layer · Zero-LLM Worker or Hosted Server" {
+    class: zone
+    direction: down
+
+    surfaces: "Cloud Surfaces" {
+      class: subzone
+      direction: right
+
+      door: "MCP Door (/mcp)\nOAuth 2.1 · SOUL.md + Memory Snapshot\n16 Tools · 20 User SQL Tools\n7 Playbooks · 6 ui:// Widgets" {
+        class: face-card
+      }
+      admin: "Admin MCP\n(/mcp/admin)\nLinks · Manifests\nSQL Tool CRUD" {
+        class: card
+      }
+      panel: "Pearl & Ink Panel (/panel)\n30-Day Activity Log\nSticky Undo Memory\nUnits · Changes · Plans" {
+        class: face-card
+        style.stroke: ${ink}
+      }
+    }
+
+    storage: "SQLite / D1 State\nItems · Events (never pruned) · Briefs · Plans · Memory v2 · Activity Log" {
+      class: datastore
+    }
+
+    ingest: "Hourly Read-Only Ingestion" {
+      class: subzone
+      direction: right
+
+      scheduler: "Hourly Scheduler\nDO Alarm / Loop" {
+        class: card
+      }
+      plugins: "Ingest Plugins\nTier-2 (/core clients)\nTier-1 manifests" {
+        class: card
+      }
+      kernel: "Memory Kernel\nItem + Facets -> 5 Primitives\nDerived Units · 5 Buckets · 07:00 Digest" {
+        class: card
+        style.stroke: ${opal}
+        style.stroke-width: 2
+      }
+    }
+  }
+}
+
+# Row 3: Upstream source cores and platforms
+sources: "Upstream Platforms & Published /core Packages (Single Implementation)" {
+  class: zone
+  direction: right
+
+  cores: "Published /core Packages (Clients · Operation Catalogs · Auth)" {
+    class: subzone
+    direction: right
+
+    moodle: "moodle-cli/core" {
+      class: core-card
+      style.stroke: ${lms}
+    }
+    ed: "edstem-cli/core" {
+      class: core-card
+      style.stroke: ${ed}
+    }
+    ontrack: "ontrack/core" {
+      class: core-card
+      style.stroke: ${ontrack}
+    }
+  }
+
+  ingest_only: "Ingest-Only Sources\nCanvas · Gmail MCP · JSON · RSS" {
+    class: core-card
+    style.stroke: ${mail}
+  }
+}
+
+# Connections (strictly top-down + clean cross-locality links; zero outer wrap-around loops)
+consumers.coding_agents -> runtime.local.cli: "shell commands" { class: sync-edge }
+consumers.coding_agents -> runtime.local.skill: "reads contract" { class: catalog-edge }
+consumers.web_agents -> runtime.cloud.surfaces.door: "OAuth 2.1 + ui:// widgets" { class: mcp-edge }
+consumers.student -> runtime.cloud.surfaces.panel: "inspects & corrects" { class: sync-edge }
+
+runtime.local.cli -> runtime.local.registry: "renders from" { class: catalog-edge }
+runtime.local.skill -> runtime.local.registry: "generated from" { class: catalog-edge }
+runtime.local.cli -> runtime.local.local_fs: "local files & creds" { class: sync-edge }
+runtime.local.cli -> runtime.cloud.surfaces.door: "Kernel Ops over /mcp" { class: mcp-edge }
+
+runtime.cloud.surfaces.door -> runtime.cloud.storage: "views & state" { class: mcp-edge }
+runtime.cloud.surfaces.admin -> runtime.cloud.storage: "SQL tools & links" { class: sync-edge }
+runtime.cloud.surfaces.panel -> runtime.cloud.storage: "audit & undo" { class: sync-edge }
+
+runtime.cloud.ingest.scheduler -> runtime.cloud.ingest.plugins: "hourly tick" { class: sync-edge }
+runtime.cloud.ingest.plugins -> runtime.cloud.ingest.kernel: "Items + Facets" { class: data-edge }
+runtime.cloud.ingest.kernel -> runtime.cloud.storage: "commits state & events" { class: data-edge }
+
+runtime.local.registry -> sources.cores: "imports Operation catalogs" { class: catalog-edge }
+runtime.local.cli -> sources.cores: "in-process (zero Worker hop)" { class: sync-edge }
+runtime.cloud.ingest.plugins -> sources.cores: "hourly read-only pull" { class: data-edge }
+runtime.cloud.ingest.plugins -> sources.ingest_only: "hourly read-only pull" { class: data-edge }

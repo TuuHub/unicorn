@@ -1,0 +1,182 @@
+# DIAGRAM TYPE: Component & Data Model (L4)
+# AUDIENCE: Systems engineers and contributors reading docs/ARCHITECTURE.md
+# Shows: Dual-substrate storage split by reader: machine-read world state (Items, Facets, 5 Primitives, lossless Events, Buckets, SQL views) vs agent-read sovereign memory (SOUL.md, 4 bounded stores, Sticky Undo).
+
+direction: down
+
+vars: {
+  d2-config: {
+    sketch: false
+    theme-id: 0
+    layout-engine: elk
+  }
+  paper: "#f5f4ef"
+  inset: "#ecebe4"
+  surface: "#ffffff"
+  ink: "#121212"
+  ink-2: "#55534d"
+  rule: "#cfcdc4"
+  opal: "#148f94"
+  widget: "#5b5bd6"
+  guard: "#c73439"
+}
+
+classes: {
+  substrate: {
+    label.near: outside-top-center
+    style: {
+      fill: ${paper}
+      stroke: ${rule}
+      stroke-width: 2
+      border-radius: 14
+      font-color: ${ink}
+      bold: true
+      font-size: 16
+    }
+  }
+  world-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${opal}
+      stroke-width: 2
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+    }
+  }
+  mem-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${widget}
+      stroke-width: 2
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+    }
+  }
+  neutral-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${ink}
+      stroke-width: 1
+      border-radius: 10
+      font-color: ${ink}
+      font-size: 13
+    }
+  }
+  guard-card: {
+    style: {
+      fill: ${surface}
+      stroke: ${guard}
+      stroke-width: 2
+      stroke-dash: 4
+      border-radius: 10
+      font-color: ${guard}
+      bold: true
+      font-size: 13
+    }
+  }
+  flow: {
+    style: {
+      stroke: ${opal}
+      stroke-width: 2
+      font-color: ${ink}
+      font-size: 12
+    }
+  }
+  mem-flow: {
+    style: {
+      stroke: ${widget}
+      stroke-width: 2
+      font-color: ${widget}
+      font-size: 12
+    }
+  }
+  guard-flow: {
+    style: {
+      stroke: ${guard}
+      stroke-width: 2
+      stroke-dash: 4
+      font-color: ${guard}
+      font-size: 12
+    }
+  }
+}
+
+# Substrate A: Machine-read structured world state
+world: "Substrate A · World State (Machine-Read SQLite / D1)" {
+  class: substrate
+  direction: right
+
+  item: "Item + Open Facets\nid · source · kind · title · url · body · raw\nfacets[] -> dynamic capabilities[]\nbucket: course/UNIT/task | general | life/*\nlabeled_by: structure | triage | client | NULL" {
+    class: world-card
+  }
+
+  primitives: "Five Irreducible Behavior Primitives\ntemporal -> due_at, timeline, deadline.changed\nstate -> transitions, state.changed\nrelation -> threads, course-mention joins\nactor -> staff vs peer, notice.posted\nscalar -> grades, marks, grade.changed" {
+    class: world-card
+  }
+
+  resolver: "Derived Unit Resolver\n1. Confirmed relation (override)\n2. Enrolment unit code + term\n3. Never guess (unlabeled / candidates)" {
+    class: neutral-card
+    style.stroke: ${opal}
+    style.stroke-width: 2
+  }
+
+  events: "Lossless Event Ledger (Never Pruned)\nid (monotonic cursor for changes_since)\nitem.added | item.archived | item.restored\ndeadline | state | grade | content.changed\nnotice.posted (staff + optional topic)" {
+    class: world-card
+  }
+
+  views: "Read-Only Views & FTS5\nv_items · v_upcoming · v_changes\nv_courses · v_buckets · items_fts" {
+    class: neutral-card
+  }
+
+  sql_guard: "SQL Tokenizer Guard (ADR-0042)\nSELECT / WITH only · comma-join check\nMAX_VIEW_REFERENCES = 6 · paren-depth proof\nEXPLAIN at define · forced LIMIT 200" {
+    class: guard-card
+  }
+}
+
+# Substrate B: Agent-read sovereign bounded memory
+memory: "Substrate B · Sovereign Memory (Agent-Read, Zero Vectors)" {
+  class: substrate
+  direction: right
+
+  stores: "Four Bounded Stores (<= 4k Tokens Total)\nuser (1,400 chars): profile & study constraints\nnotes (2,200 chars): follow-ups (>21d flagged stale)\nterm (1,000 chars): kernel-maintained active Units\ncorrections (1,400 chars): verbatim rules via remember" {
+    class: mem-card
+  }
+
+  screen: "Write Screen & Rejection Guard\nBlocks prompt-injection & bidi Unicode\nOptimistic concurrency (expectedUpdatedAt)\nRefuses entries marked rejected: true" {
+    class: guard-card
+  }
+
+  soul: "MCP Session Instructions\nprompts/SOUL.md + Frozen Memory Snapshot\nEvery result adds Memory: and Next: lines" {
+    class: mem-card
+  }
+
+  audit: "activity_log (30-Day Audit Trail)\nEvery tool call · source sync · memory diff\nStores actor, reason, added/removed, rejected" {
+    class: neutral-card
+    style.fill: ${inset}
+  }
+
+  panel_undo: "Pearl & Ink Panel (/panel/memory)\nEntry-by-entry inline edit · Diff feed\nSticky Undo -> rejected: true\n24h stale-snapshot invalidation nudge" {
+    class: neutral-card
+    style.stroke-width: 2
+  }
+}
+
+# Connections
+world.item -> world.primitives: "binds fields" { class: flow }
+world.primitives -> world.events: "typed field diff" { class: flow }
+world.item -> world.resolver: "cross-source join" { class: flow }
+world.resolver -> world.views: "populates views" { class: flow }
+world.events -> world.views: "feeds v_changes" { class: flow }
+world.views -> world.sql_guard: "up to 20 user SQL tools" { class: guard-flow }
+
+world.resolver -> memory.stores: "kernel updates TERM + files cold-start brief" { class: flow }
+
+memory.screen -> memory.stores: "atomic add / patch / remove" { class: mem-flow }
+memory.stores -> memory.soul: "full read at initialize" { class: mem-flow }
+memory.stores -> memory.audit: "logs write + diff" { class: mem-flow }
+memory.audit -> memory.panel_undo: "review feed" { class: mem-flow }
+memory.panel_undo -> memory.audit: "undo -> rejected: true" { class: guard-flow }
+memory.audit -> memory.screen: "blocks rejected entries" { class: guard-flow }
+memory.panel_undo -> memory.soul: "24h re-read nudge" { class: guard-flow }
