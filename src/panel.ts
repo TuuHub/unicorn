@@ -60,6 +60,7 @@ import {
   renderUnits,
   togglePlanItem,
 } from "./panel-campus";
+import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
@@ -119,6 +120,7 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/plans/toggle") return togglePlanItem(runtime, form, url);
     if (path === "/panel/board") return handleBoardPost(runtime.db, form, url);
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
+    if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url);
     return new Response("Not found.", { status: 404 });
   }
 
@@ -150,6 +152,8 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
       return htmlResponse(await renderPlans(runtime, url));
     case "/panel/search":
       return htmlResponse(await renderSearch(runtime, url));
+    case "/panel/notifications":
+      return renderNotificationsPage(runtime, url);
     case "/panel/playbooks":
       return htmlResponse(await renderPlaybooks(runtime));
     case "/panel/export":

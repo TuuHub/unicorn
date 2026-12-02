@@ -1,0 +1,84 @@
+name: eval
+
+# Layer 1 (door): deterministic, no model, every PR and push to main.
+# Layer 2 (agent): a real model answers students through the door. Spends tokens, so it runs
+# only by hand (Actions → eval → Run workflow) or on a PR labelled `eval:agent`.
+# It needs the repository secret ANTHROPIC_API_KEY.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model under test
+        default: claude-opus-5-5
+      effort:
+        description: Effort (low, medium, high, xhigh, max)
+        default: medium
+      trials:
+        description: Runs per scenario
+        default: "1"
+      only:
+        description: Comma-separated scenario ids or categories (empty runs all)
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  door:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run eval
+
+  agent:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'eval:agent'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check for the API key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::Add ANTHROPIC_API_KEY under Settings → Secrets and variables → Actions to run the agent eval."
+            exit 1
+          fi
+      - name: Run agent eval
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+          EVAL_EFFORT: ${{ inputs.effort || 'medium' }}
+          EVAL_TRIALS: ${{ inputs.trials || '1' }}
+          EVAL_ONLY: ${{ inputs.only || '' }}
+          EVAL_OUT: evals/results/run
+        run: npm run eval:agent
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-${{ github.run_id }}
+          path: evals/results/run
+          if-no-files-found: ignore

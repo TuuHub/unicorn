@@ -10,5 +10,5 @@
     "target": "ESNext",
     "types": ["@cloudflare/workers-types", "node", "vitest/globals"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "server/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "server/**/*.ts", "evals/**/*.ts", "vitest.eval.config.ts"]
 }

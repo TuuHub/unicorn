@@ -13,6 +13,7 @@ import { actorFromUserAgent, D1ActivityLog } from "./activity";
 import { ACCESS_LOGIN_PATH, loadAccessConfig } from "./access";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { handlePanel, type PanelRuntime } from "./panel";
+import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
@@ -217,6 +218,11 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   }
   if (url.pathname === "/logout" && request.method === "POST") {
     return handleLogout(request, await loadAccessConfig(env.DB));
+  }
+
+  // ADR-0055: the Web Push service worker. Public and static; see panel-notifications.ts.
+  if (request.method === "GET" && url.pathname === SERVICE_WORKER_PATH) {
+    return serviceWorkerResponse();
   }
 
   // The panel (ADR-0048): overview, activity log, memory, connect.
