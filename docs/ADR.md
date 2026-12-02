@@ -1193,7 +1193,7 @@ Rejected:
 
 ## ADR-0056 — Hosted mode on self-hosted PostgreSQL: row-level security, envelope encryption, an outbound proxy
 
-**Status:** Accepted (2026-12-02; amends ADR-0046's storage, key and scheduler decisions; ADR-0046's single-shell rule, accounts, OAuth flow and honesty rules stand). Two questions are left open at the end. The hosted server stays experimental and closed to the public until the audit in the last consequence passes.
+**Status:** Accepted (2026-12-02; amends ADR-0046's storage, key and scheduler decisions; ADR-0046's single-shell rule, accounts, OAuth flow and honesty rules stand). One question is left open at the end. The hosted server stays experimental and closed to the public until the audit in the last consequence passes.
 
 **Context.** ADR-0046 gives every tenant a SQLite file and derives every tenant key from one `UNICORN_SECRET`. Both were the fastest way to a working hosted server, and both stop scaling at the same point. One machine holds every file, so the server cannot run a second process without a shared database. One secret derives every key, and `server/main.ts` warns it can never be rotated, so one leak exposes every student and there is no recovery short of every student re-entering every credential. The operator also wants the hosted database on PostgreSQL, run on their own server rather than a managed service such as Supabase.
 
@@ -1208,8 +1208,9 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 5. **One query layer for both modes.** The repositories move to Kysely, which has a D1 dialect for the Worker and a PostgreSQL dialect for hosted mode, so a feature still lands in both modes at once. They move one repository at a time behind the existing interfaces. SQLite-only SQL (`julianday`, FTS5 and the rest) gets a PostgreSQL form; FTS5 becomes a generated `tsvector` column with a GIN index. Hosted migrations are a second, PostgreSQL migration set that the D1 set's tests check for the same schema.
 6. **The operator runs PostgreSQL themselves**, so the deployment carries what a managed service would: continuous WAL archiving to object storage off the host (pgBackRest or WAL-G), with encrypted backups and a restore drill each month; no public port 5432, `scram-sha-256` and TLS on every connection; PgBouncer in transaction mode, which `SET LOCAL` is compatible with; disk encryption, monitoring and minor-version upgrades. `deploy/docker-compose.yml` gains postgres, pgbouncer, the backup job and the egress proxy.
 
+7. **No user-defined SQL tools on hosted v1** (decided 2026-12-02). Agents write them in SQLite SQL and the `unicorn-tools` library has no PostgreSQL edition. They come back once row-level security and the read-only role have run in production, under a read-only role with `statement_timeout`, with the tokenizer guard kept as a second layer. Self-deployed Workers keep them.
+
 **Open.**
-- **User-defined SQL tools on hosted.** They are written in SQLite SQL by an agent, and the `unicorn-tools` library would need a PostgreSQL edition. Recommended: leave them out of hosted until row-level security and the read-only role have run in production, then bring them back under a read-only role with `statement_timeout`, keeping the tokenizer guard as a second layer.
 - **Remote-browser sign-in on hosted.** Browser Run is a Cloudflare binding that a Node server cannot call. Either the operator deploys a sign-in-only Worker to their own Cloudflare account that hands back the encrypted cookie, or hosted v1 accepts pasted tokens only. Either way, hosted does not store Okta passwords or TOTP secrets: ADR-0053's Worker sign-in stays a self-deploy feature.
 
 **Consequences.**
