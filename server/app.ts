@@ -19,6 +19,7 @@ import { computeCsrfToken } from "../src/settings";
 import { D1SourceCredentialStore } from "../src/sources";
 import { AccountError, type Account, type ControlStore } from "./control";
 import { configureChrome, escapeHtml } from "../src/ui";
+import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "../src/panel-notifications";
 import { renderAccountPage, renderAuthForm, renderLanding } from "./pages";
 import type { TenantManager } from "./tenants";
 
@@ -96,6 +97,9 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     }
     if (request.method === "GET" && path === "/health") {
       return Response.json({ status: "ready", mode: "hosted", accounts: control.count() });
+    }
+    if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
+      return serviceWorkerResponse();
     }
     if (path === "/login" || path === "/signup") {
       return handleAuthPage(request, url, path === "/signup" ? "signup" : "login", account);
