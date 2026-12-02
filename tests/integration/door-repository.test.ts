@@ -143,11 +143,13 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
   // --- course() ----------------------------------------------------------------
 
   describe("course", () => {
-    it("reports ambiguous:true for two active same-code offerings with no confirmed relation", async () => {
+    it("joins two active same-code offerings in the same term without a confirmed relation (rung 2)", async () => {
       const result = await client.callTool({ name: "course", arguments: { code: "FIT2004" } });
-      const view = structuredOf<{ ambiguous: boolean; matches: unknown[]; code: string | null }>(result);
-      expect(view.ambiguous).toBe(true);
+      const view = structuredOf<{ ambiguous: boolean; matches: unknown[]; code: string | null; term: string | null; sources: string[] }>(result);
+      expect(view.ambiguous).toBe(false);
       expect(view.code).toBe("FIT2004");
+      expect(view.term).toBe("S2 2026");
+      expect(view.sources.sort()).toEqual(["campus-ed", "campus-moodle"]);
       expect(view.matches).toHaveLength(2);
     });
 

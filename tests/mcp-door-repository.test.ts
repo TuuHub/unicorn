@@ -131,6 +131,28 @@ describe("D1DoorRepository.course resolver", () => {
     expect(view.term).toBe("2026 S2");
   });
 
+  it("treats Moodle and Ed copies of one unit in the same term as one course without a relation", async () => {
+    const { db } = fakeDb([
+      {
+        match: "course-identity",
+        rows: [
+          identityRow({ source: "campus-moodle", item_id: "course:1", code: "FIT2004_S2_2026", term: "S2 2026", status: "active" }),
+          identityRow({ source: "campus-ed", item_id: "course:2", code: "FIT2004", term: "S2 2026", status: "active" }),
+        ],
+      },
+      { match: "same-course", rows: [] },
+      { match: "i.bucket IS NOT NULL", rows: [] },
+      { match: "i.bucket IS NULL", rows: [] },
+    ]);
+    const repo = new D1DoorRepository(db);
+
+    const view = await repo.course("FIT2004");
+
+    expect(view.ambiguous).toBe(false);
+    expect(view.sources).toEqual(["campus-moodle", "campus-ed"]);
+    expect(view.term).not.toBeNull();
+  });
+
   it("stays ambiguous, listing every match, when no relation confirms and none (or several) are active", async () => {
     const { db } = fakeDb([
       {

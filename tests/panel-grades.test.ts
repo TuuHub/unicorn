@@ -55,4 +55,29 @@ describe("grades", () => {
     expect(scoreHtml(first, "percent")).not.toContain("band");
     expect(scoreHtml(rows.find((row) => row.title === "Assignment 2 (30%)")!, "monash")).toContain("Not marked");
   });
+
+  it("counts a graded assessment from a source without a gradebook, but not twice for Moodle", async () => {
+    const db = await createTestDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const assessment = (source: string, id: string, title: string, score: number): ItemInput => ({
+      id,
+      source,
+      kind: "assessment",
+      title,
+      timestamp: "2026-07-27T00:00:00.000Z",
+      raw: {},
+      facets: [{ type: "grade", data: { grade: score }, capabilities: [{ name: "has-grade", primitive: "scalar", field: "grade" }] }],
+    });
+    await kernel.ingest([
+      course,
+      grade(10, "Assignment 1 (30%)", "99.00 (HD)", "0–100", 0),
+      assessment("campus-moodle", "assessment:10", "Assignment 1 (30%)", 99),
+      assessment("campus-canvas", "assessment:7", "Quiz 3", 8.5),
+    ]);
+
+    const rows = await loadGrades(db);
+
+    expect(rows.map((row) => [row.title, row.grade])).toEqual(expect.arrayContaining([["Assignment 1 (30%)", "99.00 (HD)"], ["Quiz 3", "8.5"]]));
+    expect(rows).toHaveLength(2);
+  });
 });
