@@ -60,5 +60,5 @@ Domain terms as unicorn uses them. If code and this file disagree, update one of
 - **Resident Pi agent / `POST /agent` / `ask`:** Retired (ADR-0034). Reasoning moved out of the Worker into the student's own AI clients.
 - **Server-side LLM / Workers AI / BYOK / Subscription Token / Degradation Chain / Job Registry:** Retired (ADR-0034). unicorn calls zero models.
 - **Notifier / Outbox / Telegram Converse:** Retired (ADR-0032, ADR-0034). Scheduled output lands in durable briefs read through `/mcp`, CLI, or `/panel`.
-- **Local Credential Broker (`PUT /credentials/:source`):** Unbuilt proposal (ADR-0052) superseded by optional Worker-side Identity Provider sign-in (ADR-0053); `unicorn auth` will push credentials from the CLI (ADR-0054).
+- **Local Credential Broker (`PUT /credentials/:source`):** Unbuilt proposal (ADR-0052) superseded by optional Worker-side Identity Provider sign-in (ADR-0053); the cloud signs in on its own and `unicorn auth` never pushes (ADR-0054).
 - **Source Adapter:** Historical term (ADR-0012) superseded by Tier-2 code plugins powered by `/core` packages.

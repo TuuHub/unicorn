@@ -35,7 +35,7 @@ Students think in Units (`UNIT`). Layer 1 routes each verb to whichever source o
 | `unicorn download "UNIT TASK" --to DIR` | Local only | Fetch slides, attachments, or task sheets to a local directory |
 | `unicorn changes [--since WHEN]` | Cloud (`/mcp`) | Chronological typed change feed (`deadline.changed`, `grade.changed`, `notice.posted`) |
 | `unicorn briefs` / `unicorn plan` / `unicorn memory` | Cloud (`/mcp`) | Read or acknowledge briefs, inspect shared plans, view or update bounded memory |
-| `unicorn auth` | Local (+ optional push) | Sign in on this machine (browser cookies, Okta, Ed token) and push credentials to cloud if desired |
+| `unicorn auth` | Local only | Sign in on this machine (browser cookies, Okta, Ed token). The cloud signs in on its own (Worker Okta sign-in, remote browser, or a token pasted into `/settings`) |
 | `unicorn setup` | Local -> Cloud | Deploy or upgrade the personal Cloudflare Worker straight from the npm package |
 
 If `"UNIT TASK"` exists in both Moodle and OnTrack, Layer 1 refuses to guess and returns `candidates` naming each source so the caller can narrow by source namespace or ID.
