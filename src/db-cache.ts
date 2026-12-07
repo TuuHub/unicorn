@@ -19,6 +19,7 @@ export interface CachedPanelPage {
   bytes: Uint8Array;
   etag: string;
   csp: string;
+  sessionScope?: string;
 }
 
 export interface TenantCache {

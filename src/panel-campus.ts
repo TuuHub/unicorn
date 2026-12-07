@@ -104,8 +104,11 @@ export async function renderChanges(runtime: PanelRuntime, url: URL): Promise<st
     : "";
   const older = rows.length > 60 ? `<div class="pager"><a class="button secondary" href="${query({ before: String(page.at(-1)!.seq) })}">Older${icon("arrow")}</a></div>` : "";
 
+  const quickFilter = page.length
+    ? `<div class="quick-filter-wrap"><input type="search" class="quick-filter" data-filter-target=".changes > li" data-filter-group=".feed-day" placeholder="Filter changes…" aria-label="Filter visible changes"><span class="quick-filter-count" aria-live="polite"></span></div>`
+    : "";
   const body = `
-    <div class="toolbar"><div class="filters">${typeChips}</div>${unitChips}</div>
+    <div class="toolbar"><div class="filters">${typeChips}</div>${unitChips}${quickFilter}</div>
     <section class="card"><div class="card-body" style="padding-top:14px">${page.length ? renderChangeDays(page, zone, at) : empty("changes", course || filter.key ? "Nothing matches." : "No changes yet. They appear after the first sync.")}${older}</div></section>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
@@ -122,7 +125,12 @@ export function renderChangeDays(rows: ChangeRow[], zone: string, at: Date): str
   const groups = new Map<string, ChangeRow[]>();
   for (const row of rows) {
     const key = dayKey(row.created_at, zone);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(row);
   }
   const today = dayKey(at.toISOString(), zone);
   const yesterday = dayKey(new Date(at.getTime() - 86_400_000).toISOString(), zone);
@@ -188,13 +196,21 @@ export async function renderDeadlines(runtime: PanelRuntime, url: URL): Promise<
   const items = allItems.filter((item) => termCodes.size === 0 || !item.course || termCodes.has(item.course));
   const overdue = items.filter((item) => item.dueAt && Date.parse(item.dueAt) < at.getTime() && !isHandedIn(item.state));
   const ahead = items.filter((item) => !item.dueAt || Date.parse(item.dueAt) >= at.getTime());
-  const weeks = new Map<string, ItemSummary[]>();
-  for (const item of ahead) {
-    const key = item.dueAt ? isoWeek(item.dueAt, zone) : "";
-    weeks.set(key, [...(weeks.get(key) ?? []), item]);
-  }
   const thisWeek = isoWeek(at.toISOString(), zone);
   const nextWeek = isoWeek(new Date(at.getTime() + 7 * 86_400_000).toISOString(), zone);
+  const thisWeekItems: ItemSummary[] = [];
+  const nextWeekItems: ItemSummary[] = [];
+  const laterItems: ItemSummary[] = [];
+  for (const item of ahead) {
+    if (!item.dueAt) {
+      laterItems.push(item);
+      continue;
+    }
+    const itemWeek = isoWeek(item.dueAt, zone);
+    if (itemWeek === thisWeek) thisWeekItems.push(item);
+    else if (itemWeek === nextWeek) nextWeekItems.push(item);
+    else laterItems.push(item);
+  }
   const query = (next: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
     const merged: Record<string, string | undefined> = { days: days === 30 ? undefined : String(days), course, ...next };
@@ -210,9 +226,9 @@ export async function renderDeadlines(runtime: PanelRuntime, url: URL): Promise<
   // a board, as HeroUI's tracker: one lane per horizon, each with its dot and count
   const lanes: Array<{ key: string; label: string; dot: string; items: ItemSummary[] }> = [
     { key: "overdue", label: "Overdue", dot: "var(--danger)", items: overdue },
-    { key: "this", label: "This week", dot: "var(--warning)", items: ahead.filter((item) => item.dueAt && isoWeek(item.dueAt, zone) === thisWeek) },
-    { key: "next", label: "Next week", dot: "var(--accent)", items: ahead.filter((item) => item.dueAt && isoWeek(item.dueAt, zone) === nextWeek) },
-    { key: "later", label: "Later", dot: "var(--faint)", items: ahead.filter((item) => !item.dueAt || (isoWeek(item.dueAt, zone) !== thisWeek && isoWeek(item.dueAt, zone) !== nextWeek)) },
+    { key: "this", label: "This week", dot: "var(--warning)", items: thisWeekItems },
+    { key: "next", label: "Next week", dot: "var(--accent)", items: nextWeekItems },
+    { key: "later", label: "Later", dot: "var(--faint)", items: laterItems },
   ];
   const board = lanes
     .filter((lane) => lane.key !== "overdue" || lane.items.length)
@@ -243,7 +259,12 @@ function dueAgenda(items: ItemSummary[], zone: string, at: Date, inUnit = false)
   const groups = new Map<string, ItemSummary[]>();
   for (const item of items) {
     const key = item.dueAt ? dayKey(item.dueAt, zone) : "";
-    groups.set(key, [...(groups.get(key) ?? []), item]);
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(item);
   }
   const today = dayKey(at.toISOString(), zone);
   return `<div class="agenda">${[...groups.entries()]
@@ -344,7 +365,11 @@ export async function renderUnits(runtime: PanelRuntime): Promise<string> {
     })
     .join("");
   const term = courses.find((course) => course.term)?.term;
+  const unitFilter = rows
+    ? `<div class="toolbar"><div class="quick-filter-wrap"><input type="search" class="quick-filter" data-filter-target=".units-table tbody tr" placeholder="Filter units…" aria-label="Filter units"><span class="quick-filter-count" aria-live="polite"></span></div></div>`
+    : "";
   const body = `
+    ${unitFilter}
     ${
       rows
         ? `<div class="table-wrap"><table class="units-table"><thead><tr><th>Unit</th><th>Sources</th><th class="num">Items</th><th class="num">Changed · 7d</th><th class="num">Due · 30d</th><th>Next deadline</th><th class="num"></th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -455,10 +480,17 @@ function moveControl(item: ItemSummary, targets: Array<[string, string]>, csrf: 
 }
 
 const MOVE_SCRIPT = `<script>
-document.addEventListener("change", function (event) {
-  var select = event.target;
-  if (select.matches && select.matches(".move select")) select.form.requestSubmit();
-});
+if (!window.__unicornMoveBound) {
+  window.__unicornMoveBound = true;
+  document.addEventListener("change", function (event) {
+    var select = event.target;
+    if (select.matches && select.matches(".move select")) {
+      var li = select.closest("li");
+      if (li) li.classList.add("is-pending");
+      select.form.requestSubmit();
+    }
+  });
+}
 </script>`;
 
 /** POST /panel/label — move one item to another group of its unit, or out of the unit. */
@@ -509,10 +541,16 @@ export async function renderBriefs(runtime: PanelRuntime, url: URL): Promise<str
 }
 
 export async function markBriefsRead(runtime: PanelRuntime, form: FormData, url: URL): Promise<Response> {
-  let ids = form.getAll("id").map(String).filter(Boolean);
   if (form.get("all")) {
-    ids = (await runtime.briefs.list({ unreadOnly: true, limit: 1000 })).map((brief) => brief.id);
+    const marked = runtime.briefs.markAllRead
+      ? await runtime.briefs.markAllRead()
+      : await (async () => {
+          const ids = (await runtime.briefs.list({ unreadOnly: true, limit: 1000 })).map((brief) => brief.id);
+          return ids.length ? runtime.briefs.markRead(ids) : 0;
+        })();
+    return new Response(null, { status: 303, headers: { location: new URL(`/panel/briefs?marked=${marked}`, url).toString() } });
   }
+  const ids = form.getAll("id").map(String).filter(Boolean);
   const marked = ids.length ? await runtime.briefs.markRead(ids) : 0;
   return new Response(null, { status: 303, headers: { location: new URL(`/panel/briefs?marked=${marked}`, url).toString() } });
 }
@@ -611,7 +649,7 @@ function renderPlanBody(plan: PlanRow, csrf: string, back: string): string {
       flushText();
       taskBuffer.push(`<li class="${task.checked ? "done" : ""}"><form method="post" action="/panel/plans/toggle">
         <input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="kind" value="${plan.kind}"><input type="hidden" name="subject" value="${escapeHtml(plan.subject)}">
-        <input type="hidden" name="line" value="${index}"><input type="hidden" name="text" value="${escapeHtml(task.text)}"><input type="hidden" name="back" value="${escapeHtml(back)}">
+        <input type="hidden" name="line" value="${index}"><input type="hidden" name="text" value="${escapeHtml(task.text)}"><input type="hidden" name="checked" value="${task.checked ? "0" : "1"}"><input type="hidden" name="expectedUpdatedAt" value="${escapeHtml(plan.updated_at)}"><input type="hidden" name="back" value="${escapeHtml(back)}">
         <button type="submit" class="tick" aria-pressed="${task.checked}" aria-label="${task.checked ? "Untick" : "Tick"}: ${escapeHtml(task.text)}">${task.checked ? icon("check") : ""}</button>
         <span class="task-text">${renderMarkdown(task.text).replace(/^<p>|<\/p>$/g, "")}</span></form></li>`);
     } else {
@@ -624,39 +662,91 @@ function renderPlanBody(plan: PlanRow, csrf: string, back: string): string {
   return out.join("");
 }
 
+const MAX_PLAN_CAS_RETRIES = 5;
+
 export async function togglePlanItem(runtime: PanelRuntime, form: FormData, url: URL): Promise<Response> {
   const kind = String(form.get("kind")) === "assignment" ? "assignment" : "weekly";
   const subject = String(form.get("subject") ?? "");
   const line = Number(form.get("line"));
   const text = String(form.get("text") ?? "");
+  const rawChecked = form.get("checked");
+  const hasExplicitChecked = rawChecked === "1" || rawChecked === "0";
+  const expectedUpdatedAt = form.get("expectedUpdatedAt");
+  const hasExpectedRevision = typeof expectedUpdatedAt === "string" && expectedUpdatedAt.length > 0;
   const back = String(form.get("back") ?? "/panel/plans");
   const target = back.startsWith("/panel/plans") ? back : "/panel/plans";
-  const plan = await runtime.repo.getPlan(kind, subject);
-  if (plan) {
-    const item = listChecklistItems(plan.content).find((entry) => entry.line === line);
-    // only flip the line the person saw; an agent may have rewritten the plan since
-    if (item && item.text === text) {
-      await runtime.repo.savePlan(kind, subject, toggleChecklistLine(plan.content, line));
-      await runtime.activity.record({ kind: "memory", name: "plan", status: "ok", via: "panel", detail: { status: item.checked ? "unticked" : "ticked", subject } }).catch(() => undefined);
+
+  for (let attempt = 0; attempt < MAX_PLAN_CAS_RETRIES; attempt += 1) {
+    const plan = await runtime.repo.getPlan(kind, subject);
+    if (!plan) break;
+
+    // For legacy toggle requests without an explicit target checked state, refuse
+    // to blindly invert if another writer modified the plan since the form rendered.
+    if (!hasExplicitChecked && hasExpectedRevision && plan.updatedAt !== expectedUpdatedAt) {
+      break;
     }
+
+    const item = listChecklistItems(plan.content).find((entry) => entry.line === line);
+    // Only update the exact line+text the person saw; an agent may have rewritten or reordered the plan.
+    if (!item || item.text !== text) {
+      break;
+    }
+
+    const wantChecked = rawChecked === "1" ? true : rawChecked === "0" ? false : !item.checked;
+    if (item.checked === wantChecked) {
+      break;
+    }
+
+    const nextContent = toggleChecklistLine(plan.content, line);
+    if (runtime.repo.compareAndSwapPlan) {
+      const updated = await runtime.repo.compareAndSwapPlan(kind, subject, plan.updatedAt, nextContent);
+      if (!updated) {
+        // Another writer updated the plan between getPlan and CAS UPDATE — retry on the fresh revision.
+        continue;
+      }
+    } else {
+      await runtime.repo.savePlan(kind, subject, nextContent);
+    }
+    await runtime.activity
+      .record({ kind: "memory", name: "plan", status: "ok", via: "panel", detail: { status: wantChecked ? "ticked" : "unticked", subject } })
+      .catch(() => undefined);
+    break;
   }
+
   return new Response(null, { status: 303, headers: { location: new URL(target, url).toString() } });
 }
 
 async function assignmentTitles(db: D1Database, subjects: string[]): Promise<Map<string, { title: string; course: string | null }>> {
   const out = new Map<string, { title: string; course: string | null }>();
-  await Promise.all(
-    subjects.map(async (subject) => {
-      const split = subject.indexOf(":");
-      if (split < 0) return;
-      const row = await db
-        .prepare("SELECT title, course FROM items WHERE source = ? AND item_id = ?")
-        .bind(subject.slice(0, split), subject.slice(split + 1))
-        .first<{ title: string; course: string | null }>()
-        .catch(() => null);
-      if (row) out.set(subject, row);
-    }),
-  );
+  const keys: Array<{ subject: string; source: string; itemId: string }> = [];
+  for (const subject of subjects) {
+    const split = subject.indexOf(":");
+    if (split > 0) {
+      keys.push({ subject, source: subject.slice(0, split), itemId: subject.slice(split + 1) });
+    }
+  }
+  if (keys.length === 0) {
+    return out;
+  }
+  const rows = await db
+    .prepare(
+      `WITH requested AS (
+         SELECT
+           json_extract(value, '$.subject') AS subject,
+           json_extract(value, '$.source') AS source,
+           json_extract(value, '$.itemId') AS item_id
+         FROM json_each(?)
+       )
+       SELECT r.subject, i.title, i.course
+       FROM requested r
+       JOIN items i ON i.source = r.source AND i.item_id = r.item_id`,
+    )
+    .bind(JSON.stringify(keys))
+    .all<{ subject: string; title: string; course: string | null }>()
+    .catch(() => ({ results: [] as Array<{ subject: string; title: string; course: string | null }> }));
+  for (const row of rows.results) {
+    out.set(row.subject, { title: row.title, course: row.course });
+  }
   return out;
 }
 
@@ -750,7 +840,7 @@ export const CAMPUS_STYLE = `<style>
 .toolbar .filters a{white-space:nowrap}
 .feed-day+.feed-day{margin-top:16px}
 .feed-day h3{font-size:12px;font-weight:500;color:var(--muted);margin:0 0 2px}
-.changes>li{align-items:flex-start}
+.changes>li{align-items:flex-start;content-visibility:auto;contain-intrinsic-size:auto 72px}
 .change-row{display:flex;gap:12px;align-items:flex-start;min-width:0}
 .change-text{display:flex;flex-direction:column;min-width:0;gap:3px}
 .change-title{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:14px;line-height:20px}
@@ -787,7 +877,7 @@ tr.linked{cursor:pointer}
 .lane-head{display:flex;align-items:center;gap:8px;padding:0 10px 10px;font-size:14px;font-weight:600}
 .lane-head .count{color:var(--muted);font-weight:500;font-size:13px}
 .lane-cards{display:flex;flex-direction:column;gap:6px}
-.task-card{display:block;background:var(--surface);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px;transition:box-shadow .15s}
+.task-card{display:block;background:var(--surface);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px;transition:box-shadow .15s;content-visibility:auto;contain-intrinsic-size:auto 92px}
 a.task-card:hover{box-shadow:var(--shadow-lg)}
 .task-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .task-when{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap}
@@ -797,7 +887,7 @@ a.task-card:hover{box-shadow:var(--shadow-lg)}
 .lane.overdue .task-when{color:var(--danger-text)}
 .lane-empty{padding:16px 10px 18px;text-align:center;font-size:13px;color:var(--muted)}
 /* briefs */
-.brief{padding:0}
+.brief{padding:0;content-visibility:auto;contain-intrinsic-size:auto 120px}
 .brief details>summary{list-style:none;display:block;cursor:pointer;max-width:none;color:inherit;font-size:inherit}
 .brief details>summary::before{display:none}
 .brief-head{padding:16px}
@@ -837,7 +927,7 @@ a.task-card:hover{box-shadow:var(--shadow-lg)}
 .search-big .i{color:var(--muted)}
 .search-big input::-webkit-search-cancel-button{display:none}
 .search-big input[type=search]{flex:1;border:0;background:transparent;height:40px;font:inherit;font-size:15px;color:var(--fg);outline:none;box-shadow:none;padding:0}
-.results>li{align-items:flex-start;gap:12px;justify-content:flex-start}
+.results>li{align-items:flex-start;gap:12px;justify-content:flex-start;content-visibility:auto;contain-intrinsic-size:auto 72px}
 .result-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:500}
 .snippet{margin:4px 0 0;color:var(--muted);font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .result-meta{margin:4px 0 0;color:var(--faint);font-size:12px}

@@ -80,6 +80,7 @@ export interface DoorRepository {
   upcoming(input: UpcomingInput): Promise<ItemSummary[]>;
   getPlan(kind: PlanKind, subject: string): Promise<Plan | null>;
   savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan>;
+  compareAndSwapPlan?(kind: PlanKind, subject: string, expectedUpdatedAt: string, content: string): Promise<Plan | null>;
   plannedSubjects(kind: PlanKind, subjects: string[]): Promise<Set<string>>;
   labelItems(inputs: LabelItemInput[], by: LabeledBy): Promise<LabelItemsResult>;
   listKnownCourseCodes(): Promise<string[]>;
@@ -848,16 +849,42 @@ export class D1DoorRepository implements DoorRepository {
 
   async savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan> {
     const now = new Date().toISOString();
-    await this.db
+    // Atomically advance updated_at by >= 1ms when overwriting in the same millisecond
+    // so concurrent panel CAS ticks holding the previous updated_at can never clobber an agent rewrite.
+    const row = await this.db
       .prepare(
         `INSERT INTO plans (id, kind, subject, content, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (kind, subject) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
+         ON CONFLICT (kind, subject) DO UPDATE SET
+           content = excluded.content,
+           updated_at = IIF(
+             excluded.updated_at > plans.updated_at,
+             excluded.updated_at,
+             COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', unixepoch(plans.updated_at, 'subsec') + 0.001, 'unixepoch'), plans.updated_at || '+')
+           )
+         RETURNING updated_at`,
       )
       .bind(crypto.randomUUID(), kind, subject, content, now, now)
-      .run();
+      .first<{ updated_at: string }>();
     bumpDataEpoch(this.db);
-    return { kind, subject, content, updatedAt: now };
+    return { kind, subject, content, updatedAt: row?.updated_at ?? now };
+  }
+
+  async compareAndSwapPlan(kind: PlanKind, subject: string, expectedUpdatedAt: string, content: string): Promise<Plan | null> {
+    // Strictly advance updated_at by at least 1ms past expectedUpdatedAt so two
+    // rapid CAS updates in the same millisecond never share the same revision token.
+    const nowMs = Date.now();
+    const prevMs = Date.parse(expectedUpdatedAt);
+    const nextUpdatedAt = new Date(Number.isFinite(prevMs) && nowMs <= prevMs ? prevMs + 1 : nowMs).toISOString();
+    const res = await this.db
+      .prepare("UPDATE plans SET content = ?, updated_at = ? WHERE kind = ? AND subject = ? AND updated_at = ?")
+      .bind(content, nextUpdatedAt, kind, subject, expectedUpdatedAt)
+      .run();
+    if ((res.meta?.changes ?? 0) === 0) {
+      return null;
+    }
+    bumpDataEpoch(this.db);
+    return { kind, subject, content, updatedAt: nextUpdatedAt };
   }
 
   async plannedSubjects(kind: PlanKind, subjects: string[]): Promise<Set<string>> {

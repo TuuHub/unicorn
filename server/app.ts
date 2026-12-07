@@ -137,7 +137,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return Response.json({ status: "ready", mode: "hosted", accounts: control.count() });
     }
     if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
-      return serviceWorkerResponse();
+      return serviceWorkerResponse(request);
     }
     if (path === "/login" || path === "/signup") {
       return handleAuthPage(request, url, path === "/signup" ? "signup" : "login", account);
@@ -307,10 +307,13 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
 
   return {
     async fetch(request: Request, ip?: string): Promise<Response> {
-      const headers = new Headers(request.headers);
-      headers.delete("x-unicorn-client-ip");
-      if (ip) headers.set("x-unicorn-client-ip", ip);
-      const tagged = new Request(request, { headers });
+      let tagged = request;
+      if (ip || request.headers.has("x-unicorn-client-ip")) {
+        const headers = new Headers(request.headers);
+        headers.delete("x-unicorn-client-ip");
+        if (ip) headers.set("x-unicorn-client-ip", ip);
+        tagged = new Request(request, { headers });
+      }
       const ctx = executionContext(log);
       try {
         return await provider.fetch(tagged, hostEnv, ctx);
@@ -344,7 +347,11 @@ function readCookie(request: Request, name: string): string | null {
 
 function redirect(location: string, cookie?: string): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
-  if (cookie) headers.append("set-cookie", cookie);
+  if (cookie) {
+    headers.append("set-cookie", cookie);
+    // Evict HTTP caches & speculation-rules prefetches on every login, signup, logout, and delete.
+    headers.set("clear-site-data", '"cache"');
+  }
   return new Response(null, { status: 303, headers });
 }
 
