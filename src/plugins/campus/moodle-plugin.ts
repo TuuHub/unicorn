@@ -17,6 +17,8 @@ import {
 const COURSES_METHOD = "core_course_get_enrolled_courses_by_timeline_classification";
 const TIMELINE_METHOD = "core_calendar_get_action_events_by_timesort";
 const ASSESSMENT_MODULES = new Set(["assign", "choice", "lesson", "quiz", "workshop"]);
+const REQUEST_TIMEOUT_MS = 30_000;
+const GRADEBOOK_CONCURRENCY = 2;
 
 // Overdue work Moodle still lists as needing action stays in view for this long.
 const OVERDUE_WINDOW_DAYS = 28;
@@ -96,6 +98,7 @@ export class MoodlePlugin implements Plugin {
     const response = await this.fetcher(url, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       body: JSON.stringify([
         {
           index: 0,
@@ -204,7 +207,11 @@ export class MoodlePlugin implements Plugin {
   }
 
   private dashboard(): Promise<Response> {
-    return this.fetcher(`${this.baseUrl}/my/`, { headers: { cookie: `${this.cookieName}=${this.session}` }, redirect: "manual" });
+    return this.fetcher(`${this.baseUrl}/my/`, {
+      headers: { cookie: `${this.cookieName}=${this.session}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   }
 
   private mapCourse(course: Record<string, unknown>, now: Date): ItemInput {
@@ -298,9 +305,18 @@ async function readGradesWithMoodleCli(
   cookie: { name: string; value: string },
   sesskey: string,
 ): Promise<CourseGrades[]> {
-  const client = createMoodleClientCore(baseUrl, { cookie, sesskey, fetchImpl: fetcher });
-  const reports: CourseGrades[] = [];
-  for (const id of courseIds) reports.push(await client.getCourseGrades(id));
+  const timedFetch: typeof fetch = (input, init) =>
+    fetcher(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const client = createMoodleClientCore(baseUrl, { cookie, sesskey, fetchImpl: timedFetch });
+  const reports: CourseGrades[] = new Array(courseIds.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(GRADEBOOK_CONCURRENCY, courseIds.length) }, async () => {
+    while (nextIndex < courseIds.length) {
+      const index = nextIndex++;
+      reports[index] = await client.getCourseGrades(courseIds[index]!);
+    }
+  });
+  await Promise.all(workers);
   return reports;
 }
 

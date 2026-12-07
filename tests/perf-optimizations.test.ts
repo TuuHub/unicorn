@@ -8,12 +8,18 @@ import { wrapSqliteD1 } from "../server/sqlite-d1";
 import { TenantManager } from "../server/tenants";
 import { canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
 import { loadDigestSections } from "../src/digest";
+import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { normalizeIsoTimestamp } from "../src/kernel/item-fields";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
 import { D1McpRepository } from "../src/mcp/d1-repository";
 import { buildFtsOrQuery, D1DoorRepository } from "../src/mcp/door-repository";
+import { CanvasPlugin, RequestLimiter } from "../src/plugins/campus/canvas-plugin";
+import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
+import { runCycle, syncErrorCode, type Env } from "../src/runtime/cycle";
+import { describeSourceError } from "../src/settings";
+import { D1SourceCredentialStore } from "../src/sources";
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../migrations");
 
@@ -1051,5 +1057,412 @@ describe("performance optimizations regression suite", () => {
       url: "https://learning.example/offsetless",
       dueAt: "2026-09-02T01:00:00.000Z",
     });
+  });
+
+  it("D1SourceCredentialStore caches decrypted lookups and invalidates get()/getAll() cleanly on save/delete", async () => {
+    const { db } = openMigratedDb();
+    const creds = new D1SourceCredentialStore(db, "secret-token-for-encryption-test");
+    await creds.save("ed", { token: "ed-tok-1" });
+    const firstAll = await creds.getAll();
+    expect(firstAll.get("ed")).toEqual({ status: "ok", fields: { token: "ed-tok-1" } });
+    const firstRead = await creds.get("ed");
+    expect(firstRead.status === "ok" && firstRead.fields.token).toBe("ed-tok-1");
+    await creds.save("ed", { token: "ed-tok-2" });
+    const secondAll = await creds.getAll();
+    expect(secondAll.get("ed")).toEqual({ status: "ok", fields: { token: "ed-tok-2" } });
+    const secondRead = await creds.get("ed");
+    expect(secondRead.status === "ok" && secondRead.fields.token).toBe("ed-tok-2");
+    await creds.delete("ed");
+    expect((await creds.get("ed")).status).toBe("none");
+    expect((await creds.getAll()).get("ed")?.status).toBe("none");
+  });
+
+  it("CanvasPlugin falls back to per-course announcements when a batched multi-course request returns 403 or 404", async () => {
+    for (const batchErrorStatus of [403, 404] as const) {
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetcher = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("/api/v1/courses?")) {
+          return Response.json([
+            { id: 100, name: "Healthy Course", course_code: "FIT2004", workflow_state: "available" },
+            { id: 200, name: "Restricted Course", course_code: "FIT3175", workflow_state: "available" },
+          ]);
+        }
+        if (url.includes("/api/v1/announcements?")) {
+          const parsed = new URL(url);
+          const contexts = parsed.searchParams.getAll("context_codes[]");
+          if (contexts.length > 1) {
+            return new Response("Denied", { status: batchErrorStatus });
+          }
+          if (contexts[0] === "course_200") {
+            return new Response("Denied", { status: batchErrorStatus });
+          }
+          return Response.json([
+            {
+              id: 501,
+              context_code: "course_100",
+              title: "Week 5 Update",
+              message: "<p>See Moodle</p>",
+              posted_at: "2026-12-01T00:00:00Z",
+              author: { id: 7 },
+            },
+          ]);
+        }
+        return Response.json([]);
+      });
+
+      const plugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: fetcher });
+      const items = await plugin.pull();
+      expect(items.map((item) => item.id)).toContain("announcement:501");
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("CanvasPlugin enforces a global 4-request concurrency cap and retries/fails loudly on rate-limit 403/429 instead of dropping tabs", async () => {
+    // 1. Verify total in-flight HTTP requests across courses + announcements + assignments + discussions NEVER exceed 4
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let throttledAttempts = 0;
+    const courses = Array.from({ length: 6 }, (_, i) => ({
+      id: 100 + i,
+      name: `Course ${i}`,
+      course_code: `FIT200${i}`,
+      workflow_state: "available",
+    }));
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const url = String(input);
+        if (url.includes("/api/v1/courses?")) {
+          return Response.json(courses);
+        }
+        // Transient Canvas rate-limit 403 on course 100 assignments -> must retry and succeed!
+        if (url.includes("/courses/100/assignments")) {
+          throttledAttempts += 1;
+          if (throttledAttempts === 1) {
+            return new Response("403 Forbidden (Rate Limit Exceeded)", {
+              status: 403,
+              headers: { "x-rate-limit-remaining": "0" },
+            });
+          }
+          return Response.json([{ id: 901, name: "Recovered Assignment", updated_at: "2026-12-01T00:00:00Z" }]);
+        }
+        return Response.json([]);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    const plugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: fetcher, retryDelayMs: 0 });
+    const items = await plugin.pull();
+    expect(peakInFlight).toBeLessThanOrEqual(4);
+    expect(throttledAttempts).toBe(2);
+    expect(items.map((item) => item.id)).toContain("assignment:901");
+
+    // 2. Persistent rate-limit 403 (retries exhausted) MUST fail the pull loudly, NEVER silently return []!
+    const exhaustedFetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/courses?")) {
+        return Response.json([{ id: 100, name: "Course", course_code: "FIT2004", workflow_state: "available" }]);
+      }
+      if (url.includes("/courses/100/assignments")) {
+        return new Response("Rate Limit Exceeded", { status: 403, headers: { "x-rate-limit-remaining": "0" } });
+      }
+      return Response.json([]);
+    });
+    const exhaustedPlugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: exhaustedFetcher, retryDelayMs: 0 });
+    await expect(exhaustedPlugin.pull()).rejects.toThrow(/rate limit exceeded/i);
+  });
+
+  // --- Round-2 pre-merge review regression tests (PR #10 findings #6-#9) ---
+
+  it("RequestLimiter transfers permits directly to queued waiters so synchronous arrivals cannot exceed maxConcurrent", async () => {
+    const limiter = new RequestLimiter(4);
+    let inFlight = 0;
+    let peak = 0;
+    const resolvers: Array<() => void> = [];
+
+    const startTask = () =>
+      limiter.run(async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise<void>((resolve) => resolvers.push(resolve));
+        inFlight -= 1;
+      });
+
+    // Start 4 active + 1 queued waiter
+    const tasks = [startTask(), startTask(), startTask(), startTask(), startTask()];
+    expect(inFlight).toBe(4);
+    expect(resolvers).toHaveLength(4);
+
+    // Release slot 0; enqueue task #6 in tasks[0].then() — the exact microtask window
+    // after finally() wakes waiter #5 and before waiter #5's async body resumes!
+    const raceArrival = tasks[0]!.then(() => {
+      tasks.push(startTask());
+    });
+    resolvers[0]!();
+    await raceArrival;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(resolvers).toHaveLength(5);
+    expect(inFlight).toBe(4);
+    expect(peak).toBe(4);
+
+    // Release another slot so task #6 runs, then drain the rest.
+    resolvers[1]!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(resolvers).toHaveLength(6);
+    for (const r of resolvers.slice(2)) r();
+    await Promise.all(tasks);
+    expect(peak).toBe(4);
+  });
+
+  it("CanvasPlugin tolerates non-rate-limited 404 disabled tabs without aborting the pull", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/courses?")) {
+        return Response.json([
+          { id: 100, name: "Healthy", course_code: "FIT2004", workflow_state: "available" },
+          { id: 200, name: "No Discussions", course_code: "FIT3175", workflow_state: "available" },
+        ]);
+      }
+      if (url.includes("/courses/200/discussion_topics")) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.includes("/courses/100/assignments")) {
+        return Response.json([{ id: 301, name: "Assignment 1", updated_at: "2026-12-01T00:00:00Z" }]);
+      }
+      return Response.json([]);
+    });
+
+    const plugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: fetcher });
+    const items = await plugin.pull();
+    expect(items.map((i) => i.id)).toContain("assignment:301");
+    expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('"event":"canvas_tab_disabled"'));
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("classifies throttled Canvas 403 as rate_limited instead of unauthorized / bad credential", async () => {
+    const throttledFetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/courses?")) {
+        return Response.json([{ id: 100, name: "Course", course_code: "FIT2004", workflow_state: "available" }]);
+      }
+      if (url.includes("/courses/100/assignments")) {
+        return new Response("Rate Limit Exceeded", { status: 403, headers: { "x-rate-limit-remaining": "0" } });
+      }
+      return Response.json([]);
+    });
+    const plugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: throttledFetcher, retryDelayMs: 0 });
+
+    let caught: unknown;
+    try {
+      await plugin.pull();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(syncErrorCode(caught)).toBe("rate_limited");
+    expect(describeSourceError("canvas", `pull:${syncErrorCode(caught)}`)).toMatch(/rate-limited/i);
+    expect(describeSourceError("canvas", `pull:${syncErrorCode(caught)}`)).not.toMatch(/replace it/i);
+    expect(describeSourceError("canvas", (caught as Error).message)).toMatch(/rate-limited/i);
+    expect(describeSourceError("canvas", (caught as Error).message)).not.toMatch(/replace it/i);
+  });
+
+  it("falls back to per-course announcements when batched announcements hit the shared page cap so no course is omitted", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/courses?")) {
+        return Response.json([
+          { id: 100, name: "Noisy Course", course_code: "FIT2004", workflow_state: "available" },
+          { id: 200, name: "Quiet Course", course_code: "FIT3175", workflow_state: "available" },
+        ]);
+      }
+      if (url.includes("/api/v1/announcements?")) {
+        const parsed = new URL(url);
+        const contexts = parsed.searchParams.getAll("context_codes[]");
+        const page = Number(parsed.searchParams.get("page") ?? "1");
+        if (contexts.length > 1) {
+          // Batched response: noisy course 100 fills 2 full pages AND has a page=3 Link (truncation!)
+          const nextLink = `<https://canvas.example/api/v1/announcements?context_codes[]=course_100&context_codes[]=course_200&page=${page + 1}>; rel="next"`;
+          return Response.json(
+            [{ id: 1000 + page, context_code: "course_100", title: `Noisy #${page}`, message: "<p>spam</p>", posted_at: "2026-12-01T00:00:00Z", author: { id: 1 } }],
+            { headers: { Link: nextLink } },
+          );
+        }
+        if (contexts[0] === "course_100") {
+          return Response.json([
+            { id: 1001, context_code: "course_100", title: "Noisy #1", message: "<p>spam</p>", posted_at: "2026-12-01T00:00:00Z", author: { id: 1 } },
+          ]);
+        }
+        if (contexts[0] === "course_200") {
+          return Response.json([
+            { id: 2001, context_code: "course_200", title: "Quiet Course Exam Update", message: "<p>Important</p>", posted_at: "2026-11-15T00:00:00Z", author: { id: 2 } },
+          ]);
+        }
+      }
+      return Response.json([]);
+    });
+
+    const plugin = new CanvasPlugin({ baseUrl: "https://canvas.example", token: "tok", fetch: fetcher });
+    const items = await plugin.pull();
+    expect(items.map((i) => i.id)).toEqual(expect.arrayContaining(["announcement:1001", "announcement:2001"]));
+  });
+
+  // --- Round-3 pre-merge review regression test (PR #10 item #4) ---
+
+  it("runCycle triggers relabeling when a labeled assessment is archived even with zero creates/updates", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "course:fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "course:ed-fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-moodle",
+        id: "assessment:project",
+        kind: "assessment",
+        title: "Project",
+        timestamp: "2026-08-05T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+        ],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:proj-q",
+        kind: "thread",
+        title: "Project question",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:ed-fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+          { type: "discussion-category", data: { category: "Project" }, capabilities: [] },
+        ],
+      },
+    ]);
+    await labelStructure(db);
+    const before = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:proj-q'").first<{ bucket: string }>();
+    expect(before?.bucket).toBe("course/FIT2004/project");
+
+    // Archive the Project assessment with zero subsequent creates/updates in runCycle!
+    await db
+      .prepare("UPDATE items SET archived_at = '2026-10-01T00:00:00.000Z' WHERE item_id = 'assessment:project'")
+      .run();
+
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const cycle = await runCycle(env, false, () => new Date("2026-10-02T00:00:00.000Z"));
+    expect(cycle.labeled).toBeGreaterThanOrEqual(1);
+    const after = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:proj-q'").first<{ bucket: string }>();
+    expect(after?.bucket).toBe("course/FIT2004/general");
+  });
+
+  // --- Round-4 pre-merge review regression test (PR #10 item #2) ---
+
+  it("archive-only source sync preserves archived count and triggers relabeling to disambiguate Project threads", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const moodleCourse: ItemInput = {
+      source: "campus-moodle",
+      id: "course:fit2004",
+      kind: "course",
+      title: "FIT2004",
+      timestamp: "2026-08-01T00:00:00.000Z",
+      raw: {},
+      facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+    };
+    const partA: ItemInput = {
+      source: "campus-moodle",
+      id: "assessment:part-a",
+      kind: "assessment",
+      title: "Project Part A",
+      timestamp: "2026-08-05T00:00:00.000Z",
+      raw: {},
+      facets: [
+        { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+      ],
+    };
+    const partB: ItemInput = {
+      source: "campus-moodle",
+      id: "assessment:part-b",
+      kind: "assessment",
+      title: "Project Part B",
+      timestamp: "2026-08-06T00:00:00.000Z",
+      raw: {},
+      facets: [
+        { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+      ],
+    };
+    await kernel.ingest([
+      moodleCourse,
+      partA,
+      partB,
+      {
+        source: "campus-ed",
+        id: "course:ed-fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:ambiguous-proj",
+        kind: "thread",
+        title: "Project help",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:ed-fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+          { type: "discussion-category", data: { category: "Project" }, capabilities: [] },
+        ],
+      },
+    ]);
+    await labelStructure(db);
+    // Initially ambiguous between "Project Part A" and "Project Part B" -> lands in general
+    const before = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:ambiguous-proj'").first<{ bucket: string }>();
+    expect(before?.bucket).toBe("course/FIT2004/general");
+
+    // Archive-only Moodle pull: omits Project Part A, keeps course + Project Part B unchanged (0 creates, 0 updates)!
+    const pullSpy = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([moodleCourse, partB]);
+    const completeSpy = vi.spyOn(MoodlePlugin.prototype, "complete").mockReturnValue(["course", "assessment"]);
+    try {
+      const env = {
+        DB: db,
+        ADMIN_TOKEN: "admin-secret",
+        MCP_TOKEN: "mcp-secret",
+        MOODLE_BASE_URL: "https://learning.example",
+        MOODLE_SESSION: "valid-session",
+      } as unknown as Env;
+      const cycle = await runCycle(env, true, () => new Date("2026-10-02T00:00:00.000Z"));
+      const moodleSource = cycle.sources.find((s) => s.plugin === "campus-moodle");
+      expect(moodleSource).toMatchObject({ created: 0, updated: 0, archived: 1 });
+      expect(cycle.labeled).toBeGreaterThanOrEqual(1);
+
+      const after = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:ambiguous-proj'").first<{ bucket: string }>();
+      expect(after?.bucket).toBe("course/FIT2004/project-part-b");
+    } finally {
+      pullSpy.mockRestore();
+      completeSpy.mockRestore();
+    }
   });
 });
