@@ -8,8 +8,10 @@ Door tools required: `course`, `search_items`, `upcoming`, `get_plan`, `save_pla
 `memory`. Source MCPs (Ed lessons, Moodle resources), if mounted, are optional enrichment for reading
 lecture lists and past-paper pages — use them when available, but complete on door tools alone.
 
-1. The prefetched data has `course` (the unit, grouped by bucket), `examItems` (full-text matches for
-   exam, final, test, revision, past paper in that unit) and `upcoming` for the unit. If `course` is
+1. Use the prefetched `course` (the unit, grouped by bucket), `examItems` (full-text matches for exam,
+   final, test, revision, past paper in that unit — compact `{ref, title}` pointers when already inside
+   `course`), and `upcoming` for the unit (likewise compact pointers when already in `course`). Only call
+   `course`, `search_items`, or `upcoming` when running standalone without prefetched data. If `course` is
    ambiguous, ask which offering before going on.
 2. Establish the exam facts, each with its source link: date and time, duration, format (open/closed
    book, online/in person), weighting, hurdle, allowed materials, covered weeks or topics. If a fact is

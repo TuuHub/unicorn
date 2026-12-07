@@ -4,7 +4,7 @@
 // join gymnastics like the pre-ADR-0036 admin repository still does.
 
 import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../db-cache";
-import { ASSESSMENT_KINDS, normalizeCourseCode, normalizeTerm } from "../kernel/courses";
+import { ASSESSMENT_KINDS, normalizeCourseCode, normalizeTerm, parseTerm } from "../kernel/courses";
 import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, extractCjkBigrams, hasCjkChars, hasCjkOverflowRows, isCjkCharCode, snippetOf } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import type {
@@ -30,6 +30,12 @@ export interface ChangesSinceInput {
   limit: number;
   course?: string;
   types?: string[];
+  since?: string;
+}
+
+export interface BucketListOptions {
+  detail?: "summary" | "full";
+  limitPerBucket?: number;
 }
 
 export interface SearchItemsInput {
@@ -45,6 +51,7 @@ export interface UpcomingInput {
   days: number;
   course?: string;
   includeOverdue: boolean;
+  limit?: number;
   // The caller's clock (deps.now() in door.ts). Defaults to the real wall
   // clock so existing callers/tests that don't care about determinism keep
   // working, but production and tests that need a fixed "now" always pass it.
@@ -72,14 +79,22 @@ export interface RepoSourceStatus {
   items: number;
 }
 
+export interface SavePlanOptions {
+  ifAbsent?: boolean;
+}
+
+export interface SavePlanResult extends Plan {
+  created?: boolean;
+}
+
 export interface DoorRepository {
   changesSince(input: ChangesSinceInput): Promise<ChangesPage>;
-  course(code: string): Promise<CourseView>;
-  life(): Promise<LifeView>;
+  course(code: string, options?: BucketListOptions): Promise<CourseView>;
+  life(options?: BucketListOptions): Promise<LifeView>;
   searchItems(input: SearchItemsInput): Promise<ItemSummary[]>;
   upcoming(input: UpcomingInput): Promise<ItemSummary[]>;
   getPlan(kind: PlanKind, subject: string): Promise<Plan | null>;
-  savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan>;
+  savePlan(kind: PlanKind, subject: string, content: string, options?: SavePlanOptions): Promise<SavePlanResult>;
   compareAndSwapPlan?(kind: PlanKind, subject: string, expectedUpdatedAt: string, content: string): Promise<Plan | null>;
   plannedSubjects(kind: PlanKind, subjects: string[]): Promise<Set<string>>;
   labelItems(inputs: LabelItemInput[], by: LabeledBy): Promise<LabelItemsResult>;
@@ -124,6 +139,7 @@ interface ItemSummaryRow {
   author_role?: string | null;
   pin_status?: string | null;
   thread_type?: string | null;
+  bucket_total?: number | null;
 }
 
 function isStaffRow(row: Pick<ItemSummaryRow, "is_staff" | "author_role" | "pin_status" | "thread_type">): boolean {
@@ -259,9 +275,88 @@ function titleCase(slug: string): string {
     .join(" ");
 }
 
+const DEFAULT_SUMMARY_BUCKET_LIMIT = 12;
+const DEFAULT_FULL_BUCKET_LIMIT = 200;
+const NOISY_BUCKET_STUDENT_THRESHOLD = 5;
+const NOISY_BUCKET_SNIPPET_KEEP = 3;
+
+function resolveBucketLimits(options?: BucketListOptions): { detail: "summary" | "full"; limit: number } {
+  const detail = options?.detail ?? "summary";
+  const limit = Math.max(
+    1,
+    Math.min(
+      DEFAULT_FULL_BUCKET_LIMIT,
+      Math.trunc(options?.limitPerBucket ?? (detail === "full" ? DEFAULT_FULL_BUCKET_LIMIT : DEFAULT_SUMMARY_BUCKET_LIMIT)),
+    ),
+  );
+  return { detail, limit };
+}
+
+function isPriorityItem(item: ItemSummary): boolean {
+  return ASSESSMENT_KINDS.has(item.kind) || item.staff || item.kind === "announcement" || item.dueAt !== null;
+}
+
+function orderBucketItems(bucketItems: ItemSummary[]): ItemSummary[] {
+  const assessments: ItemSummary[] = [];
+  const otherPriority: ItemSummary[] = [];
+  const regular: ItemSummary[] = [];
+  for (const item of bucketItems) {
+    if (ASSESSMENT_KINDS.has(item.kind)) {
+      assessments.push(item);
+    } else if (isPriorityItem(item)) {
+      otherPriority.push(item);
+    } else {
+      regular.push(item);
+    }
+  }
+  otherPriority.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  regular.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  return [...assessments, ...otherPriority, ...regular];
+}
+
+function applyBucketBounds(
+  ordered: ItemSummary[],
+  options?: BucketListOptions,
+  sqlBucketTotal?: number,
+): { items: ItemSummary[]; omittedCount: number } {
+  const { detail, limit } = resolveBucketLimits(options);
+  const totalInBucket = Math.max(ordered.length, sqlBucketTotal ?? 0);
+
+  if (detail === "full") {
+    const items = ordered.length <= limit ? ordered : ordered.slice(0, limit);
+    return { items, omittedCount: Math.max(0, totalInBucket - items.length) };
+  }
+  const priority: ItemSummary[] = [];
+  const other: ItemSummary[] = [];
+  for (const item of ordered) {
+    if (isPriorityItem(item)) {
+      priority.push(item);
+    } else {
+      other.push(item);
+    }
+  }
+  const maxOther = Math.max(0, limit - priority.length);
+  const keptOtherRaw = other.slice(0, maxOther);
+  const totalOther = Math.max(other.length, totalInBucket - priority.length);
+  // Small buckets (<=5 non-priority items) stay completely untouched. In noisy
+  // buckets, keep full snippets on all priority items (assessments, staff,
+  // announcements, dated items) plus the 3 newest student items.
+  const keptOther =
+    totalOther > NOISY_BUCKET_STUDENT_THRESHOLD
+      ? keptOtherRaw.map((item, idx) => (idx < NOISY_BUCKET_SNIPPET_KEEP ? item : { ...item, snippet: null }))
+      : keptOtherRaw;
+
+  const items = [...priority, ...keptOther];
+  return { items, omittedCount: Math.max(0, totalInBucket - items.length) };
+}
+
 // Groups already-labelled item summaries into BucketGroup[]: assessment
 // buckets ordered by dueAt (nulls last), the general bucket always last.
-function groupBuckets(items: ItemSummary[]): BucketGroup[] {
+function groupBuckets(
+  items: ItemSummary[],
+  options?: BucketListOptions,
+  bucketTotals?: Map<string, number>,
+): BucketGroup[] {
   const byBucket = new Map<string, ItemSummary[]>();
   for (const item of items) {
     if (!item.bucket) {
@@ -274,16 +369,15 @@ function groupBuckets(items: ItemSummary[]): BucketGroup[] {
   const groups: BucketGroup[] = [];
   for (const [bucket, bucketItems] of byBucket) {
     const assessment = bucketItems.find((item) => ASSESSMENT_KINDS.has(item.kind)) ?? null;
-    const ordered = [
-      ...bucketItems.filter((item) => ASSESSMENT_KINDS.has(item.kind)),
-      ...bucketItems.filter((item) => !ASSESSMENT_KINDS.has(item.kind)).sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
-    ];
+    const ordered = orderBucketItems(bucketItems);
+    const bounded = applyBucketBounds(ordered, options, bucketTotals?.get(bucket));
     groups.push({
       bucket,
       label: bucketLabel(bucket, assessment?.title ?? null),
       dueAt: assessment?.dueAt ?? null,
       state: assessment?.state ?? null,
-      items: ordered,
+      items: bounded.items,
+      ...(bounded.omittedCount > 0 ? { omittedCount: bounded.omittedCount } : {}),
     });
   }
   return groups.sort((a, b) => {
@@ -460,6 +554,119 @@ function sourceLabel(id: string): string {
   return SOURCE_LABELS[id] ?? titleCase(id.replace(/^campus-/, ""));
 }
 
+function canonicalCourseScope(raw: string): string {
+  const upper = raw.trim().toUpperCase();
+  const baseCode = normalizeCourseCode(upper);
+  if (baseCode) {
+    const compact = upper.replace(/[\s_-]+/g, "");
+    if (compact === baseCode) return baseCode;
+    const suffix = upper.replace(/^[A-Z]{2,5}[\s_-]?\d{3,5}[A-Z]?/, "").replace(/^[\s_-]+/, "");
+    if (suffix) return `${baseCode}_${suffix.replace(/[\s_-]+/g, "_")}`;
+  }
+  return upper.replace(/[\s_-]+/g, "_");
+}
+
+interface ParsedCourseFilter {
+  baseCode: string;
+  canonicalScope: string;
+  rawUpper: string;
+  offeringQualifier: string | null;
+  offeringTerm: string | null;
+}
+
+function parseCourseFilter(raw: string): ParsedCourseFilter {
+  const rawUpper = raw.trim().toUpperCase();
+  const normalized = normalizeCourseCode(rawUpper);
+  const baseCode = normalized ?? rawUpper;
+  const canonicalScope = canonicalCourseScope(rawUpper);
+  const compact = rawUpper.replace(/[\s_-]+/g, "");
+  const suffix =
+    normalized && compact !== baseCode
+      ? rawUpper.replace(/^[A-Z]{2,5}[\s_-]?\d{3,5}[A-Z]?/, "").replace(/^[\s_-]+/, "")
+      : "";
+  const offeringQualifier = suffix ? normalizeTerm(suffix) : null;
+  // Parse the term strictly from the code-stripped suffix so a separated unit code like
+  // "FIT 2004 S2 2026" never mistakes the unit number "2004" for the offering year.
+  const offeringTerm = suffix ? parseTerm(suffix) : null;
+  return { baseCode, canonicalScope, rawUpper, offeringQualifier, offeringTerm };
+}
+
+interface OfferingIdentityRow {
+  source: string;
+  item_id: string;
+  title: string;
+  code: string | null;
+  term: string | null;
+}
+
+function alnumTokens(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw.toUpperCase().match(/[A-Z0-9]+/g) ?? [];
+}
+
+function extraQualifierTokens(offeringQualifier: string): string[] {
+  const stripped = offeringQualifier
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .replace(/\b(?:S|T|SEM|SEMESTER|TRI|TRIMESTER)\s*\d\b/g, " ")
+    .replace(/\b20\d{2}\b/g, " ")
+    .trim();
+  return stripped ? stripped.split(/\s+/).filter(Boolean) : [];
+}
+
+function courseCodeSuffix(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const upper = raw.trim().toUpperCase();
+  const baseCode = normalizeCourseCode(upper);
+  if (!baseCode) return "";
+  const compact = upper.replace(/[\s_-]+/g, "");
+  if (compact === baseCode) return "";
+  return upper.replace(/^[A-Z]{2,5}[\s_-]?\d{3,5}[A-Z]?/, "").replace(/^[\s_-]+/, "");
+}
+
+function stripCourseCode(raw: string | null | undefined, baseCode: string): string {
+  if (!raw) return "";
+  const upper = raw.trim().toUpperCase();
+  const parts = /^([A-Z]{2,5})(\d{3,5}[A-Z]?)$/.exec(baseCode);
+  if (parts) {
+    return upper.replace(new RegExp(`(?:^|[^A-Z0-9])${parts[1]}[\\s_-]?${parts[2]}(?=$|[^A-Z0-9])`, "g"), " ").trim();
+  }
+  return upper;
+}
+
+function matchesOfferingRow(row: OfferingIdentityRow, filter: ParsedCourseFilter): boolean {
+  const rowBaseCode = (row.code && (normalizeCourseCode(row.code) ?? row.code.trim().toUpperCase())) || normalizeCourseCode(row.title) || "";
+  if (rowBaseCode !== filter.baseCode) return false;
+  if (!filter.offeringQualifier) return true;
+  const structuredSuffix = courseCodeSuffix(row.code);
+  const structuredTokens = new Set([
+    ...alnumTokens(structuredSuffix),
+    ...alnumTokens(row.term),
+  ]);
+  const rowStructuredExtraTokens = extraQualifierTokens(`${structuredSuffix} ${row.term ?? ""}`);
+  // When row.code / row.term already declares explicit qualifier tokens (e.g. CLAYTON / MALAYSIA),
+  // match ONLY against structured code+term tokens so a shared course title mentioning sibling
+  // campuses cannot leak across offerings; fall back to title tokens only when structured fields
+  // have no extra qualifier tokens of their own (punctuation like "," is ignored).
+  const haystackTokens =
+    rowStructuredExtraTokens.length > 0
+      ? structuredTokens
+      : new Set([...structuredTokens, ...alnumTokens(row.title)]);
+  if (filter.offeringTerm) {
+    const rowTerm =
+      parseTerm(stripCourseCode(row.term, filter.baseCode)) ??
+      parseTerm(courseCodeSuffix(row.code)) ??
+      parseTerm(stripCourseCode(row.title, filter.baseCode));
+    if (rowTerm !== filter.offeringTerm) return false;
+    const extra = extraQualifierTokens(filter.offeringQualifier);
+    return extra.every((token) => haystackTokens.has(token));
+  }
+  if (row.code && canonicalCourseScope(row.code) === filter.canonicalScope) return true;
+  if (normalizeTerm(row.term) === filter.offeringQualifier) return true;
+  const qualTokens = alnumTokens(filter.offeringQualifier);
+  return qualTokens.length > 0 && qualTokens.every((token) => haystackTokens.has(token));
+}
+
 export class D1DoorRepository implements DoorRepository {
   constructor(private readonly db: D1Database) {}
 
@@ -473,9 +680,41 @@ export class D1DoorRepository implements DoorRepository {
       conditions.push("c.seq > ?");
       values.push(Number(input.cursor));
     }
+    if (input.since) {
+      conditions.push("c.created_at >= ?");
+      values.push(input.since);
+    }
     if (input.course) {
-      conditions.push("i.course = ?");
-      values.push(normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase());
+      const filter = parseCourseFilter(input.course);
+      if (!filter.offeringQualifier) {
+        conditions.push("i.course = ?");
+        values.push(filter.baseCode);
+      } else {
+        const offeringRows = await this.db
+          .prepare(
+            `SELECT i.source, i.item_id, i.title,
+               json_extract(f.data_json, '$.code') AS code,
+               json_extract(f.data_json, '$.term') AS term
+             FROM items i
+             JOIN facets f ON f.source = i.source AND f.item_id = i.item_id AND f.type = 'course-identity'`,
+          )
+          .all<OfferingIdentityRow>();
+        const matched = offeringRows.results.filter((row) => matchesOfferingRow(row, filter));
+        const exactPredicates = ["UPPER(i.course) = ?", "UPPER(i.course) = ?"];
+        const scopeValues: unknown[] = [filter.canonicalScope, filter.rawUpper];
+        if (matched.length > 0) {
+          const courseIdChecks = matched.map(() => "(c.source = ? AND c.item_id = ?)").join(" OR ");
+          const memberChecks = matched.map(() => "(cm.source = ? AND json_extract(cm.data_json, '$.course') = ?)").join(" OR ");
+          exactPredicates.push(`(${courseIdChecks})`);
+          exactPredicates.push(
+            `EXISTS (SELECT 1 FROM facets cm WHERE cm.source = c.source AND cm.item_id = c.item_id AND cm.type = 'course-membership' AND (${memberChecks}))`,
+          );
+          for (const row of matched) scopeValues.push(row.source, row.item_id);
+          for (const row of matched) scopeValues.push(row.source, row.item_id);
+        }
+        conditions.push(`(${exactPredicates.join(" OR ")})`);
+        values.push(...scopeValues);
+      }
     }
     if (input.types && input.types.length > 0) {
       conditions.push(`c.type IN (${input.types.map(() => "?").join(", ")})`);
@@ -514,7 +753,7 @@ export class D1DoorRepository implements DoorRepository {
     return { events, nextCursor, hasMore: noCursor ? false : hasMore, counts: counts as ChangesPage["counts"] };
   }
 
-  async course(codeQuery: string): Promise<CourseView> {
+  async course(codeQuery: string, options?: BucketListOptions): Promise<CourseView> {
     const queryCode = normalizeCourseCode(codeQuery) ?? codeQuery.trim().toUpperCase();
     const cache = canCacheAcrossRequests(this.db) ? getTenantCache(this.db) : null;
     let identityResults: CourseIdentityRow[];
@@ -549,20 +788,11 @@ export class D1DoorRepository implements DoorRepository {
       .filter((row) => normalizeCourseCode(row.code ?? "") === queryCode)
       .map((row) => ({ source: row.source, itemId: row.item_id, title: row.title, url: row.url, term: normalizeTerm(row.term), status: row.status }));
 
-    const empty: CourseView = { query: codeQuery, code: null, title: null, term: null, ambiguous: false, matches: [], sources: [], buckets: [], unlabeled: [] };
+    const empty: CourseView = { query: codeQuery, code: null, title: null, term: null, ambiguous: false, sources: [], buckets: [], unlabeled: [] };
     if (candidates.length === 0) {
       return empty;
     }
 
-    const toMatch = (candidate: CourseCandidate): CourseMatch => ({
-      code: queryCode,
-      term: candidate.term,
-      title: candidate.title,
-      source: candidate.source,
-      itemId: candidate.itemId,
-      url: candidate.url,
-    });
-    const allMatches = candidates.map(toMatch);
     const sources = [...new Set(candidates.map((candidate) => candidate.source))];
 
     const groups = groupByRelation(candidates, relationResults);
@@ -572,6 +802,14 @@ export class D1DoorRepository implements DoorRepository {
       resolved = active.length === 1 ? active[0]! : null;
     }
     if (!resolved) {
+      const allMatches: CourseMatch[] = candidates.map((candidate) => ({
+        code: queryCode,
+        term: candidate.term,
+        title: candidate.title,
+        source: candidate.source,
+        itemId: candidate.itemId,
+        url: candidate.url,
+      }));
       return { query: codeQuery, code: queryCode, title: null, term: null, ambiguous: true, matches: allMatches, sources, buckets: [], unlabeled: [] };
     }
 
@@ -580,13 +818,38 @@ export class D1DoorRepository implements DoorRepository {
     const title = resolved[0]!.title;
 
     const mentionNeedle = `|${queryCode}|`;
+    const { detail, limit: bucketLimit } = resolveBucketLimits(options);
+    const bucketFilter = detail === "summary" ? `is_priority = 1 OR bucket_rn <= ${bucketLimit}` : `bucket_rn <= ${bucketLimit}`;
     const [bucketRows, unlabeledRows] = await Promise.all([
       this.db
         .prepare(
-          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
-           FROM items i
-           WHERE i.archived_at IS NULL AND i.course = ? AND i.bucket IS NOT NULL
-           ORDER BY i.bucket, i.timestamp DESC`,
+          `WITH ranked AS (
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
+               CASE
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'announcement')
+                   OR i.is_staff != 0
+                   OR i.due_at IS NOT NULL
+                 THEN 1 ELSE 0
+               END AS is_priority,
+               ROW_NUMBER() OVER (
+                 PARTITION BY i.bucket
+                 ORDER BY
+                   CASE
+                     WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
+                     WHEN i.kind = 'announcement' OR i.is_staff != 0 OR i.due_at IS NOT NULL THEN 1
+                     ELSE 2
+                   END,
+                   i.timestamp DESC
+               ) AS bucket_rn,
+               COUNT(*) OVER (PARTITION BY i.bucket) AS bucket_total
+             FROM items i
+             WHERE i.archived_at IS NULL AND i.course = ? AND i.bucket IS NOT NULL
+           )
+           SELECT source, item_id, kind, title, url, timestamp, course, bucket, topic, labeled_by,
+             due_at, state, is_staff, snippet, body, bucket_total
+           FROM ranked
+           WHERE ${bucketFilter}
+           ORDER BY bucket, bucket_rn`,
         )
         .bind(queryCode)
         .all<ItemSummaryRow>(),
@@ -610,27 +873,58 @@ export class D1DoorRepository implements DoorRepository {
         .all<ItemSummaryRow>(),
     ]);
 
+    const bucketTotals = new Map<string, number>();
+    for (const row of bucketRows.results) {
+      if (row.bucket && typeof row.bucket_total === "number") {
+        bucketTotals.set(row.bucket, row.bucket_total);
+      }
+    }
+
     return {
       query: codeQuery,
       code: queryCode,
       title,
       term,
       ambiguous: false,
-      matches: allMatches,
       sources,
-      buckets: groupBuckets(bucketRows.results.map(parseItemSummary)),
+      buckets: groupBuckets(bucketRows.results.map(parseItemSummary), options, bucketTotals),
       unlabeled: unlabeledRows.results.map(parseItemSummary),
     };
   }
 
-  async life(): Promise<LifeView> {
+  async life(options?: BucketListOptions): Promise<LifeView> {
+    const { detail, limit: bucketLimit } = resolveBucketLimits(options);
+    const bucketFilter = detail === "summary" ? `is_priority = 1 OR bucket_rn <= ${bucketLimit}` : `bucket_rn <= ${bucketLimit}`;
     const [bucketRows, unlabeledRows] = await Promise.all([
       this.db
         .prepare(
-          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
-           FROM items i
-           WHERE i.archived_at IS NULL AND i.course IS NULL AND i.bucket IN (?, ?, ?)
-           ORDER BY i.bucket, i.timestamp DESC`,
+          `WITH ranked AS (
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
+               CASE
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'announcement')
+                   OR i.is_staff != 0
+                   OR i.due_at IS NOT NULL
+                 THEN 1 ELSE 0
+               END AS is_priority,
+               ROW_NUMBER() OVER (
+                 PARTITION BY i.bucket
+                 ORDER BY
+                   CASE
+                     WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
+                     WHEN i.kind = 'announcement' OR i.is_staff != 0 OR i.due_at IS NOT NULL THEN 1
+                     ELSE 2
+                   END,
+                   i.timestamp DESC
+               ) AS bucket_rn,
+               COUNT(*) OVER (PARTITION BY i.bucket) AS bucket_total
+             FROM items i
+             WHERE i.archived_at IS NULL AND i.course IS NULL AND i.bucket IN (?, ?, ?)
+           )
+           SELECT source, item_id, kind, title, url, timestamp, course, bucket, topic, labeled_by,
+             due_at, state, is_staff, snippet, body, bucket_total
+           FROM ranked
+           WHERE ${bucketFilter}
+           ORDER BY bucket, bucket_rn`,
         )
         .bind(...LIFE_BUCKETS)
         .all<ItemSummaryRow>(),
@@ -645,6 +939,12 @@ export class D1DoorRepository implements DoorRepository {
         .all<ItemSummaryRow>(),
     ]);
 
+    const bucketTotals = new Map<string, number>();
+    for (const row of bucketRows.results) {
+      if (row.bucket && typeof row.bucket_total === "number") {
+        bucketTotals.set(row.bucket, row.bucket_total);
+      }
+    }
     const items = bucketRows.results.map(parseItemSummary);
     const byBucket = new Map<string, ItemSummary[]>(LIFE_BUCKETS.map((bucket) => [bucket, []]));
     for (const item of items) {
@@ -652,13 +952,18 @@ export class D1DoorRepository implements DoorRepository {
         byBucket.get(item.bucket)!.push(item);
       }
     }
-    const buckets: BucketGroup[] = LIFE_BUCKETS.map((bucket) => ({
-      bucket,
-      label: bucketLabel(bucket, null),
-      dueAt: null,
-      state: null,
-      items: byBucket.get(bucket) ?? [],
-    }));
+    const buckets: BucketGroup[] = LIFE_BUCKETS.map((bucket) => {
+      const ordered = orderBucketItems(byBucket.get(bucket) ?? []);
+      const bounded = applyBucketBounds(ordered, options, bucketTotals.get(bucket));
+      return {
+        bucket,
+        label: bucketLabel(bucket, null),
+        dueAt: null,
+        state: null,
+        items: bounded.items,
+        ...(bounded.omittedCount > 0 ? { omittedCount: bounded.omittedCount } : {}),
+      };
+    });
     return { buckets, unlabeled: unlabeledRows.results.map(parseItemSummary) };
   }
 
@@ -794,6 +1099,7 @@ export class D1DoorRepository implements DoorRepository {
     const now = input.now ?? new Date();
     const windowStart = input.includeOverdue ? new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000) : now;
     const windowEnd = new Date(now.getTime() + input.days * 24 * 60 * 60 * 1000);
+    const limit = Math.max(1, Math.min(200, Math.trunc(input.limit ?? 200)));
     const courseFilter = normalizedCourse ? " AND i.course = bounds.course_code" : "";
     const boundsCte = normalizedCourse
       ? "WITH bounds(course_code, ws, we) AS (SELECT ?, ?, ?)"
@@ -832,7 +1138,7 @@ export class D1DoorRepository implements DoorRepository {
              AND julianday(json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) BETWEEN julianday(bounds.ws) AND julianday(bounds.we)
          )
          ORDER BY due_at ASC
-         LIMIT 200`,
+         LIMIT ${limit}`,
       )
       .bind(...bindValues)
       .all<ItemSummaryRow>();
@@ -847,8 +1153,37 @@ export class D1DoorRepository implements DoorRepository {
     return row ? { kind: row.kind, subject: row.subject, content: row.content, updatedAt: row.updated_at } : null;
   }
 
-  async savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan> {
+  async savePlan(kind: PlanKind, subject: string, content: string, options?: SavePlanOptions): Promise<SavePlanResult> {
     const now = new Date().toISOString();
+    if (options?.ifAbsent) {
+      const tryInsert = () =>
+        this.db
+          .prepare(
+            `INSERT INTO plans (id, kind, subject, content, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (kind, subject) DO NOTHING
+             RETURNING kind, subject, content, updated_at`,
+          )
+          .bind(crypto.randomUUID(), kind, subject, content, now, now)
+          .first<{ kind: PlanKind; subject: string; content: string; updated_at: string }>();
+
+      const inserted = await tryInsert();
+      if (inserted) {
+        bumpDataEpoch(this.db);
+        return { kind: inserted.kind, subject: inserted.subject, content: inserted.content, updatedAt: inserted.updated_at, created: true };
+      }
+      const existing = await this.getPlan(kind, subject);
+      if (existing) {
+        return { ...existing, created: false };
+      }
+      const retried = await tryInsert();
+      if (retried) {
+        bumpDataEpoch(this.db);
+        return { kind: retried.kind, subject: retried.subject, content: retried.content, updatedAt: retried.updated_at, created: true };
+      }
+      const latest = await this.getPlan(kind, subject);
+      return latest ? { ...latest, created: false } : { kind, subject, content, updatedAt: now, created: false };
+    }
     // Atomically advance updated_at by >= 1ms when overwriting in the same millisecond
     // so concurrent panel CAS ticks holding the previous updated_at can never clobber an agent rewrite.
     const row = await this.db
