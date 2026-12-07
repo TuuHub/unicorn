@@ -1,3 +1,5 @@
+import { bumpMemoryEpoch } from "./db-cache";
+
 export interface MemoryNote {
   domain: string;
   content: string;
@@ -122,6 +124,7 @@ export class D1MemoryStore implements MemoryStore {
     // retire a note (e.g. an ended course) and reclaim cap budget.
     if (content.trim() === "") {
       await this.db.prepare("DELETE FROM agent_notes WHERE domain = ?").bind(key).run();
+      bumpMemoryEpoch(this.db);
       return { domain: key, content: "", updatedAt };
     }
     await this.db
@@ -132,6 +135,7 @@ export class D1MemoryStore implements MemoryStore {
       )
       .bind(key, content, updatedAt)
       .run();
+    bumpMemoryEpoch(this.db);
     return { domain: key, content, updatedAt };
   }
 }

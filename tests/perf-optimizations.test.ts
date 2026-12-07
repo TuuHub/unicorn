@@ -6,8 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ControlStore } from "../server/control";
 import { wrapSqliteD1 } from "../server/sqlite-d1";
 import { TenantManager } from "../server/tenants";
+import { D1BriefStore } from "../src/briefs";
 import { canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
 import { loadDigestSections } from "../src/digest";
+import { handleDoor } from "../src/index";
 import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { normalizeIsoTimestamp } from "../src/kernel/item-fields";
@@ -15,13 +17,16 @@ import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
 import { D1McpRepository } from "../src/mcp/d1-repository";
 import { buildFtsOrQuery, D1DoorRepository } from "../src/mcp/door-repository";
+import { createAdminMcpServer } from "../src/mcp/server";
 import { CanvasPlugin, RequestLimiter } from "../src/plugins/campus/canvas-plugin";
 import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
 import { runCycle, syncErrorCode, type Env } from "../src/runtime/cycle";
 import { describeSourceError } from "../src/settings";
 import { D1SourceCredentialStore } from "../src/sources";
+import { D1UserToolStore } from "../src/tools/user-tools";
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../migrations");
+const ORIGIN = "https://unicorn.perf.test";
 
 function openMigratedDb(stopBefore?: string): { raw: DatabaseSync; db: D1Database } {
   const raw = new DatabaseSync(":memory:");
@@ -1059,8 +1064,15 @@ describe("performance optimizations regression suite", () => {
     });
   });
 
-  it("D1SourceCredentialStore caches decrypted lookups and invalidates get()/getAll() cleanly on save/delete", async () => {
+  it("D1BriefStore.countUnread/markAllRead, D1SourceCredentialStore cache, and D1UserToolStore cache invalidate cleanly", async () => {
     const { db } = openMigratedDb();
+    const briefs = new D1BriefStore(db);
+    await briefs.insert({ id: "b1", kind: "digest", subject: "s1", title: "B1", body: "Body 1", createdAt: "2026-12-06T00:00:00Z" });
+    await briefs.insert({ id: "b2", kind: "digest", subject: "s2", title: "B2", body: "Body 2", createdAt: "2026-12-06T01:00:00Z" });
+    expect(await briefs.countUnread()).toBe(2);
+    expect(await briefs.markAllRead()).toBe(2);
+    expect(await briefs.countUnread()).toBe(0);
+
     const creds = new D1SourceCredentialStore(db, "secret-token-for-encryption-test");
     await creds.save("ed", { token: "ed-tok-1" });
     const firstAll = await creds.getAll();
@@ -1075,6 +1087,18 @@ describe("performance optimizations regression suite", () => {
     await creds.delete("ed");
     expect((await creds.get("ed")).status).toBe("none");
     expect((await creds.getAll()).get("ed")?.status).toBe("none");
+
+    const tools = new D1UserToolStore(db);
+    expect(await tools.list()).toEqual([]);
+    await tools.define({
+      name: "upcoming_count",
+      description: "Count upcoming items",
+      inputSchema: {},
+      sql: "SELECT COUNT(*) AS n FROM v_upcoming",
+    });
+    expect((await tools.list()).map((t) => t.name)).toEqual(["upcoming_count"]);
+    await tools.delete("upcoming_count");
+    expect(await tools.list()).toEqual([]);
   });
 
   it("CanvasPlugin falls back to per-course announcements when a batched multi-course request returns 403 or 404", async () => {
@@ -1463,6 +1487,332 @@ describe("performance optimizations regression suite", () => {
     } finally {
       pullSpy.mockRestore();
       completeSpy.mockRestore();
+    }
+  });
+
+  it("remote /mcp tools/call skips cold initialize reads, defers activity via waitUntil, and /mcp/admin describe_schema returns all 5 views", async () => {
+    const { db } = openMigratedDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const deferred: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(promise: Promise<unknown>) {
+        deferred.push(promise);
+      },
+      passThroughOnException() {},
+      props: { clientName: "Claude", via: "oauth" },
+    } as unknown as ExecutionContext;
+
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const response = await handleDoor(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upcoming", arguments: { days: 14 } } }),
+      }),
+      env,
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { result?: { structuredContent?: { items?: unknown[] } } };
+    expect(Array.isArray(payload.result?.structuredContent?.items)).toBe(true);
+    expect(deferred.length).toBeGreaterThan(0);
+    await Promise.all(deferred);
+
+    const sqls = prepareSpy.mock.calls.map(([sql]) => String(sql));
+    expect(sqls.some((sql) => sql.includes("memory_notes"))).toBe(false);
+    const logged = await db.prepare("SELECT name, status FROM activity_log WHERE kind = 'tool'").first<{ name: string; status: string }>();
+    expect(logged).toEqual({ name: "upcoming", status: "ok" });
+
+    const admin = createAdminMcpServer(new D1McpRepository(db), { db });
+    const tools = (admin as unknown as { _registeredTools: Record<string, { handler: (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }> }> })._registeredTools;
+    const schemaRes = await tools.describe_schema!.handler({});
+    const schema = JSON.parse(schemaRes.content[0]!.text) as Record<string, { columns: string[] }>;
+    expect(Object.keys(schema).sort()).toEqual(["v_buckets", "v_changes", "v_courses", "v_items", "v_upcoming"]);
+    expect(schema.v_upcoming.columns).toContain("due_at");
+  });
+
+  it("stateless /mcp fast path serves all MCP methods cleanly and warm tools/call executes only 1 blocking DB query", async () => {
+    const { db } = openMigratedDb();
+    await new D1UserToolStore(db).define({
+      name: "count_items",
+      description: "Count active items",
+      inputSchema: {},
+      sql: "SELECT COUNT(*) AS n FROM v_items",
+    });
+
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const deferred: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(promise: Promise<unknown>) {
+        deferred.push(promise);
+      },
+      passThroughOnException() {},
+      props: { clientName: "Claude", via: "oauth" },
+    } as unknown as ExecutionContext;
+    const rpc = (body: unknown, headers: Record<string, string> = {}) =>
+      handleDoor(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+          body: JSON.stringify(body),
+        }),
+        env,
+        ctx,
+      );
+
+    expect((await rpc({ jsonrpc: "2.0", id: 0, method: "ping" }, { accept: "text/plain" })).status).toBe(406);
+    expect((await rpc({ jsonrpc: "2.0", id: 0, method: "ping" }, { "content-type": "text/plain" })).status).toBe(415);
+
+    expect(await (await rpc({ jsonrpc: "2.0", id: 1, method: "ping" })).json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
+
+    const init = (await (await rpc({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } } })).json()) as {
+      result: { protocolVersion: string; serverInfo: { name: string }; instructions: string };
+    };
+    expect(init.result.protocolVersion).toBe("2025-03-26");
+    expect(init.result.serverInfo.name).toBe("unicorn-door");
+    expect(init.result.instructions).toContain("Memory snapshot");
+
+    const toolsList = (await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} })).json()) as { result: { tools: Array<{ name: string }> } };
+    expect(toolsList.result.tools.map((t) => t.name)).toContain("upcoming");
+    expect(toolsList.result.tools.map((t) => t.name)).toContain("count_items");
+
+    const promptsList = (await (await rpc({ jsonrpc: "2.0", id: 4, method: "prompts/list", params: {} })).json()) as { result: { prompts: Array<{ name: string }> } };
+    expect(promptsList.result.prompts.map((p) => p.name)).toContain("triage");
+    const promptGet = (await (await rpc({ jsonrpc: "2.0", id: 5, method: "prompts/get", params: { name: "triage" } })).json()) as { result: { messages: Array<{ content: { text: string } }> } };
+    expect(promptGet.result.messages[0]!.content.text.length).toBeGreaterThan(20);
+
+    const resList = (await (await rpc({ jsonrpc: "2.0", id: 6, method: "resources/list", params: {} })).json()) as { result: { resources: Array<{ uri: string }> } };
+    expect(resList.result.resources.length).toBe(6);
+    const resRead = (await (await rpc({ jsonrpc: "2.0", id: 7, method: "resources/read", params: { uri: resList.result.resources[0]!.uri } })).json()) as {
+      result: { contents: Array<{ text: string }> };
+    };
+    expect(resRead.result.contents[0]!.text).toContain("<!DOCTYPE html>");
+
+    const customCall = (await (await rpc({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "count_items", arguments: {} } })).json()) as {
+      result: { structuredContent: { rows: Array<{ n: number }> } };
+    };
+    expect(customCall.result.structuredContent.rows).toEqual([{ n: 0 }]);
+
+    await rpc({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "upcoming", arguments: { days: 14 } } });
+    await Promise.all(deferred.splice(0));
+
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const warmRes = await rpc({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "upcoming", arguments: { days: 14 } } });
+    expect(warmRes.status).toBe(200);
+    await Promise.all(deferred.splice(0));
+
+    const readSqls = prepareSpy.mock.calls.map(([sql]) => String(sql)).filter((sql) => !sql.includes("INSERT INTO activity_log"));
+    expect(readSqls).toHaveLength(1);
+    expect(readSqls[0]).toContain("FROM items i");
+  });
+
+  it("stateless /mcp fast path enforces MCP JSON-RPC protocol parity (params, prompts/get, tools/call, resources/read, notifications, 4 MiB cap)", async () => {
+    const { db } = openMigratedDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const ctx = {
+      waitUntil() {},
+      passThroughOnException() {},
+      props: { clientName: "Claude", via: "oauth" },
+    } as unknown as ExecutionContext;
+    const rpc = (body: unknown, headers: Record<string, string> = {}) =>
+      handleDoor(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        env,
+        ctx,
+      );
+
+    // Non-object/array params rejected with 400 -32700 (including notifications).
+    const arrayParamsRes = await rpc({ jsonrpc: "2.0", id: 1, method: "ping", params: [] });
+    expect(arrayParamsRes.status).toBe(400);
+    expect(((await arrayParamsRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    const badNotifRes = await rpc({ jsonrpc: "2.0", method: "notifications/initialized", params: "nope" });
+    expect(badNotifRes.status).toBe(400);
+    expect(((await badNotifRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    // Notification `{ method: "initialize" }` without `id` still enforces mcp-protocol-version.
+    const badProtoNotif = await rpc(
+      { jsonrpc: "2.0", method: "initialize" },
+      { "mcp-protocol-version": "1999-01-01" },
+    );
+    expect(badProtoNotif.status).toBe(400);
+    expect(((await badProtoNotif.json()) as { error: { code: number } }).error.code).toBe(-32000);
+
+    // initialize requires protocolVersion, capabilities, and clientInfo -> -32602.
+    const badInit = (await (await rpc({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-03-26" } })).json()) as {
+      error?: { code: number };
+    };
+    expect(badInit.error?.code).toBe(-32602);
+
+    // prompts/get missing required argument -> -32602; valid argument -> 200 result.
+    const missingPromptArg = (await (await rpc({ jsonrpc: "2.0", id: 3, method: "prompts/get", params: { name: "exam-prep", arguments: {} } })).json()) as {
+      error?: { code: number };
+    };
+    expect(missingPromptArg.error?.code).toBe(-32602);
+    const validPrompt = (await (await rpc({ jsonrpc: "2.0", id: 4, method: "prompts/get", params: { name: "exam-prep", arguments: { course: "FIT2004" } } })).json()) as {
+      result?: { messages: Array<{ content: { text: string } }> };
+    };
+    expect(validPrompt.result?.messages[0]!.content.text.length).toBeGreaterThan(20);
+
+    // tools/call with non-object arguments or missing/empty name -> -32602 JSON-RPC error (not 200 isError).
+    const badToolArgs = (await (await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "upcoming", arguments: "bad" } })).json()) as {
+      error?: { code: number };
+      result?: unknown;
+    };
+    expect(badToolArgs.error?.code).toBe(-32602);
+    expect(badToolArgs.result).toBeUndefined();
+
+    const arrayToolArgs = (await (await rpc({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "upcoming", arguments: [] } })).json()) as {
+      error?: { code: number };
+    };
+    expect(arrayToolArgs.error?.code).toBe(-32602);
+
+    const emptyToolName = (await (await rpc({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "", arguments: {} } })).json()) as {
+      error?: { code: number };
+    };
+    expect(emptyToolName.error?.code).toBe(-32602);
+
+    // resources/read returns -32602 for unknown or invalid URIs (matching SDK).
+    const unknownRes = (await (await rpc({ jsonrpc: "2.0", id: 8, method: "resources/read", params: { uri: "ui://unicorn/does-not-exist.html" } })).json()) as {
+      error?: { code: number };
+    };
+    expect(unknownRes.error?.code).toBe(-32602);
+    const invalidUriRes = (await (await rpc({ jsonrpc: "2.0", id: 9, method: "resources/read", params: { uri: "not a valid uri" } })).json()) as {
+      error?: { code: number };
+    };
+    expect(invalidUriRes.error?.code).toBe(-32602);
+
+    // 4 MiB body size cap returns 413 -32000 before buffering unbounded input.
+    const oversizeHeaderRes = await rpc("{}", { "content-length": String(4 * 1024 * 1024 + 1) });
+    expect(oversizeHeaderRes.status).toBe(413);
+    expect(((await oversizeHeaderRes.json()) as { error: { code: number } }).error.code).toBe(-32000);
+
+    const oversizeStreamRes = await rpc(" ".repeat(4 * 1024 * 1024 + 16));
+    expect(oversizeStreamRes.status).toBe(413);
+    expect(((await oversizeStreamRes.json()) as { error: { code: number } }).error.code).toBe(-32000);
+
+    // Official MCP SDK envelope/schema parity: fractional IDs, mixed request+result,
+    // invalid params._meta, invalid cursor types, and malformed initialize with bad protocol header.
+    const fractionalIdRes = await rpc({ jsonrpc: "2.0", id: 1.5, method: "ping" });
+    expect(fractionalIdRes.status).toBe(400);
+    expect(((await fractionalIdRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    const mixedObjRes = await rpc({ jsonrpc: "2.0", id: 1, method: "ping", result: {} });
+    expect(mixedObjRes.status).toBe(400);
+    expect(((await mixedObjRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    const badMetaRes = await rpc({ jsonrpc: "2.0", id: 2, method: "ping", params: { _meta: "not-an-object" } });
+    expect(badMetaRes.status).toBe(400);
+    expect(((await badMetaRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    const badCursorRes = (await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list", params: { cursor: 123 } })).json()) as {
+      error?: { code: number };
+    };
+    expect(badCursorRes.error?.code).toBe(-32602);
+
+    // Malformed initialize request must NOT bypass mcp-protocol-version header check!
+    const badInitBadProto = await rpc(
+      { jsonrpc: "2.0", id: 4, method: "initialize", params: {} },
+      { "mcp-protocol-version": "1999-01-01" },
+    );
+    expect(badInitBadProto.status).toBe(400);
+    expect(((await badInitBadProto.json()) as { error: { code: number } }).error.code).toBe(-32000);
+  });
+
+  it("exam-prep preserves per-query quotas so 40 exam reminders cannot crowd out past papers", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const items: ItemInput[] = [
+      {
+        source: "campus-moodle",
+        id: "course:fit2004",
+        kind: "course",
+        title: "FIT2004 Algorithms",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:past-paper",
+        kind: "thread",
+        title: "2024 Past Paper Archive",
+        body: "Solutions and past paper booklet uploaded.",
+        timestamp: "2026-12-01T01:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+    ];
+    for (let i = 1; i <= 45; i += 1) {
+      items.push({
+        source: "campus-ed",
+        id: `thread:exam-reminder-${i}`,
+        kind: "thread",
+        title: `Exam room reminder #${i}`,
+        body: `Bring student ID to the exam venue #${i}.`,
+        timestamp: `2026-12-02T00:${String(i).padStart(2, "0")}:00.000Z`,
+        raw: {},
+        facets: [],
+      });
+    }
+    await kernel.ingest(items);
+    await db.prepare("UPDATE items SET course = 'FIT2004', bucket = 'course/FIT2004/general' WHERE source = 'campus-ed'").run();
+
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const ctx = { waitUntil() {}, passThroughOnException() {}, props: { clientName: "Test", via: "mcp_token" } } as unknown as ExecutionContext;
+    const res = await handleDoor(
+      new Request("https://unicorn.example/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer mcp-secret",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "run_playbook", arguments: { name: "exam-prep", course: "FIT2004" } },
+        }),
+      }),
+      env,
+      ctx,
+    );
+    const body = (await res.json()) as { result: { structuredContent: { data: { examItems: Array<{ itemId: string }> } } } };
+    expect(body.result.structuredContent.data.examItems.map((i) => i.itemId)).toContain("thread:past-paper");
+  });
+
+  // --- Round-2 pre-merge review regression test (PR #11 finding #10) ---
+
+  it("stateless /mcp fast path delegates task-augmented requests on non-task methods to SDK validation (-32603)", async () => {
+    const { db } = openMigratedDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const ctx = {
+      waitUntil() {},
+      passThroughOnException() {},
+      props: { clientName: "Claude", via: "oauth" },
+    } as unknown as ExecutionContext;
+    for (const method of ["tools/list", "prompts/list", "resources/list", "ping"] as const) {
+      const res = await handleDoor(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { task: {} } }),
+        }),
+        env,
+        ctx,
+      );
+      const rawText = await res.text();
+      // SDK WebStandardStreamableHTTPServerTransport replies with SSE or JSON containing -32603 error.
+      const jsonLine = rawText.startsWith("event:") ? rawText.split("\n").find((l) => l.startsWith("data: "))!.slice(6) : rawText;
+      const parsed = JSON.parse(jsonLine) as { error?: { code: number }; result?: unknown };
+      expect(parsed.result).toBeUndefined();
+      expect(parsed.error?.code).toBe(-32603);
     }
   });
 });

@@ -2,6 +2,8 @@
 // digest. This is the one inbox the door's get_briefs/ack_briefs/write_brief
 // tools read from and write to.
 
+import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "./db-cache";
+
 // The four built-in kinds, plus any kebab-case slug a routine names through
 // write_brief (ADR-0035) — migration 0012 dropped the old closed CHECK
 // constraint on `briefs.kind` for exactly this reason.
@@ -42,7 +44,9 @@ export interface BriefStore {
   // so scheduled triggers never need their own dedupe bookkeeping.
   insert(input: BriefInput): Promise<Brief>;
   list(query?: BriefListQuery): Promise<Brief[]>;
+  countUnread?(): Promise<number>;
   markRead(ids: string[]): Promise<number>;
+  markAllRead?(): Promise<number>;
   // An agent marks a brief read once it has shown it; the user puts it back if they never saw it.
   markUnread(ids: string[]): Promise<number>;
   prune(retentionDays: number): Promise<number>;
@@ -80,6 +84,7 @@ export class D1BriefStore implements BriefStore {
       )
       .bind(input.id, input.kind, input.subject, input.title, input.body, createdAt)
       .run();
+    bumpDataEpoch(this.db);
     const row = await this.db.prepare("SELECT * FROM briefs WHERE id = ?").bind(input.id).first<BriefRow>();
     if (!row) {
       throw new Error("Brief was not persisted.");
@@ -99,6 +104,20 @@ export class D1BriefStore implements BriefStore {
     return rows.results.map(parseBrief);
   }
 
+  async countUnread(): Promise<number> {
+    const cache = canCacheAcrossRequests(this.db) ? getTenantCache(this.db) : null;
+    if (cache?.unreadBriefs && cache.unreadBriefs.epoch === cache.dataEpoch) {
+      return cache.unreadBriefs.count;
+    }
+    const startEpoch = cache ? cache.dataEpoch : 0;
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM briefs WHERE read_at IS NULL").first<{ n: number }>();
+    const count = Number(row?.n ?? 0);
+    if (cache && cache.dataEpoch === startEpoch) {
+      cache.unreadBriefs = { epoch: startEpoch, count };
+    }
+    return count;
+  }
+
   async markRead(ids: string[]): Promise<number> {
     if (ids.length === 0) {
       return 0;
@@ -109,6 +128,14 @@ export class D1BriefStore implements BriefStore {
       .prepare(`UPDATE briefs SET read_at = ? WHERE id IN (${placeholders}) AND read_at IS NULL`)
       .bind(nowIso, ...ids)
       .run();
+    if (result.meta.changes > 0) bumpDataEpoch(this.db);
+    return result.meta.changes;
+  }
+
+  async markAllRead(): Promise<number> {
+    const nowIso = this.now().toISOString();
+    const result = await this.db.prepare("UPDATE briefs SET read_at = ? WHERE read_at IS NULL").bind(nowIso).run();
+    if (result.meta.changes > 0) bumpDataEpoch(this.db);
     return result.meta.changes;
   }
 
@@ -121,12 +148,14 @@ export class D1BriefStore implements BriefStore {
       .prepare(`UPDATE briefs SET read_at = NULL WHERE id IN (${placeholders}) AND read_at IS NOT NULL`)
       .bind(...ids)
       .run();
+    if (result.meta.changes > 0) bumpDataEpoch(this.db);
     return result.meta.changes;
   }
 
   async prune(retentionDays: number): Promise<number> {
     const cutoff = new Date(this.now().getTime() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
     const result = await this.db.prepare("DELETE FROM briefs WHERE created_at < ?").bind(cutoff).run();
+    if (result.meta.changes > 0) bumpDataEpoch(this.db);
     return result.meta.changes;
   }
 
