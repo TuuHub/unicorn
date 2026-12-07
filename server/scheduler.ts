@@ -68,7 +68,7 @@ export class HostedScheduler {
     const started = Date.now();
     try {
       if (!this.options.control.get(id)) return; // deleted while queued
-      const cycle = await run(this.options.tenants.env(id));
+      const cycle = await this.options.tenants.withEnv(id, (env) => run(env));
       // Counts only — never titles or content (same rule as the Worker's alarm log).
       log({
         event: "tenant_cycle_completed",

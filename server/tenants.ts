@@ -17,13 +17,28 @@ export interface TenantConfig {
   canvasBaseUrl?: string;
   googleClientId?: string;
   googleClientSecret?: string;
+  maxOpenTenants?: number;
 }
+
+const DEFAULT_MAX_OPEN_TENANTS = 64;
+const TENANT_PRAGMAS =
+  "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA mmap_size = 67108864; PRAGMA busy_timeout = 5000;";
 
 type DatabaseSyncCtor = typeof DatabaseSyncType;
 
+interface OpenTenantEntry {
+  sqlite: DatabaseSyncType;
+  d1: D1Database;
+  inUse: number;
+  pendingClose: boolean;
+  pendingDestroy: boolean;
+  closed: boolean;
+}
+
 export class TenantManager {
-  private readonly open = new Map<string, { sqlite: DatabaseSyncType; d1: D1Database }>();
+  private readonly open = new Map<string, OpenTenantEntry>();
   private readonly migrations: Array<{ name: string; sql: string }>;
+  private readonly maxOpen: number;
 
   constructor(
     private readonly DatabaseSync: DatabaseSyncCtor,
@@ -31,7 +46,10 @@ export class TenantManager {
     private readonly config: TenantConfig,
     private readonly kv: KVNamespace,
   ) {
-    mkdirSync(join(config.dataDir, "tenants"), { recursive: true });
+    this.maxOpen = Math.max(1, config.maxOpenTenants ?? DEFAULT_MAX_OPEN_TENANTS);
+    if (config.dataDir !== ":memory:") {
+      mkdirSync(join(config.dataDir, "tenants"), { recursive: true });
+    }
     this.migrations = readdirSync(config.migrationsDir)
       .filter((file) => file.endsWith(".sql"))
       .sort()
@@ -45,15 +63,107 @@ export class TenantManager {
     return this.config.dataDir === ":memory:" ? ":memory:" : join(this.config.dataDir, "tenants", `${id}.sqlite`);
   }
 
-  database(id: string): D1Database {
+  private evictIdle(targetMax: number = this.maxOpen): void {
+    if (this.config.dataDir === ":memory:" || this.open.size <= targetMax) {
+      return;
+    }
+    for (const [candidateId, entry] of this.open) {
+      if (this.open.size <= targetMax) break;
+      if (entry.inUse > 0) continue;
+      if (!entry.closed) {
+        entry.closed = true;
+        entry.sqlite.close();
+      }
+      this.open.delete(candidateId);
+      if (entry.pendingDestroy) {
+        entry.pendingDestroy = false;
+        this.unlinkFiles(candidateId);
+      }
+    }
+  }
+
+  private openEntry(id: string): OpenTenantEntry {
     const cached = this.open.get(id);
-    if (cached) return cached.d1;
+    if (cached && !cached.pendingClose && !cached.pendingDestroy) {
+      if (this.open.size > 1) {
+        this.open.delete(id);
+        this.open.set(id, cached);
+      }
+      return cached;
+    }
+    if (this.config.dataDir !== ":memory:" && this.open.size >= this.maxOpen) {
+      this.evictIdle(this.maxOpen - 1);
+    }
     const sqlite = new this.DatabaseSync(this.pathOf(id));
-    sqlite.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    sqlite.exec(TENANT_PRAGMAS);
     this.migrate(sqlite);
+    sqlite.exec("PRAGMA foreign_keys = ON;");
     const d1 = wrapSqliteD1(sqlite);
-    this.open.set(id, { sqlite, d1 });
-    return d1;
+    const entry: OpenTenantEntry = { sqlite, d1, inUse: 0, pendingClose: false, pendingDestroy: false, closed: false };
+    this.open.set(id, entry);
+    return entry;
+  }
+
+  database(id: string): D1Database {
+    return this.openEntry(id).d1;
+  }
+
+  /**
+   * Acquires a refcounted lease on a tenant's SQLite handle so LRU eviction can
+   * never close it while a request, sync cycle, or waitUntil callback is in flight.
+   */
+  acquire(id: string): { env: Env; release: () => void } {
+    const account = this.control.get(id);
+    if (!account) {
+      throw new Error("Unknown tenant.");
+    }
+    const entry = this.openEntry(id);
+    entry.inUse += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      entry.inUse = Math.max(0, entry.inUse - 1);
+      if (entry.inUse === 0 && (entry.pendingClose || entry.pendingDestroy)) {
+        if (this.open.get(id) === entry) {
+          this.open.delete(id);
+        }
+        if (!entry.closed) {
+          entry.closed = true;
+          entry.sqlite.close();
+        }
+        if (entry.pendingDestroy) {
+          entry.pendingDestroy = false;
+          this.unlinkFiles(id);
+        }
+      } else {
+        this.evictIdle(this.maxOpen);
+      }
+    };
+    const env: Env = {
+      ADMIN_TOKEN: this.control.tenantAdminToken(id),
+      DB: entry.d1,
+      MCP_TOKEN: this.control.personalToken(account),
+      MOODLE_BASE_URL: this.config.moodleBaseUrl,
+      CANVAS_BASE_URL: this.config.canvasBaseUrl,
+      PLUGIN_SECRET_GOOGLE_CLIENT_ID: this.config.googleClientId,
+      PLUGIN_SECRET_GOOGLE_CLIENT_SECRET: this.config.googleClientSecret,
+      OAUTH_KV: this.kv,
+      SCHEDULER: schedulerShim(account.lastCycleAt) as unknown as DurableObjectNamespace,
+      DOOR_USER_ID: id,
+      HOSTED: "1",
+    };
+    return { env, release };
+  }
+
+  /** Runs `fn` with a leased tenant Env, releasing the handle in `finally`. */
+  async withEnv<T>(id: string, fn: (env: Env) => Promise<T> | T): Promise<T> {
+    const { env, release } = this.acquire(id);
+    try {
+      return await fn(env);
+    } finally {
+      release();
+    }
   }
 
   private migrate(sqlite: DatabaseSyncType): void {
@@ -94,16 +204,7 @@ export class TenantManager {
     };
   }
 
-  close(id: string): void {
-    const cached = this.open.get(id);
-    if (cached) {
-      cached.sqlite.close();
-      this.open.delete(id);
-    }
-  }
-
-  destroy(id: string): void {
-    this.close(id);
+  private unlinkFiles(id: string): void {
     const path = this.pathOf(id);
     if (path !== ":memory:") {
       for (const suffix of ["", "-wal", "-shm"]) {
@@ -112,8 +213,44 @@ export class TenantManager {
     }
   }
 
+  close(id: string): void {
+    const cached = this.open.get(id);
+    if (cached) {
+      if (cached.inUse > 0) {
+        cached.pendingClose = true;
+        return;
+      }
+      if (!cached.closed) {
+        cached.closed = true;
+        cached.sqlite.close();
+      }
+      this.open.delete(id);
+    }
+  }
+
+  destroy(id: string): void {
+    const cached = this.open.get(id);
+    if (cached && cached.inUse > 0) {
+      cached.pendingDestroy = true;
+      return;
+    }
+    this.close(id);
+    this.unlinkFiles(id);
+  }
+
   closeAll(): void {
-    for (const id of [...this.open.keys()]) this.close(id);
+    for (const [id, entry] of [...this.open.entries()]) {
+      entry.inUse = 0;
+      if (!entry.closed) {
+        entry.closed = true;
+        entry.sqlite.close();
+      }
+      this.open.delete(id);
+      if (entry.pendingDestroy) {
+        entry.pendingDestroy = false;
+        this.unlinkFiles(id);
+      }
+    }
   }
 }
 

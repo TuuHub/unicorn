@@ -1,9 +1,12 @@
 import { CORRECTIONS_DOMAIN, recordCorrection } from "../corrections";
+import { bumpDataEpoch } from "../db-cache";
 import { D1ItemStore } from "../kernel/d1-item-store";
+import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, hasCjkChars, hasCjkOverflowRows } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import type { ItemEvent, JsonValue, StoredItem } from "../kernel/types";
 import { D1MemoryStore, type MemoryNote } from "../memory";
 import { D1ManifestStore, type StoredPluginManifest } from "../plugins/declarative/store";
+import { buildFtsQuery } from "./door-repository";
 import type {
   CourseAssessment,
   CourseEmailMention,
@@ -164,31 +167,42 @@ export class D1McpRepository implements McpRepository {
 
   async listUpcoming(query: UpcomingQuery): Promise<UpcomingItem[]> {
     // With includeOverdue the window opens 30 days back so a missed deadline is
-    // still visible; otherwise it starts at now.
-    const windowStart = query.includeOverdue ? "julianday('now', '-30 days')" : "julianday('now')";
+    // still visible; otherwise it starts at now. Narrow candidates to items
+    // carrying a temporal facet via `idx_items_due_active` (plus empty
+    // `idx_items_unmaterialized` fallback for raw SQL inserts), then evaluate
+    // each temporal binding's own field value accurately for multi-temporal items.
+    const now = Date.now();
+    const windowStart = new Date(query.includeOverdue ? now - 30 * 24 * 60 * 60 * 1000 : now).toISOString();
+    const windowEnd = new Date(now + query.days * 24 * 60 * 60 * 1000).toISOString();
     const rows = await this.db
       .prepare(
-        `SELECT
+        `WITH temporal_items AS (
+           SELECT source, item_id, title, url
+           FROM items
+           WHERE archived_at IS NULL AND due_at IS NOT NULL
+           UNION ALL
+           SELECT source, item_id, title, url
+           FROM items
+           WHERE archived_at IS NULL AND due_at IS NULL AND content_hash IS NULL
+         )
+         SELECT
            i.source,
            i.item_id,
            i.title,
            i.url,
            f.type AS facet_type,
            json_extract(binding.value, '$.name') AS capability,
-           json_extract(
-             f.data_json,
-             '$.' || json_extract(binding.value, '$.field')
-           ) AS due_at
-         FROM items i
+           json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field')) AS due_at
+         FROM temporal_items i
          JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
          JOIN json_each(f.capabilities_json) binding
-         WHERE i.archived_at IS NULL
-           AND json_extract(binding.value, '$.primitive') = 'temporal'
-           AND julianday(due_at) BETWEEN ${windowStart} AND julianday('now', '+' || ? || ' days')
+         WHERE json_extract(binding.value, '$.primitive') = 'temporal'
+           AND julianday(json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field')))
+               BETWEEN julianday(?) AND julianday(?)
          ORDER BY julianday(due_at), i.title
          LIMIT ?`,
       )
-      .bind(query.days, query.limit)
+      .bind(windowStart, windowEnd, query.limit)
       .all<UpcomingRow>();
     return rows.results.map((row) => ({
       source: row.source,
@@ -274,6 +288,7 @@ export class D1McpRepository implements McpRepository {
         confirmedAt,
       )
       .run();
+    bumpDataEpoch(this.db);
     const row = await this.db
       .prepare(
         `SELECT * FROM relations
@@ -370,18 +385,15 @@ export class D1McpRepository implements McpRepository {
   }
 
   async searchItems(query: SearchItemsQuery): Promise<StoredItem[]> {
-    // LIKE, not FTS5 (ADR-0036 leaves the FTS switch to door v2 work) — items_fts
-    // exists from migration 0012 onward but nothing here reads it yet.
-    const conditions = ["archived_at IS NULL", "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')"];
-    const like = `%${escapeLike(query.query)}%`;
-    const values: Array<string | number> = [like, like];
+    const filterConditions = ["archived_at IS NULL"];
+    const filterValues: Array<string | number> = [];
     if (query.kind) {
-      conditions.push("kind = ?");
-      values.push(query.kind);
+      filterConditions.push("kind = ?");
+      filterValues.push(query.kind);
     }
     if (query.since) {
-      conditions.push("timestamp >= ?");
-      values.push(query.since);
+      filterConditions.push("timestamp >= ?");
+      filterValues.push(query.since);
     }
     if (query.course) {
       const matches = await this.resolveCourseMatches(query.course);
@@ -396,13 +408,82 @@ export class D1McpRepository implements McpRepository {
         WHERE men.source = items.source AND men.item_id = items.item_id
           AND men.type = 'course-mention' AND upper(c.value) = ?
       )`;
-      conditions.push(`(${[...membershipClauses, mentionClause].join(" OR ")})`);
+      filterConditions.push(`(${[...membershipClauses, mentionClause].join(" OR ")})`);
       for (const match of matches) {
-        values.push(match.source, match.itemId);
+        filterValues.push(match.source, match.itemId);
       }
-      values.push(code);
+      filterValues.push(code);
     }
-    values.push(query.limit);
+
+    const ftsQuery = buildFtsQuery(query.query);
+    if (ftsQuery) {
+      const needsCjk = hasCjkChars(query.query);
+      if (needsCjk) {
+        await ensureCjkBackfilled(this.db);
+      }
+      try {
+        const ftsRows = await this.db
+          .prepare(
+            `WITH ranked AS (
+               SELECT items.rowid, bm25(items_fts, 10.0, 1.0, 5.0, 3.0, 4.0) AS score
+               FROM items_fts
+               JOIN items ON items.rowid = items_fts.rowid
+               WHERE items_fts MATCH ? AND ${filterConditions.join(" AND ")}
+               ORDER BY score
+               LIMIT ?
+             )
+             SELECT items.source, items.item_id
+             FROM ranked
+             JOIN items ON items.rowid = ranked.rowid
+             ORDER BY ranked.score`,
+          )
+          .bind(ftsQuery, ...filterValues, query.limit)
+          .all<ItemKeyRow>();
+        if (ftsRows.results.length > 0) {
+          const keys = ftsRows.results.map((row) => ({ source: row.source, itemId: row.item_id }));
+          if (needsCjk && keys.length < query.limit && (await hasCjkOverflowRows(this.db))) {
+            const like = `%${escapeLike(query.query)}%`;
+            const overflowConds = [
+              filterConditions[0]!,
+              `(cjk_text IS NULL OR length(cjk_text) >= ${CJK_OVERFLOW_MIN_LEN})`,
+              "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR COALESCE(topic, '') LIKE ? ESCAPE '\\')",
+              ...filterConditions.slice(1),
+            ];
+            try {
+              const overflowRows = await this.db
+                .prepare(
+                  `SELECT source, item_id FROM items WHERE ${overflowConds.join(" AND ")} ORDER BY timestamp DESC LIMIT ?`,
+                )
+                .bind(like, like, like, ...filterValues, query.limit)
+                .all<ItemKeyRow>();
+              const seen = new Set(keys.map((k) => `${k.source}\u0000${k.itemId}`));
+              for (const row of overflowRows.results) {
+                if (keys.length >= query.limit) break;
+                const key = `${row.source}\u0000${row.item_id}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                keys.push({ source: row.source, itemId: row.item_id });
+              }
+            } catch {
+              // Tolerate minimal mocks.
+            }
+          }
+          return this.items.findMany(keys);
+        }
+      } catch {
+        // Fall through to LIKE scan if FTS5 rejects a query.
+      }
+    }
+
+    const like = `%${escapeLike(query.query)}%`;
+    const isCjkFallback = hasCjkChars(query.query);
+    const likeSql = isCjkFallback
+      ? "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR COALESCE(topic, '') LIKE ? ESCAPE '\\')"
+      : "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')";
+    const conditions = [filterConditions[0]!, likeSql, ...filterConditions.slice(1)];
+    const values: Array<string | number> = isCjkFallback
+      ? [like, like, like, ...filterValues, query.limit]
+      : [like, like, ...filterValues, query.limit];
     const rows = await this.db
       .prepare(
         `SELECT source, item_id FROM items WHERE ${conditions.join(" AND ")} ORDER BY timestamp DESC LIMIT ?`,
@@ -445,6 +526,7 @@ export class D1McpRepository implements McpRepository {
       )
       .bind(crypto.randomUUID(), kind, subject, content, now, now)
       .run();
+    bumpDataEpoch(this.db);
     const row = await this.db
       .prepare("SELECT * FROM plans WHERE kind = ? AND subject = ?")
       .bind(kind, subject)

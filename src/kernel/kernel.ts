@@ -1,9 +1,25 @@
+import { canonicalJson, computeContentHash, sortFacets } from "./item-fields";
 import { isStaffAuthored } from "./staff-roles";
-import type { ChangeType, Facet, IngestResult, ItemEvent, ItemInput, ItemStore, JsonValue, StoredItem } from "./types";
+import type {
+  ChangeType,
+  CommitMutation,
+  Facet,
+  IngestResult,
+  ItemEvent,
+  ItemHashEntry,
+  ItemInput,
+  ItemStore,
+  JsonValue,
+  StoredItem,
+} from "./types";
 
 // A capability name matching this counts as a grade change regardless of its
 // primitive (a numeric mark, a letter grade, a released/withheld state).
 const GRADE_CAPABILITY_PATTERN = /grade|mark|score/i;
+
+function compositeKey(source: string, id: string): string {
+  return `${source}\u0000${id}`;
+}
 
 export class Kernel {
   constructor(
@@ -14,18 +30,100 @@ export class Kernel {
   async ingest(items: ItemInput[]): Promise<IngestResult> {
     validateBatch(items);
     const result: IngestResult = { created: 0, updated: 0, unchanged: 0, events: [] };
+    if (items.length === 0) {
+      return result;
+    }
 
-    for (const rawInput of items) {
-      const input = normalizeItem(rawInput);
-      const stored = await this.store.find(input.source, input.id);
-      const existing = stored ? normalizeStoredItem(stored) : null;
+    const normalized: ItemInput[] = new Array(items.length);
+    const hashes: string[] = new Array(items.length);
+    const keys: Array<{ source: string; itemId: string }> = new Array(items.length);
+    for (let i = 0; i < items.length; i++) {
+      const item = normalizeItem(items[i]!);
+      normalized[i] = item;
+      hashes[i] = computeContentHash(item, item.facets);
+      keys[i] = { source: item.source, itemId: item.id };
+    }
+
+    const existingMap = new Map<string, StoredItem>();
+    let hashMap: Map<string, ItemHashEntry> | null = null;
+
+    if (this.store.findHashes && this.store.findMany) {
+      hashMap = await this.store.findHashes(keys);
+      const toHydrate: Array<{ source: string; itemId: string }> = [];
+      for (let i = 0; i < normalized.length; i++) {
+        const input = normalized[i]!;
+        const entry = hashMap.get(compositeKey(input.source, input.id));
+        if (!entry) {
+          continue;
+        }
+        // Fast-path: active item whose stored content_hash matches incoming
+        // content — skip loading body, raw_json, and facets completely.
+        if (!entry.archivedAt && entry.contentHash && entry.contentHash === hashes[i]) {
+          continue;
+        }
+        toHydrate.push(keys[i]!);
+      }
+      if (toHydrate.length > 0) {
+        const hydrated = await this.store.findMany(toHydrate);
+        for (const item of hydrated) {
+          existingMap.set(compositeKey(item.source, item.id), normalizeStoredItem(item));
+        }
+      }
+    } else if (this.store.findMany) {
+      const hydrated = await this.store.findMany(keys);
+      for (const item of hydrated) {
+        existingMap.set(compositeKey(item.source, item.id), normalizeStoredItem(item));
+      }
+    } else {
+      for (const input of normalized) {
+        const stored = await this.store.find(input.source, input.id);
+        if (stored) {
+          existingMap.set(compositeKey(input.source, input.id), normalizeStoredItem(stored));
+        }
+      }
+    }
+
+    const mutations: CommitMutation[] = [];
+
+    for (let i = 0; i < normalized.length; i++) {
+      const input = normalized[i]!;
+      const hash = hashes[i]!;
+      const key = compositeKey(input.source, input.id);
+
+      if (hashMap) {
+        const entry = hashMap.get(key);
+        if (entry && !entry.archivedAt && entry.contentHash && entry.contentHash === hash) {
+          result.unchanged += 1;
+          continue;
+        }
+      }
+
+      const existing = existingMap.get(key) ?? null;
+      const existingTopic = hashMap?.get(key)?.topic ?? null;
       if (existing) {
         const wasArchived = Boolean(existing.archivedAt);
-        if (equal(existingContent(existing), input)) {
-          const events: ItemEvent[] = wasArchived ? [restoredEvent(input, this.now().toISOString())] : [];
+        const contentUnchanged =
+          (Boolean(existing.contentHash) && existing.contentHash === hash) ||
+          equal(existingContent(existing), input);
+
+        if (contentUnchanged) {
           if (wasArchived) {
-            await this.store.commit({ ...existing, archivedAt: undefined }, events);
-            result.events.push(...events);
+            const event = restoredEvent(input, this.now().toISOString());
+            mutations.push({
+              item: { ...existing, archivedAt: undefined },
+              events: [event],
+              contentHash: hash,
+              topic: existingTopic,
+            });
+            result.events.push(event);
+          } else if (this.store.commitBatch && (existing.contentHash === "" || existing.contentHash === null)) {
+            mutations.push({
+              item: existing,
+              events: [],
+              contentHash: hash,
+              topic: existingTopic,
+              backfillOnly: true,
+            });
           }
           result.unchanged += 1;
           continue;
@@ -36,21 +134,36 @@ export class Kernel {
         if (wasArchived) {
           events.unshift(restoredEvent(input, updatedAt));
         }
-        await this.store.commit(
-          { ...structuredClone(input), createdAt: existing.createdAt, updatedAt },
+        mutations.push({
+          item: { ...input, createdAt: existing.createdAt, updatedAt },
           events,
-        );
+          contentHash: hash,
+          topic: existingTopic,
+        });
         result.updated += 1;
         result.events.push(...events);
         continue;
       }
 
       const createdAt = this.now().toISOString();
-      const item: StoredItem = { ...structuredClone(input), createdAt, updatedAt: createdAt };
+      const item: StoredItem = { ...input, createdAt, updatedAt: createdAt };
       const event = creationEvent(input, createdAt);
-      await this.store.commit(item, [event]);
+      mutations.push({ item, events: [event], contentHash: hash, isNew: true });
       result.created += 1;
       result.events.push(event);
+    }
+
+    if (mutations.length > 0) {
+      if (this.store.commitBatch) {
+        await this.store.commitBatch(mutations);
+      } else {
+        for (const mutation of mutations) {
+          if (mutation.backfillOnly) {
+            continue;
+          }
+          await this.store.commit(mutation.item, mutation.events);
+        }
+      }
     }
 
     return result;
@@ -252,7 +365,7 @@ function capabilityValues(facets: Facet[]): Map<string, BoundCapabilityValue> {
 }
 
 function existingContent(item: StoredItem): ItemInput {
-  const { archivedAt: _archivedAt, createdAt: _createdAt, updatedAt: _updatedAt, ...content } = item;
+  const { archivedAt: _archivedAt, createdAt: _createdAt, updatedAt: _updatedAt, contentHash: _contentHash, ...content } = item;
   return content;
 }
 
@@ -262,37 +375,20 @@ function normalizeStoredItem(item: StoredItem): StoredItem {
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     ...(item.archivedAt ? { archivedAt: item.archivedAt } : {}),
+    ...(item.contentHash !== undefined ? { contentHash: item.contentHash } : {}),
   };
 }
 
 function normalizeItem(item: ItemInput): ItemInput {
   return {
-    ...structuredClone(item),
-    facets: item.facets
-      .map((facet) => ({
-        ...structuredClone(facet),
-        capabilities: [...facet.capabilities].sort((left, right) =>
-          `${left.name}:${left.primitive}:${left.field}`.localeCompare(`${right.name}:${right.primitive}:${right.field}`),
-        ),
-      }))
-      .sort((left, right) => left.type.localeCompare(right.type)),
+    ...item,
+    facets: sortFacets(item.facets),
   };
 }
 
 function equal(left: unknown, right: unknown): boolean {
-  return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-}
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
+  if (left === right) {
+    return true;
   }
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, child]) => [key, canonicalize(child)]),
-    );
-  }
-  return value;
+  return canonicalJson(left) === canonicalJson(right);
 }

@@ -76,13 +76,51 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     footNote: `Hosted by ${escapeHtml(config.operator)}. Your data sits on their server; source tokens are encrypted.`,
   });
 
+  // Holds a tenant SQLite handle lease for both the request and any waitUntil
+  // callbacks scheduled during it, so LRU eviction never closes an active DB.
+  async function withLeasedTenant<T>(
+    tenantId: string,
+    ctx: ExecutionContext,
+    fn: (tenantEnv: Env, leasedCtx: ExecutionContext) => Promise<T>,
+  ): Promise<T> {
+    const { env: tenantEnv, release } = tenants.acquire(tenantId);
+    let pendingWaitUntil = 0;
+    let requestDone = false;
+    const maybeRelease = () => {
+      if (requestDone && pendingWaitUntil === 0) {
+        release();
+      }
+    };
+    const leasedCtx = {
+      ...ctx,
+      waitUntil(promise: Promise<unknown>) {
+        pendingWaitUntil += 1;
+        const tracked = Promise.resolve(promise).finally(() => {
+          pendingWaitUntil -= 1;
+          maybeRelease();
+        });
+        ctx.waitUntil(tracked);
+      },
+      passThroughOnException() {
+        ctx.passThroughOnException();
+      },
+      props: ctx.props,
+    } as ExecutionContext;
+    try {
+      return await fn(tenantEnv, leasedCtx);
+    } finally {
+      requestDone = true;
+      maybeRelease();
+    }
+  }
+
   const doorHandler = async (request: Request, _env: HostEnv, ctx: ExecutionContext): Promise<Response> => {
     const props = (ctx as unknown as { props?: DoorProps }).props;
     const account = props?.subject ? control.get(props.subject) : null;
     if (!account) {
       return Response.json({ error: "invalid_token", error_description: "This unicorn account no longer exists." }, { status: 401 });
     }
-    return handleDoor(request, tenants.env(account.id), ctx);
+    return withLeasedTenant(account.id, ctx, (tenantEnv, leasedCtx) => handleDoor(request, tenantEnv, leasedCtx));
   };
 
   const pageHandler = async (request: Request, env: HostEnv, ctx: ExecutionContext): Promise<Response> => {
@@ -127,8 +165,10 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       if (!account) {
         return request.method === "GET" ? redirect(`/login?next=${encodeURIComponent(path + url.search)}`) : new Response("Sign in first.", { status: 401 });
       }
-      const tenantEnv = { ...tenants.env(account.id), OAUTH_PROVIDER: env.OAUTH_PROVIDER } as Env;
-      return defaultFetch(await withBasicAuth(request, tenantEnv.ADMIN_TOKEN), tenantEnv, ctx);
+      return withLeasedTenant(account.id, ctx, async (baseEnv, leasedCtx) => {
+        const tenantEnv = { ...baseEnv, OAUTH_PROVIDER: env.OAUTH_PROVIDER } as Env;
+        return defaultFetch(await withBasicAuth(request, tenantEnv.ADMIN_TOKEN), tenantEnv, leasedCtx);
+      });
     }
     if (path === "/mcp/admin") {
       return Response.json({ error: "not_available", hint: "The admin MCP is available on self-deployed Workers only." }, { status: 404 });
@@ -175,7 +215,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         return renderAuthForm({ mode, ...formBase, error: "That invite code is not valid." });
       }
       try {
-        const created = control.createAccount(email, password);
+        const created = await control.createAccount(email, password);
         tenants.database(created.id); // create and migrate the tenant database now
         log({ event: "account_created", tenant: created.id });
         return startSession(created.id, formNext === "/" ? "/panel" : formNext);
@@ -188,7 +228,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     if (!allowAttempt(ip)) {
       return renderAuthForm({ mode, ...formBase, error: "Too many sign-in attempts. Wait a few minutes and try again." });
     }
-    const verified = control.verifyLogin(email, password);
+    const verified = await control.verifyLogin(email, password);
     if (!verified) return renderAuthForm({ mode, ...formBase, error: "Email or password is incorrect." });
     return startSession(verified.id, formNext === "/" ? "/panel" : formNext);
   }
@@ -255,13 +295,14 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     }
     const session = typeof body.session === "string" ? body.session.trim() : "";
     if (!session || session.length > 4096) return Response.json({ error: "invalid_session" }, { status: 400 });
-    const env = tenants.env(owner.id);
-    const store = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
-    const existing = await store.get("moodle");
-    const baseUrl = typeof body.baseUrl === "string" && /^https:\/\//.test(body.baseUrl) ? body.baseUrl : existing.status === "ok" ? existing.fields.baseUrl ?? env.MOODLE_BASE_URL : env.MOODLE_BASE_URL;
-    await store.save("moodle", { ...(existing.status === "ok" ? existing.fields : {}), baseUrl, session });
-    log({ event: "moodle_session_pushed", tenant: owner.id });
-    return Response.json({ ok: true, baseUrl });
+    return tenants.withEnv(owner.id, async (env) => {
+      const store = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
+      const existing = await store.get("moodle");
+      const baseUrl = typeof body.baseUrl === "string" && /^https:\/\//.test(body.baseUrl) ? body.baseUrl : existing.status === "ok" ? existing.fields.baseUrl ?? env.MOODLE_BASE_URL : env.MOODLE_BASE_URL;
+      await store.save("moodle", { ...(existing.status === "ok" ? existing.fields : {}), baseUrl, session });
+      log({ event: "moodle_session_pushed", tenant: owner.id });
+      return Response.json({ ok: true, baseUrl });
+    });
   }
 
   return {

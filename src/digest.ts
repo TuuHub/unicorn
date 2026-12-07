@@ -71,15 +71,21 @@ export function renderDigest(
 
 // Deadlines in the user's own timezone: a Melbourne-midnight deadline is 13:00Z the
 // previous day, so the UTC date would name the wrong day.
+const dueFormatters = new Map<string, Intl.DateTimeFormat>();
 function formatDue(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    timeZone,
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  let formatter = dueFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      timeZone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    dueFormatters.set(timeZone, formatter);
+  }
+  return formatter.format(new Date(iso));
 }
 
 function link(title: string, url: string | null): string {
@@ -110,15 +116,33 @@ export async function loadDigestSections(db: D1Database, since: string, now: Dat
   const [dueSoon, notices, changes] = await Promise.all([
     db
       .prepare(
-        `SELECT DISTINCT i.title, i.url,
-           json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field')) AS due_at
-         FROM items i
-         JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
-         JOIN json_each(f.capabilities_json) binding
-         WHERE i.archived_at IS NULL
-           AND json_extract(binding.value, '$.primitive') = 'temporal'
-           AND julianday(due_at) BETWEEN julianday(?) AND julianday(?)
-         ORDER BY julianday(due_at)
+        `WITH bounds(ws, we) AS (SELECT ?, ?)
+         SELECT DISTINCT title, url, due_at FROM (
+           SELECT i.title, i.url, i.due_at
+           FROM bounds
+           CROSS JOIN items i
+           WHERE i.archived_at IS NULL
+             AND i.due_at IS NOT NULL
+             AND i.multi_temporal = 0
+             AND i.content_hash IS NOT NULL
+             AND i.due_at >= bounds.ws AND i.due_at <= bounds.we
+           UNION ALL
+           SELECT i.title, i.url,
+             IIF(
+               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))) IS NOT NULL,
+               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))),
+               json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))
+             ) AS due_at
+           FROM items i
+           CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
+           CROSS JOIN json_each(f.capabilities_json) binding
+           CROSS JOIN bounds
+           WHERE i.archived_at IS NULL
+             AND (i.multi_temporal = 1 OR i.content_hash IS NULL)
+             AND json_extract(binding.value, '$.primitive') = 'temporal'
+             AND julianday(json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))) BETWEEN julianday(bounds.ws) AND julianday(bounds.we)
+         )
+         ORDER BY julianday(due_at) ASC
          LIMIT 20`,
       )
       .bind(now.toISOString(), dueSoonEnd)
@@ -147,15 +171,20 @@ export async function loadDigestSections(db: D1Database, since: string, now: Dat
 
 // "YYYY-MM-DD" and the local hour for `now` in an IANA timezone, using Intl
 // instead of a date library (Workers ships full ICU).
+const localPartsFormatters = new Map<string, Intl.DateTimeFormat>();
 export function localDateParts(now: Date, timeZone: string): { date: string; hour: number } {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-  });
+  let formatter = localPartsFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    });
+    localPartsFormatters.set(timeZone, formatter);
+  }
   const map: Record<string, string> = {};
   for (const part of formatter.formatToParts(now)) {
     map[part.type] = part.value;
