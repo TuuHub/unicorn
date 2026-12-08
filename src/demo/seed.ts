@@ -6,8 +6,8 @@
 // the change feed are exactly what real syncs would produce. Memory goes through the real memory
 // writer and activity log, so ids, history and the panel's Changes feed are real too.
 //
-// Runtime-neutral: the demo Worker reseeds itself once a day (src/runtime/cycle.ts, UNICORN_DEMO),
-// and `npm run seed:local` uses the same function against the local D1.
+// Runtime-neutral: the demo Worker reseeds itself once a day (src/runtime/cycle.ts, UNICORN_DEMO)
+// through seedDemoVia, and `npm run seed:local` uses seedDemo directly against the local D1.
 
 import { D1ActivityLog } from "../activity";
 import { trackMemoryWrite, writeMemory, type MemoryOperation, type MemoryTarget } from "../agent-memory";
@@ -411,6 +411,8 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   await memory.touch(used.slice(0, 2));
   await new D1MemoryStore(db, () => ago(0.1)).touch(used.slice(0, 1));
 
+  await orderActivityByTime(db);
+
   const seededAt = now.toISOString();
   await db
     .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('demo_seeded_at', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
@@ -422,12 +424,96 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   return { items: counts?.items ?? 0, changes: counts?.changes ?? 0, memory: counts?.memory ?? 0, seededAt };
 }
 
+// The seed writes memory history after the tool calls, with earlier clocks; real rows arrive in
+// time order, and the Activity page lists by id. Renumber by time, keeping undo links intact.
+async function orderActivityByTime(db: D1Database): Promise<void> {
+  const { results } = await db.prepare("SELECT * FROM activity_log ORDER BY at, id").all<Record<string, unknown> & { id: number; detail_json: string | null }>();
+  const ids = new Map(results.map((row, index) => [row.id, index + 1]));
+  const statements: D1PreparedStatement[] = [db.prepare("DELETE FROM activity_log")];
+  for (const [index, row] of results.entries()) {
+    let detail = row.detail_json;
+    if (detail) {
+      const parsed = JSON.parse(detail) as { undo?: unknown };
+      if (typeof parsed.undo === "number") detail = JSON.stringify({ ...parsed, undo: ids.get(parsed.undo) ?? parsed.undo });
+    }
+    statements.push(
+      db
+        .prepare("INSERT INTO activity_log (id, at, kind, name, status, error_code, duration_ms, actor, via, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(index + 1, row.at, row.kind, row.name, row.status, row.error_code ?? null, row.duration_ms ?? null, row.actor ?? null, row.via ?? null, detail),
+    );
+  }
+  await db.batch(statements);
+}
+
 /** Reseeds when the demo data is from before today (Melbourne), so dates always read as "now". */
-export async function reseedDemoIfStale(db: D1Database, now: Date = new Date()): Promise<DemoSeedResult | null> {
+export async function reseedDemoIfStale(
+  db: D1Database,
+  now: Date = new Date(),
+  seed: (now: Date) => Promise<DemoSeedResult> = (at) => seedDemo(db, at),
+): Promise<DemoSeedResult | null> {
   const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'demo_seeded_at'").first<{ value_json: string }>();
   const seededAt = row ? (JSON.parse(row.value_json) as string) : null;
   if (seededAt && now.getTime() - Date.parse(seededAt) < 20 * HOUR) return null;
-  return seedDemo(db, now);
+  return seed(now);
+}
+
+/**
+ * Seeds `target` by building the semester in `scratch`, an empty database, and copying the
+ * result over in one batch. The Worker needs this: D1 allows 1000 queries per invocation and a
+ * seed makes about 4000, while a Durable Object's own SQLite (src/demo/scratch-d1.ts) has no cap.
+ */
+export async function seedDemoVia(target: D1Database, scratch: D1Database, now: Date = new Date()): Promise<DemoSeedResult> {
+  await cloneSchema(target, scratch);
+  const result = await seedDemo(scratch, now);
+  await copyDemo(scratch, target);
+  return result;
+}
+
+/** Creates `target`'s tables, indexes, FTS tables and triggers in the empty `scratch`. */
+export async function cloneSchema(target: D1Database, scratch: D1Database): Promise<void> {
+  const { results } = await target
+    .prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, rowid")
+    .all<{ type: string; name: string; sql: string }>();
+  const virtuals = results.filter((row) => row.type === "table" && /^CREATE VIRTUAL TABLE/i.test(row.sql)).map((row) => row.name);
+  for (const row of results) {
+    // SQLite and Cloudflare internals, wrangler's migration ledger, and FTS shadow tables (an FTS
+    // table creates its own).
+    if (/^(sqlite_|_cf_|d1_)/i.test(row.name)) continue;
+    if (virtuals.some((name) => row.name.startsWith(`${name}_`))) continue;
+    await scratch.prepare(row.sql).run();
+  }
+}
+
+const COPY_CHUNK_CHARS = 60_000;
+
+/** Replaces the demo tables (and the demo marker setting) in `target` with `scratch`'s rows, atomically. */
+export async function copyDemo(scratch: D1Database, target: D1Database): Promise<void> {
+  // Deletes first, children before parents; the copy then refills parents before children.
+  const statements: D1PreparedStatement[] = [target.prepare("PRAGMA defer_foreign_keys = on")];
+  for (const table of DEMO_TABLES) statements.push(target.prepare(`DELETE FROM "${table}"`));
+  statements.push(target.prepare("DELETE FROM settings WHERE key = 'demo_seeded_at'"));
+  const sources: Array<[string, string]> = [...[...DEMO_TABLES].reverse().map((table): [string, string] => [table, `SELECT * FROM "${table}"`]), ["settings", "SELECT * FROM settings WHERE key = 'demo_seeded_at'"]];
+  for (const [table, query] of sources) {
+    const rows = await scratch.prepare(query).all<Record<string, unknown>>();
+    if (rows.results.length === 0) continue;
+    const columns = Object.keys(rows.results[0]!);
+    const insert = `INSERT INTO "${table}" (${columns.map((column) => `"${column}"`).join(", ")}) SELECT ${columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(", ")} FROM json_each(?)`;
+    let chunk: unknown[][] = [];
+    let size = 0;
+    const flush = () => {
+      if (chunk.length) statements.push(target.prepare(insert).bind(JSON.stringify(chunk)));
+      chunk = [];
+      size = 0;
+    };
+    for (const row of rows.results) {
+      const values = columns.map((column) => row[column] ?? null);
+      size += JSON.stringify(values).length;
+      chunk.push(values);
+      if (size > COPY_CHUNK_CHARS) flush();
+    }
+    flush();
+  }
+  await target.batch(statements);
 }
 
 function moodleCourse(unit: Unit): ItemInput {

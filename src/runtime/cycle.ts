@@ -16,7 +16,8 @@ import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { D1MemoryStore } from "../memory";
 import { refreshTermMemory } from "../term";
-import { reseedDemoIfStale, seedDemo } from "../demo/seed";
+import { reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
+import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
 
 // ADR-0034: no model runtime. ADR-0055 brought notifications back as deterministic rules; their
@@ -88,6 +89,15 @@ export class Scheduler {
     if (request.method === "DELETE" && url.pathname === "/stop") {
       await this.state.storage.deleteAlarm();
       return Response.json({ scheduled: false });
+    }
+    // The demo deployment's reseed runs here, in its own instance ("demo-seed", never the
+    // scheduler's), whose storage is only scratch space: see seedDemoVia.
+    if (request.method === "POST" && url.pathname === "/demo-seed" && this.env.UNICORN_DEMO === "1") {
+      await this.state.storage.deleteAll();
+      const at = url.searchParams.get("at");
+      const result = await seedDemoVia(this.env.DB, scratchD1(this.state.storage), at ? new Date(at) : new Date());
+      await this.state.storage.deleteAll();
+      return Response.json(result);
     }
     if (request.method === "GET" && url.pathname === "/status") {
       const nextAlarm = await this.state.storage.getAlarm();
@@ -200,7 +210,13 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
 // The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old
 // (or on "Sync now") and records a cycle that looks like a healthy sync of Moodle and Ed.
 async function runDemoCycle(env: Env, forceSync: boolean, now: () => Date): Promise<CycleResult> {
-  const seeded = forceSync ? await seedDemo(env.DB, now()) : await reseedDemoIfStale(env.DB, now());
+  const seed = async (at: Date): Promise<DemoSeedResult> => {
+    const stub = env.SCHEDULER.get(env.SCHEDULER.idFromName("demo-seed"));
+    const response = await stub.fetch(new Request(`https://scheduler/demo-seed?at=${encodeURIComponent(at.toISOString())}`, { method: "POST" }));
+    if (!response.ok) throw new Error(`demo seed failed: ${response.status}`);
+    return (await response.json()) as DemoSeedResult;
+  };
+  const seeded = forceSync ? await seed(now()) : await reseedDemoIfStale(env.DB, now(), seed);
   const at = now().toISOString();
   const sources: SourceCycleResult[] = ["campus-moodle", "campus-ed"].map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
   const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };
