@@ -1,0 +1,1055 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+import { ControlStore } from "../server/control";
+import { wrapSqliteD1 } from "../server/sqlite-d1";
+import { TenantManager } from "../server/tenants";
+import { canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
+import { loadDigestSections } from "../src/digest";
+import { D1ItemStore } from "../src/kernel/d1-item-store";
+import { normalizeIsoTimestamp } from "../src/kernel/item-fields";
+import { Kernel } from "../src/kernel/kernel";
+import type { ItemInput } from "../src/kernel/types";
+import { D1McpRepository } from "../src/mcp/d1-repository";
+import { buildFtsOrQuery, D1DoorRepository } from "../src/mcp/door-repository";
+
+const MIGRATIONS_DIR = path.resolve(__dirname, "../migrations");
+
+function openMigratedDb(stopBefore?: string): { raw: DatabaseSync; db: D1Database } {
+  const raw = new DatabaseSync(":memory:");
+  const files = readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+  for (const file of files) {
+    if (stopBefore && file === stopBefore) break;
+    raw.exec(readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
+  }
+  return { raw, db: wrapSqliteD1(raw) };
+}
+
+function makeItem(index: number, overrides: Partial<ItemInput> = {}): ItemInput {
+  return {
+    source: "campus-moodle",
+    id: `assessment:${index}`,
+    kind: "assessment",
+    title: `Algorithms Assignment ${index}`,
+    timestamp: "2026-12-01T00:00:00.000Z",
+    url: `https://learning.example/mod/assign/${index}`,
+    body: `Submitted details for Algorithms Assignment ${index}. Covers dynamic programming and graph algorithms.`,
+    raw: { id: index },
+    facets: [
+      {
+        type: "deadline",
+        data: { dueAt: "2026-12-15T12:00:00+02:00" },
+        capabilities: [{ name: "deadline", primitive: "temporal", field: "dueAt" }],
+      },
+      {
+        type: "submission",
+        data: { status: "not_submitted" },
+        capabilities: [{ name: "submission", primitive: "state", field: "status" }],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("performance optimizations regression suite", () => {
+  it("SqliteD1Database caches statements, uses direct write metadata, and preserves batch/RETURNING semantics", async () => {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)");
+    const prepareSpy = vi.spyOn(raw, "prepare");
+    const db = wrapSqliteD1(raw);
+
+    const inserts = Array.from({ length: 20 }, (_, i) => db.prepare("INSERT INTO t (name) VALUES (?)").bind(`row-${i}`));
+    const batchResults = await db.batch(inserts);
+    expect(batchResults).toHaveLength(20);
+    expect(batchResults[0]!.meta.changes).toBe(1);
+    expect(batchResults[19]!.meta.last_row_id).toBe(20);
+
+    for (let i = 0; i < 10; i++) {
+      const row = await db.prepare("SELECT id, name FROM t WHERE name = ?").bind(`row-${i}`).first<{ id: number; name: string }>();
+      expect(row?.name).toBe(`row-${i}`);
+    }
+
+    const preparedSqls = prepareSpy.mock.calls.map(([sql]) => String(sql));
+    expect(preparedSqls.some((sql) => /SELECT\s+changes\(\)/i.test(sql))).toBe(false);
+    expect(preparedSqls.filter((sql) => sql === "INSERT INTO t (name) VALUES (?)")).toHaveLength(1);
+    expect(preparedSqls.filter((sql) => sql === "SELECT id, name FROM t WHERE name = ?")).toHaveLength(1);
+
+    const returning = await db.prepare("INSERT INTO t (name) VALUES (?) RETURNING id, name").bind("ret-row").all<{ id: number; name: string }>();
+    expect(returning.results).toEqual([{ id: 21, name: "ret-row" }]);
+
+    // CTE writes with RETURNING must be classified as writes (accurate meta + epoch bump).
+    const epochBeforeCte = getTenantCache(db).dataEpoch;
+    const cteReturning = await db
+      .prepare("WITH seed AS (SELECT 'cte-row' AS n) INSERT INTO t (name) SELECT n FROM seed RETURNING id, name")
+      .all<{ id: number; name: string }>();
+    expect(cteReturning.results).toEqual([{ id: 22, name: "cte-row" }]);
+    expect(cteReturning.meta.changes).toBe(1);
+    expect(cteReturning.meta.changed_db).toBe(true);
+    expect(getTenantCache(db).dataEpoch).toBeGreaterThan(epochBeforeCte);
+
+    // Cross-request caching is only enabled for local single-process wrapSqliteD1 handles.
+    expect(canCacheAcrossRequests(db)).toBe(true);
+    expect(canCacheAcrossRequests({} as D1Database)).toBe(false);
+
+    await expect(
+      db.batch([
+        db.prepare("INSERT INTO t (name) VALUES (?)").bind("atomic-ok"),
+        db.prepare("INSERT INTO t (name) VALUES (?)").bind("row-0"),
+      ]),
+    ).rejects.toThrow();
+    expect(await db.prepare("SELECT name FROM t WHERE name = ?").bind("atomic-ok").first()).toBeNull();
+  });
+
+  it("ControlStore uses async scrypt and range-bound deleteAccount KV cleanup without touching sibling tenants", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const a = await control.createAccount("a@uni.edu", "correct-horse-1");
+    const b = await control.createAccount("b@uni.edu", "correct-horse-2");
+
+    expect((await control.verifyLogin("a@uni.edu", "correct-horse-1"))?.id).toBe(a.id);
+    expect(await control.verifyLogin("a@uni.edu", "wrong-password")).toBeNull();
+    expect(await control.verifyLogin("missing@uni.edu", "correct-horse-1")).toBeNull();
+
+    const kv = control.kv();
+    await kv.put(`grant:${a.id}:g1`, "secret-a");
+    await kv.put(`token:${a.id}:t1`, "tok-a");
+    await kv.put(`grant:${a.id}2:g1`, "sibling-prefix");
+    await kv.put(`grant:${b.id}:g1`, "secret-b");
+
+    control.deleteAccount(a.id);
+
+    expect(await kv.get(`grant:${a.id}:g1`)).toBeNull();
+    expect(await kv.get(`token:${a.id}:t1`)).toBeNull();
+    expect(await kv.get(`grant:${a.id}2:g1`)).toBe("sibling-prefix");
+    expect(await kv.get(`grant:${b.id}:g1`)).toBe("secret-b");
+  });
+
+  it("TenantManager enforces LRU eviction on file-backed tenants and preserves persisted state", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-perf-tenants-"));
+    try {
+      const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+      const a = await control.createAccount("t1@uni.edu", "password-111");
+      const b = await control.createAccount("t2@uni.edu", "password-222");
+      const c = await control.createAccount("t3@uni.edu", "password-333");
+      const manager = new TenantManager(
+        DatabaseSync,
+        control,
+        { dataDir: dir, migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example", maxOpenTenants: 2 },
+        control.kv(),
+      );
+
+      await manager.database(a.id).prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('k', '\"v1\"', '2026-12-06T00:00:00Z')").run();
+      manager.database(b.id);
+      manager.database(c.id);
+
+      const row = await manager.database(a.id).prepare("SELECT value_json FROM settings WHERE key = 'k'").first<{ value_json: string }>();
+      expect(row?.value_json).toBe('"v1"');
+      manager.closeAll();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migration 0019 backfills materialized columns, handles 0018->0019 CJK/multi-temporal/non-UTC upgrades, and preserves 0013 view semantics", async () => {
+    const { raw, db } = openMigratedDb("0019_perf_indexes_and_fts.sql");
+    const futureIso = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    const futureOffsetIso = futureIso.replace(/\.\d+Z$/, "+00:00");
+    raw.exec(`
+      INSERT INTO items (source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at, course, bucket)
+      VALUES
+        ('campus-ed', 'thread:99', 'thread', 'Exam Preparation Guide', '2026-12-01T00:00:00Z', 'https://ed.example/99',
+         'Submitted algorithm notes\r\n\tand 期末考试 instructions for dynamic programming.', '{}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'FIT2004', 'course/FIT2004/general'),
+        ('campus-ed', 'thread:ann', 'thread', 'Pinned Student Notice', '2026-12-02T00:00:00Z', NULL,
+         'Announcement without staff author', '{"type":"announcement"}', '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z', 'FIT2004', 'course/FIT2004/general'),
+        ('gmail', 'msg:pre-mention', 'email', 'Offering Mention', '2026-12-03T00:00:00Z', NULL,
+         'Check FIT2004_S2_2026', '{}', '2026-12-03T00:00:00Z', '2026-12-03T00:00:00Z', NULL, NULL);
+      INSERT INTO facets (source, item_id, type, data_json, capabilities_json)
+      VALUES
+        ('campus-ed', 'thread:99', 'a-empty-deadline', '{"dueAt":null}', '[{"name":"deadline","primitive":"temporal","field":"dueAt"}]'),
+        ('campus-ed', 'thread:99', 'a-empty-state', '{"status":null}', '[{"name":"state","primitive":"state","field":"status"}]'),
+        ('campus-ed', 'thread:99', 'deadline', '{"dueAt":"2026-12-20T11:00:00+02:00"}', '[{"name":"deadline","primitive":"temporal","field":"dueAt"}]'),
+        ('campus-ed', 'thread:99', 'submission', '{"status":"submitted"}', '[{"name":"submission","primitive":"state","field":"status"}]'),
+        ('campus-ed', 'thread:99', 'author', '{"authorRole":"instructor"}', '[]'),
+        ('gmail', 'msg:pre-mention', 'course-mention', '{"codes":["FIT2004_S2_2026","fit 2004","COMP1511-T3-2025"]}', '[]');
+    `);
+
+    raw.exec(readFileSync(path.join(MIGRATIONS_DIR, "0019_perf_indexes_and_fts.sql"), "utf8"));
+
+    // Dead changes.course column must NOT be added.
+    const changeCols = (raw.prepare("PRAGMA table_info(changes)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(changeCols).not.toContain("course");
+
+    const backfilled = await db
+      .prepare("SELECT due_at, state, is_staff, snippet FROM items WHERE item_id = 'thread:99'")
+      .first<{ due_at: string; state: string; is_staff: number; snippet: string }>();
+    expect(backfilled).toEqual({
+      due_at: "2026-12-20T09:00:00.000Z",
+      state: "submitted",
+      is_staff: 1,
+      snippet: "Submitted algorithm notes   and 期末考试 instructions for dynamic programming.",
+    });
+
+    const mentionBackfilled = await db
+      .prepare("SELECT mention_codes FROM items WHERE item_id = 'msg:pre-mention'")
+      .first<{ mention_codes: string }>();
+    expect(mentionBackfilled?.mention_codes).toBe("|FIT2004|COMP1511|");
+
+    // v_items.staff matches original 0013 author-role semantics (0 for announcement without staff author).
+    const vItem = await db.prepare("SELECT due_at, state, staff FROM v_items WHERE item_id = 'thread:99'").first<{ due_at: string; state: string; staff: number }>();
+    expect(vItem).toEqual({ due_at: "2026-12-20T09:00:00.000Z", state: "submitted", staff: 1 });
+    const vAnn = await db.prepare("SELECT staff FROM v_items WHERE item_id = 'thread:ann'").first<{ staff: number }>();
+    expect(vAnn).toEqual({ staff: 0 });
+
+    // Raw SQL insert with content_hash IS NULL still surfaces in v_upcoming and v_buckets.
+    raw.exec(`
+      INSERT INTO items (source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at, course, bucket)
+      VALUES ('campus-moodle', 'raw:upcoming', 'assessment', 'Raw Upcoming', '${futureIso}', NULL, '', '{}', '${futureIso}', '${futureIso}', 'FIT2004', 'course/FIT2004/raw-upcoming');
+      INSERT INTO facets (source, item_id, type, data_json, capabilities_json)
+      VALUES ('campus-moodle', 'raw:upcoming', 'deadline', '{"dueAt":"${futureOffsetIso}"}', '[{"name":"deadline","primitive":"temporal","field":"dueAt"}]');
+    `);
+    const vUpcoming = await db.prepare("SELECT item_id, due_at FROM v_upcoming WHERE item_id = 'raw:upcoming'").first<{ item_id: string; due_at: string }>();
+    expect(vUpcoming?.item_id).toBe("raw:upcoming");
+    const vBucket = await db.prepare("SELECT bucket, next_due FROM v_buckets WHERE bucket = 'course/FIT2004/raw-upcoming'").first<{ bucket: string; next_due: string }>();
+    expect(vBucket?.next_due).toBeTruthy();
+
+    // Pre-existing CJK item (cjk_text = NULL after 0018->0019) is immediately recalled via FTS5 without LIKE fallback.
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const doorRepo = new D1DoorRepository(db);
+    const mcpRepo = new D1McpRepository(db);
+
+    expect((await doorRepo.searchItems({ query: "期末考试", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("i.title LIKE"))).toBe(false);
+    expect((await doorRepo.searchItems({ query: "algor", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    expect((await doorRepo.searchItems({ query: "submitting", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    expect((await doorRepo.searchItems({ query: "FIT2004 prep", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    expect((await mcpRepo.searchItems({ query: "algor", limit: 10 })).map((i) => i.id)).toContain("thread:99");
+    expect((await mcpRepo.searchItems({ query: "期末考试", limit: 10 })).map((i) => i.id)).toContain("thread:99");
+
+    // Unchanged re-ingest of a pre-existing item with content_hash = '' backfills content_hash & cjk_text with zero events.
+    const store = new D1ItemStore(db);
+    const kernel = new Kernel(store);
+    const existingAnn = await store.find("campus-ed", "thread:ann");
+    expect(existingAnn?.contentHash).toBe("");
+    const reingest = await kernel.ingest([
+      {
+        source: existingAnn!.source,
+        id: existingAnn!.id,
+        kind: existingAnn!.kind,
+        title: existingAnn!.title,
+        timestamp: existingAnn!.timestamp,
+        body: existingAnn!.body,
+        raw: existingAnn!.raw,
+        facets: existingAnn!.facets,
+      },
+    ]);
+    expect(reingest.unchanged).toBe(1);
+    expect(reingest.events).toHaveLength(0);
+    const migratedHash = await db.prepare("SELECT content_hash, cjk_text FROM items WHERE item_id = 'thread:ann'").first<{ content_hash: string; cjk_text: string }>();
+    expect(migratedHash?.content_hash).toMatch(/^[0-9a-f]{32}$/);
+    expect(migratedHash?.cjk_text).toBe("");
+  });
+
+  it("D1McpRepository.listUpcoming evaluates each temporal binding accurately and buildFtsOrQuery falls back on 1-char CJK", async () => {
+    expect(buildFtsOrQuery(["exam", "考"])).toBeNull();
+    expect(buildFtsOrQuery(["exam", "期末"])).toBe('("exam"* OR (cjk_text : "期末"))');
+
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const pastIso = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString();
+    const soonIso = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "quiz:multi-temporal",
+        kind: "quiz",
+        title: "Multi-window Quiz",
+        timestamp: pastIso,
+        raw: {},
+        facets: [
+          {
+            type: "a-opens",
+            data: { opensAt: pastIso },
+            capabilities: [{ name: "opens", primitive: "temporal", field: "opensAt" }],
+          },
+          {
+            type: "z-deadline",
+            data: { dueAt: soonIso },
+            capabilities: [{ name: "deadline", primitive: "temporal", field: "dueAt" }],
+          },
+        ],
+      },
+    ]);
+
+    const mcpRepo = new D1McpRepository(db);
+    const upcoming = await mcpRepo.listUpcoming({ days: 7, includeOverdue: false, limit: 10 });
+    expect(upcoming).toEqual([
+      expect.objectContaining({
+        itemId: "quiz:multi-temporal",
+        facetType: "z-deadline",
+        capability: "deadline",
+        dueAt: soonIso,
+      }),
+    ]);
+  });
+
+  it("Kernel.ingest uses findHashes fast-path for unchanged items and preserves diff/restore/materialized columns", async () => {
+    const { db } = openMigratedDb();
+    const store = new D1ItemStore(db);
+    const findManySpy = vi.spyOn(store, "findMany");
+    const commitBatchSpy = vi.spyOn(store, "commitBatch");
+    const kernel = new Kernel(store);
+    const items = Array.from({ length: 25 }, (_, i) => makeItem(i));
+
+    const first = await kernel.ingest(items);
+    expect(first.created).toBe(25);
+    expect(first.events).toHaveLength(25);
+    expect(commitBatchSpy).toHaveBeenCalledTimes(1);
+
+    const row = await db.prepare("SELECT due_at, state, content_hash FROM items WHERE item_id = 'assessment:0'").first<{ due_at: string; state: string; content_hash: string }>();
+    expect(row?.due_at).toBe("2026-12-15T10:00:00.000Z");
+    expect(row?.state).toBe("not_submitted");
+    expect(row?.content_hash).toMatch(/^[0-9a-f]{32}$/);
+
+    findManySpy.mockClear();
+    commitBatchSpy.mockClear();
+    const second = await kernel.ingest(items);
+    expect(second.unchanged).toBe(25);
+    expect(second.updated).toBe(0);
+    expect(second.events).toHaveLength(0);
+    expect(findManySpy).not.toHaveBeenCalled();
+    expect(commitBatchSpy).not.toHaveBeenCalled();
+
+    const updatedItems = items.map((item, i) =>
+      i === 0
+        ? makeItem(0, {
+            facets: [
+              { type: "deadline", data: { dueAt: "2026-12-18T12:00:00Z" }, capabilities: [{ name: "deadline", primitive: "temporal", field: "dueAt" }] },
+              { type: "submission", data: { status: "submitted" }, capabilities: [{ name: "submission", primitive: "state", field: "status" }] },
+            ],
+          })
+        : item,
+    );
+    const third = await kernel.ingest(updatedItems);
+    expect(third.unchanged).toBe(24);
+    expect(third.updated).toBe(1);
+    expect(third.events.map((e) => e.type).sort()).toEqual(["deadline.changed", "state.changed"]);
+    const afterRow = await db.prepare("SELECT due_at, state FROM items WHERE item_id = 'assessment:0'").first<{ due_at: string; state: string }>();
+    expect(afterRow).toEqual({ due_at: "2026-12-18T12:00:00.000Z", state: "submitted" });
+  });
+
+  it("indexes CJK bigrams in items_fts without LIKE fallback and eliminates course() json_each scan via mention_codes", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "course:fit2004",
+        kind: "course",
+        title: "FIT2004 Algorithms",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:cjk-exact",
+        kind: "thread",
+        title: "FIT2004 期中考试复习指南",
+        timestamp: "2026-12-02T00:00:00.000Z",
+        body: "请查看第一次作业提交说明",
+        raw: {},
+        facets: [],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:cjk-split",
+        kind: "thread",
+        title: "期中安排和期末考试通知",
+        timestamp: "2026-12-02T01:00:00.000Z",
+        body: "期中放假，后面再考试",
+        raw: {},
+        facets: [],
+      },
+      {
+        source: "gmail",
+        id: "msg:mention-1",
+        kind: "email",
+        title: "Lab partner for FIT2004 and MAT1830",
+        timestamp: "2026-12-03T00:00:00.000Z",
+        body: "Hi, want to pair on FIT2004?",
+        raw: {},
+        facets: [{ type: "course-mention", data: { codes: ["fit2004", "MAT1830"] }, capabilities: [] }],
+      },
+    ]);
+
+    const cjkRow = await db.prepare("SELECT cjk_text FROM items WHERE item_id = 'thread:cjk-exact'").first<{ cjk_text: string }>();
+    expect(cjkRow?.cjk_text).toContain("期中 中考 考试 试复 复习");
+
+    const mentionRow = await db.prepare("SELECT mention_codes FROM items WHERE item_id = 'msg:mention-1'").first<{ mention_codes: string }>();
+    expect(mentionRow?.mention_codes).toBe("|FIT2004|MAT1830|");
+
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const doorRepo = new D1DoorRepository(db);
+
+    const exactHits = await doorRepo.searchItems({ query: "期中考试", limit: 10 });
+    expect(exactHits.map((item) => item.itemId)).toEqual(["thread:cjk-exact"]);
+    expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("i.title LIKE"))).toBe(false);
+
+    const mixedHits = await doorRepo.searchItems({ query: "FIT2004 作业", limit: 10 });
+    expect(mixedHits.map((item) => item.itemId)).toEqual(["thread:cjk-exact"]);
+
+    const singleCharHits = await doorRepo.searchItems({ query: "考", limit: 10 });
+    expect(singleCharHits.length).toBeGreaterThanOrEqual(2);
+
+    prepareSpy.mockClear();
+    const courseView = await doorRepo.course("FIT2004");
+    expect(courseView.unlabeled.map((item) => item.itemId)).toContain("msg:mention-1");
+    expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("json_each"))).toBe(false);
+
+    // labelItems with a CJK topic updates cjk_text so the topic is immediately FTS5-searchable.
+    await doorRepo.labelItems(
+      [{ source: "gmail", itemId: "msg:mention-1", bucket: "course/FIT2004/general", topic: "实验分组" }],
+      "client",
+    );
+    prepareSpy.mockClear();
+    const topicHits = await doorRepo.searchItems({ query: "实验分组", limit: 10 });
+    expect(topicHits.map((item) => item.itemId)).toContain("msg:mention-1");
+    expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("i.title LIKE"))).toBe(false);
+  });
+
+  it("refreshes ALL materialized columns when promoting an empty content_hash row (rolling deploy safety)", async () => {
+    const { db } = openMigratedDb();
+    const store = new D1ItemStore(db);
+    const kernel = new Kernel(store);
+    const initial = makeItem(1, {
+      body: "Fresh spec body after rolling deploy",
+      facets: [
+        { type: "deadline", data: { dueAt: "2026-12-20T09:00:00Z" }, capabilities: [{ name: "deadline", primitive: "temporal", field: "dueAt" }] },
+        { type: "submission", data: { status: "submitted" }, capabilities: [{ name: "submission", primitive: "state", field: "status" }] },
+        { type: "course-mention", data: { codes: ["FIT2004"] }, capabilities: [] },
+      ],
+    });
+    await kernel.ingest([initial]);
+
+    // Simulate a pre-0019 / rolling-deploy row whose facets & body match the new
+    // ingest (so Kernel marks it backfillOnly) but whose materialized columns are stale.
+    await db
+      .prepare(
+        `UPDATE items
+         SET content_hash = '', due_at = '2026-01-01T00:00:00.000Z', state = 'stale',
+             snippet = 'old snippet', mention_codes = NULL, is_staff = 0, cjk_text = NULL
+         WHERE source = ? AND item_id = ?`,
+      )
+      .bind(initial.source, initial.id)
+      .run();
+
+    await kernel.ingest([initial]);
+
+    const promoted = await db
+      .prepare("SELECT due_at, state, snippet, mention_codes, content_hash, cjk_text FROM items WHERE source = ? AND item_id = ?")
+      .bind(initial.source, initial.id)
+      .first<{ due_at: string; state: string; snippet: string; mention_codes: string; content_hash: string; cjk_text: string }>();
+    expect(promoted?.due_at).toBe("2026-12-20T09:00:00.000Z");
+    expect(promoted?.state).toBe("submitted");
+    expect(promoted?.snippet).toBe("Fresh spec body after rolling deploy");
+    expect(promoted?.mention_codes).toBe("|FIT2004|");
+    expect(promoted?.content_hash).toMatch(/^[0-9a-f]{32}$/);
+    expect(promoted?.cjk_text).toBe("");
+  });
+
+  it("never evicts an actively leased tenant SQLite handle under LRU pressure", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-tenant-lease-"));
+    try {
+      const controlDb = new DatabaseSync(path.join(dir, "control.sqlite"));
+      const control = new ControlStore(controlDb, "a".repeat(64));
+      const a1 = await control.createAccount("t1@example.com", "pw-12345678");
+      const a2 = await control.createAccount("t2@example.com", "pw-12345678");
+      const a3 = await control.createAccount("t3@example.com", "pw-12345678");
+      const tenants = new TenantManager(
+        DatabaseSync,
+        control,
+        { dataDir: dir, migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://m.example", maxOpenTenants: 2 },
+        {} as KVNamespace,
+      );
+
+      // Acquire a1 (simulates in-flight sync or MCP request)
+      const lease1 = tenants.acquire(a1.id);
+      // Open a2 and a3 — exceeds maxOpenTenants=2; a2 is idle so it may be evicted,
+      // but leased a1 MUST stay open and usable!
+      await tenants.database(a2.id).prepare("SELECT 1").first();
+      await tenants.database(a3.id).prepare("SELECT 1").first();
+
+      const stillWorks = await lease1.env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
+      expect(stillWorks?.ok).toBe(1);
+
+      // Releasing lease1 triggers idle eviction cleanly without errors
+      lease1.release();
+      tenants.closeAll();
+      controlDb.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses conditional CAS updates during CJK backfill so concurrent edits are never overwritten", async () => {
+    const { db } = openMigratedDb();
+    const store = new D1ItemStore(db);
+    const kernel = new Kernel(store);
+    await kernel.ingest([
+      {
+        source: "campus-ed",
+        id: "thread:race",
+        kind: "thread",
+        title: "旧标题",
+        body: "旧正文",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+    ]);
+    await db.prepare("UPDATE items SET cjk_text = NULL WHERE item_id = 'thread:race'").run();
+
+    // Intercept batch() to simulate a concurrent ingest updating the row right
+    // after ensureCjkBackfilled's SELECT and before its conditional UPDATE runs.
+    const origBatch = db.batch.bind(db);
+    let injected = false;
+    const batchSpy = vi.spyOn(db, "batch").mockImplementation(async (stmts) => {
+      if (!injected) {
+        injected = true;
+        await db
+          .prepare("UPDATE items SET title = '新标题', body = '期末考试', cjk_text = '新标 标题 期末 末考 考试' WHERE item_id = 'thread:race'")
+          .run();
+      }
+      return origBatch(stmts);
+    });
+
+    const doorRepo = new D1DoorRepository(db);
+    const hits = await doorRepo.searchItems({ query: "期末考试", limit: 10 });
+    batchSpy.mockRestore();
+
+    expect(hits.map((h) => h.itemId)).toContain("thread:race");
+    const row = await db.prepare("SELECT cjk_text FROM items WHERE item_id = 'thread:race'").first<{ cjk_text: string }>();
+    expect(row?.cjk_text).toBe("新标 标题 期末 末考 考试");
+  });
+
+  it("detects CTE writes with column lists and [NOT] MATERIALIZED and bumps Hosted epochs across first/all/raw/run", async () => {
+    const { db } = openMigratedDb();
+    const beforeRun = getTenantCache(db).dataEpoch;
+    await db
+      .prepare(
+        `WITH src(k, v) AS NOT MATERIALIZED (SELECT 'cte_run', '{"ok":true}')
+         INSERT INTO settings (key, value_json, updated_at)
+         SELECT k, v, '2026-12-01T00:00:00Z' FROM src
+         RETURNING key`,
+      )
+      .first();
+    expect(getTenantCache(db).dataEpoch).toBeGreaterThan(beforeRun);
+
+    const beforeAll = getTenantCache(db).dataEpoch;
+    await db
+      .prepare(
+        `WITH src(k, v) AS MATERIALIZED (SELECT 'cte_all', '{"ok":true}')
+         INSERT INTO settings (key, value_json, updated_at)
+         SELECT k, v, '2026-12-01T00:00:00Z' FROM src
+         RETURNING key`,
+      )
+      .all();
+    expect(getTenantCache(db).dataEpoch).toBeGreaterThan(beforeAll);
+
+    const beforeRaw = getTenantCache(db).dataEpoch;
+    await db
+      .prepare(
+        `WITH src(k, v) AS (SELECT 'cte_raw', '{"ok":true}')
+         UPDATE settings SET value_json = (SELECT v FROM src) WHERE key = 'cte_all'
+         RETURNING key`,
+      )
+      .raw();
+    expect(getTenantCache(db).dataEpoch).toBeGreaterThan(beforeRaw);
+  });
+
+  it("preserves original SQLite scalar types on items.state and v_items.state while stringifying in MCP summaries", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      makeItem(77, {
+        facets: [
+          { type: "grade", data: { score: 91 }, capabilities: [{ name: "has-grade", primitive: "state", field: "score" }] },
+        ],
+      }),
+    ]);
+
+    const viewRow = await db
+      .prepare("SELECT state, typeof(state) AS state_type FROM v_items WHERE item_id = 'assessment:77'")
+      .first<{ state: number; state_type: string }>();
+    expect(viewRow).toEqual({ state: 91, state_type: "integer" });
+
+    // Door MCP summary projection still exposes state as string
+    const items = await new D1DoorRepository(db).searchItems({ query: "Algorithms Assignment 77", limit: 5 });
+    expect(items[0]!.state).toBe("91");
+  });
+
+  it("finds CJK matches past the 2,000-bigram cap in both Door and Admin search even when a shorter doc hits FTS", async () => {
+    const { db } = openMigratedDb();
+    const store = new D1ItemStore(db);
+    const kernel = new Kernel(store);
+    const longPrefix = "课程大纲复习说明与练习题目内容整理".repeat(160); // > 2,500 CJK chars (exceeds 2,000-bigram cap)
+    await kernel.ingest([
+      {
+        source: "campus-ed",
+        id: "thread:short-cjk",
+        kind: "thread",
+        title: "期中考试通知",
+        body: "短帖子",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:long-cjk-tail",
+        kind: "thread",
+        title: "完整课程手册",
+        body: `${longPrefix}最终重点：期中考试安排在第十周周五。`,
+        timestamp: "2026-12-02T00:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+    ]);
+
+    const doorHits = await new D1DoorRepository(db).searchItems({ query: "期中考试", limit: 10 });
+    expect(doorHits.map((i) => i.itemId)).toEqual(expect.arrayContaining(["thread:short-cjk", "thread:long-cjk-tail"]));
+
+    const adminHits = await new D1McpRepository(db).searchItems({ query: "期中考试", limit: 10 });
+    expect(adminHits.map((i) => i.id)).toEqual(expect.arrayContaining(["thread:short-cjk", "thread:long-cjk-tail"]));
+  });
+
+  // --- Round-2 pre-merge review regression tests (PR #9 findings #1-#5) ---
+
+  it("backfillOnly uses CAS predicate so a paused legacy ingest cannot overwrite newer metadata", async () => {
+    const { db } = openMigratedDb();
+    const store = new D1ItemStore(db);
+    const kernel = new Kernel(store);
+    const baseItem = makeItem(501, {
+      title: "Original Assignment",
+      body: "Original spec.",
+      facets: [
+        { type: "deadline", data: { dueAt: "2026-12-05T10:00:00.000Z" }, capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }] },
+      ],
+    });
+    await kernel.ingest([baseItem]);
+    // Simulate legacy pre-0019 row (empty content_hash)
+    await db
+      .prepare("UPDATE items SET content_hash = '', due_at = NULL, snippet = NULL WHERE item_id = 'assessment:501'")
+      .run();
+
+    // Pause a legacy backfill ingest right after reading the legacy row, while a newer ingest updates the row
+    let resumeBackfill!: () => void;
+    const backfillPaused = new Promise<void>((resolve) => {
+      const origCommitBatch = store.commitBatch.bind(store);
+      let intercepted = false;
+      vi.spyOn(store, "commitBatch").mockImplementation(async (mutations) => {
+        if (!intercepted && mutations.some((m) => m.backfillOnly)) {
+          intercepted = true;
+          resolve();
+          await new Promise<void>((r) => {
+            resumeBackfill = r;
+          });
+        }
+        return origCommitBatch(mutations);
+      });
+    });
+
+    const staleBackfillPromise = kernel.ingest([baseItem]);
+    await backfillPaused;
+
+    // Concurrent newer ingest updates the same item's deadline and title
+    const freshKernel = new Kernel(new D1ItemStore(db), () => new Date("2026-12-06T00:00:00.000Z"));
+    await freshKernel.ingest([
+      makeItem(501, {
+        title: "Updated Assignment",
+        body: "Updated spec with extension.",
+        facets: [
+          { type: "deadline", data: { dueAt: "2026-12-12T10:00:00.000Z" }, capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }] },
+        ],
+      }),
+    ]);
+
+    // Resume the stale backfill — CAS must skip overwriting the newer row!
+    resumeBackfill();
+    await staleBackfillPromise;
+
+    const row = await db
+      .prepare("SELECT title, due_at, snippet FROM items WHERE item_id = 'assessment:501'")
+      .first<{ title: string; due_at: string; snippet: string }>();
+    expect(row).toEqual({
+      title: "Updated Assignment",
+      due_at: "2026-12-12T10:00:00.000Z",
+      snippet: "Updated spec with extension.",
+    });
+  });
+
+  it("TenantManager.closeAll unlinks pendingDestroy tenant SQLite files during shutdown", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-tenant-destroy-"));
+    try {
+      const controlDb = new DatabaseSync(path.join(dir, "control.sqlite"));
+      const control = new ControlStore(controlDb, "a".repeat(64));
+      const account = await control.createAccount("destroy-me@example.com", "strong-password-123");
+      const mgr = new TenantManager(
+        DatabaseSync,
+        control,
+        { dataDir: dir, migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://moodle.example", maxOpenTenants: 4 },
+        {} as KVNamespace,
+      );
+
+      const lease = mgr.acquire(account.id);
+      const sqlitePath = path.join(dir, "tenants", `${account.id}.sqlite`);
+      expect(existsSync(sqlitePath)).toBe(true);
+
+      // Destroy requested while a request/sync lease is still in flight -> deferred via pendingDestroy
+      mgr.destroy(account.id);
+      expect(existsSync(sqlitePath)).toBe(true);
+
+      // Process shutdown calls closeAll() before the lease finishes -> must close AND unlink files
+      mgr.closeAll();
+      expect(existsSync(sqlitePath)).toBe(false);
+      expect(existsSync(`${sqlitePath}-wal`)).toBe(false);
+      expect(existsSync(`${sqlitePath}-shm`)).toBe(false);
+
+      // Late lease release after closeAll() is a safe no-op (must not throw)
+      expect(() => lease.release()).not.toThrow();
+      controlDb.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("concurrent ingests of the same new item with facets never fail PK constraint or roll back unrelated items", async () => {
+    const { db } = openMigratedDb();
+    const storeA = new D1ItemStore(db);
+    const storeB = new D1ItemStore(db);
+    const kernelA = new Kernel(storeA);
+    const kernelB = new Kernel(storeB);
+
+    const sharedNew = makeItem(601, { title: "Shared New Item" });
+    const unrelatedB = makeItem(602, { title: "Unrelated Item B" });
+
+    // Interleave: both A and B read findHashes() while sharedNew does not yet exist,
+    // then A commits first, and B commits [sharedNew, unrelatedB] second!
+    let releaseB!: () => void;
+    const bPaused = new Promise<void>((resolve) => {
+      const origCommit = storeB.commitBatch.bind(storeB);
+      vi.spyOn(storeB, "commitBatch").mockImplementation(async (mutations) => {
+        resolve();
+        await new Promise<void>((r) => {
+          releaseB = r;
+        });
+        return origCommit(mutations);
+      });
+    });
+
+    const pB = kernelB.ingest([sharedNew, unrelatedB]);
+    await bPaused;
+
+    await kernelA.ingest([sharedNew]);
+    releaseB();
+    await expect(pB).resolves.toMatchObject({ created: 2 });
+
+    const rows = await db
+      .prepare("SELECT item_id FROM items WHERE item_id IN ('assessment:601', 'assessment:602') ORDER BY item_id")
+      .all<{ item_id: string }>();
+    expect(rows.results.map((r) => r.item_id)).toEqual(["assessment:601", "assessment:602"]);
+  });
+
+  it("CJK overflow search matches topic in both Door and Admin repositories", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const longBody = "课程大纲复习说明与练习题目内容整理".repeat(160); // > 2,000 CJK bigrams -> topic pushed past cap
+    await kernel.ingest([
+      {
+        source: "campus-ed",
+        id: "thread:short-topic",
+        kind: "thread",
+        title: "特别加分通知",
+        body: "短通知",
+        timestamp: "2026-12-01T00:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:overflow-topic",
+        kind: "thread",
+        title: "长篇文档",
+        body: longBody,
+        timestamp: "2026-12-02T00:00:00.000Z",
+        raw: {},
+        facets: [],
+      },
+    ]);
+    await db.prepare("UPDATE items SET topic = '特别加分' WHERE item_id = 'thread:overflow-topic'").run();
+
+    const doorHits = await new D1DoorRepository(db).searchItems({ query: "特别加分", limit: 10 });
+    expect(doorHits.map((i) => i.itemId)).toEqual(expect.arrayContaining(["thread:short-topic", "thread:overflow-topic"]));
+
+    const adminHits = await new D1McpRepository(db).searchItems({ query: "特别加分", limit: 10 });
+    expect(adminHits.map((i) => i.id)).toEqual(expect.arrayContaining(["thread:short-topic", "thread:overflow-topic"]));
+  });
+
+  it("binds and reads exact signed int64 integers including 2^53 (9007199254740992) as SQLite integer without throwing", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const twoTo53 = 9007199254740992;
+    await kernel.ingest([
+      makeItem(78, {
+        facets: [
+          { type: "grade", data: { score: twoTo53 }, capabilities: [{ name: "has-grade", primitive: "state", field: "score" }] },
+        ],
+      }),
+    ]);
+
+    const viewRow = await db
+      .prepare("SELECT state, typeof(state) AS state_type FROM v_items WHERE item_id = 'assessment:78'")
+      .first<{ state: number; state_type: string }>();
+    expect(viewRow).toEqual({ state: twoTo53, state_type: "integer" });
+
+    // Boundary check: -2^63 binds as integer, +2^63 stays real (no RangeError)
+    const minInt64 = -9223372036854775808;
+    const overMaxInt64 = 9223372036854775808;
+    const boundary = await db
+      .prepare("SELECT ? AS lo, typeof(?) AS lo_type, ? AS hi, typeof(?) AS hi_type")
+      .bind(minInt64, minInt64, overMaxInt64, overMaxInt64)
+      .first<{ lo: number; lo_type: string; hi: number; hi_type: string }>();
+    expect(boundary).toEqual({ lo: minInt64, lo_type: "integer", hi: overMaxInt64, hi_type: "real" });
+  });
+
+  // --- Round-3 pre-merge review regression tests (PR #9 items #1-#3) ---
+
+  it("rewrites facets atomically on item updates so concurrent ingests never leave contradictory items.state vs facets", async () => {
+    const { db } = openMigratedDb();
+    const storeA = new D1ItemStore(db);
+    const storeB = new D1ItemStore(db);
+    const kernelA = new Kernel(storeA);
+    const kernelB = new Kernel(storeB);
+
+    const initial = makeItem(701, {
+      title: "Project v1",
+      facets: [
+        { type: "submission", data: { status: "pending" }, capabilities: [{ name: "has-submission-status", primitive: "state", field: "status" }] },
+      ],
+    });
+    await kernelA.ingest([initial]);
+
+    // Ingest B reads initial (status=pending), changes ONLY title (facets unchanged vs initial), and pauses before commitBatch.
+    let releaseB!: () => void;
+    const bPaused = new Promise<void>((resolve) => {
+      const origCommit = storeB.commitBatch.bind(storeB);
+      vi.spyOn(storeB, "commitBatch").mockImplementation(async (mutations) => {
+        resolve();
+        await new Promise<void>((r) => {
+          releaseB = r;
+        });
+        return origCommit(mutations);
+      });
+    });
+
+    const pB = kernelB.ingest([{ ...initial, title: "Project v2" }]);
+    await bPaused;
+
+    // Meanwhile Ingest A updates submission status to "submitted".
+    await kernelA.ingest([
+      {
+        ...initial,
+        facets: [
+          { type: "submission", data: { status: "submitted" }, capabilities: [{ name: "has-submission-status", primitive: "state", field: "status" }] },
+        ],
+      },
+    ]);
+
+    releaseB();
+    await pB;
+
+    const itemRow = await db.prepare("SELECT state FROM items WHERE item_id = 'assessment:701'").first<{ state: string }>();
+    const facetRow = await db
+      .prepare("SELECT json_extract(data_json, '$.status') AS status FROM facets WHERE item_id = 'assessment:701' AND type = 'submission'")
+      .first<{ status: string }>();
+    expect(itemRow?.state).toBe(facetRow?.status);
+  });
+
+  it("preserves precision on non-IEEE-exact int64 reads and supports INSERT ... RETURNING at INT64_MAX", async () => {
+    const { db } = openMigratedDb();
+    await db.exec("CREATE TABLE int64_test (id INTEGER PRIMARY KEY, val INTEGER)");
+
+    const int64Max = 9223372036854775807n;
+    const unsafeInt = 9007199254740993n; // 2^53 + 1: NOT exact in IEEE-754 double
+
+    const inserted = await db
+      .prepare("INSERT INTO int64_test (id, val) VALUES (?, ?) RETURNING id, val")
+      .bind(int64Max, unsafeInt)
+      .run();
+    expect(inserted.results).toEqual([{ id: int64Max, val: unsafeInt }]);
+    expect(inserted.meta.last_row_id).toBe(int64Max);
+
+    const readBack = await db.prepare("SELECT id, val FROM int64_test WHERE id = ?").bind(int64Max).first<{ id: bigint; val: bigint }>();
+    expect(readBack).toEqual({ id: int64Max, val: unsafeInt });
+
+    // Following an INT64_MAX insert (leaving connection last_insert_rowid() = INT64_MAX),
+    // db.batch() BEGIN/COMMIT/ROLLBACK must also have setReadBigInts(true) and never throw.
+    const batchOk = await db.batch([
+      db.prepare("INSERT INTO int64_test (id, val) VALUES (?, ?)").bind(1, 100),
+      db.prepare("SELECT id, val FROM int64_test WHERE id = ?").bind(int64Max),
+    ]);
+    expect(batchOk[1]!.results).toEqual([{ id: int64Max, val: unsafeInt }]);
+
+    // Failed batch after INT64_MAX rolls back cleanly without throwing ERR_OUT_OF_RANGE on ROLLBACK.
+    await expect(
+      db.batch([
+        db.prepare("INSERT INTO int64_test (id, val) VALUES (?, ?)").bind(2, 200),
+        db.prepare("INSERT INTO int64_test (id, val) VALUES (?, ?)").bind(int64Max, 300), // PK conflict
+      ]),
+    ).rejects.toThrow(/UNIQUE|PRIMARY KEY/i);
+    const rolledBack = await db.prepare("SELECT id FROM int64_test WHERE id = 2").first();
+    expect(rolledBack).toBeNull();
+  });
+
+  it("Door upcoming() surfaces deadlines when an item carries multiple temporal facets (e.g. opensAt + dueAt)", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "quiz:multi-1",
+        kind: "quiz",
+        title: "Quiz With Open & Due Dates",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          {
+            type: "availability",
+            data: { opensAt: "2026-01-01T00:00:00.000Z" },
+            capabilities: [{ name: "has-open-date", primitive: "temporal", field: "opensAt" }],
+          },
+          {
+            type: "deadline",
+            data: { dueAt: "2026-01-10T12:00:00.000Z" },
+            capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }],
+          },
+        ],
+      },
+      {
+        source: "campus-moodle",
+        id: "quiz:multi-2",
+        kind: "quiz",
+        title: "Two Non-Deadline Temporal Facets",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          {
+            type: "phase-a",
+            data: { at: "2026-01-01T00:00:00.000Z" },
+            capabilities: [{ name: "phase-a-date", primitive: "temporal", field: "at" }],
+          },
+          {
+            type: "phase-b",
+            data: { at: "2026-01-12T12:00:00.000Z" },
+            capabilities: [{ name: "phase-b-date", primitive: "temporal", field: "at" }],
+          },
+        ],
+      },
+    ]);
+
+    const items = await new D1DoorRepository(db).upcoming({
+      days: 14,
+      includeOverdue: false,
+      now: new Date("2026-01-05T00:00:00.000Z"),
+    });
+    expect(items.map((i) => ({ id: i.itemId, dueAt: i.dueAt }))).toEqual([
+      { id: "quiz:multi-1", dueAt: "2026-01-10T12:00:00.000Z" },
+      { id: "quiz:multi-2", dueAt: "2026-01-12T12:00:00.000Z" },
+    ]);
+  });
+
+  // --- Round-6 pre-merge review regression test (PR #9 item #1) ---
+
+  it("loadDigestSections includes secondary temporal facet events (opensAt + dueAt) in dueSoon", async () => {
+    const { db } = openMigratedDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "quiz:schedule-1",
+        kind: "quiz",
+        title: "Quiz",
+        url: "https://learning.example/quiz/1",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          {
+            type: "schedule",
+            data: { opensAt: "2026-09-03T00:00:00.000Z", dueAt: "2026-09-20T00:00:00.000Z" },
+            capabilities: [
+              { name: "opens", primitive: "temporal", field: "opensAt" },
+              { name: "due", primitive: "temporal", field: "dueAt" },
+            ],
+          },
+        ],
+      },
+      {
+        source: "campus-moodle",
+        id: "assessment:due-4",
+        kind: "assessment",
+        title: "Lab 4",
+        url: "https://learning.example/lab/4",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          {
+            type: "deadline",
+            data: { dueAt: "2026-09-04T12:00:00.000Z" },
+            capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }],
+          },
+        ],
+      },
+    ]);
+
+    const sections = await loadDigestSections(db, "2026-09-01T00:00:00.000Z", new Date("2026-09-02T00:00:00.000Z"));
+    expect(sections.dueSoon).toEqual([
+      { title: "Quiz", url: "https://learning.example/quiz/1", dueAt: "2026-09-03T00:00:00.000Z" },
+      { title: "Lab 4", url: "https://learning.example/lab/4", dueAt: "2026-09-04T12:00:00.000Z" },
+    ]);
+
+    // Round-7 item #1: Offset-less ISO timestamps (e.g. "2026-09-02T01:00:00") must be normalized
+    // as UTC matching SQLite julianday(), regardless of host TZ (e.g. TZ=Australia/Melbourne).
+    expect(normalizeIsoTimestamp("2026-09-02T01:00:00")).toBe("2026-09-02T01:00:00.000Z");
+    expect(normalizeIsoTimestamp("2026-09-02 01:00:00")).toBe("2026-09-02T01:00:00.000Z");
+    expect(normalizeIsoTimestamp("2026-09-02")).toBe("2026-09-02T00:00:00.000Z");
+    expect(normalizeIsoTimestamp("2026-09-02T11:00:00+10:00")).toBe("2026-09-02T01:00:00.000Z");
+
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "assessment:offsetless",
+        kind: "assessment",
+        title: "Offsetless Deadline",
+        url: "https://learning.example/offsetless",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          {
+            type: "deadline",
+            data: { dueAt: "2026-09-02T01:00:00" },
+            capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }],
+          },
+        ],
+      },
+    ]);
+    const withOffsetless = await loadDigestSections(db, "2026-09-01T00:00:00.000Z", new Date("2026-09-02T00:00:00.000Z"));
+    expect(withOffsetless.dueSoon[0]).toEqual({
+      title: "Offsetless Deadline",
+      url: "https://learning.example/offsetless",
+      dueAt: "2026-09-02T01:00:00.000Z",
+    });
+  });
+});
