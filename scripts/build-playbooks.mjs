@@ -35,6 +35,7 @@ const KNOWN_IDS = [
   "onboard",
   "catch-up",
   "exam-prep",
+  "consolidate",
 ];
 
 function parseHeaderFields(header, file) {

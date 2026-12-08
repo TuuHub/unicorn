@@ -96,7 +96,7 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("unicorn door MCP server", () => {
-  it("exposes exactly the sixteen door tools", async () => {
+  it("exposes exactly the seventeen door tools", async () => {
     const client = await connectClient(fakeDeps());
 
     const { tools } = await client.listTools();
@@ -112,6 +112,7 @@ describe("unicorn door MCP server", () => {
         "label_items",
         "life",
         "memory",
+        "memory_search",
         "remember",
         "run_playbook",
         "save_plan",
@@ -155,13 +156,14 @@ describe("unicorn door MCP server", () => {
     expect(resources.map((resource) => resource.uri).sort()).toEqual(Object.values(WIDGET_URIS).sort());
   });
 
-  it("lists the seven playbooks as prompts, with their door-contracts arguments", async () => {
+  it("lists the eight playbooks as prompts, with their door-contracts arguments", async () => {
     const client = await connectClient(fakeDeps());
 
     const { prompts } = await client.listPrompts();
 
     expect(prompts.map((prompt) => prompt.name).sort()).toEqual([
       "catch-up",
+      "consolidate",
       "decompose-assignment",
       "exam-prep",
       "forum-brief",

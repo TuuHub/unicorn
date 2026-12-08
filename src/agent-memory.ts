@@ -623,7 +623,9 @@ export async function trackMemoryWrite<T>(
     const after = splitEntries((await store.get(spec.domain)).content, spec.split);
     const { added, removed } = diffEntries(before, after);
     if (added.length || removed.length) {
-      await activity.record({ kind: "memory", name: target, status: "ok", actor: who.actor, via: who.via, detail: { added, removed, ...extra } }).catch(() => undefined);
+      const ids = (result as { touched?: unknown } | null)?.touched;
+      const detail = { added, removed, ...(Array.isArray(ids) && ids.length ? { ids } : {}), ...extra };
+      await activity.record({ kind: "memory", name: target, status: "ok", actor: who.actor, via: who.via, detail }).catch(() => undefined);
     }
   }
   return result;
