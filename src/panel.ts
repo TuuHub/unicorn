@@ -65,7 +65,7 @@ import { renderMemoryPage, saveMemoryEntry, undoMemoryChange } from "./panel-mem
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
-import { escapeHtml, htmlResponse, renderPage } from "./ui";
+import { computeSessionScope, escapeHtml, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
 
 export { relative } from "./panel-kit";
 
@@ -127,48 +127,51 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (request.method !== "GET") {
     return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   }
+  const sessionScope = await computeSessionScope(runtime.adminToken);
+  const respond = (html: string) => panelHtmlResponse(request, html, 200, { sessionScope });
   switch (path) {
     case "/panel":
-      return htmlResponse(await renderOverview(runtime));
+      return respond(await renderOverview(runtime));
     case "/panel/activity":
-      return htmlResponse(await renderActivity(runtime, url));
+      return respond(await renderActivity(runtime, url));
     case "/panel/memory":
-      return htmlResponse(await renderMemoryPage(runtime, url));
+      return respond(await renderMemoryPage(runtime, url));
     case "/panel/connect":
+      // Carries the live door bearer token: strictly no-store, never ETag-cached or prefetched.
       return htmlResponse(await renderConnect(runtime, url));
     case "/panel/changes":
-      return htmlResponse(await renderChanges(runtime, url));
+      return respond(await renderChanges(runtime, url));
     case "/panel/due":
-      return htmlResponse(await renderDeadlines(runtime, url));
+      return respond(await renderDeadlines(runtime, url));
     case "/panel/due.ics":
       return renderDeadlinesIcs(runtime, url);
     case "/panel/units":
-      return htmlResponse(await renderUnits(runtime));
+      return respond(await renderUnits(runtime));
     case "/panel/grades":
-      return htmlResponse(await renderGrades(runtime));
+      return respond(await renderGrades(runtime));
     case "/panel/briefs":
-      return htmlResponse(await renderBriefs(runtime, url));
+      return respond(await renderBriefs(runtime, url));
     case "/panel/plans":
-      return htmlResponse(await renderPlans(runtime, url));
+      return respond(await renderPlans(runtime, url));
     case "/panel/search":
-      return htmlResponse(await renderSearch(runtime, url));
+      return respond(await renderSearch(runtime, url));
     case "/panel/notifications":
-      return renderNotificationsPage(runtime, url);
+      return renderNotificationsPage(runtime, url, request, sessionScope);
     case "/panel/playbooks":
-      return htmlResponse(await renderPlaybooks(runtime));
+      return respond(await renderPlaybooks(runtime));
     case "/panel/export":
       return renderExport(runtime);
     case "/panel/deployment": {
       const page = await renderDeployment(runtime, url);
-      return page ? htmlResponse(page) : new Response(null, { status: 303, headers: { location: new URL("/account", url).toString() } });
+      return page ? respond(page) : new Response(null, { status: 303, headers: { location: new URL("/account", url).toString() } });
     }
     default: {
       const thread = path.match(/^\/panel\/ed\/(\d{1,12})$/);
-      if (thread) return htmlResponse(await renderEdThread(runtime, Number(thread[1])));
+      if (thread) return respond(await renderEdThread(runtime, Number(thread[1])));
       const unit = path.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
       if (unit) {
         const page = await renderUnit(runtime, decodeURIComponent(unit[1]), url);
-        if (page) return htmlResponse(page);
+        if (page) return respond(page);
       }
       return new Response("Not found.", { status: 404 });
     }
@@ -184,10 +187,16 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
   const now = runtime.now ? runtime.now() : new Date();
   const zone = safeZone(runtime.timezone);
   const week = isoWeek(now.toISOString(), zone);
-  const [courses, upcoming, unread, stats, recent, memory, csrf, changes, grades, plan, board] = await Promise.all([
+  const [courses, upcoming, unreadBriefs, unreadCount, stats, recent, memory, csrf, changes, grades, plan, board] = await Promise.all([
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
     runtime.repo.upcoming({ days: 14, includeOverdue: true, now }).catch((): ItemSummary[] => []),
-    runtime.briefs.list({ unreadOnly: true, limit: 1000 }).catch(() => []),
+    runtime.briefs.list({ unreadOnly: true, limit: 5 }).catch(() => []),
+    runtime.briefs.countUnread
+      ? runtime.briefs.countUnread().catch(() => 0)
+      : runtime.briefs
+          .list({ unreadOnly: true, limit: 1000 })
+          .then((list) => list.length)
+          .catch(() => 0),
     runtime.activity.stats(now),
     runtime.activity.list({ limit: 8 }),
     readAllMemory(runtime.memory),
@@ -219,10 +228,10 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
     units: { title: WIDGETS.units, more: { href: "/panel/units", label: "All units" }, body: renderUnitRows(courses, ahead, now) },
     briefs: {
       title: WIDGETS.briefs,
-      count: unread.length,
+      count: unreadCount,
       more: { href: "/panel/briefs", label: "Briefs" },
-      body: unread.length
-        ? `<ul class="list">${unread
+      body: unreadBriefs.length
+        ? `<ul class="list">${unreadBriefs
             .slice(0, 5)
             .map((brief) => `<li><a class="grow plain brief-line" href="/panel/briefs"><span class="tile-mark sm ev ev-notice-posted">${icon("brief", "")}</span><span class="truncate">${escapeHtml(brief.title)}</span></a><span class="end">${escapeHtml(shortAgo(brief.createdAt, now))}</span></li>`)
             .join("")}</ul>`
@@ -402,7 +411,12 @@ function renderAgenda(overdue: ItemSummary[], ahead: ItemSummary[], zone: string
   const groups = new Map<string, ItemSummary[]>();
   for (const item of ahead) {
     const key = item.dueAt ? dayKey(item.dueAt, zone) : "";
-    groups.set(key, [...(groups.get(key) ?? []), item]);
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(item);
   }
   const today = dayKey(now.toISOString(), zone);
   const days = [...groups.entries()]
@@ -507,6 +521,9 @@ function trendChip(current: number, previous: number): string {
   return `<span class="trend" title="vs the day before">${change > 0 ? "↑" : change < 0 ? "↓" : ""} ${Math.abs(change)}%</span>`;
 }
 
+const CHART_SHORT_FMT = new Intl.DateTimeFormat("en-AU", { weekday: "short", timeZone: "UTC" });
+const CHART_FULL_FMT = new Intl.DateTimeFormat("en-AU", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+
 function renderWeekChart(days: Array<{ day: string; calls: number; errors: number }>): string {
   const peak = Math.max(...days.map((day) => day.calls), 1);
   const step = niceStep(peak);
@@ -515,8 +532,8 @@ function renderWeekChart(days: Array<{ day: string; calls: number; errors: numbe
   const bars = days
     .map((day, index) => {
       const date = new Date(`${day.day}T12:00:00Z`);
-      const label = date.toLocaleDateString("en-AU", { weekday: "short", timeZone: "UTC" });
-      const full = date.toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+      const label = CHART_SHORT_FMT.format(date);
+      const full = CHART_FULL_FMT.format(date);
       const ok = day.calls - day.errors;
       return `<div class="bar-col${index === days.length - 1 ? " today" : ""}" title="${escapeHtml(full)}: ${day.calls} call${day.calls === 1 ? "" : "s"}${day.errors ? `, ${day.errors} failed` : ""}">
         <div class="bar-stack">${day.errors ? `<span class="bar-err" style="height:${(day.errors / top) * 100}%"></span>` : ""}<span class="bar-ok" style="height:${(ok / top) * 100}%"></span></div>
@@ -617,8 +634,10 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
   const errorsOnly = url.searchParams.get("status") === "error";
   const beforeParam = Number(url.searchParams.get("before"));
   const before = Number.isFinite(beforeParam) && beforeParam > 0 ? beforeParam : undefined;
-  const entries = await runtime.activity.list({ kind, status: errorsOnly ? "error" : undefined, before, limit: 50 });
-  const stats = await runtime.activity.stats(now);
+  const [entries, stats] = await Promise.all([
+    runtime.activity.list({ kind, status: errorsOnly ? "error" : undefined, before, limit: 50 }),
+    runtime.activity.stats(now),
+  ]);
 
   const query = (next: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
@@ -650,10 +669,13 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
         .join("")}${stats.clients7d.length ? "" : "none yet"}</div></div>
     </div>`;
 
+  const actFilter = entries.length
+    ? `<div class="quick-filter-wrap"><input type="search" class="quick-filter" data-filter-target=".table-wrap tbody tr" placeholder="Filter log…" aria-label="Filter visible activity"><span class="quick-filter-count" aria-live="polite"></span></div>`
+    : "";
   const body = `
     ${statStrip}
     ${week}
-    <div class="toolbar"><div class="filters">${filters}</div>${errorsToggle}</div>
+    <div class="toolbar"><div class="filters">${filters}</div>${errorsToggle}${actFilter}</div>
     ${entries.length ? renderActivityTable(entries, now) : `<section class="card">${empty("activity", "Nothing matches.")}</section>`}
     ${older}
     ${PANEL_STYLE}
@@ -865,5 +887,6 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
     subtitle: "One address works in every MCP client. Each app signs in once; revoke it at the bottom.",
     body,
     wide: true,
+    connectSelf: false,
   });
 }

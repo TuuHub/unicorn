@@ -5,6 +5,7 @@
 // result back as a plain form (the panel's CSP allows no fetch). Every widget is always rendered,
 // hidden ones with the `hidden` attribute, so "Add" needs no round trip.
 
+import { bumpDataEpoch } from "./db-cache";
 import { icon } from "./marks";
 import { escapeHtml } from "./ui";
 
@@ -67,6 +68,7 @@ export async function loadBoard(db: D1Database): Promise<BoardSlot[]> {
 export async function saveBoard(db: D1Database, slots: BoardSlot[] | null): Promise<void> {
   if (slots === null) {
     await db.prepare("DELETE FROM settings WHERE key = 'overview_board'").run();
+    bumpDataEpoch(db);
     return;
   }
   await db
@@ -76,6 +78,7 @@ export async function saveBoard(db: D1Database, slots: BoardSlot[] | null): Prom
     )
     .bind(JSON.stringify(slots), new Date().toISOString())
     .run();
+  bumpDataEpoch(db);
 }
 
 /** POST /panel/board: `reset=1` restores the default, otherwise `layout` is the edited board. */

@@ -1,11 +1,16 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { createHostedApp } from "../server/app";
 import { ControlStore } from "../server/control";
+import { clearCompressedCacheForTest, compressedCacheSize, pickCompression, sendResponse } from "../server/http";
 import { wrapSqliteD1 } from "../server/sqlite-d1";
 import { TenantManager } from "../server/tenants";
+import { D1ActivityLog } from "../src/activity";
 import { D1BriefStore } from "../src/briefs";
 import { canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
 import { loadDigestSections } from "../src/digest";
@@ -18,6 +23,8 @@ import type { ItemInput } from "../src/kernel/types";
 import { D1McpRepository } from "../src/mcp/d1-repository";
 import { buildFtsOrQuery, D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer } from "../src/mcp/server";
+import { togglePlanItem } from "../src/panel-campus";
+import type { PanelRuntime } from "../src/panel";
 import { CanvasPlugin, RequestLimiter } from "../src/plugins/campus/canvas-plugin";
 import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
 import { runCycle, syncErrorCode, type Env } from "../src/runtime/cycle";
@@ -66,6 +73,34 @@ function makeItem(index: number, overrides: Partial<ItemInput> = {}): ItemInput 
   };
 }
 
+class MockServerResponse {
+  statusCode = 0;
+  headers: Record<string, string | string[]> = {};
+  chunks: Buffer[] = [];
+  ended = false;
+
+  writeHead(status: number, headers: Record<string, string | string[]>) {
+    this.statusCode = status;
+    this.headers = { ...headers };
+    return this;
+  }
+
+  write(chunk: Uint8Array | Buffer | string) {
+    this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return true;
+  }
+
+  end(chunk?: Uint8Array | Buffer | string) {
+    if (chunk !== undefined) this.write(chunk);
+    this.ended = true;
+    return this;
+  }
+
+  body(): Buffer {
+    return Buffer.concat(this.chunks);
+  }
+}
+
 describe("performance optimizations regression suite", () => {
   it("SqliteD1Database caches statements, uses direct write metadata, and preserves batch/RETURNING semantics", async () => {
     const raw = new DatabaseSync(":memory:");
@@ -73,22 +108,26 @@ describe("performance optimizations regression suite", () => {
     const prepareSpy = vi.spyOn(raw, "prepare");
     const db = wrapSqliteD1(raw);
 
+    // Insert 20 rows via batch() — single prepare for the INSERT, zero SELECT changes() calls
     const inserts = Array.from({ length: 20 }, (_, i) => db.prepare("INSERT INTO t (name) VALUES (?)").bind(`row-${i}`));
     const batchResults = await db.batch(inserts);
     expect(batchResults).toHaveLength(20);
     expect(batchResults[0]!.meta.changes).toBe(1);
     expect(batchResults[19]!.meta.last_row_id).toBe(20);
 
+    // Repeated reads reuse the same cached StatementSync
     for (let i = 0; i < 10; i++) {
       const row = await db.prepare("SELECT id, name FROM t WHERE name = ?").bind(`row-${i}`).first<{ id: number; name: string }>();
       expect(row?.name).toBe(`row-${i}`);
     }
 
+    // No readMeta() queries were prepared during normal batch writes or SELECT reads
     const preparedSqls = prepareSpy.mock.calls.map(([sql]) => String(sql));
     expect(preparedSqls.some((sql) => /SELECT\s+changes\(\)/i.test(sql))).toBe(false);
     expect(preparedSqls.filter((sql) => sql === "INSERT INTO t (name) VALUES (?)")).toHaveLength(1);
     expect(preparedSqls.filter((sql) => sql === "SELECT id, name FROM t WHERE name = ?")).toHaveLength(1);
 
+    // RETURNING statements return rows cleanly
     const returning = await db.prepare("INSERT INTO t (name) VALUES (?) RETURNING id, name").bind("ret-row").all<{ id: number; name: string }>();
     expect(returning.results).toEqual([{ id: 21, name: "ret-row" }]);
 
@@ -106,10 +145,11 @@ describe("performance optimizations regression suite", () => {
     expect(canCacheAcrossRequests(db)).toBe(true);
     expect(canCacheAcrossRequests({} as D1Database)).toBe(false);
 
+    // Batch error rolls back cleanly
     await expect(
       db.batch([
         db.prepare("INSERT INTO t (name) VALUES (?)").bind("atomic-ok"),
-        db.prepare("INSERT INTO t (name) VALUES (?)").bind("row-0"),
+        db.prepare("INSERT INTO t (name) VALUES (?)").bind("row-0"), // UNIQUE violation
       ]),
     ).rejects.toThrow();
     expect(await db.prepare("SELECT name FROM t WHERE name = ?").bind("atomic-ok").first()).toBeNull();
@@ -154,8 +194,9 @@ describe("performance optimizations regression suite", () => {
 
       await manager.database(a.id).prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('k', '\"v1\"', '2026-12-06T00:00:00Z')").run();
       manager.database(b.id);
-      manager.database(c.id);
+      manager.database(c.id); // evicts a.id cleanly
 
+      // Re-opening a.id reads persisted data and applies WAL/PRAGMAs cleanly
       const row = await manager.database(a.id).prepare("SELECT value_json FROM settings WHERE key = 'k'").first<{ value_json: string }>();
       expect(row?.value_json).toBe('"v1"');
       manager.closeAll();
@@ -187,6 +228,7 @@ describe("performance optimizations regression suite", () => {
         ('gmail', 'msg:pre-mention', 'course-mention', '{"codes":["FIT2004_S2_2026","fit 2004","COMP1511-T3-2025"]}', '[]');
     `);
 
+    // Apply migration 0019
     raw.exec(readFileSync(path.join(MIGRATIONS_DIR, "0019_perf_indexes_and_fts.sql"), "utf8"));
 
     // Dead changes.course column must NOT be added.
@@ -233,9 +275,13 @@ describe("performance optimizations regression suite", () => {
 
     expect((await doorRepo.searchItems({ query: "期末考试", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
     expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("i.title LIKE"))).toBe(false);
+    // Prefix search ("algor" -> "algorithm")
     expect((await doorRepo.searchItems({ query: "algor", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    // Porter stemming ("submitting" -> "Submitted")
     expect((await doorRepo.searchItems({ query: "submitting", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    // Course + term
     expect((await doorRepo.searchItems({ query: "FIT2004 prep", limit: 10 })).map((i) => i.itemId)).toContain("thread:99");
+    // D1McpRepository FTS5 search
     expect((await mcpRepo.searchItems({ query: "algor", limit: 10 })).map((i) => i.id)).toContain("thread:99");
     expect((await mcpRepo.searchItems({ query: "期末考试", limit: 10 })).map((i) => i.id)).toContain("thread:99");
 
@@ -319,11 +365,13 @@ describe("performance optimizations regression suite", () => {
     expect(first.events).toHaveLength(25);
     expect(commitBatchSpy).toHaveBeenCalledTimes(1);
 
+    // Normalized ISO UTC due_at materialized on write
     const row = await db.prepare("SELECT due_at, state, content_hash FROM items WHERE item_id = 'assessment:0'").first<{ due_at: string; state: string; content_hash: string }>();
     expect(row?.due_at).toBe("2026-12-15T10:00:00.000Z");
     expect(row?.state).toBe("not_submitted");
     expect(row?.content_hash).toMatch(/^[0-9a-f]{32}$/);
 
+    // Unchanged re-ingest: zero findMany calls, zero commitBatch writes, zero events
     findManySpy.mockClear();
     commitBatchSpy.mockClear();
     const second = await kernel.ingest(items);
@@ -333,6 +381,7 @@ describe("performance optimizations regression suite", () => {
     expect(findManySpy).not.toHaveBeenCalled();
     expect(commitBatchSpy).not.toHaveBeenCalled();
 
+    // Update 1 item's due date -> only 1 item hydrated, deadline.changed emitted, due_at updated
     const updatedItems = items.map((item, i) =>
       i === 0
         ? makeItem(0, {
@@ -405,16 +454,20 @@ describe("performance optimizations regression suite", () => {
     const prepareSpy = vi.spyOn(db, "prepare");
     const doorRepo = new D1DoorRepository(db);
 
+    // Exact contiguous CJK phrase match via FTS5 inverted index (NO LIKE scan!)
     const exactHits = await doorRepo.searchItems({ query: "期中考试", limit: 10 });
     expect(exactHits.map((item) => item.itemId)).toEqual(["thread:cjk-exact"]);
     expect(prepareSpy.mock.calls.some(([sql]) => String(sql).includes("i.title LIKE"))).toBe(false);
 
+    // Mixed ASCII + CJK query
     const mixedHits = await doorRepo.searchItems({ query: "FIT2004 作业", limit: 10 });
     expect(mixedHits.map((item) => item.itemId)).toEqual(["thread:cjk-exact"]);
 
+    // 1-char CJK falls back cleanly to LIKE
     const singleCharHits = await doorRepo.searchItems({ query: "考", limit: 10 });
     expect(singleCharHits.length).toBeGreaterThanOrEqual(2);
 
+    // course() resolves mention_codes via partial index without json_each
     prepareSpy.mockClear();
     const courseView = await doorRepo.course("FIT2004");
     expect(courseView.unlabeled.map((item) => item.itemId)).toContain("msg:mention-1");
@@ -1560,9 +1613,11 @@ describe("performance optimizations regression suite", () => {
         ctx,
       );
 
+    // Header validation
     expect((await rpc({ jsonrpc: "2.0", id: 0, method: "ping" }, { accept: "text/plain" })).status).toBe(406);
     expect((await rpc({ jsonrpc: "2.0", id: 0, method: "ping" }, { "content-type": "text/plain" })).status).toBe(415);
 
+    // ping, notification, initialize, tools/list, prompts/list+get, resources/list+read
     expect(await (await rpc({ jsonrpc: "2.0", id: 1, method: "ping" })).json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
     expect((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
 
@@ -1589,11 +1644,13 @@ describe("performance optimizations regression suite", () => {
     };
     expect(resRead.result.contents[0]!.text).toContain("<!DOCTYPE html>");
 
+    // Custom user tool call
     const customCall = (await (await rpc({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "count_items", arguments: {} } })).json()) as {
       result: { structuredContent: { rows: Array<{ n: number }> } };
     };
     expect(customCall.result.structuredContent.rows).toEqual([{ n: 0 }]);
 
+    // Warm built-in tools/call(upcoming): settings + memory + nudge are epoch-cached -> only 1 read query + 1 waitUntil activity write
     await rpc({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "upcoming", arguments: { days: 14 } } });
     await Promise.all(deferred.splice(0));
 
@@ -1814,5 +1871,721 @@ describe("performance optimizations regression suite", () => {
       expect(parsed.result).toBeUndefined();
       expect(parsed.error?.code).toBe(-32603);
     }
+  });
+
+  it("server/http.ts compresses >1KB HTML/JSON with br or gzip and passes through small/SSE/304 responses", async () => {
+    expect(pickCompression("gzip, deflate, br")).toBe("br");
+    expect(pickCompression("gzip;q=1.0, br;q=0.5")).toBe("gzip");
+    expect(pickCompression("br;q=0, gzip;q=0")).toBeNull();
+    expect(pickCompression(undefined)).toBeNull();
+
+    const bigHtml = `<html><body>${"<p>Pearl & Ink fast row content.</p>".repeat(80)}</body></html>`;
+
+    const resBr = new MockServerResponse();
+    await sendResponse(resBr as unknown as ServerResponse, new Response(bigHtml, { headers: { "content-type": "text/html; charset=utf-8", etag: '"abc"' } }), "gzip, br");
+    expect(resBr.statusCode).toBe(200);
+    expect(resBr.headers["content-encoding"]).toBe("br");
+    expect(resBr.headers["vary"]).toContain("Accept-Encoding");
+    expect(resBr.headers["etag"]).toBe('W/"abc"');
+    expect(resBr.body().byteLength).toBeLessThan(Buffer.byteLength(bigHtml) / 4);
+    expect(brotliDecompressSync(resBr.body()).toString("utf8")).toBe(bigHtml);
+
+    const resGz = new MockServerResponse();
+    await sendResponse(resGz as unknown as ServerResponse, new Response(bigHtml, { headers: { "content-type": "text/html; charset=utf-8" } }), "gzip");
+    expect(resGz.headers["content-encoding"]).toBe("gzip");
+    expect(gunzipSync(resGz.body()).toString("utf8")).toBe(bigHtml);
+
+    const resSmall = new MockServerResponse();
+    await sendResponse(resSmall as unknown as ServerResponse, new Response('{"ok":true}', { headers: { "content-type": "application/json" } }), "br, gzip");
+    expect(resSmall.headers["content-encoding"]).toBeUndefined();
+    expect(resSmall.body().toString("utf8")).toBe('{"ok":true}');
+
+    const resSse = new MockServerResponse();
+    await sendResponse(resSse as unknown as ServerResponse, new Response("data: hi\n\n".repeat(200), { headers: { "content-type": "text/event-stream" } }), "br, gzip");
+    expect(resSse.headers["content-encoding"]).toBeUndefined();
+
+    // HEAD request skips body write and compression while preserving Vary: Accept-Encoding.
+    const resHead = new MockServerResponse();
+    await sendResponse(resHead as unknown as ServerResponse, new Response(bigHtml, { headers: { "content-type": "text/html; charset=utf-8", etag: 'W/"abc"' } }), "br, gzip", "HEAD");
+    expect(resHead.statusCode).toBe(200);
+    expect(resHead.headers["content-encoding"]).toBeUndefined();
+    expect(resHead.headers["vary"]).toContain("Accept-Encoding");
+    expect(resHead.body().byteLength).toBe(0);
+
+    // 304 Not Modified preserves Vary: Accept-Encoding.
+    const res304 = new MockServerResponse();
+    await sendResponse(res304 as unknown as ServerResponse, new Response(null, { status: 304, headers: { etag: 'W/"abc"', vary: "Cookie, Authorization" } }), "br, gzip", "GET");
+    expect(res304.statusCode).toBe(304);
+    expect(res304.headers["vary"]).toContain("Accept-Encoding");
+    expect(res304.body().byteLength).toBe(0);
+
+    // Compressed cache never collides on a shared/non-crypto ETag across different response bodies.
+    const bodyTenantA = `<html><body>${"<p>Tenant A private schedule.</p>".repeat(60)}</body></html>`;
+    const bodyTenantB = `<html><body>${"<p>Tenant B private grades.</p>".repeat(60)}</body></html>`;
+    const resTenantA = new MockServerResponse();
+    await sendResponse(resTenantA as unknown as ServerResponse, new Response(bodyTenantA, { headers: { "content-type": "text/html; charset=utf-8", etag: 'W/"same-etag"' } }), "br", "GET", "tenant-a:/panel");
+    const resTenantB = new MockServerResponse();
+    await sendResponse(resTenantB as unknown as ServerResponse, new Response(bodyTenantB, { headers: { "content-type": "text/html; charset=utf-8", etag: 'W/"same-etag"' } }), "br", "GET", "tenant-b:/panel");
+    expect(brotliDecompressSync(resTenantA.body()).toString("utf8")).toBe(bodyTenantA);
+    expect(brotliDecompressSync(resTenantB.body()).toString("utf8")).toBe(bodyTenantB);
+  });
+
+  it("panel pages & /unicorn-sw.js support weak ETag 304 revalidation and ship UX speed enhancements under CSP", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" }, control.kv());
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+
+    const sw1 = await app.fetch(new Request(`${ORIGIN}/unicorn-sw.js`));
+    expect(sw1.status).toBe(200);
+    const swEtag = sw1.headers.get("etag");
+    expect(swEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+    const sw304 = await app.fetch(new Request(`${ORIGIN}/unicorn-sw.js`, { headers: { "if-none-match": swEtag! } }));
+    expect(sw304.status).toBe(304);
+    expect(await sw304.text()).toBe("");
+
+    const signup = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "ux@uni.edu", password: "correct-horse-99", next: "/panel" }).toString(),
+      }),
+    );
+    const cookie = signup.headers.get("set-cookie")!.split(";")[0]!;
+
+    const page1 = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }));
+    expect(page1.status).toBe(200);
+    expect(page1.headers.get("cache-control")).toBe("private, no-cache");
+    expect(page1.headers.get("vary")).toContain("Cookie");
+    expect(page1.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const pageEtag = page1.headers.get("etag");
+    expect(pageEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+
+    const html = await page1.text();
+    expect(html).toContain('type="speculationrules"');
+    expect(html).toContain('{"not":{"href_matches":"/panel/notifications"}}');
+    expect(html).toContain("content-visibility:auto");
+    expect(html).toContain('event.key !== "/"');
+    expect(html).toContain("/panel/plans/toggle");
+    expect(html).toContain("/panel/briefs/read");
+    expect(html).toContain("/panel/memory/undo");
+
+    const page304 = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie, "if-none-match": pageEtag! } }));
+    expect(page304.status).toBe(304);
+    expect(await page304.text()).toBe("");
+
+    // /settings (which lacks connect-src 'self' in CSP) must NOT emit data-shell or speculationrules.
+    const settingsPage = await app.fetch(new Request(`${ORIGIN}/settings`, { headers: { cookie } }));
+    expect(settingsPage.status).toBe(200);
+    expect(settingsPage.headers.get("content-security-policy")).not.toContain("connect-src");
+    const settingsHtml = await settingsPage.text();
+    expect(settingsHtml).not.toContain("<script data-shell>");
+    expect(settingsHtml).not.toContain('type="speculationrules"');
+  });
+
+  it("epoch-invalidated panel cache serves warm hits with 0 DB queries, invalidates immediately on writes, and includes soft-nav + live filter", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" }, control.kv());
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+
+    const signup = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "cache@uni.edu", password: "correct-horse-99", next: "/panel" }).toString(),
+      }),
+    );
+    const cookie = signup.headers.get("set-cookie")!.split(";")[0]!;
+    const db = tenants.env(control.list()[0]!.id).DB;
+    const now = new Date().toISOString();
+    await db
+      .prepare("INSERT INTO changes (type, source, item_id, kind, title, created_at) VALUES ('item.added', 'campus-ed', 't1', 'thread', 'Initial Thread Title', ?)")
+      .bind(now)
+      .run();
+
+    // Cold render -> populates cache
+    const first = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }));
+    expect(first.status).toBe(200);
+    const firstHtml = await first.text();
+    expect(firstHtml).toContain("Initial Thread Title");
+    expect(firstHtml).toContain("softNavigate");
+    expect(firstHtml).toContain("startViewTransition");
+    expect(firstHtml).toContain('data-filter-target=".changes > li"');
+    const etag = first.headers.get("etag")!;
+
+    // Warm 200 hit + warm 304 hit -> ZERO tenant DB queries!
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const warm200 = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }));
+    expect(warm200.status).toBe(200);
+    expect(await warm200.text()).toBe(firstHtml);
+    const warm304 = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie, "if-none-match": etag } }));
+    expect(warm304.status).toBe(304);
+    expect(prepareSpy).not.toHaveBeenCalled();
+
+    // Write to DB -> epoch bumps automatically -> next GET sees fresh data immediately
+    await db
+      .prepare("INSERT INTO changes (type, source, item_id, kind, title, created_at) VALUES ('item.added', 'campus-ed', 't2', 'thread', 'Fresh After Write', ?)")
+      .bind(now)
+      .run();
+    const afterWrite = await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }));
+    expect(afterWrite.status).toBe(200);
+    expect(await afterWrite.text()).toContain("Fresh After Write");
+
+    // /panel/memory checks BOTH dataEpoch and memoryEpoch (invalidates on kind='memory' activity_log write).
+    const mem1 = await app.fetch(new Request(`${ORIGIN}/panel/memory`, { headers: { cookie } }));
+    expect(mem1.status).toBe(200);
+    await db
+      .prepare("INSERT INTO activity_log (at, kind, name, status, detail_json) VALUES (?, 'memory', 'user', 'ok', ?)")
+      .bind(now, JSON.stringify({ added: ["Prefers concise bullet summaries"], removed: [] }))
+      .run();
+    const mem2 = await app.fetch(new Request(`${ORIGIN}/panel/memory`, { headers: { cookie } }));
+    expect(mem2.status).toBe(200);
+    expect(await mem2.text()).toContain("Prefers concise bullet summaries");
+  });
+
+  it("keeps /panel/connect strictly no-store, unprefetched, uncached in compressedCache, and protects /panel/plans against stale checklist toggles", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" }, control.kv());
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+
+    const signup = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "sec@uni.edu", password: "correct-horse-99", next: "/panel" }).toString(),
+      }),
+    );
+    const cookie = signup.headers.get("set-cookie")!.split(";")[0]!;
+
+    // 1. /panel/connect MUST return Cache-Control: no-store, NO ETag, NO speculationrules/soft-nav
+    const connectRes = await app.fetch(new Request(`${ORIGIN}/panel/connect`, { headers: { cookie } }));
+    expect(connectRes.status).toBe(200);
+    expect(connectRes.headers.get("cache-control")).toBe("no-store");
+    expect(connectRes.headers.get("etag")).toBeNull();
+    const connectHtml = await connectRes.text();
+    expect(connectHtml).not.toContain('type="speculationrules"');
+    expect(connectHtml).not.toContain("<script data-shell>");
+
+    // 2. Other panel pages exclude /panel/connect & /panel/plans from Speculation Rules and mark Connect data-no-soft
+    const overviewHtml = await (await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }))).text();
+    expect(overviewHtml).toContain('{"not":{"href_matches":"/panel/connect"}}');
+    expect(overviewHtml).toContain('{"not":{"href_matches":"/panel/plans"}}');
+    expect(overviewHtml).toContain('href="/panel/connect" title="Connect" data-no-soft');
+    expect(overviewHtml).toContain('p !== "/panel/connect"');
+    expect(overviewHtml).toContain('p !== "/panel/plans"');
+
+    // 3. sendResponse MUST NEVER store Cache-Control: no-store bodies (e.g. live bearer token) in compressedCache
+    clearCompressedCacheForTest();
+    expect(compressedCacheSize()).toBe(0);
+    const secretBody = `<html><body>Bearer live-secret-token ${"x".repeat(2000)}</body></html>`;
+    const noStoreMock = {
+      statusCode: 200,
+      headers: {} as Record<string, unknown>,
+      chunks: [] as Buffer[],
+      writeHead(code: number, headers: Record<string, unknown>) {
+        this.statusCode = code;
+        this.headers = headers;
+      },
+      write(chunk: Uint8Array) {
+        this.chunks.push(Buffer.from(chunk));
+      },
+      end(chunk?: Uint8Array | string) {
+        if (chunk) this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      },
+    };
+    await sendResponse(
+      noStoreMock as unknown as ServerResponse,
+      new Response(secretBody, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }),
+      "br",
+      "GET",
+      "tenant:/panel/connect",
+    );
+    expect(compressedCacheSize()).toBe(0);
+    expect(brotliDecompressSync(Buffer.concat(noStoreMock.chunks)).toString("utf8")).toBe(secretBody);
+
+    // 4. /panel/plans emits explicit `checked` + `expectedUpdatedAt` and refuses to invert a newer MCP edit
+    const tenantId = control.list()[0]!.id;
+    const db = tenants.env(tenantId).DB;
+    const repo = new D1DoorRepository(db);
+    const v1 = await repo.savePlan("assignment", "campus-moodle:a1", "# Plan\n- [ ] Read spec\n- [ ] Write tests");
+    const plansHtml = await (
+      await app.fetch(new Request(`${ORIGIN}/panel/plans?assignment=${encodeURIComponent("campus-moodle:a1")}`, { headers: { cookie } }))
+    ).text();
+    expect(plansHtml).toContain('name="checked" value="1"');
+    expect(plansHtml).toContain(`name="expectedUpdatedAt" value="${v1.updatedAt}"`);
+
+    const csrfMatch = plansHtml.match(/name="csrf" value="([^"]+)"/);
+    expect(csrfMatch).not.toBeNull();
+    const csrf = csrfMatch![1]!;
+
+    // Simulate another client (e.g. MCP save_plan) ticking line 1 BEFORE the stale browser form posts.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await repo.savePlan("assignment", "campus-moodle:a1", "# Plan\n- [x] Read spec\n- [ ] Write tests");
+
+    // Stale browser form submits checked="1" with old expectedUpdatedAt — MUST NOT untick line 1!
+    const staleToggle = await app.fetch(
+      new Request(`${ORIGIN}/panel/plans/toggle`, {
+        method: "POST",
+        headers: { origin: ORIGIN, cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          csrf,
+          kind: "assignment",
+          subject: "campus-moodle:a1",
+          line: "1",
+          text: "Read spec",
+          checked: "1",
+          expectedUpdatedAt: v1.updatedAt,
+          back: "/panel/plans",
+        }).toString(),
+      }),
+    );
+    expect(staleToggle.status).toBe(303);
+    const afterStale = await repo.getPlan("assignment", "campus-moodle:a1");
+    expect(afterStale!.content).toContain("- [x] Read spec");
+
+    // Fresh form with current updatedAt unticking (checked="0") DOES apply cleanly!
+    const freshToggle = await app.fetch(
+      new Request(`${ORIGIN}/panel/plans/toggle`, {
+        method: "POST",
+        headers: { origin: ORIGIN, cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          csrf,
+          kind: "assignment",
+          subject: "campus-moodle:a1",
+          line: "1",
+          text: "Read spec",
+          checked: "0",
+          expectedUpdatedAt: afterStale!.updatedAt,
+          back: "/panel/plans",
+        }).toString(),
+      }),
+    );
+    expect(freshToggle.status).toBe(303);
+    const afterFresh = await repo.getPlan("assignment", "campus-moodle:a1");
+    expect(afterFresh!.content).toContain("- [ ] Read spec");
+  });
+
+  // --- Round-2 pre-merge review regression tests (PR #12 findings #11-#12) ---
+
+  it("every rendered inline <script> and speculationrules JSON in /panel parses cleanly without syntax errors", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(
+      DatabaseSync,
+      control,
+      { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" },
+      control.kv(),
+    );
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+    const signup = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "scriptcheck@uni.edu", password: "password-12345", next: "/panel" }).toString(),
+      }),
+    );
+    const cookie = signup.headers.get("set-cookie")!.split(";")[0]!;
+
+    for (const route of ["/panel", "/panel/changes", "/panel/plans", "/panel/connect"]) {
+      const html = await (await app.fetch(new Request(`${ORIGIN}${route}`, { headers: { cookie } }))).text();
+      const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+      expect(scripts.length).toBeGreaterThan(0);
+      for (const [, attrs, body] of scripts) {
+        if (/type=["']speculationrules["']/i.test(attrs ?? "")) {
+          expect(() => JSON.parse(body ?? "")).not.toThrow();
+        } else {
+          expect(() => new Function(body ?? "")).not.toThrow();
+        }
+      }
+    }
+
+    tenants.closeAll();
+  });
+
+  it("concurrent /panel/plans/toggle ticks on different lines of the same plan both persist via CAS retry", async () => {
+    const { db } = openMigratedDb();
+    const repo = new D1DoorRepository(db);
+    const initial = await repo.savePlan("assignment", "campus-moodle:a2", "# Plan\n- [ ] Task A\n- [ ] Task B");
+
+    // Force both concurrent togglePlanItem calls to observe the exact same initial revision before either writes.
+    const origGetPlan = repo.getPlan.bind(repo);
+    let arrived = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    vi.spyOn(repo, "getPlan").mockImplementation(async (kind, subject) => {
+      const plan = await origGetPlan(kind, subject);
+      arrived += 1;
+      if (arrived === 1) {
+        await barrier;
+      } else if (arrived === 2) {
+        releaseBarrier();
+      }
+      return plan;
+    });
+
+    const runtime = {
+      db,
+      repo,
+      activity: new D1ActivityLog(db),
+      adminToken: "admin-secret",
+    } as unknown as PanelRuntime;
+
+    const makeForm = (line: number, text: string) => {
+      const form = new FormData();
+      form.set("kind", "assignment");
+      form.set("subject", "campus-moodle:a2");
+      form.set("line", String(line));
+      form.set("text", text);
+      form.set("checked", "1");
+      form.set("expectedUpdatedAt", initial.updatedAt);
+      form.set("back", "/panel/plans");
+      return form;
+    };
+
+    const [resA, resB] = await Promise.all([
+      togglePlanItem(runtime, makeForm(1, "Task A"), new URL(`${ORIGIN}/panel/plans/toggle`)),
+      togglePlanItem(runtime, makeForm(2, "Task B"), new URL(`${ORIGIN}/panel/plans/toggle`)),
+    ]);
+    expect(resA.status).toBe(303);
+    expect(resB.status).toBe(303);
+
+    const finalPlan = await origGetPlan("assignment", "campus-moodle:a2");
+    expect(finalPlan!.content).toBe("# Plan\n- [x] Task A\n- [x] Task B");
+  });
+
+  // --- Round-3 pre-merge review regression test (PR #12 item #5) ---
+
+  it("savePlan strictly advances updated_at even within the same millisecond so concurrent panel CAS ticks never overwrite an agent rewrite", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T07:00:00.500Z"));
+      const { db } = openMigratedDb();
+      const repo = new D1DoorRepository(db);
+      const v1 = await repo.savePlan("assignment", "campus-moodle:same-ms", "# Plan\n- [ ] Task A\n- [ ] Task B");
+
+      // Pause a panel toggle right after reading v1, before calling compareAndSwapPlan.
+      let releasePanel!: () => void;
+      const panelPaused = new Promise<void>((resolve) => {
+        const origCas = repo.compareAndSwapPlan.bind(repo);
+        let intercepted = false;
+        vi.spyOn(repo, "compareAndSwapPlan").mockImplementation(async (...args) => {
+          if (!intercepted) {
+            intercepted = true;
+            resolve();
+            await new Promise<void>((r) => {
+              releasePanel = r;
+            });
+          }
+          return origCas(...args);
+        });
+      });
+
+      const runtime = {
+        db,
+        repo,
+        activity: new D1ActivityLog(db),
+        adminToken: "admin-secret",
+      } as unknown as PanelRuntime;
+      const form = new FormData();
+      form.set("kind", "assignment");
+      form.set("subject", "campus-moodle:same-ms");
+      form.set("line", "1");
+      form.set("text", "Task A");
+      form.set("checked", "1");
+      form.set("expectedUpdatedAt", v1.updatedAt);
+      form.set("back", "/panel/plans");
+
+      const panelPromise = togglePlanItem(runtime, form, new URL(`${ORIGIN}/panel/plans/toggle`));
+      await panelPaused;
+
+      // Agent rewrites the plan in the EXACT SAME MILLISECOND via savePlan!
+      const v2 = await repo.savePlan("assignment", "campus-moodle:same-ms", "# Plan (rewritten by agent)\n- [ ] New Task 1\n- [ ] New Task 2");
+      expect(v2.updatedAt > v1.updatedAt).toBe(true);
+
+      // Resume paused panel tick — CAS must reject v1, reload v2, see line 1 text changed, and NOT clobber v2!
+      releasePanel();
+      await panelPromise;
+
+      const finalPlan = await repo.getPlan("assignment", "campus-moodle:same-ms");
+      expect(finalPlan!.content).toBe("# Plan (rewritten by agent)\n- [ ] New Task 1\n- [ ] New Task 2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // --- Round-4 pre-merge review regression test (PR #12 item #3) ---
+
+  it("soft navigation clears hover-prefetched HTML across tab/auth switches and forces full reload on account scope mismatch", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" }, control.kv());
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+
+    const signupA = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "alice@uni.edu", password: "correct-horse-1", next: "/panel" }).toString(),
+      }),
+    );
+    expect(signupA.headers.get("clear-site-data")).toBe('"cache"');
+    const cookieA = signupA.headers.get("set-cookie")!.split(";")[0]!;
+
+    const signupB = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "bob@uni.edu", password: "correct-horse-2", next: "/panel" }).toString(),
+      }),
+    );
+    const cookieB = signupB.headers.get("set-cookie")!.split(";")[0]!;
+
+    const [acctA, acctB] = control.list();
+    const adminTokenA = control.tenantAdminToken(acctA!.id);
+    const adminTokenB = control.tenantAdminToken(acctB!.id);
+
+    const panelA = await app.fetch(new Request(`${ORIGIN}/panel`, { headers: { cookie: cookieA } }));
+    const panelB = await app.fetch(new Request(`${ORIGIN}/panel`, { headers: { cookie: cookieB } }));
+    const scopeA = panelA.headers.get("x-unicorn-session-scope") ?? "";
+    const scopeB = panelB.headers.get("x-unicorn-session-scope") ?? "";
+    expect(scopeA).toMatch(/^[0-9a-f]{24}$/);
+    expect(scopeB).toMatch(/^[0-9a-f]{24}$/);
+    expect(scopeA).not.toBe(scopeB);
+    expect(scopeA).not.toContain(adminTokenA);
+    expect(scopeB).not.toContain(adminTokenB);
+
+    const htmlA = await panelA.text();
+    const htmlB = await panelB.text();
+    expect(htmlA).toContain(`data-session-scope="${scopeA}"`);
+    expect(htmlB).toContain(`data-session-scope="${scopeB}"`);
+    expect(htmlA).not.toContain(adminTokenA);
+    expect(htmlB).not.toContain(adminTokenB);
+
+    // Warm cache hit & 304 must also preserve x-unicorn-session-scope.
+    const warmA = await app.fetch(new Request(`${ORIGIN}/panel`, { headers: { cookie: cookieA } }));
+    expect(warmA.headers.get("x-unicorn-session-scope")).toBe(scopeA);
+    const notModA = await app.fetch(new Request(`${ORIGIN}/panel`, { headers: { cookie: cookieA, "if-none-match": warmA.headers.get("etag")! } }));
+    expect(notModA.status).toBe(304);
+    expect(notModA.headers.get("x-unicorn-session-scope")).toBe(scopeA);
+
+    // /logout clears browser HTTP/speculation cache via Clear-Site-Data: "cache".
+    const logoutRes = await app.fetch(new Request(`${ORIGIN}/logout`, { method: "POST", headers: { origin: ORIGIN, cookie: cookieA } }));
+    expect(logoutRes.status).toBe(303);
+    expect(logoutRes.headers.get("clear-site-data")).toBe('"cache"');
+
+    // Every inline <script> across /panel, /login, and /account must parse cleanly.
+    const loginHtml = await (await app.fetch(new Request(`${ORIGIN}/login`))).text();
+    const accountHtml = await (await app.fetch(new Request(`${ORIGIN}/account`, { headers: { cookie: cookieB } }))).text();
+    for (const pageHtml of [htmlA, loginHtml, accountHtml]) {
+      const scripts = [...pageHtml.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/g)];
+      expect(scripts.length).toBeGreaterThan(0);
+      for (const match of scripts) {
+        if (match[0].includes('type="speculationrules"')) continue;
+        expect(() => new Function(match[1]!)).not.toThrow();
+      }
+    }
+
+    // Execute the rendered <script data-shell> in a simulated browser DOM to prove cross-tab switch safety end-to-end.
+    const shellMatch = htmlA.match(/<script data-shell>([\s\S]*?)<\/script>/);
+    expect(shellMatch).not.toBeNull();
+    const shellCode = shellMatch![1]!;
+
+    const docListeners = new Map<string, Array<(e: unknown) => void>>();
+    const winListeners = new Map<string, Array<(e: unknown) => void>>();
+    const emit = (map: Map<string, Array<(e: unknown) => void>>, type: string, event: unknown) => {
+      for (const fn of map.get(type) ?? []) fn(event);
+    };
+
+    const assignedUrls: string[] = [];
+    const pushedUrls: string[] = [];
+    const curMain = {
+      className: "main",
+      innerHTML: "<p>Alice Overview</p>",
+      attrs: new Map<string, string>([["data-session-scope", scopeA]]),
+      getAttribute(name: string) {
+        return this.attrs.get(name) ?? null;
+      },
+      setAttribute(name: string, val: string) {
+        this.attrs.set(name, val);
+      },
+      classList: { add() {}, remove() {} },
+      querySelectorAll() {
+        return [];
+      },
+      querySelector() {
+        return null;
+      },
+    };
+    const fakeLocation = {
+      origin: ORIGIN,
+      href: `${ORIGIN}/panel`,
+      pathname: "/panel",
+      search: "",
+      hash: "",
+      assign(url: string) {
+        assignedUrls.push(url);
+      },
+      reload() {
+        assignedUrls.push("reload");
+      },
+    };
+    const fakeHistory = {
+      replaceState(_s: unknown, _t: string, url: string) {
+        const u = new URL(url, ORIGIN);
+        fakeLocation.href = u.href;
+        fakeLocation.pathname = u.pathname;
+        fakeLocation.search = u.search;
+        fakeLocation.hash = u.hash;
+      },
+      pushState(_s: unknown, _t: string, url: string) {
+        pushedUrls.push(url);
+        this.replaceState(_s, _t, url);
+      },
+    };
+    const fakeDocument = {
+      title: "unicorn — overview",
+      activeElement: null,
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const list = docListeners.get(type) ?? [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+      querySelector(sel: string) {
+        return sel === "main.main" ? curMain : null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      getElementById() {
+        return null;
+      },
+    };
+    const fakeWindow = {
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const list = winListeners.get(type) ?? [];
+        list.push(fn);
+        winListeners.set(type, list);
+      },
+      matchMedia: () => ({ matches: true }),
+      scrollTo() {},
+    };
+    class FakeDOMParser {
+      parseFromString(html: string) {
+        const scopeM = html.match(/data-session-scope="([^"]+)"/);
+        const mainM = html.match(/<main[^>]*>([\s\S]*?)<\/main>/);
+        const titleM = html.match(/<title>([^<]*)<\/title>/);
+        const parsedMain = mainM
+          ? {
+              className: "main",
+              innerHTML: mainM[1]!,
+              getAttribute(name: string) {
+                return name === "data-session-scope" ? (scopeM?.[1] ?? null) : null;
+              },
+            }
+          : null;
+        return {
+          title: titleM?.[1] ?? "",
+          querySelector(sel: string) {
+            return sel === "main.main" ? parsedMain : null;
+          },
+        };
+      }
+    }
+
+    let activeAccount: "A" | "B" = "A";
+    const fetchedKeys: string[] = [];
+    const fakeFetch = async (key: string) => {
+      fetchedKeys.push(`${activeAccount}:${key}`);
+      const scope = activeAccount === "A" ? scopeA : scopeB;
+      const body = `<html><head><title>${activeAccount} ${key}</title></head><body><main class="main" data-session-scope="${scope}"><p>${activeAccount}:${key}</p></main></body></html>`;
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8", "x-unicorn-session-scope": scope },
+      });
+    };
+    const storageMap = new Map<string, string>();
+    const fakeLocalStorage = {
+      setItem: (k: string, v: string) => storageMap.set(k, v),
+      getItem: (k: string) => storageMap.get(k) ?? null,
+    };
+
+    const runShell = new Function("window", "document", "location", "history", "navigator", "fetch", "DOMParser", "localStorage", shellCode);
+    runShell(fakeWindow, fakeDocument, fakeLocation, fakeHistory, {}, fakeFetch, FakeDOMParser, fakeLocalStorage);
+
+    const makeLink = (pathname: string) => ({
+      href: `${ORIGIN}${pathname}`,
+      target: "",
+      hasAttribute: () => false,
+      closest(sel: string) {
+        return sel === "a[href]" ? this : null;
+      },
+    });
+    const flush = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    };
+
+    // 1. Repeated hover warmups are throttled; same-account click revalidates live and soft-navigates without full reload.
+    const unitsLink = makeLink("/panel/units");
+    emit(docListeners, "pointerenter", { target: unitsLink });
+    emit(docListeners, "pointerenter", { target: unitsLink });
+    await flush();
+    expect(fetchedKeys).toEqual(["A:/panel/units"]);
+    emit(docListeners, "click", { target: unitsLink, button: 0, defaultPrevented: false, preventDefault() {} });
+    await flush();
+    expect(fetchedKeys).toEqual(["A:/panel/units", "A:/panel/units"]);
+    expect(curMain.innerHTML).toBe("<p>A:/panel/units</p>");
+    expect(assignedUrls).toEqual([]);
+
+    // 2. Hover /panel/changes under Account A (warms server/HTTP cache, does NOT cache HTML in JS memory).
+    const changesLink = makeLink("/panel/changes");
+    emit(docListeners, "pointerenter", { target: changesLink });
+    await flush();
+    expect(fetchedKeys).toEqual(["A:/panel/units", "A:/panel/units", "A:/panel/changes"]);
+
+    // 3. Silent out-of-band cookie switch to Account B with ZERO blur/focus/visibilitychange/storage events!
+    activeAccount = "B";
+
+    // 4. Click /panel/changes -> softNavigate MUST still issue a live fetch under Account B's cookie,
+    // detect scopeA !== scopeB, NEVER render Account A's prefetched HTML, and trigger full reload!
+    emit(docListeners, "click", { target: changesLink, button: 0, defaultPrevented: false, preventDefault() {} });
+    await flush();
+    expect(fetchedKeys).toEqual(["A:/panel/units", "A:/panel/units", "A:/panel/changes", "B:/panel/changes"]);
+    expect(curMain.innerHTML).toBe("<p>A:/panel/units</p>");
+    expect(assignedUrls).toEqual([`${ORIGIN}/panel/changes`]);
+
+    // 5. Cross-tab blur/visibilitychange/storage/focus also clears warmup cooldown and forces full reload on scope mismatch.
+    const dueLink = makeLink("/panel/due");
+    emit(winListeners, "blur", {});
+    emit(docListeners, "visibilitychange", {});
+    emit(winListeners, "storage", { key: "unicorn:auth-epoch" });
+    emit(winListeners, "focus", {});
+    emit(docListeners, "click", { target: dueLink, button: 0, defaultPrevented: false, preventDefault() {} });
+    await flush();
+    expect(curMain.innerHTML).toBe("<p>A:/panel/units</p>");
+    expect(assignedUrls).toEqual([`${ORIGIN}/panel/changes`, `${ORIGIN}/panel/due`]);
   });
 });

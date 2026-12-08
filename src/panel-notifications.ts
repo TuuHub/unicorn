@@ -10,7 +10,7 @@ import { isKnownPushEndpoint } from "./notify/webpush";
 import type { PanelRuntime } from "./panel";
 import { PANEL_SCRIPT, PANEL_STYLE, relative, safeZone } from "./panel-kit";
 import { computeCsrfToken } from "./settings";
-import { escapeHtml, htmlResponse, renderPage } from "./ui";
+import { escapeHtml, etagMatches, htmlResponse, panelHtmlResponse, renderPage, weakEtag } from "./ui";
 
 export const SERVICE_WORKER_PATH = "/unicorn-sw.js";
 
@@ -36,16 +36,21 @@ self.addEventListener("notificationclick", function (event) {
 });
 `;
 
-export function serviceWorkerResponse(): Response {
-  return new Response(SERVICE_WORKER_SOURCE, {
-    headers: {
-      "content-type": "text/javascript; charset=utf-8",
-      "cache-control": "no-cache",
-      "x-content-type-options": "nosniff",
-      // Lets the worker control /panel/ although it is served from the root.
-      "service-worker-allowed": "/",
-    },
-  });
+const SERVICE_WORKER_ETAG = weakEtag(SERVICE_WORKER_SOURCE);
+
+export function serviceWorkerResponse(request?: Request): Response {
+  const headers: Record<string, string> = {
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "no-cache",
+    etag: SERVICE_WORKER_ETAG,
+    "x-content-type-options": "nosniff",
+    // Lets the worker control /panel/ although it is served from the root.
+    "service-worker-allowed": "/",
+  };
+  if (request && etagMatches(request.headers.get("if-none-match"), SERVICE_WORKER_ETAG)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(SERVICE_WORKER_SOURCE, { headers });
 }
 
 const NAMES: Record<ChannelId, string> = {
@@ -73,7 +78,7 @@ function back(url: URL, query: Record<string, string>, hash = ""): Response {
   return new Response(null, { status: 303, headers: { location: new URL(`/panel/notifications?${params}${hash}`, url).toString() } });
 }
 
-export async function renderNotificationsPage(runtime: PanelRuntime, url: URL): Promise<Response> {
+export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, request?: Request, sessionScope?: string): Promise<Response> {
   const notifications = store(runtime);
   const now = runtime.now ? runtime.now() : new Date();
   const zone = safeZone(runtime.timezone);
@@ -183,18 +188,17 @@ export async function renderNotificationsPage(runtime: PanelRuntime, url: URL): 
       <div class="col">${prefsCard}${recentCard}</div>
     </div>
     ${PANEL_STYLE}${NOTIFY_STYLE}${PANEL_SCRIPT}${PUSH_SCRIPT}`;
-  return htmlResponse(
-    renderPage({
-      title: "unicorn — notifications",
-      active: "/panel/notifications",
-      heading: "Notifications",
-      subtitle: anyOn ? "unicorn tells you when something changes, after each hourly sync." : "Turn on at least one channel and unicorn will tell you when deadlines appear or move, grades come out, or staff post.",
-      body,
-      wide: true,
-    }),
-    200,
-    { connectSelf: true, workerSelf: true },
-  );
+  const html = renderPage({
+    title: "unicorn — notifications",
+    active: "/panel/notifications",
+    heading: "Notifications",
+    subtitle: anyOn ? "unicorn tells you when something changes, after each hourly sync." : "Turn on at least one channel and unicorn will tell you when deadlines appear or move, grades come out, or staff post.",
+    body,
+    wide: true,
+  });
+  return request
+    ? panelHtmlResponse(request, html, 200, { connectSelf: true, workerSelf: true, sessionScope })
+    : htmlResponse(html, 200, { connectSelf: true, workerSelf: true });
 }
 
 function channelFields(id: ChannelId): string {

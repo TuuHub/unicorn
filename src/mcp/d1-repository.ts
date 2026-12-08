@@ -522,7 +522,13 @@ export class D1McpRepository implements McpRepository {
       .prepare(
         `INSERT INTO plans (id, kind, subject, content, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (kind, subject) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
+         ON CONFLICT (kind, subject) DO UPDATE SET
+           content = excluded.content,
+           updated_at = IIF(
+             excluded.updated_at > plans.updated_at,
+             excluded.updated_at,
+             COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', unixepoch(plans.updated_at, 'subsec') + 0.001, 'unixepoch'), plans.updated_at || '+')
+           )`,
       )
       .bind(crypto.randomUUID(), kind, subject, content, now, now)
       .run();
