@@ -2,7 +2,8 @@
 // channel secrets encrypted in `notification_channels`, browser subscriptions in
 // `push_subscriptions`, the cursor over `changes` in `settings` (key 'notify_cursor').
 
-import { decryptFields, encryptFields } from "../sources";
+import { bumpDataEpoch } from "../db-cache";
+import { decryptFields, deriveCredentialKey, encryptFields } from "../sources";
 import type { ChannelConfigs, ChannelId, SecretChannelId } from "./channels";
 import { generateVapidKeys, type PushSubscriptionRecord, type VapidKeys } from "./webpush";
 
@@ -73,11 +74,28 @@ const SECRET_CHANNELS: SecretChannelId[] = ["ntfy", "telegram", "discord", "emai
 const VAPID_ROW = "webpush-vapid";
 
 export class NotificationStore {
+  private cachedConfigs: Promise<{ configs: ChannelConfigs; invalid: SecretChannelId[] }> | null = null;
+  private cachedSubscriptions: Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> | null = null;
+  private keyPromise: Promise<CryptoKey> | null = null;
+
   constructor(
     private readonly db: D1Database,
     private readonly adminToken: string,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  private getKey(): Promise<CryptoKey> {
+    if (!this.keyPromise) {
+      const pending = deriveCredentialKey(this.adminToken);
+      pending.catch(() => {
+        if (this.keyPromise === pending) {
+          this.keyPromise = null;
+        }
+      });
+      this.keyPromise = pending;
+    }
+    return this.keyPromise;
+  }
 
   async prefs(): Promise<NotificationPrefs> {
     const row = await this.db.prepare("SELECT value_json FROM settings WHERE key = 'notifications'").first<{ value_json: string }>();
@@ -112,36 +130,56 @@ export class NotificationStore {
       )
       .bind(key, JSON.stringify(value), this.now().toISOString())
       .run();
+    bumpDataEpoch(this.db);
   }
 
   // --- channels -------------------------------------------------------------------------------
 
   async configs(): Promise<{ configs: ChannelConfigs; invalid: SecretChannelId[] }> {
+    if (this.cachedConfigs) {
+      return this.cachedConfigs;
+    }
+    this.cachedConfigs = this.loadConfigs();
+    try {
+      return await this.cachedConfigs;
+    } catch (error) {
+      this.cachedConfigs = null;
+      throw error;
+    }
+  }
+
+  private async loadConfigs(): Promise<{ configs: ChannelConfigs; invalid: SecretChannelId[] }> {
     const rows = await this.db.prepare("SELECT id, ciphertext, iv FROM notification_channels").all<{ id: string; ciphertext: string; iv: string }>();
     const configs: ChannelConfigs = {};
     const invalid: SecretChannelId[] = [];
-    for (const row of rows.results) {
-      if (!(SECRET_CHANNELS as string[]).includes(row.id)) continue;
-      const fields = await decryptFields(row, this.adminToken);
+    const secretRows = rows.results.filter((row) => (SECRET_CHANNELS as string[]).includes(row.id));
+    const key = secretRows.length > 0 ? await this.getKey() : undefined;
+    const decrypted = await Promise.all(
+      secretRows.map(async (row) => ({ id: row.id as SecretChannelId, fields: await decryptFields(row, this.adminToken, key) })),
+    );
+    for (const { id, fields } of decrypted) {
       if (!fields) {
-        invalid.push(row.id as SecretChannelId);
+        invalid.push(id);
         continue;
       }
-      (configs as Record<string, unknown>)[row.id] = fields;
+      (configs as Record<string, unknown>)[id] = fields;
     }
     return { configs, invalid };
   }
 
   async saveChannel<K extends SecretChannelId>(id: K, config: NonNullable<ChannelConfigs[K]>): Promise<void> {
     await this.putEncrypted(id, config as unknown as Record<string, string>);
+    this.cachedConfigs = null;
   }
 
   async deleteChannel(id: SecretChannelId): Promise<void> {
     await this.db.prepare("DELETE FROM notification_channels WHERE id = ?").bind(id).run();
+    this.cachedConfigs = null;
+    bumpDataEpoch(this.db);
   }
 
   private async putEncrypted(id: string, fields: Record<string, string>): Promise<void> {
-    const encrypted = await encryptFields(fields, this.adminToken);
+    const encrypted = await encryptFields(fields, this.adminToken, await this.getKey());
     await this.db
       .prepare(
         `INSERT INTO notification_channels (id, ciphertext, iv, updated_at) VALUES (?, ?, ?, ?)
@@ -149,6 +187,7 @@ export class NotificationStore {
       )
       .bind(id, encrypted.ciphertext, encrypted.iv, this.now().toISOString())
       .run();
+    bumpDataEpoch(this.db);
   }
 
   async summaries(): Promise<ChannelSummary[]> {
@@ -182,15 +221,26 @@ export class NotificationStore {
   async loadVapid(): Promise<VapidKeys | null> {
     const row = await this.db.prepare("SELECT ciphertext, iv FROM notification_channels WHERE id = ?").bind(VAPID_ROW).first<{ ciphertext: string; iv: string }>();
     if (!row) return null;
-    const fields = await decryptFields(row, this.adminToken);
+    const fields = await decryptFields(row, this.adminToken, await this.getKey());
     return fields?.publicKey && fields.privateKey ? { publicKey: fields.publicKey, privateKey: fields.privateKey, subject: fields.subject ?? "mailto:unicorn@invalid" } : null;
   }
 
   async subscriptions(): Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> {
-    const rows = await this.db
+    if (this.cachedSubscriptions) {
+      return this.cachedSubscriptions;
+    }
+    this.cachedSubscriptions = this.db
       .prepare("SELECT endpoint, p256dh, auth, label, created_at FROM push_subscriptions ORDER BY created_at")
-      .all<{ endpoint: string; p256dh: string; auth: string; label: string | null; created_at: string }>();
-    return rows.results.map((row) => ({ endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth, label: row.label, createdAt: row.created_at }));
+      .all<{ endpoint: string; p256dh: string; auth: string; label: string | null; created_at: string }>()
+      .then((rows) =>
+        rows.results.map((row) => ({ endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth, label: row.label, createdAt: row.created_at })),
+      );
+    try {
+      return await this.cachedSubscriptions;
+    } catch (error) {
+      this.cachedSubscriptions = null;
+      throw error;
+    }
   }
 
   async addSubscription(subscription: PushSubscriptionRecord, label: string | null): Promise<void> {
@@ -201,10 +251,14 @@ export class NotificationStore {
       )
       .bind(subscription.endpoint, subscription.p256dh, subscription.auth, label, this.now().toISOString())
       .run();
+    this.cachedSubscriptions = null;
+    bumpDataEpoch(this.db);
   }
 
   async removeSubscription(endpoint: string): Promise<void> {
     await this.db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(endpoint).run();
+    this.cachedSubscriptions = null;
+    bumpDataEpoch(this.db);
   }
 
   async touchSubscription(endpoint: string): Promise<void> {

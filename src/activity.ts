@@ -6,6 +6,8 @@
 // free text (plan bodies, brief bodies) is reduced to its length, and nothing
 // that is a credential ever reaches this table — the door never receives one.
 
+import { bumpActivityEpoch } from "./db-cache";
+
 export type ActivityKind = "tool" | "sync" | "memory" | "system";
 
 export interface CallerInfo {
@@ -58,6 +60,7 @@ export interface ActivityStats {
 
 export interface ActivityLog {
   record(input: ActivityInput): Promise<void>;
+  recordBatch?(inputs: ActivityInput[]): Promise<void>;
   list(query?: ActivityQuery): Promise<ActivityEntry[]>;
   stats(now?: Date): Promise<ActivityStats>;
   prune(olderThanDays: number, now?: Date): Promise<number>;
@@ -125,24 +128,50 @@ export class D1ActivityLog implements ActivityLog {
   ) {}
 
   async record(input: ActivityInput): Promise<void> {
-    const detail = input.detail ? JSON.stringify(redactDetail(input.detail)) : null;
-    await this.db
-      .prepare(
+    await this.recordStatement(input).run();
+    bumpActivityEpoch(this.db, input.kind === "memory");
+  }
+
+  async recordBatch(inputs: ActivityInput[]): Promise<void> {
+    if (inputs.length === 0) {
+      return;
+    }
+    if (inputs.length === 1) {
+      await this.recordStatement(inputs[0]!).run();
+      bumpActivityEpoch(this.db, inputs[0]!.kind === "memory");
+      return;
+    }
+    const stmt = this.db.prepare(
+      `INSERT INTO activity_log (at, kind, name, status, error_code, duration_ms, actor, via, detail_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    await this.db.batch(inputs.map((input) => this.bindRecord(stmt, input)));
+    bumpActivityEpoch(this.db, inputs.some((input) => input.kind === "memory"));
+  }
+
+  private recordStatement(input: ActivityInput): D1PreparedStatement {
+    return this.bindRecord(
+      this.db.prepare(
         `INSERT INTO activity_log (at, kind, name, status, error_code, duration_ms, actor, via, detail_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        input.at ?? this.now().toISOString(),
-        input.kind,
-        input.name.slice(0, 120),
-        input.status,
-        input.errorCode ?? null,
-        input.durationMs ?? null,
-        input.actor?.slice(0, 120) ?? null,
-        input.via ?? null,
-        detail,
-      )
-      .run();
+      ),
+      input,
+    );
+  }
+
+  private bindRecord(stmt: D1PreparedStatement, input: ActivityInput): D1PreparedStatement {
+    const detail = input.detail ? JSON.stringify(redactDetail(input.detail)) : null;
+    return stmt.bind(
+      input.at ?? this.now().toISOString(),
+      input.kind,
+      input.name.slice(0, 120),
+      input.status,
+      input.errorCode ?? null,
+      input.durationMs ?? null,
+      input.actor?.slice(0, 120) ?? null,
+      input.via ?? null,
+      detail,
+    );
   }
 
   async list(query: ActivityQuery = {}): Promise<ActivityEntry[]> {
