@@ -3,7 +3,7 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { D1BriefStore } from "./briefs";
 import { D1MemoryStore } from "./memory";
 import { D1McpRepository } from "./mcp/d1-repository";
-import { createDoorMcpServer } from "./mcp/door";
+import { createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "./mcp/door";
 import { D1DoorRepository } from "./mcp/door-repository";
 import { createAdminMcpServer } from "./mcp/server";
 import { MoodleProbeError, probeMoodle } from "./moodle-probe";
@@ -72,6 +72,41 @@ function bearerOk(request: Request, token: string | undefined): boolean {
   return constantTimeEqual(header.slice(7), token);
 }
 
+// Matches @modelcontextprotocol/sdk's DEFAULT_MAX_REQUEST_BODY_SIZE (4 MiB).
+const MAX_DOOR_BODY_BYTES = 4 * 1024 * 1024;
+
+async function readBoundedText(
+  request: Request,
+  maxBytes: number,
+): Promise<{ tooLarge: true } | { tooLarge: false; text: string }> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { tooLarge: true };
+  }
+  if (request.body === null) {
+    return { tooLarge: false, text: "" };
+  }
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { tooLarge: true };
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return { tooLarge: false, text: text + decoder.decode() };
+}
+
 // The door (ADR-0030/0034/0035): a memory-layer tool set for a client agent. Reachable with
 // either the static MCP_TOKEN bearer or an OAuth access token /authorize issued — both are
 // authenticated by the OAuthProvider wrapping this Worker (see oauth-server.ts) before this
@@ -85,11 +120,35 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
       headers: { "content-type": "application/json", allow: "POST" },
     });
   }
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    enableJsonResponse: true,
-    sessionIdGenerator: undefined,
-  });
-  const server = await createDoorMcpServer({
+  const body = await readBoundedText(request, MAX_DOOR_BODY_BYTES);
+  if (body.tooLarge) {
+    return new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${MAX_DOOR_BODY_BYTES} bytes` },
+        id: null,
+      }),
+      { status: 413, headers: { "content-type": "application/json" } },
+    );
+  }
+  const rawBody = body.text;
+  let parsedBody: unknown;
+  let hasParsedBody = false;
+  let rpcMethod: string | undefined;
+  let rpcToolName: string | undefined;
+  try {
+    parsedBody = JSON.parse(rawBody);
+    hasParsedBody = true;
+    if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
+      const rpc = parsedBody as { method?: unknown; params?: { name?: unknown } };
+      if (typeof rpc.method === "string") rpcMethod = rpc.method;
+      if (typeof rpc.params?.name === "string") rpcToolName = rpc.params.name;
+    }
+  } catch {
+    // Pass the raw text back to the MCP transport below so it emits its standard JSON-RPC parse error.
+  }
+
+  const deps: DoorDeps = {
     briefs: new D1BriefStore(env.DB),
     memory: new D1MemoryStore(env.DB),
     repo: new D1DoorRepository(env.DB),
@@ -111,9 +170,26 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     // ctx.props; older grants (before clientName was recorded) fall back to the User-Agent.
     activity: new D1ActivityLog(env.DB),
     caller: callerOf(request, ctx),
+    rpcMethod,
+    rpcToolName,
+    waitUntil: typeof ctx?.waitUntil === "function" ? (promise) => ctx.waitUntil(promise) : undefined,
+  };
+
+  if (hasParsedBody) {
+    const fast = await handleDoorStatelessRequest(request, parsedBody, deps);
+    if (fast) return fast;
+  }
+
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    enableJsonResponse: true,
+    sessionIdGenerator: undefined,
   });
+  const server = await createDoorMcpServer(deps);
   await server.connect(transport);
-  return transport.handleRequest(request);
+  if (hasParsedBody) {
+    return transport.handleRequest(request, { parsedBody });
+  }
+  return transport.handleRequest(new Request(request.url, { method: request.method, headers: request.headers, body: rawBody }));
 }
 
 function callerOf(request: Request, ctx: ExecutionContext) {
