@@ -25,7 +25,39 @@ describe("migrations", () => {
     const triggers = await db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
       .all<{ name: string }>();
-    expect(triggers.results.map((row) => row.name)).toEqual(["items_fts_delete", "items_fts_insert", "items_fts_update"]);
+    expect(triggers.results.map((row) => row.name)).toEqual([
+      "items_fts_delete",
+      "items_fts_insert",
+      "items_fts_update",
+      "memory_items_fts_delete",
+      "memory_items_fts_insert",
+      "memory_items_fts_update",
+    ]);
+  });
+
+  it("0019 splits memory v2 notes into entries with ids, keeping order and authorship", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const before = files.slice(0, files.findIndex((file) => file.includes("0019")));
+    for (const file of before) applyMigrationFile(sqlite, file);
+    const insert = sqlite.prepare("INSERT INTO agent_notes (domain, content, updated_at) VALUES (?, ?, ?)");
+    insert.run("user", "Second-year IT student\n§\nPrefers replies in 中文\nand short ones", "2026-11-01T00:00:00.000Z");
+    insert.run("corrections", "- [2026-10-01] Quizzes don't count\n- [2026-10-02] No reminders on Sundays", "2026-10-02T00:00:00.000Z");
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0019"))!);
+    const db = wrapSqliteD1(sqlite);
+
+    const rows = await db.prepare("SELECT id, store, content, author, position FROM memory_items ORDER BY store, position").all<{ id: string; store: string; content: string; author: string; position: number }>();
+    expect(rows.results.map((row) => [row.store, row.content, row.author])).toEqual([
+      ["corrections", "- [2026-10-01] Quizzes don't count", "user"],
+      ["corrections", "- [2026-10-02] No reminders on Sundays", "user"],
+      ["user", "Second-year IT student", "agent"],
+      ["user", "Prefers replies in 中文\nand short ones", "agent"],
+    ]);
+    expect(rows.results.every((row) => /^m_[0-9a-f]{8}$/.test(row.id))).toBe(true);
+    const history = await db.prepare("SELECT COUNT(*) AS n FROM memory_history WHERE op = 'add'").first<{ n: number }>();
+    expect(history?.n).toBe(4);
+    const hit = await db.prepare("SELECT m.content FROM memory_items_fts JOIN memory_items m ON m.rowid = memory_items_fts.rowid WHERE memory_items_fts MATCH ?").bind('"Sunday"').all<{ content: string }>();
+    expect(hit.results).toHaveLength(1);
   });
 
   it("0012 copies existing v1 events into v2 changes, preserving old type names and item state", async () => {
