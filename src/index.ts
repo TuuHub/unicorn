@@ -164,6 +164,7 @@ export async function buildPanelRuntime(env: Env, oauthHelpers: OAuthHelpers | u
     bearerLabel: env.HOSTED ? "personal access token" : "MCP_TOKEN",
     grants,
     hosted: Boolean(env.HOSTED),
+    demo: env.UNICORN_DEMO === "1",
     deployment: env.HOSTED
       ? undefined
       : {

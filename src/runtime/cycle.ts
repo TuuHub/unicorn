@@ -16,6 +16,7 @@ import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { D1MemoryStore } from "../memory";
 import { refreshTermMemory } from "../term";
+import { reseedDemoIfStale, seedDemo } from "../demo/seed";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
 
 // ADR-0034: no model runtime. ADR-0055 brought notifications back as deterministic rules; their
@@ -46,6 +47,9 @@ export interface Env {
   // Cloudflare Browser Run, for "Sign in to Moodle" (src/moodle-browser.ts). Optional: without it
   // the Sources page offers only the push command and the cookie paste.
   BROWSER?: BrowserRunBinding;
+  // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
+  // (src/demo/seed.ts) once a day so its dates always read as now.
+  UNICORN_DEMO?: string;
 }
 
 export interface SourceCycleResult {
@@ -124,6 +128,9 @@ export class Scheduler {
 // Cycle shape (ADR-0034, ADR-0055): sync sources -> ingest -> label structure -> notify -> digest
 // -> retention -> record last_cycle. No triage, no playbooks — those moved out of the Worker.
 export async function runCycle(env: Env, forceSync: boolean, now: () => Date = () => new Date()): Promise<CycleResult> {
+  if (env.UNICORN_DEMO === "1") {
+    return runDemoCycle(env, forceSync, now);
+  }
   const settings = await new D1SettingsRepository(env.DB).get();
   const skipped = !forceSync && !settings.syncEnabled;
   const previousErrors = await loadPreviousErrors(env.DB);
@@ -186,6 +193,18 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
 
   const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived, ...(notify ? { notify } : {}) };
+  await recordCycle(env.DB, cycle);
+  return cycle;
+}
+
+// The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old
+// (or on "Sync now") and records a cycle that looks like a healthy sync of Moodle and Ed.
+async function runDemoCycle(env: Env, forceSync: boolean, now: () => Date): Promise<CycleResult> {
+  const seeded = forceSync ? await seedDemo(env.DB, now()) : await reseedDemoIfStale(env.DB, now());
+  const at = now().toISOString();
+  const sources: SourceCycleResult[] = ["campus-moodle", "campus-ed"].map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
+  const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };
+  if (seeded) console.log(JSON.stringify({ event: "demo_seeded", ...seeded }));
   await recordCycle(env.DB, cycle);
   return cycle;
 }
