@@ -1,4 +1,5 @@
 import { D1BriefStore } from "../briefs";
+import { bumpDataEpoch } from "../db-cache";
 import { runDailyDigest, type DigestOutcome } from "../digest";
 import { D1ItemStore } from "../kernel/d1-item-store";
 import { labelStructure } from "../kernel/courses";
@@ -61,6 +62,7 @@ export interface SourceCycleResult {
   created: number;
   updated: number;
   unchanged: number;
+  archived?: number;
   events: number;
 }
 
@@ -141,30 +143,64 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (env.UNICORN_DEMO === "1") {
     return runDemoCycle(env, forceSync, now);
   }
-  const settings = await new D1SettingsRepository(env.DB).get();
+  const [settings, previousCycle] = await Promise.all([
+    new D1SettingsRepository(env.DB).get(),
+    loadPreviousCycle(env.DB),
+  ]);
+  const previousErrors = previousCycle.errors;
   const skipped = !forceSync && !settings.syncEnabled;
-  const previousErrors = await loadPreviousErrors(env.DB);
   const sources = skipped ? [] : await syncSources(env, settings);
 
   const activity = new D1ActivityLog(env.DB, now);
-  // ADR-0048: one activity row per source sync, so the panel shows what unicorn fetched and when.
-  for (const source of sources) {
+  // ADR-0048: one activity row per source sync, batched into a single write.
+  if (sources.length > 0) {
     await activity
-      .record({
-        kind: "sync",
-        name: source.plugin,
-        status: source.lastError ? "error" : "ok",
-        errorCode: source.lastError,
-        via: forceSync ? "manual" : "scheduler",
-        detail: { pulled: source.pulled, created: source.created, updated: source.updated, events: source.events },
-      })
+      .recordBatch(
+        sources.map((source) => ({
+          kind: "sync" as const,
+          name: source.plugin,
+          status: source.lastError ? ("error" as const) : ("ok" as const),
+          errorCode: source.lastError,
+          via: forceSync ? "manual" : "scheduler",
+          detail: { pulled: source.pulled, created: source.created, updated: source.updated, events: source.events },
+        })),
+      )
       .catch(() => undefined);
   }
 
-  const { labeled } = await labelStructure(env.DB).catch((error): { labeled: number } => {
-    console.error(JSON.stringify({ event: "label_structure_failed", message: errorMessage(error) }));
-    return { labeled: 0 };
-  });
+  const anyMutated =
+    previousCycle.archived > 0 ||
+    sources.some((source) => source.created > 0 || source.updated > 0 || source.events > 0 || (source.archived ?? 0) > 0);
+  const needsLabel =
+    anyMutated ||
+    (await env.DB.prepare(
+      `SELECT 1
+       WHERE EXISTS (SELECT 1 FROM items WHERE archived_at IS NULL AND labeled_by IS NULL LIMIT 1)
+          OR EXISTS (
+            SELECT 1 FROM items i
+            WHERE i.archived_at IS NULL
+              AND i.labeled_by = 'structure'
+              AND i.bucket LIKE 'course/%/%'
+              AND i.bucket NOT LIKE 'course/%/general'
+              AND NOT EXISTS (
+                SELECT 1 FROM items a
+                WHERE a.archived_at IS NULL
+                  AND a.bucket = i.bucket
+                  AND a.kind IN ('assessment', 'assignment', 'quiz')
+              )
+            LIMIT 1
+          )`,
+    )
+      .first()
+      .then((row) => row !== null)
+      .catch(() => true));
+
+  const { labeled } = needsLabel
+    ? await labelStructure(env.DB).catch((error): { labeled: number } => {
+        console.error(JSON.stringify({ event: "label_structure_failed", message: errorMessage(error) }));
+        return { labeled: 0 };
+      })
+    : { labeled: 0 };
 
   // ADR-0047: keep the TERM memory store in step with the units the user is enrolled in now.
   if (sources.length > 0) {
@@ -239,20 +275,24 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
       )
       .bind(JSON.stringify(cycle), cycle.at)
       .run();
+    bumpDataEpoch(db);
   } catch (error) {
     console.error(JSON.stringify({ event: "cycle_record_failed", message: errorMessage(error) }));
   }
 }
 
-// Each source's error from the last cycle, so a notification fires when a source starts failing
-// rather than every hour while it stays broken.
-async function loadPreviousErrors(db: D1Database): Promise<Record<string, string | null>> {
+// Each source's error + archived count from the last cycle, so a notification fires when a
+// source starts failing and retention-archived assessments trigger relabeling next cycle.
+async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; archived: number }> {
   try {
     const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
     const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
-    return Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError]));
+    return {
+      errors: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError])),
+      archived: typeof previous?.archived === "number" ? previous.archived : 0,
+    };
   } catch {
-    return {};
+    return { errors: {}, archived: 0 };
   }
 }
 
@@ -262,14 +302,16 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
   const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
   // A paused source keeps its credential; the cycle just leaves it out.
   const paused = new Set(settings.disabledSources.map((id) => PLUGIN_ID[id]));
-  const plugins: Plugin[] = (await buildSourcePlugins(env, credentials)).filter((plugin) => !paused.has(plugin.id));
+  const [builtPlugins, manifests] = await Promise.all([
+    buildSourcePlugins(env, credentials),
+    new D1ManifestStore(env.DB).list(true),
+  ]);
+  const plugins: Plugin[] = builtPlugins.filter((plugin) => !paused.has(plugin.id));
 
-  const manifests = await new D1ManifestStore(env.DB).list(true);
   const bindings = pluginBindings(env as unknown as Record<string, unknown>);
-  // Gmail scope (ADR-0036): the installed manifest carries a static default
-  // query; the effective query is recomputed every cycle from current /settings
-  // scope plus every course code unicorn currently knows about.
-  const knownCourseCodes = await loadKnownCourseCodes(env.DB);
+  // Gmail scope (ADR-0036): only query known course codes when Gmail is actually enabled.
+  const hasGmail = manifests.some(({ manifest }) => manifest.id === "gmail");
+  const knownCourseCodes = hasGmail ? await loadKnownCourseCodes(env.DB) : [];
   const gmailDomains =
     settings.gmailDomains.length > 0 ? settings.gmailDomains : defaultUniversityDomains([env.MOODLE_BASE_URL, env.CANVAS_BASE_URL]);
   // OAuth-backed MCP sources (ADR-0033) resolve their access token from D1 at pull time.
@@ -286,26 +328,45 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
     }),
   );
 
+  // Pull all enabled sources in parallel over the network, then ingest sequentially
+  // in deterministic plugin order so changes.seq stays strictly ordered with zero write contention.
+  const pulled = await Promise.allSettled(
+    plugins.map(async (plugin) => ({
+      lastSyncAt: new Date().toISOString(),
+      items: await plugin.pull(),
+    })),
+  );
+
   const kernel = new Kernel(new D1ItemStore(env.DB));
   const results: SourceCycleResult[] = [];
-  for (const plugin of plugins) {
-    const lastSyncAt = new Date().toISOString();
-    let items;
-    try {
-      items = await plugin.pull();
-    } catch (error) {
-      const code = syncErrorCode(error);
+  for (let index = 0; index < plugins.length; index++) {
+    const plugin = plugins[index]!;
+    const outcome = pulled[index]!;
+    if (outcome.status === "rejected") {
+      const code = syncErrorCode(outcome.reason);
       console.error(JSON.stringify({ event: "plugin_sync_failed", plugin: plugin.id, stage: "pull", code }));
-      results.push({ plugin: plugin.id, lastSyncAt, lastError: `pull:${code}`, pulled: 0, created: 0, updated: 0, unchanged: 0, events: 0 });
+      results.push({
+        plugin: plugin.id,
+        lastSyncAt: new Date().toISOString(),
+        lastError: `pull:${code}`,
+        pulled: 0,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        events: 0,
+      });
       continue;
     }
 
+    const { lastSyncAt, items } = outcome.value;
     try {
       const result = await kernel.ingest(items);
       const complete = plugin.complete?.() ?? [];
+      let archived = 0;
       if (complete.length > 0) {
-        await archiveMissing(env.DB, plugin.id, complete, items.map((item) => item.id), new Date().toISOString()).catch((error) => {
+        archived = await archiveMissing(env.DB, plugin.id, complete, items.map((item) => item.id), new Date().toISOString()).catch((error) => {
           console.error(JSON.stringify({ event: "archive_missing_failed", plugin: plugin.id, message: errorMessage(error) }));
+          return 0;
         });
       }
       results.push({
@@ -316,6 +377,7 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
         created: result.created,
         updated: result.updated,
         unchanged: result.unchanged,
+        ...(archived > 0 ? { archived } : {}),
         events: result.events.length,
       });
     } catch (error) {
@@ -337,6 +399,9 @@ export function syncErrorCode(error: unknown): string {
   }
   if (error instanceof Error && error.name === "AbortError") {
     return "aborted";
+  }
+  if (error && typeof error === "object" && "rateLimited" in error && (error as { rateLimited?: unknown }).rateLimited === true) {
+    return "rate_limited";
   }
   if (error && typeof error === "object" && "code" in error && typeof (error as InvalidItemError).code === "string") {
     return (error as InvalidItemError).code;

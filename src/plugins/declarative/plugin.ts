@@ -361,15 +361,21 @@ export class DeclarativePlugin implements Plugin {
       fanOut.from.pagination,
       budget,
     );
-    const items: ItemInput[] = [];
-    for (const parent of parents.slice(0, fanOut.max)) {
-      const mainUrl = new URL(substitutePlaceholders(manifest.url, fanOut.as, parent));
-      const records = await this.fetchPaginatedJson(mainUrl, manifest.auth, manifest.itemsPath, manifest.pagination, budget);
-      for (const record of records) {
-        items.push(this.mapItem(record, parent));
+    const selected = parents.slice(0, fanOut.max);
+    const buckets: ItemInput[][] = new Array(selected.length);
+    let nextIndex = 0;
+    const concurrency = Math.min(4, selected.length);
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (nextIndex < selected.length) {
+        const index = nextIndex++;
+        const parent = selected[index];
+        const mainUrl = new URL(substitutePlaceholders(manifest.url, fanOut.as, parent));
+        const records = await this.fetchPaginatedJson(mainUrl, manifest.auth, manifest.itemsPath, manifest.pagination, budget);
+        buckets[index] = records.map((record) => this.mapItem(record, parent));
       }
-    }
-    return items;
+    });
+    await Promise.all(workers);
+    return buckets.flat();
   }
 
   // Fetches one JSON resource, following `pagination` (if any) up to its maxPages
@@ -581,14 +587,17 @@ export class DeclarativePlugin implements Plugin {
         }
         continue;
       }
+      const data: Record<string, JsonValue> = {};
+      for (const [field, spec] of Object.entries(facetSpec.fields)) {
+        const value = readSpec(record, spec, parent);
+        if (value !== undefined) {
+          data[field] = value;
+        }
+      }
       facets.push({
         type: facetSpec.type,
-        data: Object.fromEntries(
-          Object.entries(facetSpec.fields)
-            .map(([field, spec]) => [field, readSpec(record, spec, parent)] as const)
-            .filter((entry): entry is readonly [string, JsonValue] => entry[1] !== undefined),
-        ),
-        capabilities: structuredClone(facetSpec.capabilities),
+        data,
+        capabilities: facetSpec.capabilities,
       });
     }
     return {
@@ -764,23 +773,44 @@ function readSpec(record: unknown, spec: ValueSpec, parent?: unknown): JsonValue
   return toJsonOrUndefined(readPath(record, spec.path));
 }
 
+// Pre-split dot paths once so mapping N items never repeats split/filter per field.
+const PATH_SEGMENTS_CACHE = new Map<string, string[]>();
+const PATH_CACHE_LIMIT = 512;
+
+function pathSegments(path: string): string[] {
+  let segments = PATH_SEGMENTS_CACHE.get(path);
+  if (!segments) {
+    segments = path.split(".").filter(Boolean);
+    if (PATH_SEGMENTS_CACHE.size >= PATH_CACHE_LIMIT) {
+      const oldest = PATH_SEGMENTS_CACHE.keys().next().value;
+      if (oldest !== undefined) PATH_SEGMENTS_CACHE.delete(oldest);
+    }
+    PATH_SEGMENTS_CACHE.set(path, segments);
+  }
+  return segments;
+}
+
 // Dot-separated path resolution, with numeric segments indexing into arrays (e.g.
 // "messages.0.subject" for the first message of a thread) — needed for MCP tool
 // payloads that nest the interesting fields inside arrays (ADR-0033's Gmail preset).
 function readPath(value: unknown, path: string): unknown {
-  return path.split(".").filter(Boolean).reduce<unknown>((current, segment) => {
+  const segments = pathSegments(path);
+  let current: unknown = value;
+  for (let i = 0; i < segments.length; i++) {
     if (current === undefined || current === null) {
       return undefined;
     }
+    const segment = segments[i]!;
     if (Array.isArray(current)) {
       const index = Number(segment);
-      return Number.isInteger(index) ? current[index] : undefined;
-    }
-    if (typeof current !== "object") {
+      current = Number.isInteger(index) ? current[index] : undefined;
+    } else if (typeof current === "object") {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
       return undefined;
     }
-    return (current as Record<string, unknown>)[segment];
-  }, value);
+  }
+  return current;
 }
 
 function requiredString(value: JsonValue | undefined, field: string): string {

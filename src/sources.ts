@@ -8,6 +8,7 @@
 // never logged. A Worker Secret set the ops way (`wrangler secret put`) always
 // wins over anything pasted, so an existing production deploy is untouched.
 
+import { bumpDataEpoch } from "./db-cache";
 import { CanvasPlugin, type CanvasPluginOptions } from "./plugins/campus/canvas-plugin";
 import { EdPlugin, type EdPluginOptions, type EdRegion } from "./plugins/campus/ed-plugin";
 import { MoodlePlugin, type MoodlePluginOptions } from "./plugins/campus/moodle-plugin";
@@ -112,7 +113,7 @@ const HKDF_SALT = new TextEncoder().encode("unicorn/source-credentials/v1/salt")
 const HKDF_INFO = new TextEncoder().encode("unicorn/source-credentials/v1/aes-256-gcm");
 const IV_BYTES = 12;
 
-async function deriveKey(adminToken: string): Promise<CryptoKey> {
+export async function deriveCredentialKey(adminToken: string): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(adminToken), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: HKDF_SALT, info: HKDF_INFO },
@@ -145,8 +146,12 @@ export interface EncryptedValue {
   iv: string; // base64
 }
 
-export async function encryptFields(fields: Record<string, string>, adminToken: string): Promise<EncryptedValue> {
-  const key = await deriveKey(adminToken);
+export async function encryptFields(
+  fields: Record<string, string>,
+  adminToken: string,
+  preDerivedKey?: CryptoKey,
+): Promise<EncryptedValue> {
+  const key = preDerivedKey ?? (await deriveCredentialKey(adminToken));
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const plaintext = new TextEncoder().encode(JSON.stringify(fields));
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
@@ -157,9 +162,13 @@ export async function encryptFields(fields: Record<string, string>, adminToken: 
 // row, tampered ciphertext) — callers treat that exactly like "not configured"
 // plus a "re-enter token" hint. Never throws: a bad credential row must never
 // crash the sync cycle.
-export async function decryptFields(value: EncryptedValue, adminToken: string): Promise<Record<string, string> | null> {
+export async function decryptFields(
+  value: EncryptedValue,
+  adminToken: string,
+  preDerivedKey?: CryptoKey,
+): Promise<Record<string, string> | null> {
   try {
-    const key = await deriveKey(adminToken);
+    const key = preDerivedKey ?? (await deriveCredentialKey(adminToken));
     const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(value.iv) }, key, fromBase64(value.ciphertext));
     const parsed = JSON.parse(new TextDecoder().decode(decrypted));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -180,35 +189,107 @@ export type CredentialLookup =
 
 export interface SourceCredentialStore {
   get(sourceId: SourceId): Promise<CredentialLookup>;
+  getAll?(): Promise<Map<SourceId, CredentialLookup>>;
   save(sourceId: SourceId, fields: Record<string, string>): Promise<void>;
   delete(sourceId: SourceId): Promise<void>;
 }
 
 interface CredentialRow {
+  source_id?: string;
   ciphertext: string;
   iv: string;
 }
 
 export class D1SourceCredentialStore implements SourceCredentialStore {
+  private readonly cache = new Map<SourceId, CredentialLookup>();
+  private allLoadedPromise: Promise<Map<SourceId, CredentialLookup>> | null = null;
+  // Per-instance key cache (single-request lifetime; never shared globally across Worker requests).
+  private keyPromise: Promise<CryptoKey> | null = null;
+
   constructor(
     private readonly db: D1Database,
     private readonly adminToken: string,
   ) {}
 
+  private getKey(): Promise<CryptoKey> {
+    if (!this.keyPromise) {
+      const pending = deriveCredentialKey(this.adminToken);
+      pending.catch(() => {
+        if (this.keyPromise === pending) {
+          this.keyPromise = null;
+        }
+      });
+      this.keyPromise = pending;
+    }
+    return this.keyPromise;
+  }
+
+  async getAll(): Promise<Map<SourceId, CredentialLookup>> {
+    if (this.allLoadedPromise) {
+      return this.allLoadedPromise;
+    }
+    this.allLoadedPromise = this.loadAll();
+    try {
+      return await this.allLoadedPromise;
+    } catch (error) {
+      this.allLoadedPromise = null;
+      throw error;
+    }
+  }
+
+  private async loadAll(): Promise<Map<SourceId, CredentialLookup>> {
+    const stmt = this.db.prepare("SELECT source_id, ciphertext, iv FROM source_credentials") as unknown as {
+      all?: () => Promise<{ results: CredentialRow[] }>;
+    };
+    if (typeof stmt.all !== "function") {
+      // Minimal test doubles may only implement prepare().bind().first().
+      const entries = await Promise.all(SOURCE_IDS.map(async (id) => [id, await this.get(id)] as const));
+      return new Map(entries);
+    }
+    const rows = await stmt.all();
+    const byId = new Map<string, CredentialRow>();
+    for (const row of rows.results) {
+      if (row.source_id) {
+        byId.set(row.source_id, row);
+      }
+    }
+    const key = byId.size > 0 ? await this.getKey() : undefined;
+    await Promise.all(
+      SOURCE_IDS.map(async (id) => {
+        const row = byId.get(id);
+        if (!row) {
+          this.cache.set(id, { status: "none" });
+          return;
+        }
+        const fields = await decryptFields(row, this.adminToken, key);
+        this.cache.set(id, fields ? { status: "ok", fields } : { status: "invalid" });
+      }),
+    );
+    return new Map(this.cache);
+  }
+
   async get(sourceId: SourceId): Promise<CredentialLookup> {
+    const cached = this.cache.get(sourceId);
+    if (cached) {
+      return cached;
+    }
     const row = await this.db
       .prepare("SELECT ciphertext, iv FROM source_credentials WHERE source_id = ?")
       .bind(sourceId)
       .first<CredentialRow>();
     if (!row) {
-      return { status: "none" };
+      const lookup: CredentialLookup = { status: "none" };
+      this.cache.set(sourceId, lookup);
+      return lookup;
     }
-    const fields = await decryptFields(row, this.adminToken);
-    return fields ? { status: "ok", fields } : { status: "invalid" };
+    const fields = await decryptFields(row, this.adminToken, await this.getKey());
+    const lookup: CredentialLookup = fields ? { status: "ok", fields } : { status: "invalid" };
+    this.cache.set(sourceId, lookup);
+    return lookup;
   }
 
   async save(sourceId: SourceId, fields: Record<string, string>): Promise<void> {
-    const encrypted = await encryptFields(fields, this.adminToken);
+    const encrypted = await encryptFields(fields, this.adminToken, await this.getKey());
     await this.db
       .prepare(
         `INSERT INTO source_credentials (source_id, ciphertext, iv, updated_at)
@@ -217,10 +298,16 @@ export class D1SourceCredentialStore implements SourceCredentialStore {
       )
       .bind(sourceId, encrypted.ciphertext, encrypted.iv, new Date().toISOString())
       .run();
+    this.cache.set(sourceId, { status: "ok", fields: { ...fields } });
+    this.allLoadedPromise = null;
+    bumpDataEpoch(this.db);
   }
 
   async delete(sourceId: SourceId): Promise<void> {
     await this.db.prepare("DELETE FROM source_credentials WHERE source_id = ?").bind(sourceId).run();
+    this.cache.set(sourceId, { status: "none" });
+    this.allLoadedPromise = null;
+    bumpDataEpoch(this.db);
   }
 }
 
@@ -342,22 +429,34 @@ export function nonSecretPrefill(id: SourceId, env: SourceEnv, lookup: Credentia
 
 // --- Plugin construction --------------------------------------------------------
 
-async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin | null> {
+function buildPluginFromLookup(
+  id: SourceId,
+  env: SourceEnv,
+  lookup: CredentialLookup,
+  credentials: SourceCredentialStore,
+): Plugin | null {
   if (id === "ed") {
-    const options = resolveEdCredentials(env, await credentials.get("ed"));
+    const options = resolveEdCredentials(env, lookup);
     return options ? new EdPlugin(options) : null;
   }
   if (id === "moodle") {
-    const options = resolveMoodleCredentials(env, await credentials.get("moodle"));
+    const options = resolveMoodleCredentials(env, lookup);
     if (!options) return null;
     const renew = () => renewMoodleSession({ baseUrl: options.baseUrl.replace(/\/$/, ""), env, credentials });
     return new MoodlePlugin({ ...options, renew });
   }
   if (id === "canvas") {
-    const options = resolveCanvasCredentials(env, await credentials.get("canvas"));
+    const options = resolveCanvasCredentials(env, lookup);
     return options ? new CanvasPlugin(options) : null;
   }
   return null; // gmail is a declarative-plugin manifest, built by runtime/cycle.ts.
+}
+
+async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin | null> {
+  if (id === "gmail") {
+    return null;
+  }
+  return buildPluginFromLookup(id, env, await credentials.get(id), credentials);
 }
 
 // Builds every configured campus plugin (Ed, Moodle, Canvas) from env-or-D1
@@ -365,9 +464,13 @@ async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCred
 // Gmail is not included: it is a manifest-driven DeclarativePlugin installed by
 // the OAuth connect flow, assembled by runtime/cycle.ts alongside the others.
 export async function buildSourcePlugins(env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin[]> {
+  const campusIds = ["ed", "moodle", "canvas"] as const;
+  const lookups = credentials.getAll
+    ? await credentials.getAll()
+    : new Map(await Promise.all(campusIds.map(async (id) => [id, await credentials.get(id)] as const)));
   const plugins: Plugin[] = [];
-  for (const id of (["ed", "moodle", "canvas"] as const)) {
-    const plugin = await buildPlugin(id, env, credentials);
+  for (const id of campusIds) {
+    const plugin = buildPluginFromLookup(id, env, lookups.get(id) ?? { status: "none" }, credentials);
     if (plugin) {
       plugins.push(plugin);
     }
@@ -429,10 +532,19 @@ export async function buildSourceStatuses(
   itemCounts: Record<string, number>,
   gmailConfigured: boolean,
 ): Promise<SourceStatus[]> {
+  const lookups = credentials.getAll
+    ? await credentials.getAll()
+    : new Map(
+        await Promise.all(
+          SOURCE_PRESETS.filter((preset) => preset.id !== "gmail").map(
+            async (preset) => [preset.id, await credentials.get(preset.id)] as const,
+          ),
+        ),
+      );
   const statuses: SourceStatus[] = [];
   for (const preset of SOURCE_PRESETS) {
-    const lookup = preset.id === "gmail" ? { status: "none" as const } : await credentials.get(preset.id);
-    const plugin = preset.id === "gmail" ? null : await buildPlugin(preset.id, env, credentials);
+    const lookup = preset.id === "gmail" ? { status: "none" as const } : (lookups.get(preset.id) ?? { status: "none" as const });
+    const plugin = preset.id === "gmail" ? null : buildPluginFromLookup(preset.id, env, lookup, credentials);
     const pluginId = PLUGIN_ID[preset.id];
     const cycleRow = lastCycleByPlugin[pluginId];
     statuses.push({

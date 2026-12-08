@@ -31,6 +31,7 @@ export interface StoredItem extends ItemInput {
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
+  contentHash?: string | null;
 }
 
 // Events v2 (ADR-0036): typed by what a student would ask about, not by which
@@ -67,7 +68,25 @@ export interface IngestResult {
   events: ItemEvent[];
 }
 
+export interface ItemHashEntry {
+  contentHash: string | null;
+  archivedAt: string | null;
+  topic?: string | null;
+}
+
+export interface CommitMutation {
+  item: StoredItem;
+  events: ItemEvent[];
+  contentHash?: string;
+  isNew?: boolean;
+  topic?: string | null;
+  backfillOnly?: boolean;
+}
+
 export interface ItemStore {
   find(source: string, itemId: string): Promise<StoredItem | null>;
+  findMany?(keys: Array<{ source: string; itemId: string }>): Promise<StoredItem[]>;
+  findHashes?(keys: Array<{ source: string; itemId: string }>): Promise<Map<string, ItemHashEntry>>;
   commit(item: StoredItem, events: ItemEvent[]): Promise<void>;
+  commitBatch?(mutations: CommitMutation[]): Promise<void>;
 }

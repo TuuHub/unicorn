@@ -1,4 +1,6 @@
-import type { CapabilityBinding, Facet, ItemEvent, ItemStore, JsonValue, StoredItem } from "./types";
+import { bumpDataEpoch } from "../db-cache";
+import { extractMaterializedFields } from "./item-fields";
+import type { CapabilityBinding, CommitMutation, Facet, ItemEvent, ItemHashEntry, ItemStore, JsonValue, StoredItem } from "./types";
 
 interface ItemRow {
   source: string;
@@ -12,6 +14,15 @@ interface ItemRow {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  content_hash?: string | null;
+}
+
+interface HashRow {
+  source: string;
+  item_id: string;
+  content_hash: string | null;
+  archived_at: string | null;
+  topic: string | null;
 }
 
 interface FacetRow {
@@ -30,13 +41,62 @@ export interface ItemKey {
   itemId: string;
 }
 
+const FIND_CHUNK_SIZE = 200;
+const BATCH_STMT_CHUNK_SIZE = 200;
+
+const UPSERT_ITEM_SQL = `INSERT INTO items (
+   source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at,
+   due_at, state, is_staff, snippet, content_hash, cjk_text, mention_codes, multi_temporal
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT (source, item_id) DO UPDATE SET
+   kind = excluded.kind,
+   title = excluded.title,
+   timestamp = excluded.timestamp,
+   url = excluded.url,
+   body = excluded.body,
+   raw_json = excluded.raw_json,
+   updated_at = excluded.updated_at,
+   archived_at = NULL,
+   due_at = excluded.due_at,
+   state = excluded.state,
+   is_staff = excluded.is_staff,
+   snippet = excluded.snippet,
+   content_hash = excluded.content_hash,
+   cjk_text = excluded.cjk_text,
+   mention_codes = excluded.mention_codes,
+   multi_temporal = excluded.multi_temporal`;
+
+const BACKFILL_MATERIALIZED_SQL = `UPDATE items
+ SET due_at = ?, state = ?, is_staff = ?, snippet = ?, content_hash = ?, cjk_text = ?, mention_codes = ?, multi_temporal = ?
+ WHERE source = ? AND item_id = ?
+   AND (content_hash IS NULL OR content_hash = '')
+   AND updated_at = ?
+   AND title = ?
+   AND COALESCE(body, '') = ?
+   AND COALESCE(topic, '') = ?`;
+
+const DELETE_FACETS_SQL = "DELETE FROM facets WHERE source = ? AND item_id = ?";
+
+const INSERT_FACET_SQL = `INSERT INTO facets (source, item_id, type, data_json, capabilities_json)
+ VALUES (?, ?, ?, ?, ?)
+ ON CONFLICT (source, item_id, type) DO UPDATE SET
+   data_json = excluded.data_json,
+   capabilities_json = excluded.capabilities_json`;
+
+// Events v2 (ADR-0036): `changes` has no FK to items and is never pruned —
+// its `seq` autoincrement is the door's cursor. kind/title/url are the
+// item's state at this moment, not looked up later.
+const INSERT_CHANGE_SQL = `INSERT INTO changes (
+   type, source, item_id, kind, title, url, field, before_json, after_json, topic, created_at
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
 export class D1ItemStore implements ItemStore {
   constructor(private readonly db: D1Database) {}
 
   async find(source: string, itemId: string): Promise<StoredItem | null> {
     const row = await this.db
       .prepare(
-        `SELECT source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at, archived_at
+        `SELECT source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at, archived_at, content_hash
          FROM items
          WHERE source = ? AND item_id = ?`,
       )
@@ -59,73 +119,154 @@ export class D1ItemStore implements ItemStore {
     return parseItem(row, facets.results);
   }
 
+  async findHashes(keys: ItemKey[]): Promise<Map<string, ItemHashEntry>> {
+    const map = new Map<string, ItemHashEntry>();
+    if (keys.length === 0) {
+      return map;
+    }
+    for (let offset = 0; offset < keys.length; offset += FIND_CHUNK_SIZE) {
+      const chunk = keys.slice(offset, offset + FIND_CHUNK_SIZE);
+      const rows = await this.db
+        .prepare(
+          `WITH requested AS (
+             SELECT
+               json_extract(value, '$.source') AS source,
+               json_extract(value, '$.itemId') AS item_id
+             FROM json_each(?)
+           )
+           SELECT i.source, i.item_id, i.content_hash, i.archived_at, i.topic
+           FROM requested r
+           JOIN items i ON i.source = r.source AND i.item_id = r.item_id`,
+        )
+        .bind(JSON.stringify(chunk))
+        .all<HashRow>();
+      for (const row of rows.results) {
+        map.set(`${row.source}\u0000${row.item_id}`, {
+          contentHash: row.content_hash,
+          archivedAt: row.archived_at,
+          topic: row.topic,
+        });
+      }
+    }
+    return map;
+  }
+
   async findMany(keys: ItemKey[]): Promise<StoredItem[]> {
     if (keys.length === 0) {
       return [];
     }
-    const requested = JSON.stringify(keys);
-    const [itemRows, facetRows] = await Promise.all([
-      this.db
-        .prepare(
-          `WITH requested AS (
-             SELECT
-               CAST(key AS INTEGER) AS position,
-               json_extract(value, '$.source') AS source,
-               json_extract(value, '$.itemId') AS item_id
-             FROM json_each(?)
-           )
-           SELECT i.*
-           FROM requested r
-           JOIN items i ON i.source = r.source AND i.item_id = r.item_id
-           ORDER BY r.position`,
-        )
-        .bind(requested)
-        .all<ItemRow>(),
-      this.db
-        .prepare(
-          `WITH requested AS (
-             SELECT
-               CAST(key AS INTEGER) AS position,
-               json_extract(value, '$.source') AS source,
-               json_extract(value, '$.itemId') AS item_id
-             FROM json_each(?)
-           )
-           SELECT f.source, f.item_id, f.type, f.data_json, f.capabilities_json
-           FROM requested r
-           JOIN facets f ON f.source = r.source AND f.item_id = r.item_id
-           ORDER BY r.position, f.type`,
-        )
-        .bind(requested)
-        .all<BulkFacetRow>(),
-    ]);
-    const facetsByItem = new Map<string, FacetRow[]>();
-    for (const row of facetRows.results) {
-      const key = `${row.source}\u0000${row.item_id}`;
-      const facets = facetsByItem.get(key) ?? [];
-      facets.push(row);
-      facetsByItem.set(key, facets);
+    const items: StoredItem[] = [];
+    for (let offset = 0; offset < keys.length; offset += FIND_CHUNK_SIZE) {
+      const chunk = keys.slice(offset, offset + FIND_CHUNK_SIZE);
+      const requested = JSON.stringify(chunk);
+      const [itemRows, facetRows] = await Promise.all([
+        this.db
+          .prepare(
+            `WITH requested AS (
+               SELECT
+                 CAST(key AS INTEGER) AS position,
+                 json_extract(value, '$.source') AS source,
+                 json_extract(value, '$.itemId') AS item_id
+               FROM json_each(?)
+             )
+             SELECT i.*
+             FROM requested r
+             JOIN items i ON i.source = r.source AND i.item_id = r.item_id
+             ORDER BY r.position`,
+          )
+          .bind(requested)
+          .all<ItemRow>(),
+        this.db
+          .prepare(
+            `WITH requested AS (
+               SELECT
+                 CAST(key AS INTEGER) AS position,
+                 json_extract(value, '$.source') AS source,
+                 json_extract(value, '$.itemId') AS item_id
+               FROM json_each(?)
+             )
+             SELECT f.source, f.item_id, f.type, f.data_json, f.capabilities_json
+             FROM requested r
+             JOIN facets f ON f.source = r.source AND f.item_id = r.item_id
+             ORDER BY r.position, f.type`,
+          )
+          .bind(requested)
+          .all<BulkFacetRow>(),
+      ]);
+      const facetsByItem = new Map<string, FacetRow[]>();
+      for (const row of facetRows.results) {
+        const key = `${row.source}\u0000${row.item_id}`;
+        let facets = facetsByItem.get(key);
+        if (!facets) {
+          facets = [];
+          facetsByItem.set(key, facets);
+        }
+        facets.push(row);
+      }
+      for (const row of itemRows.results) {
+        items.push(parseItem(row, facetsByItem.get(`${row.source}\u0000${row.item_id}`) ?? []));
+      }
     }
-    return itemRows.results.map((row) => parseItem(row, facetsByItem.get(`${row.source}\u0000${row.item_id}`) ?? []));
+    return items;
   }
 
   async commit(item: StoredItem, events: ItemEvent[]): Promise<void> {
-    const statements: D1PreparedStatement[] = [
-      this.db
-        .prepare(
-          `INSERT INTO items (
-             source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (source, item_id) DO UPDATE SET
-             kind = excluded.kind,
-             title = excluded.title,
-             timestamp = excluded.timestamp,
-             url = excluded.url,
-             body = excluded.body,
-             raw_json = excluded.raw_json,
-             updated_at = excluded.updated_at,
-             archived_at = NULL`,
-        )
-        .bind(
+    await this.commitBatch([{ item, events }]);
+  }
+
+  async commitBatch(mutations: CommitMutation[]): Promise<void> {
+    if (mutations.length === 0) {
+      return;
+    }
+    const upsertStmt = this.db.prepare(UPSERT_ITEM_SQL);
+    const backfillStmt = this.db.prepare(BACKFILL_MATERIALIZED_SQL);
+    const deleteFacetsStmt = this.db.prepare(DELETE_FACETS_SQL);
+    const insertFacetStmt = this.db.prepare(INSERT_FACET_SQL);
+    const insertChangeStmt = this.db.prepare(INSERT_CHANGE_SQL);
+
+    let batch: D1PreparedStatement[] = [];
+    const flush = async () => {
+      if (batch.length > 0) {
+        await this.db.batch(batch);
+        batch = [];
+      }
+    };
+
+    for (const mutation of mutations) {
+      const { item, events, contentHash, topic, backfillOnly } = mutation;
+      if (backfillOnly && contentHash) {
+        if (batch.length > 0 && batch.length + 1 > BATCH_STMT_CHUNK_SIZE) {
+          await flush();
+        }
+        const fields = extractMaterializedFields(item, contentHash, true, topic);
+        batch.push(
+          backfillStmt.bind(
+            fields.dueAt,
+            fields.state,
+            fields.isStaff,
+            fields.snippet,
+            fields.contentHash,
+            fields.cjkText,
+            fields.mentionCodes,
+            fields.multiTemporal,
+            item.source,
+            item.id,
+            item.updatedAt,
+            item.title,
+            item.body ?? "",
+            topic ?? "",
+          ),
+        );
+        continue;
+      }
+      const fields = extractMaterializedFields(item, contentHash, contentHash !== undefined, topic);
+      const needed = 1 + 1 + item.facets.length + events.length;
+      if (batch.length > 0 && batch.length + needed > BATCH_STMT_CHUNK_SIZE) {
+        await flush();
+      }
+
+      batch.push(
+        upsertStmt.bind(
           item.source,
           item.id,
           item.kind,
@@ -136,39 +277,35 @@ export class D1ItemStore implements ItemStore {
           JSON.stringify(item.raw ?? null),
           item.createdAt,
           item.updatedAt,
+          fields.dueAt,
+          fields.state,
+          fields.isStaff,
+          fields.snippet,
+          fields.contentHash,
+          fields.cjkText,
+          fields.mentionCodes,
+          fields.multiTemporal,
         ),
-      this.db.prepare("DELETE FROM facets WHERE source = ? AND item_id = ?").bind(item.source, item.id),
-    ];
+      );
 
-    for (const facet of item.facets) {
-      statements.push(
-        this.db
-          .prepare(
-            `INSERT INTO facets (source, item_id, type, data_json, capabilities_json)
-             VALUES (?, ?, ?, ?, ?)`,
-          )
-          .bind(
+      // Always rewrite facets atomically alongside the item upsert so concurrent
+      // ingests can never leave materialized columns contradicting stored facets.
+      batch.push(deleteFacetsStmt.bind(item.source, item.id));
+      for (const facet of item.facets) {
+        batch.push(
+          insertFacetStmt.bind(
             item.source,
             item.id,
             facet.type,
             JSON.stringify(facet.data),
             JSON.stringify(facet.capabilities),
           ),
-      );
-    }
+        );
+      }
 
-    // Events v2 (ADR-0036): `changes` has no FK to items and is never pruned —
-    // its `seq` autoincrement is the door's cursor. kind/title/url are the
-    // item's state at this moment, not looked up later.
-    for (const event of events) {
-      statements.push(
-        this.db
-          .prepare(
-            `INSERT INTO changes (
-               type, source, item_id, kind, title, url, field, before_json, after_json, topic, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
+      for (const event of events) {
+        batch.push(
+          insertChangeStmt.bind(
             event.type,
             event.source,
             event.itemId,
@@ -181,10 +318,12 @@ export class D1ItemStore implements ItemStore {
             event.topic,
             event.createdAt,
           ),
-      );
+        );
+      }
     }
 
-    await this.db.batch(statements);
+    await flush();
+    bumpDataEpoch(this.db);
   }
 }
 
@@ -202,6 +341,7 @@ function parseItem(row: ItemRow, facets: FacetRow[]): StoredItem {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.archived_at ? { archivedAt: row.archived_at } : {}),
+    ...(row.content_hash !== undefined ? { contentHash: row.content_hash } : {}),
   };
 }
 

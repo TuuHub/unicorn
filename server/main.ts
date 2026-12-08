@@ -16,6 +16,7 @@
 //   MOODLE_BASE_URL, CANVAS_BASE_URL            defaults for every tenant
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET      enable "Connect Gmail" for every tenant
 
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -75,9 +76,15 @@ async function main(): Promise<void> {
 
   const server = createServer((req, res) => {
     const request = toRequest(req, publicUrl);
+    const acceptEncoding = Array.isArray(req.headers["accept-encoding"])
+      ? req.headers["accept-encoding"].join(",")
+      : req.headers["accept-encoding"];
+    const cacheScope = createHash("sha256")
+      .update(`${req.url ?? "/"}\0${req.headers.cookie ?? ""}\0${req.headers.authorization ?? ""}`)
+      .digest("base64url");
     app
       .fetch(request, clientIp(req, trustProxy))
-      .then((response) => sendResponse(res, response))
+      .then((response) => sendResponse(res, response, acceptEncoding, req.method, cacheScope))
       .catch((error) => {
         console.error(JSON.stringify({ event: "unhandled", message: error instanceof Error ? error.message : String(error) }));
         if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });

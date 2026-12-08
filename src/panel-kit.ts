@@ -60,9 +60,18 @@ export function isHandedIn(state: string | null): boolean {
   return state !== null && DONE_STATES.has(state.toLowerCase());
 }
 
+const safeZones = new Set<string>();
+const formatCache = new Map<string, Intl.DateTimeFormat>();
+const dayKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+const FORMAT_CACHE_LIMIT = 256;
+
 export function safeZone(zone: string): string {
+  if (safeZones.has(zone)) {
+    return zone;
+  }
   try {
     new Intl.DateTimeFormat("en-AU", { timeZone: zone });
+    if (safeZones.size < 128) safeZones.add(zone);
     return zone;
   } catch {
     return "UTC";
@@ -70,11 +79,30 @@ export function safeZone(zone: string): string {
 }
 
 export function formatIn(iso: string, zone: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: zone }).format(new Date(iso));
+  const key = `${zone}|${options.weekday ?? ""}|${options.year ?? ""}|${options.month ?? ""}|${options.day ?? ""}|${options.hour ?? ""}|${options.minute ?? ""}|${options.hour12 ?? ""}|${options.dateStyle ?? ""}|${options.timeStyle ?? ""}`;
+  let formatter = formatCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", { ...options, timeZone: zone });
+    if (formatCache.size >= FORMAT_CACHE_LIMIT) {
+      const oldest = formatCache.keys().next().value;
+      if (oldest !== undefined) formatCache.delete(oldest);
+    }
+    formatCache.set(key, formatter);
+  }
+  return formatter.format(new Date(iso));
 }
 
 export function dayKey(iso: string, zone: string): string {
-  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone }).format(new Date(iso));
+  let formatter = dayKeyFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone });
+    if (dayKeyFormatters.size >= 128) {
+      const oldest = dayKeyFormatters.keys().next().value;
+      if (oldest !== undefined) dayKeyFormatters.delete(oldest);
+    }
+    dayKeyFormatters.set(zone, formatter);
+  }
+  return formatter.format(new Date(iso));
 }
 
 export function longDate(now: Date, zone: string): string {
@@ -227,34 +255,100 @@ details.ask[open]>.ask-menu{animation:menu-in .16s var(--ease-out)}
 .tile-cluster .tile-mark:last-child{margin-right:0}
 .apps .grow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .since{white-space:nowrap}
+.feed>li{content-visibility:auto;contain-intrinsic-size:auto 56px}
+.table-wrap tbody tr{content-visibility:auto;contain-intrinsic-size:auto 48px}
+.is-pending{opacity:.6;pointer-events:none;transition:opacity .12s ease}
 @media (max-width:640px){.chart-stats{gap:20px}.truncate-cell{max-width:160px}}
 </style>`;
 
 export const PANEL_SCRIPT = `
 <script>
 (function () {
+  var CHECK_SVG = '${icon("check")}';
   document.querySelectorAll("time[datetime]").forEach(function (node) {
     try { node.textContent = new Date(node.getAttribute("datetime")).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
   });
+  if (window.__unicornPanelBound) return;
+  window.__unicornPanelBound = true;
   document.addEventListener("click", function (event) {
     document.querySelectorAll("details.ask[open]").forEach(function (menu) {
       var item = event.target.closest && event.target.closest(".ask-menu a");
       if (!menu.contains(event.target) || (item && menu.contains(item))) menu.removeAttribute("open");
     });
-  });
-  document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape") document.querySelectorAll("details.ask[open]").forEach(function (menu) { menu.removeAttribute("open"); });
-  });
-  document.querySelectorAll("[data-copy]").forEach(function (button) {
-    button.addEventListener("click", function () {
+    var button = event.target && event.target.closest ? event.target.closest("[data-copy]") : null;
+    if (button) {
       var value = button.getAttribute("data-copy") || "";
       var label = button.querySelector("span");
       var original = button.innerHTML;
       navigator.clipboard.writeText(value).then(function () {
-        if (label) label.textContent = "Copied"; else button.innerHTML = '${icon("check")}';
+        if (label) label.textContent = "Copied"; else button.innerHTML = CHECK_SVG;
         setTimeout(function () { button.innerHTML = original; }, 1500);
       });
-    });
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") document.querySelectorAll("details.ask[open]").forEach(function (menu) { menu.removeAttribute("open"); });
+  });
+  // Optimistic instant transitions for panel POST actions so clicks feel 0ms instead of frozen.
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || !form.getAttribute) return;
+    var action = form.getAttribute("action") || "";
+    var submitter = event.submitter || form.querySelector("button[type=submit]");
+    var disableLater = function (btn) {
+      if (!btn) return;
+      btn.setAttribute("aria-busy", "true");
+      setTimeout(function () { btn.disabled = true; }, 0);
+    };
+    if (action === "/panel/plans/toggle") {
+      var li = form.closest("li");
+      var tick = form.querySelector("button.tick");
+      if (li && tick) {
+        var nextDone = !li.classList.contains("done");
+        li.classList.toggle("done", nextDone);
+        tick.setAttribute("aria-pressed", String(nextDone));
+        tick.innerHTML = nextDone ? CHECK_SVG : "";
+        var card = li.closest(".card");
+        if (card) {
+          var total = card.querySelectorAll(".tasks li").length;
+          var done = card.querySelectorAll(".tasks li.done").length;
+          var h2 = card.querySelector(".card-head h2");
+          var bar = card.querySelector(".card-head .progress > span");
+          if (h2 && total > 0) h2.textContent = done + " of " + total + " done";
+          if (bar && total > 0) bar.style.width = ((done / total) * 100) + "%";
+        }
+      }
+      disableLater(tick || submitter);
+      return;
+    }
+    if (action === "/panel/briefs/read" || action === "/panel/briefs/unread") {
+      var markRead = action === "/panel/briefs/read";
+      var all = form.querySelector('input[name="all"]');
+      if (all && markRead) {
+        document.querySelectorAll("article.brief:not(.is-read)").forEach(function (card) {
+          card.classList.add("is-read", "is-pending");
+        });
+      } else {
+        var brief = form.closest("article.brief");
+        if (brief) {
+          brief.classList.toggle("is-read", markRead);
+          brief.classList.add("is-pending");
+        }
+      }
+      if (submitter) {
+        submitter.textContent = markRead ? "Marking…" : "Restoring…";
+        disableLater(submitter);
+      }
+      return;
+    }
+    if (action === "/panel/memory/undo") {
+      var row = form.closest(".mem-change");
+      if (row) row.classList.add("is-pending");
+      if (submitter) {
+        submitter.textContent = "Undoing…";
+        disableLater(submitter);
+      }
+    }
   });
 })();
 </script>`;

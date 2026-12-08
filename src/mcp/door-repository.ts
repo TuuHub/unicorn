@@ -3,7 +3,9 @@
 // (src/kernel/courses.ts) already writes at ingest time — no course-membership
 // join gymnastics like the pre-ADR-0036 admin repository still does.
 
+import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../db-cache";
 import { ASSESSMENT_KINDS, normalizeCourseCode, normalizeTerm } from "../kernel/courses";
+import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, extractCjkBigrams, hasCjkChars, hasCjkOverflowRows, isCjkCharCode, snippetOf } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import type {
   Bucket,
@@ -32,6 +34,7 @@ export interface ChangesSinceInput {
 
 export interface SearchItemsInput {
   query: string;
+  anyOf?: string[];
   kind?: string;
   course?: string;
   since?: string;
@@ -77,6 +80,7 @@ export interface DoorRepository {
   upcoming(input: UpcomingInput): Promise<ItemSummary[]>;
   getPlan(kind: PlanKind, subject: string): Promise<Plan | null>;
   savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan>;
+  compareAndSwapPlan?(kind: PlanKind, subject: string, expectedUpdatedAt: string, content: string): Promise<Plan | null>;
   plannedSubjects(kind: PlanKind, subjects: string[]): Promise<Set<string>>;
   labelItems(inputs: LabelItemInput[], by: LabeledBy): Promise<LabelItemsResult>;
   listKnownCourseCodes(): Promise<string[]>;
@@ -86,39 +90,20 @@ export interface DoorRepository {
 
 // --- shared item-summary projection -----------------------------------------
 
-// One row per item, no fanout: the temporal/state values come from correlated
-// subqueries (LIMIT 1) rather than a JOIN on facets, because a JOIN would
-// duplicate the item row once per matching facet/capability (an item can
-// legitimately carry more than one facet). author_role/pin_status/thread_type
-// feed the same staff heuristic the admin repository uses for staff posts.
+// Reads materialized summary columns directly off `items` (populated on every
+// D1ItemStore write and backfilled in migration 0019) — zero correlated
+// json_each subqueries over `facets`. `body` is only projected for raw-SQL
+// rows where `content_hash IS NULL` so large email/thread bodies stay off the
+// wire on normal reads.
 const ITEM_BASE_COLUMNS = `
-  i.source, i.item_id, i.kind, i.title, i.url, i.timestamp, i.body,
+  i.source, i.item_id, i.kind, i.title, i.url, i.timestamp,
   i.course, i.bucket, i.topic, i.labeled_by
 `;
 
-const ITEM_TEMPORAL_COLUMN = `
-  (SELECT json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
-     FROM facets f, json_each(f.capabilities_json) b
-     WHERE f.source = i.source AND f.item_id = i.item_id AND json_extract(b.value, '$.primitive') = 'temporal'
-     LIMIT 1) AS due_at
+const ITEM_EXTRA_COLUMNS = `
+  i.due_at, i.state, i.is_staff, i.snippet,
+  IIF(i.content_hash IS NULL, i.body, NULL) AS body
 `;
-
-const ITEM_STATE_COLUMN = `
-  (SELECT json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
-     FROM facets f, json_each(f.capabilities_json) b
-     WHERE f.source = i.source AND f.item_id = i.item_id AND json_extract(b.value, '$.primitive') = 'state'
-     LIMIT 1) AS state
-`;
-
-const ITEM_STAFF_COLUMNS = `
-  (SELECT json_extract(f.data_json, '$.authorRole') FROM facets f
-     WHERE f.source = i.source AND f.item_id = i.item_id AND f.type = 'author' LIMIT 1) AS author_role,
-  (SELECT json_extract(f.data_json, '$.pinStatus') FROM facets f
-     WHERE f.source = i.source AND f.item_id = i.item_id AND f.type = 'discussion-state' LIMIT 1) AS pin_status,
-  json_extract(i.raw_json, '$.type') AS thread_type
-`;
-
-const ITEM_EXTRA_COLUMNS = `${ITEM_TEMPORAL_COLUMN}, ${ITEM_STATE_COLUMN}, ${ITEM_STAFF_COLUMNS}`;
 
 interface ItemSummaryRow {
   source: string;
@@ -127,32 +112,26 @@ interface ItemSummaryRow {
   title: string;
   url: string | null;
   timestamp: string;
-  body: string | null;
+  body?: string | null;
   course: string | null;
   bucket: string | null;
   topic: string | null;
   labeled_by: LabeledBy | null;
   due_at: string | null;
-  state: string | null;
-  author_role: string | null;
-  pin_status: string | null;
-  thread_type: string | null;
+  state: string | number | null;
+  is_staff?: number | boolean | null;
+  snippet?: string | null;
+  author_role?: string | null;
+  pin_status?: string | null;
+  thread_type?: string | null;
 }
 
-function isStaffRow(row: Pick<ItemSummaryRow, "author_role" | "pin_status" | "thread_type">): boolean {
+function isStaffRow(row: Pick<ItemSummaryRow, "is_staff" | "author_role" | "pin_status" | "thread_type">): boolean {
+  if (row.is_staff !== undefined && row.is_staff !== null) {
+    return Boolean(row.is_staff);
+  }
   const role = row.author_role?.toLowerCase();
   return (role !== undefined && STAFF_ROLES.has(role)) || row.thread_type === "announcement" || row.pin_status === "pinned";
-}
-
-function snippetOf(body: string | null): string | null {
-  if (!body) {
-    return null;
-  }
-  const collapsed = body.replace(/\s+/g, " ").trim();
-  if (!collapsed) {
-    return null;
-  }
-  return collapsed.length > 240 ? `${collapsed.slice(0, 239)}…` : collapsed;
 }
 
 function parseItemSummary(row: ItemSummaryRow): ItemSummary {
@@ -164,14 +143,14 @@ function parseItemSummary(row: ItemSummaryRow): ItemSummary {
     url: row.url,
     timestamp: row.timestamp,
     dueAt: row.due_at,
-    state: row.state,
+    state: row.state === null || row.state === undefined ? null : String(row.state),
     course: row.course,
     bucket: row.bucket,
     topic: row.topic,
     labeledBy: row.labeled_by,
     unlabeled: row.bucket === null,
     staff: isStaffRow(row),
-    snippet: snippetOf(row.body),
+    snippet: row.snippet !== undefined && row.snippet !== null ? row.snippet : snippetOf(row.body ?? null),
   };
 }
 
@@ -179,16 +158,86 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+const ASCII_PREFIX_TOKEN = /^[A-Za-z0-9]{2,}$/;
+const SAFE_FTS_COURSE_CODE = /^[A-Z0-9]+$/;
+
 // Wraps every whitespace-separated token in a quoted FTS5 string literal so
 // operators (AND/OR/NOT/-/*), stray quotes, and CJK punctuation are always
 // treated as literal text, never as query syntax — a raw FTS5 syntax error
-// must never reach the caller.
-function buildFtsQuery(raw: string): string | null {
+// must never reach the caller. Pure ASCII alphanumeric tokens of length >= 2
+// get a trailing prefix `*` backed by items_fts's prefix='2 3' index.
+function encodeFtsToken(token: string): string | null {
+  let hasCjk = false;
+  for (let i = 0; i < token.length; i += 1) {
+    if (isCjkCharCode(token.charCodeAt(i))) {
+      hasCjk = true;
+      break;
+    }
+  }
+  if (!hasCjk) {
+    return ASCII_PREFIX_TOKEN.test(token) ? `"${token}"*` : `"${token.replace(/"/g, '""')}"`;
+  }
+  // Mixed or pure CJK token: split into CJK runs (encoded as ordered bigram
+  // FTS5 phrase queries against `cjk_text`) and non-CJK segments. A 1-char CJK
+  // run cannot match a bigram, so return null to fall straight through to LIKE.
+  const parts: string[] = [];
+  let i = 0;
+  while (i < token.length) {
+    const cjk = isCjkCharCode(token.charCodeAt(i));
+    const start = i;
+    i += 1;
+    while (i < token.length && isCjkCharCode(token.charCodeAt(i)) === cjk) {
+      i += 1;
+    }
+    const seg = token.slice(start, i);
+    if (cjk) {
+      if (seg.length < 2) {
+        return null;
+      }
+      const bigrams: string[] = [];
+      for (let j = 0; j + 1 < seg.length; j += 1) {
+        bigrams.push(seg.slice(j, j + 2));
+      }
+      parts.push(`cjk_text : "${bigrams.join(" ")}"`);
+    } else if (seg.length > 0) {
+      parts.push(ASCII_PREFIX_TOKEN.test(seg) ? `"${seg}"*` : `"${seg.replace(/"/g, '""')}"`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
+export function buildFtsQuery(raw: string): string | null {
   const tokens = raw.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) {
     return null;
   }
-  return tokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(" ");
+  const encoded: string[] = [];
+  for (const token of tokens) {
+    const piece = encodeFtsToken(token);
+    if (piece === null) {
+      return null;
+    }
+    encoded.push(piece);
+  }
+  return encoded.join(" ");
+}
+
+export function buildFtsOrQuery(terms: string[]): string | null {
+  const clauses: string[] = [];
+  for (const term of terms) {
+    if (!term.trim()) {
+      continue;
+    }
+    const built = buildFtsQuery(term);
+    if (built === null) {
+      return null;
+    }
+    clauses.push(built.includes(" ") ? `(${built})` : built);
+  }
+  if (clauses.length === 0) {
+    return null;
+  }
+  return clauses.length === 1 ? clauses[0]! : `(${clauses.join(" OR ")})`;
 }
 
 function bucketLabel(bucket: string, assessmentTitle: string | null): string {
@@ -467,22 +516,36 @@ export class D1DoorRepository implements DoorRepository {
 
   async course(codeQuery: string): Promise<CourseView> {
     const queryCode = normalizeCourseCode(codeQuery) ?? codeQuery.trim().toUpperCase();
-    const [identityRows, relationRows] = await Promise.all([
-      this.db
-        .prepare(
-          `SELECT i.source, i.item_id, i.title, i.url,
-             json_extract(f.data_json, '$.code') AS code,
-             json_extract(f.data_json, '$.term') AS term,
-             json_extract(f.data_json, '$.status') AS status
-           FROM items i
-           JOIN facets f ON f.source = i.source AND f.item_id = i.item_id AND f.type = 'course-identity'
-           WHERE i.archived_at IS NULL`,
-        )
-        .all<CourseIdentityRow>(),
-      this.db.prepare(`SELECT from_source, from_item_id, to_source, to_item_id FROM relations WHERE type = 'same-course'`).all<RelationRow>(),
-    ]);
+    const cache = canCacheAcrossRequests(this.db) ? getTenantCache(this.db) : null;
+    let identityResults: CourseIdentityRow[];
+    let relationResults: RelationRow[];
+    if (cache?.courseMeta && cache.courseMeta.epoch === cache.dataEpoch) {
+      identityResults = cache.courseMeta.identities as CourseIdentityRow[];
+      relationResults = cache.courseMeta.relations as RelationRow[];
+    } else {
+      const startEpoch = cache ? cache.dataEpoch : 0;
+      const [identityRows, relationRows] = await Promise.all([
+        this.db
+          .prepare(
+            `SELECT i.source, i.item_id, i.title, i.url,
+               json_extract(f.data_json, '$.code') AS code,
+               json_extract(f.data_json, '$.term') AS term,
+               json_extract(f.data_json, '$.status') AS status
+             FROM items i
+             JOIN facets f ON f.source = i.source AND f.item_id = i.item_id AND f.type = 'course-identity'
+             WHERE i.archived_at IS NULL`,
+          )
+          .all<CourseIdentityRow>(),
+        this.db.prepare(`SELECT from_source, from_item_id, to_source, to_item_id FROM relations WHERE type = 'same-course'`).all<RelationRow>(),
+      ]);
+      identityResults = identityRows.results;
+      relationResults = relationRows.results;
+      if (cache && cache.dataEpoch === startEpoch) {
+        cache.courseMeta = { epoch: startEpoch, identities: identityResults, relations: relationResults };
+      }
+    }
 
-    const candidates: CourseCandidate[] = identityRows.results
+    const candidates: CourseCandidate[] = identityResults
       .filter((row) => normalizeCourseCode(row.code ?? "") === queryCode)
       .map((row) => ({ source: row.source, itemId: row.item_id, title: row.title, url: row.url, term: normalizeTerm(row.term), status: row.status }));
 
@@ -502,7 +565,7 @@ export class D1DoorRepository implements DoorRepository {
     const allMatches = candidates.map(toMatch);
     const sources = [...new Set(candidates.map((candidate) => candidate.source))];
 
-    const groups = groupByRelation(candidates, relationRows.results);
+    const groups = groupByRelation(candidates, relationResults);
     let resolved: CourseCandidate[] | null = groups.length === 1 ? groups[0]! : null;
     if (!resolved) {
       const active = groups.filter((group) => group.some((candidate) => candidate.status === "active"));
@@ -516,6 +579,7 @@ export class D1DoorRepository implements DoorRepository {
     const term = terms.size === 1 ? [...terms][0]! : null;
     const title = resolved[0]!.title;
 
+    const mentionNeedle = `|${queryCode}|`;
     const [bucketRows, unlabeledRows] = await Promise.all([
       this.db
         .prepare(
@@ -528,17 +592,21 @@ export class D1DoorRepository implements DoorRepository {
         .all<ItemSummaryRow>(),
       this.db
         .prepare(
-          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
-           FROM items i
-           LEFT JOIN facets men ON men.source = i.source AND men.item_id = i.item_id AND men.type = 'course-mention'
-           WHERE i.archived_at IS NULL AND i.bucket IS NULL
-             AND (i.course = ? OR (men.data_json IS NOT NULL AND EXISTS (
-               SELECT 1 FROM json_each(men.data_json, '$.codes') c WHERE upper(c.value) = ?
-             )))
-           ORDER BY i.timestamp DESC
+          `SELECT * FROM (
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+             FROM items i
+             WHERE i.archived_at IS NULL AND i.bucket IS NULL AND i.course = ?
+             UNION
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+             FROM items i
+             WHERE i.archived_at IS NULL AND i.bucket IS NULL
+               AND i.mention_codes IS NOT NULL
+               AND instr(i.mention_codes, ?) > 0
+           )
+           ORDER BY timestamp DESC
            LIMIT 50`,
         )
-        .bind(queryCode, queryCode)
+        .bind(queryCode, mentionNeedle)
         .all<ItemSummaryRow>(),
     ]);
 
@@ -605,27 +673,78 @@ export class D1DoorRepository implements DoorRepository {
       conditions.push("i.timestamp >= ?");
       values.push(input.since);
     }
-    if (input.course) {
+    const courseCode = input.course ? (normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase()) : null;
+    if (courseCode) {
       conditions.push("i.course = ?");
-      values.push(normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase());
+      values.push(courseCode);
     }
 
-    const ftsQuery = buildFtsQuery(input.query);
-    if (ftsQuery) {
+    const baseFts = input.anyOf && input.anyOf.length > 0 ? buildFtsOrQuery(input.anyOf) : buildFtsQuery(input.query);
+    if (baseFts) {
+      const needsCjk = input.anyOf && input.anyOf.length > 0 ? input.anyOf.some(hasCjkChars) : hasCjkChars(input.query);
+      if (needsCjk) {
+        await ensureCjkBackfilled(this.db);
+      }
+      const ftsMatch =
+        courseCode && SAFE_FTS_COURSE_CODE.test(courseCode) ? `(${baseFts}) AND course : "${courseCode}"` : baseFts;
       try {
         const rows = await this.db
           .prepare(
-            `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
-             FROM items_fts
-             JOIN items i ON i.rowid = items_fts.rowid
-             WHERE items_fts MATCH ? AND ${conditions.join(" AND ")}
-             ORDER BY bm25(items_fts)
-             LIMIT ?`,
+            `WITH ranked AS (
+               SELECT i.rowid, bm25(items_fts, 10.0, 1.0, 5.0, 3.0, 4.0) AS score
+               FROM items_fts
+               JOIN items i ON i.rowid = items_fts.rowid
+               WHERE items_fts MATCH ? AND ${conditions.join(" AND ")}
+               ORDER BY score
+               LIMIT ?
+             )
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+             FROM ranked
+             JOIN items i ON i.rowid = ranked.rowid
+             ORDER BY ranked.score`,
           )
-          .bind(ftsQuery, ...values, input.limit)
+          .bind(ftsMatch, ...values, input.limit)
           .all<ItemSummaryRow>();
         if (rows.results.length > 0) {
-          return rows.results.map(parseItemSummary);
+          const merged = rows.results.map(parseItemSummary);
+          // For CJK queries, also merge bounded LIKE hits over rows whose cjk_text
+          // hit the bigram cap or is still pending backfill (indexed via idx_items_cjk_overflow),
+          // so matches past 2,000 CJK bigrams are never hidden by shorter FTS hits.
+          if (needsCjk && merged.length < input.limit && (await hasCjkOverflowRows(this.db))) {
+            const terms = input.anyOf && input.anyOf.length > 0 ? input.anyOf : [input.query];
+            const likeClauses: string[] = [];
+            const likeValues: string[] = [];
+            for (const term of terms) {
+              const like = `%${escapeLike(term)}%`;
+              likeClauses.push("i.title LIKE ? ESCAPE '\\' OR i.body LIKE ? ESCAPE '\\' OR COALESCE(i.topic, '') LIKE ? ESCAPE '\\'");
+              likeValues.push(like, like, like);
+            }
+            try {
+              const overflow = await this.db
+                .prepare(
+                  `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+                   FROM items i
+                   WHERE (i.cjk_text IS NULL OR length(i.cjk_text) >= ${CJK_OVERFLOW_MIN_LEN})
+                     AND (${likeClauses.join(" OR ")})
+                     AND ${conditions.join(" AND ")}
+                   ORDER BY i.timestamp DESC
+                   LIMIT ?`,
+                )
+                .bind(...likeValues, ...values, input.limit)
+                .all<ItemSummaryRow>();
+              const seen = new Set(merged.map((item) => `${item.source}\u0000${item.itemId}`));
+              for (const row of overflow.results) {
+                if (merged.length >= input.limit) break;
+                const key = `${row.source}\u0000${row.item_id}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                merged.push(parseItemSummary(row));
+              }
+            } catch {
+              // Tolerate minimal mock D1 handles that only route FTS queries.
+            }
+          }
+          return merged;
         }
       } catch (error) {
         // A raw FTS5 syntax error must never surface to the caller — fall through
@@ -638,50 +757,84 @@ export class D1DoorRepository implements DoorRepository {
     // merges a contiguous run of CJK characters into one token, so a
     // single/double-character CJK query (e.g. "作业") can MATCH nothing even
     // though the substring is right there in the title.
-    const like = `%${escapeLike(input.query)}%`;
+    const terms = input.anyOf && input.anyOf.length > 0 ? input.anyOf : [input.query];
+    const likeClauses: string[] = [];
+    const likeValues: string[] = [];
+    for (const term of terms) {
+      const like = `%${escapeLike(term)}%`;
+      likeClauses.push("i.title LIKE ? ESCAPE '\\' OR i.body LIKE ? ESCAPE '\\' OR COALESCE(i.topic, '') LIKE ? ESCAPE '\\'");
+      likeValues.push(like, like, like);
+    }
     const rows = await this.db
       .prepare(
         `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
          FROM items i
-         WHERE (i.title LIKE ? ESCAPE '\\' OR i.body LIKE ? ESCAPE '\\') AND ${conditions.join(" AND ")}
+         WHERE (${likeClauses.join(" OR ")}) AND ${conditions.join(" AND ")}
          ORDER BY i.timestamp DESC
          LIMIT ?`,
       )
-      .bind(like, like, ...values, input.limit)
+      .bind(...likeValues, ...values, input.limit)
       .all<ItemSummaryRow>();
     return rows.results.map(parseItemSummary);
   }
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
-    const conditions = ["i.archived_at IS NULL"];
-    const values: unknown[] = [];
-    if (input.course) {
-      conditions.push("i.course = ?");
-      values.push(normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase());
-    }
+    const normalizedCourse = input.course
+      ? (normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase())
+      : null;
     // The window boundaries are computed from the caller's own clock, not
     // SQLite's julianday('now') (the real wall clock) — a fixed `now` makes
     // this deterministic and testable instead of racing the system clock.
     // A missed deadline stays visible for 90 days when includeOverdue is set,
     // matching the admin repository's overdue window order of magnitude.
+    // Single-temporal items scan `idx_items_due_active` directly; the UNION ALL
+    // arm scans `idx_items_multi_temporal` (empty for standard items) via CROSS
+    // JOIN so items with multiple temporal facets (e.g. opensAt + dueAt) or raw
+    // unmaterialized rows are never omitted.
     const now = input.now ?? new Date();
     const windowStart = input.includeOverdue ? new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000) : now;
     const windowEnd = new Date(now.getTime() + input.days * 24 * 60 * 60 * 1000);
+    const courseFilter = normalizedCourse ? " AND i.course = bounds.course_code" : "";
+    const boundsCte = normalizedCourse
+      ? "WITH bounds(course_code, ws, we) AS (SELECT ?, ?, ?)"
+      : "WITH bounds(ws, we) AS (SELECT ?, ?)";
+    const bindValues = normalizedCourse
+      ? [normalizedCourse, windowStart.toISOString(), windowEnd.toISOString()]
+      : [windowStart.toISOString(), windowEnd.toISOString()];
     const rows = await this.db
       .prepare(
-        `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_STATE_COLUMN}, ${ITEM_STAFF_COLUMNS}, due.due_at AS due_at
-         FROM items i
-         JOIN (
-           SELECT f.source, f.item_id, json_extract(f.data_json, '$.' || json_extract(b.value, '$.field')) AS due_at
-           FROM facets f, json_each(f.capabilities_json) b
-           WHERE json_extract(b.value, '$.primitive') = 'temporal'
-         ) due ON due.source = i.source AND due.item_id = i.item_id
-         WHERE ${conditions.join(" AND ")}
-           AND julianday(due.due_at) BETWEEN julianday(?) AND julianday(?)
-         ORDER BY julianday(due.due_at) ASC
+        `${boundsCte}
+         SELECT * FROM (
+           SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+           FROM bounds
+           CROSS JOIN items i
+           WHERE i.archived_at IS NULL
+             AND i.due_at IS NOT NULL
+             AND i.multi_temporal = 0
+             AND i.content_hash IS NOT NULL
+             AND i.due_at >= bounds.ws AND i.due_at <= bounds.we${courseFilter}
+           UNION ALL
+           SELECT ${ITEM_BASE_COLUMNS},
+             IIF(
+               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) IS NOT NULL,
+               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))),
+               json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
+             ) AS due_at,
+             i.state, i.is_staff, i.snippet,
+             IIF(i.content_hash IS NULL, i.body, NULL) AS body
+           FROM items i
+           CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
+           CROSS JOIN json_each(f.capabilities_json) b
+           CROSS JOIN bounds
+           WHERE i.archived_at IS NULL
+             AND (i.multi_temporal = 1 OR i.content_hash IS NULL)${courseFilter}
+             AND json_extract(b.value, '$.primitive') = 'temporal'
+             AND julianday(json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) BETWEEN julianday(bounds.ws) AND julianday(bounds.we)
+         )
+         ORDER BY due_at ASC
          LIMIT 200`,
       )
-      .bind(...values, windowStart.toISOString(), windowEnd.toISOString())
+      .bind(...bindValues)
       .all<ItemSummaryRow>();
     return rows.results.map(parseItemSummary);
   }
@@ -696,15 +849,42 @@ export class D1DoorRepository implements DoorRepository {
 
   async savePlan(kind: PlanKind, subject: string, content: string): Promise<Plan> {
     const now = new Date().toISOString();
-    await this.db
+    // Atomically advance updated_at by >= 1ms when overwriting in the same millisecond
+    // so concurrent panel CAS ticks holding the previous updated_at can never clobber an agent rewrite.
+    const row = await this.db
       .prepare(
         `INSERT INTO plans (id, kind, subject, content, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (kind, subject) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
+         ON CONFLICT (kind, subject) DO UPDATE SET
+           content = excluded.content,
+           updated_at = IIF(
+             excluded.updated_at > plans.updated_at,
+             excluded.updated_at,
+             COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', unixepoch(plans.updated_at, 'subsec') + 0.001, 'unixepoch'), plans.updated_at || '+')
+           )
+         RETURNING updated_at`,
       )
       .bind(crypto.randomUUID(), kind, subject, content, now, now)
+      .first<{ updated_at: string }>();
+    bumpDataEpoch(this.db);
+    return { kind, subject, content, updatedAt: row?.updated_at ?? now };
+  }
+
+  async compareAndSwapPlan(kind: PlanKind, subject: string, expectedUpdatedAt: string, content: string): Promise<Plan | null> {
+    // Strictly advance updated_at by at least 1ms past expectedUpdatedAt so two
+    // rapid CAS updates in the same millisecond never share the same revision token.
+    const nowMs = Date.now();
+    const prevMs = Date.parse(expectedUpdatedAt);
+    const nextUpdatedAt = new Date(Number.isFinite(prevMs) && nowMs <= prevMs ? prevMs + 1 : nowMs).toISOString();
+    const res = await this.db
+      .prepare("UPDATE plans SET content = ?, updated_at = ? WHERE kind = ? AND subject = ? AND updated_at = ?")
+      .bind(content, nextUpdatedAt, kind, subject, expectedUpdatedAt)
       .run();
-    return { kind, subject, content, updatedAt: now };
+    if ((res.meta?.changes ?? 0) === 0) {
+      return null;
+    }
+    bumpDataEpoch(this.db);
+    return { kind, subject, content, updatedAt: nextUpdatedAt };
   }
 
   async plannedSubjects(kind: PlanKind, subjects: string[]): Promise<Set<string>> {
@@ -732,18 +912,35 @@ export class D1DoorRepository implements DoorRepository {
            SELECT json_extract(value, '$.source') AS source, json_extract(value, '$.itemId') AS item_id
            FROM json_each(?)
          )
-         SELECT i.source, i.item_id FROM requested r JOIN items i ON i.source = r.source AND i.item_id = r.item_id`,
+         SELECT i.source, i.item_id, i.title, i.body, i.topic, i.cjk_text
+         FROM requested r
+         JOIN items i ON i.source = r.source AND i.item_id = r.item_id`,
       )
       .bind(keysJson)
-      .all<{ source: string; item_id: string }>();
-    const existingKeys = new Set(existing.results.map((row) => `${row.source}\u0000${row.item_id}`));
+      .all<{
+        source: string;
+        item_id: string;
+        title?: string | null;
+        body?: string | null;
+        topic?: string | null;
+        cjk_text?: string | null;
+      }>();
+    const existingByKey = new Map(existing.results.map((row) => [`${row.source}\u0000${row.item_id}`, row]));
 
-    const valid: Array<{ source: string; itemId: string; course: string | null; bucket: string; topic: string | null }> = [];
+    const valid: Array<{
+      source: string;
+      itemId: string;
+      course: string | null;
+      bucket: string;
+      topic: string | null;
+      nextCjk?: string;
+    }> = [];
     const unknownItems: string[] = [];
     const invalid: LabelItemsResult["invalid"] = [];
 
     for (const input of inputs) {
-      if (!existingKeys.has(`${input.source}\u0000${input.itemId}`)) {
+      const existingRow = existingByKey.get(`${input.source}\u0000${input.itemId}`);
+      if (!existingRow) {
         unknownItems.push(`${input.source}:${input.itemId}`);
         continue;
       }
@@ -752,17 +949,30 @@ export class D1DoorRepository implements DoorRepository {
         invalid.push({ source: input.source, itemId: input.itemId, bucket: input.bucket, reason: "Not one of the five bucket shapes, or the course code is unknown." });
         continue;
       }
-      valid.push({ source: input.source, itemId: input.itemId, course: parsed.course, bucket: input.bucket, topic: input.topic ?? null });
+      const nextTopic = input.topic ?? null;
+      let nextCjk: string | undefined;
+      if (existingRow.title !== undefined) {
+        const computed = extractCjkBigrams(existingRow.title, existingRow.body, nextTopic) ?? "";
+        if (computed !== existingRow.cjk_text) {
+          nextCjk = computed;
+        }
+      }
+      valid.push({ source: input.source, itemId: input.itemId, course: parsed.course, bucket: input.bucket, topic: nextTopic, nextCjk });
     }
 
     if (valid.length > 0) {
       await this.db.batch(
         valid.map((item) =>
-          this.db
-            .prepare("UPDATE items SET course = ?, bucket = ?, topic = ?, labeled_by = ? WHERE source = ? AND item_id = ?")
-            .bind(item.course, item.bucket, item.topic, by, item.source, item.itemId),
+          item.nextCjk !== undefined
+            ? this.db
+                .prepare("UPDATE items SET course = ?, bucket = ?, topic = ?, labeled_by = ?, cjk_text = ? WHERE source = ? AND item_id = ?")
+                .bind(item.course, item.bucket, item.topic, by, item.nextCjk, item.source, item.itemId)
+            : this.db
+                .prepare("UPDATE items SET course = ?, bucket = ?, topic = ?, labeled_by = ? WHERE source = ? AND item_id = ?")
+                .bind(item.course, item.bucket, item.topic, by, item.source, item.itemId),
         ),
       );
+      bumpDataEpoch(this.db);
     }
     return { updated: valid.length, unknownItems, invalid };
   }

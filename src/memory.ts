@@ -21,6 +21,8 @@
 // The legacy note interface (get / list / save of one Markdown-ish note per domain) is still
 // implemented on top of the rows, for the writers that rebuild a whole store each time.
 
+import { bumpMemoryEpoch } from "./db-cache";
+
 export interface MemoryNote {
   domain: string;
   content: string;
@@ -441,6 +443,7 @@ export class D1MemoryStore implements MemoryItemStore {
         .bind(store, at),
     );
     await this.db.batch(statements);
+    bumpMemoryEpoch(this.db);
     return { items: result, changes };
   }
 
@@ -498,6 +501,7 @@ export class D1MemoryStore implements MemoryItemStore {
     if (ids.length === 0) return;
     const at = this.now().toISOString();
     await this.db.batch(ids.map((id) => this.db.prepare("UPDATE memory_items SET last_used_at = ?, use_count = use_count + 1 WHERE id = ?").bind(at, id)));
+    bumpMemoryEpoch(this.db);
   }
 
   async history(id: string): Promise<MemoryHistoryEntry[]> {

@@ -291,9 +291,9 @@ describe("CanvasPlugin.pull — failure handling", () => {
         courseId === 200
           ? new Response("Forbidden", { status: 403 })
           : Response.json([]),
-      announcements: (courseId) =>
-        courseId === 200
-          ? Response.json([{ id: 7002, title: "Notice", message: "<p>Hi</p>", posted_at: "2026-08-01T00:00:00Z", author: { id: 9 } }])
+      announcements: (_courseId, url) =>
+        url.includes("course_200")
+          ? Response.json([{ id: 7002, context_code: "course_200", title: "Notice", message: "<p>Hi</p>", posted_at: "2026-08-01T00:00:00Z", author: { id: 9 } }])
           : Response.json([]),
       discussions: (courseId) =>
         courseId === 200
@@ -346,11 +346,14 @@ describe("CanvasPlugin.pull — failure handling", () => {
 
     await plugin.pull();
 
-    // 1 courses call + 5 courses x 3 endpoints (assignments, announcements,
-    // discussions), one page each here: 16 total. The plugin's documented
-    // worst case (2 pages everywhere) for 6 courses is 38, and the Workers
-    // free-tier ceiling is 50 subrequests/invocation.
-    expect(fetcher.mock.calls).toHaveLength(16);
+    // 1 courses call + 1 batched multi-course announcements call + 5 courses x 2 endpoints
+    // (assignments, discussions), one page each here: 12 total (down from 16 before batching).
+    expect(fetcher.mock.calls).toHaveLength(12);
     expect(fetcher.mock.calls.length).toBeLessThanOrEqual(38);
+    const announcementCalls = fetcher.mock.calls.filter((call) => String(call[0]).includes("/api/v1/announcements?"));
+    expect(announcementCalls).toHaveLength(1);
+    for (const id of courseIds) {
+      expect(String(announcementCalls[0]?.[0])).toContain(`course_${id}`);
+    }
   });
 });

@@ -1,7 +1,99 @@
 // Node's http server speaking the Fetch API the Worker code is written against.
 
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
+
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+const COMPRESS_MIN_BYTES = 1024;
+const COMPRESSED_CACHE_LIMIT = 64;
+const compressedCache = new Map<string, Buffer>();
+const BROTLI_OPTIONS = {
+  params: {
+    [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+    [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+  },
+};
+
+export function compressedCacheSize(): number {
+  return compressedCache.size;
+}
+
+export function clearCompressedCacheForTest(): void {
+  compressedCache.clear();
+}
+
+function getCachedCompressed(key: string): Buffer | null {
+  const hit = compressedCache.get(key);
+  if (!hit) return null;
+  compressedCache.delete(key);
+  compressedCache.set(key, hit);
+  return hit;
+}
+
+function setCachedCompressed(key: string, buf: Buffer): void {
+  if (compressedCache.has(key)) {
+    compressedCache.delete(key);
+  } else if (compressedCache.size >= COMPRESSED_CACHE_LIMIT) {
+    const oldest = compressedCache.keys().next().value;
+    if (oldest !== undefined) compressedCache.delete(oldest);
+  }
+  compressedCache.set(key, buf);
+}
+
+export function pickCompression(acceptEncoding: string | undefined): "br" | "gzip" | null {
+  if (!acceptEncoding) return null;
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const rawPart of acceptEncoding.split(",")) {
+    const [rawToken, ...params] = rawPart.trim().split(";");
+    const token = rawToken?.trim().toLowerCase();
+    if (token !== "br" && token !== "gzip") continue;
+    let q = 1;
+    for (const param of params) {
+      const trimmed = param.trim().toLowerCase();
+      if (trimmed.startsWith("q=")) {
+        const parsed = Number(trimmed.slice(2));
+        q = Number.isFinite(parsed) ? parsed : 0;
+      }
+    }
+    if (token === "br" && q > brQ) brQ = q;
+    if (token === "gzip" && q > gzipQ) gzipQ = q;
+  }
+  if (brQ <= 0 && gzipQ <= 0) return null;
+  // Prefer brotli on ties (better ratio for HTML/JSON at quality 4 with sub-ms CPU).
+  return brQ >= gzipQ ? "br" : "gzip";
+}
+
+function isCompressibleContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const mime = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (!mime || mime === "text/event-stream") return false;
+  return (
+    mime.startsWith("text/") ||
+    mime === "application/json" ||
+    mime === "application/javascript" ||
+    mime === "application/xml" ||
+    mime === "image/svg+xml" ||
+    mime.endsWith("+json") ||
+    mime.endsWith("+xml")
+  );
+}
+
+function mergeVary(existing: string | string[] | undefined, value: string): string {
+  const current = Array.isArray(existing) ? existing.join(", ") : existing;
+  if (!current) return value;
+  const tokens = current
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.includes("*") || tokens.includes(value.toLowerCase())) return current;
+  return `${current}, ${value}`;
+}
 
 export function toRequest(req: IncomingMessage, publicUrl: string): Request {
   const url = new URL(req.url ?? "/", publicUrl);
@@ -22,7 +114,13 @@ export function toRequest(req: IncomingMessage, publicUrl: string): Request {
   } as RequestInit);
 }
 
-export async function sendResponse(res: ServerResponse, response: Response): Promise<void> {
+export async function sendResponse(
+  res: ServerResponse,
+  response: Response,
+  acceptEncoding?: string,
+  method?: string,
+  cacheScope?: string,
+): Promise<void> {
   const headers: Record<string, string | string[]> = {};
   response.headers.forEach((value, key) => {
     if (key === "set-cookie") return;
@@ -30,6 +128,76 @@ export async function sendResponse(res: ServerResponse, response: Response): Pro
   });
   const cookies = response.headers.getSetCookie();
   if (cookies.length > 0) headers["set-cookie"] = cookies;
+
+  const isHead = (method ?? "GET").toUpperCase() === "HEAD";
+  const hasContentType = isCompressibleContentType(response.headers.get("content-type"));
+  // RFC 9110: 304 Not Modified must preserve the same Vary header as the 200 response.
+  if (response.status === 304 && (headers["etag"] !== undefined || headers["vary"] !== undefined || hasContentType)) {
+    headers["vary"] = mergeVary(headers["vary"], "Accept-Encoding");
+  }
+
+  const canHaveBody = !isHead && response.body !== null && response.status >= 200 && response.status !== 204 && response.status !== 304;
+  const compressible =
+    !response.headers.has("content-encoding") &&
+    hasContentType &&
+    response.status >= 200 &&
+    response.status !== 204 &&
+    response.status !== 304;
+
+  if (isHead) {
+    if (compressible) {
+      headers["vary"] = mergeVary(headers["vary"], "Accept-Encoding");
+    }
+    void response.body?.cancel().catch(() => undefined);
+    res.writeHead(response.status, headers);
+    res.end();
+    return;
+  }
+
+  const encoding = canHaveBody && compressible ? pickCompression(acceptEncoding) : null;
+
+  if (encoding) {
+    headers["vary"] = mergeVary(headers["vary"], "Accept-Encoding");
+    const etag = typeof headers["etag"] === "string" ? headers["etag"] : null;
+    const noStore = /\bno-store\b/i.test(response.headers.get("cache-control") ?? "");
+    const raw = Buffer.from(await response.arrayBuffer());
+    if (raw.byteLength > COMPRESS_MIN_BYTES) {
+      let compressed: Buffer | null = null;
+      let cacheKey: string | null = null;
+      if (!noStore) {
+        // Cryptographic SHA-256 of the actual response bytes (+ optional route/tenant scope)
+        // guarantees zero cross-tenant or non-crypto ETag collisions while still skipping
+        // repeated Brotli/Gzip CPU work on identical payloads. Never cache `no-store` responses.
+        const bodyHash = createHash("sha256").update(raw).digest("base64url");
+        cacheKey = cacheScope ? `${encoding}:${cacheScope}:${bodyHash}` : `${encoding}:${bodyHash}`;
+        compressed = getCachedCompressed(cacheKey);
+      }
+      if (!compressed) {
+        compressed = encoding === "br" ? await brotliCompressAsync(raw, BROTLI_OPTIONS) : await gzipAsync(raw, { level: 6 });
+        if (cacheKey && compressed.byteLength < raw.byteLength) {
+          setCachedCompressed(cacheKey, compressed);
+        }
+      }
+      if (compressed.byteLength < raw.byteLength) {
+        headers["content-encoding"] = encoding;
+        headers["content-length"] = String(compressed.byteLength);
+        if (etag && etag.startsWith('"')) {
+          headers["etag"] = `W/${etag}`;
+        }
+        res.writeHead(response.status, headers);
+        res.end(compressed);
+        return;
+      }
+    }
+    headers["content-length"] = String(raw.byteLength);
+    res.writeHead(response.status, headers);
+    res.end(raw);
+    return;
+  }
+
+  if (compressible) {
+    headers["vary"] = mergeVary(headers["vary"], "Accept-Encoding");
+  }
   res.writeHead(response.status, headers);
   if (!response.body) {
     res.end();

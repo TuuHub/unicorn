@@ -360,12 +360,15 @@ const MEMORY_SCRIPT = `
       entry.removeAttribute("open");
     });
   });
-  document.addEventListener("keydown", function (event) {
-    var box = event.target;
-    if (!box.matches || !box.matches(".mem-edit textarea")) return;
-    if (event.key === "Escape") { box.value = box.defaultValue; box.closest("details").removeAttribute("open"); }
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); box.form.querySelector('[value="edit"]').click(); }
-  });
+  if (!window.__unicornMemKeyBound) {
+    window.__unicornMemKeyBound = true;
+    document.addEventListener("keydown", function (event) {
+      var box = event.target;
+      if (!box.matches || !box.matches(".mem-edit textarea")) return;
+      if (event.key === "Escape") { box.value = box.defaultValue; box.closest("details").removeAttribute("open"); }
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); box.form.querySelector('[value="edit"]').click(); }
+    });
+  }
 })();
 </script>`;
 
@@ -404,7 +407,7 @@ summary.mem-row:hover .mem-pen,summary.mem-row:focus-visible .mem-pen{opacity:1}
 .mem-none{margin:0}
 .mem-foot{margin:12px 0 0}
 .mem-feed{list-style:none;margin:0;padding:0}
-.mem-change{display:grid;gap:8px;padding:14px 0}
+.mem-change{display:grid;gap:8px;padding:14px 0;content-visibility:auto;contain-intrinsic-size:auto 72px}
 .mem-change:first-child{padding-top:0}
 .mem-change+.mem-change{border-top:1px solid var(--separator)}
 .mem-change-head{display:flex;align-items:center;gap:10px}
