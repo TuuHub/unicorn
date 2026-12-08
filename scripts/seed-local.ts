@@ -4,6 +4,7 @@
 //
 //   npm run seed:local            (after `wrangler d1 migrations apply unicorn --local`)
 
+import { D1MemoryStore } from "../src/memory";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -182,7 +183,7 @@ function localDatabasePath(): string {
 
 async function main(): Promise<void> {
   const sqlite = new DatabaseSync(localDatabasePath());
-  for (const table of ["changes", "facets", "relations", "items", "briefs", "plans", "activity_log", "agent_notes"]) {
+  for (const table of ["changes", "facets", "relations", "items", "briefs", "plans", "activity_log", "agent_notes", "memory_items", "memory_history", "memory_stores"]) {
     sqlite.exec(`DELETE FROM ${table}`);
   }
   const db = wrapSqliteD1(sqlite);
@@ -228,11 +229,36 @@ async function main(): Promise<void> {
     iso(-1),
     iso(-1),
   );
-  insert(
-    "INSERT INTO agent_notes (domain, content, updated_at) VALUES ('user', ?, ?)",
-    "Second-year IT student at Monash Clayton. Prefers short answers. Exams outrank forum threads.",
-    iso(-3),
-  );
+  // Memory as atomic entries (ADR-0057), written by different clients over the past week. The
+  // FIT3171 A3 note rests on the assessment whose deadline moved three days ago, so it shows as
+  // possibly stale.
+  const write = async (daysAgo: number, store: "user" | "notes" | "corrections", actor: string, drafts: Array<{ content: string; course?: string; importance?: number; expiresAt?: string; evidence?: string }>) => {
+    const memory = new D1MemoryStore(db, () => new Date(NOW - daysAgo * DAY));
+    const current = await memory.items(store);
+    await memory.commit(store, [...current.map((item) => ({ id: item.id, content: item.content })), ...drafts], {
+      writer: { author: store === "corrections" ? "user" : "agent", actor, via: "oauth" },
+    });
+  };
+  await write(6, "user", "Claude", [
+    { content: "Second-year Bachelor of IT at Monash Clayton, majoring in software development", importance: 5 },
+    { content: "Prefers short answers, in Chinese when chatting, English for anything submitted", importance: 4 },
+    { content: "Works Tuesday and Thursday evenings, so plans should leave those free" },
+  ]);
+  await write(6, "corrections", "Claude", [{ content: "- [2026-11-02] FIT2086 weekly quizzes are hurdle-only, not graded", importance: 5 }]);
+  await write(5, "notes", "Claude", [
+    { content: "Plans to start FIT3171 A3 (transactions) the weekend before it is due", evidence: "campus-moodle:assessment:523" },
+    { content: "FIT2004 A2: tutor said the memo table must stay O(nW); avoid the 2D table trick", importance: 4, course: "FIT2004" },
+    { content: "Studies MAT1830 with Alex on Wednesdays in the Matheson library" },
+  ]);
+  await write(2, "notes", "ChatGPT", [
+    { content: "Waiting on the FIT2086 chief examiner about eExam special consideration", expiresAt: new Date(NOW + 6 * DAY).toISOString().slice(0, 10), importance: 4 },
+    { content: "Wants a revision plan for MAT1830 two weeks before the final exam", course: "MAT1830" },
+  ]);
+  await write(1, "notes", "Claude Code", [{ content: "Keeps FIT3171 lab SQL in the fit3171-labs repo; run labs against the Oracle VM", importance: 2 }]);
+  const seededMemory = new D1MemoryStore(db, () => new Date(NOW));
+  const used = (await seededMemory.items("notes")).filter((item) => /FIT2004|MAT1830 with Alex/.test(item.content)).map((item) => item.id);
+  await seededMemory.touch(used);
+  await seededMemory.touch(used.slice(0, 1));
   const clients = ["Claude", "Codex", "Claude Code", "ChatGPT"];
   const tools = ["due", "changes", "course", "search_items", "get_memory", "brief"];
   for (let i = 0; i < 60; i += 1) {
