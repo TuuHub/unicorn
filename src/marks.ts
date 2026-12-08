@@ -108,9 +108,7 @@ export function sourceMark(idOrName: string): SourceMark | null {
 export function sourceTile(idOrName: string, size: "sm" | "md" | "lg" = "md"): string {
   const mark = sourceMark(idOrName);
   if (!mark) return `<span class="tile-mark ${size} mono" aria-hidden="true">${escapeHtml(idOrName.slice(0, 1).toUpperCase())}</span>`;
-  return `<span class="tile-mark ${size} hued" style="--hue:${mark.hue}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark.paths
-    .map((d) => `<path d="${d}"/>`)
-    .join("")}</svg></span>`;
+  return `<span class="tile-mark ${size} hued" style="--hue:${mark.hue}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#m-s-${mark.id}"/></svg></span>`;
 }
 
 /** A dot in the source's hue, for inline mentions ("FIT2004 · Moodle · Ed"). */
@@ -190,7 +188,7 @@ export function clientLogo(actor: string): string {
   const mark = clientMark(actor);
   if (!mark.path) return icon("external");
   const fill = mark.color ? ` style="color:${mark.color}"` : "";
-  return `<svg class="i" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"${fill}><path d="${mark.path}"/></svg>`;
+  return `<svg class="i" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"${fill}><use href="#m-c-${mark.id}"/></svg>`;
 }
 
 export function clientTile(actor: string | null | undefined, size: "sm" | "md" | "lg" = "md"): string {
@@ -198,7 +196,7 @@ export function clientTile(actor: string | null | undefined, size: "sm" | "md" |
   let inner: string;
   if (mark.path) {
     const fill = mark.color ? ` style="color:${mark.color}"` : "";
-    inner = `<svg viewBox="0 0 24 24" fill="currentColor"${fill}><path d="${mark.path}"/></svg>`;
+    inner = `<svg viewBox="0 0 24 24" fill="currentColor"${fill}><use href="#m-c-${mark.id}"/></svg>`;
   } else if (mark.id === "token") {
     inner = icon("key", "");
   } else if (mark.id === "unicorn") {
@@ -211,6 +209,17 @@ export function clientTile(actor: string | null | undefined, size: "sm" | "md" |
   }
   return `<span class="tile-mark ${size} client client-${mark.id}" aria-hidden="true">${inner}</span>`;
 }
+
+/** Shared hidden SVG symbol sprite emitted once per page so client/source logos never repeat inline. */
+export const MARKS_SPRITE: string = (() => {
+  const clientSymbols = CLIENTS.filter((client) => client.path)
+    .map((client) => `<symbol id="m-c-${client.id}" viewBox="0 0 24 24"><path d="${client.path}"/></symbol>`)
+    .join("");
+  const sourceSymbols = Object.values(SOURCE_MARKS)
+    .map((mark) => `<symbol id="m-s-${mark.id}" viewBox="0 0 24 24">${mark.paths.map((d) => `<path d="${d}"/>`).join("")}</symbol>`)
+    .join("");
+  return `<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>${clientSymbols}${sourceSymbols}</defs></svg>`;
+})();
 
 /** Logo and name together, as one inline unit. */
 export function clientLabel(actor: string | null | undefined, size: "sm" | "md" = "sm"): string {

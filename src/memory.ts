@@ -178,6 +178,7 @@ export interface MemoryStore {
 /** The entry-level store: what the door, the panel and retrieval use. */
 export interface MemoryItemStore extends MemoryStore {
   items(store?: MemoryStoreName): Promise<MemoryItem[]>;
+  itemsAndVersions?(): Promise<{ items: MemoryItem[]; versions: Map<MemoryStoreName, string> }>;
   item(id: string): Promise<(MemoryItem & { deletedAt: string | null }) | null>;
   version(store: MemoryStoreName): Promise<string | null>;
   commit(store: MemoryStoreName, next: MemoryDraft[], options: { writer: MemoryWriter; expectedVersion?: string | null }): Promise<{ items: MemoryItem[]; changes: MemoryChange[] }>;
@@ -309,6 +310,26 @@ export class D1MemoryStore implements MemoryItemStore {
     return rows.results.map(toItem);
   }
 
+  /** Reads all live items and store timestamps in one D1 batch roundtrip. */
+  async itemsAndVersions(): Promise<{ items: MemoryItem[]; versions: Map<MemoryStoreName, string> }> {
+    const qItems = this.db.prepare(`${SELECT} WHERE m.deleted_at IS NULL ORDER BY m.store, m.position, m.created_at`);
+    const qVersions = this.db.prepare("SELECT store, updated_at FROM memory_stores");
+    if (typeof this.db.batch === "function") {
+      const [itemRes, verRes] = await this.db.batch([qItems, qVersions]);
+      const items = ((itemRes?.results ?? []) as ItemRow[]).map(toItem);
+      const versions = new Map(((verRes?.results ?? []) as Array<{ store: MemoryStoreName; updated_at: string }>).map((row) => [row.store, row.updated_at]));
+      return { items, versions };
+    }
+    const [itemRes, verRes] = await Promise.all([
+      qItems.all<ItemRow>(),
+      qVersions.all<{ store: MemoryStoreName; updated_at: string }>(),
+    ]);
+    return {
+      items: itemRes.results.map(toItem),
+      versions: new Map(verRes.results.map((row) => [row.store, row.updated_at])),
+    };
+  }
+
   async item(id: string): Promise<(MemoryItem & { deletedAt: string | null }) | null> {
     const row = await this.db.prepare(`${SELECT} WHERE m.id = ?`).bind(id).first<ItemRow>();
     return row ? { ...toItem(row), deletedAt: row.deleted_at } : null;
@@ -329,8 +350,18 @@ export class D1MemoryStore implements MemoryItemStore {
     next: MemoryDraft[],
     options: { writer: MemoryWriter; expectedVersion?: string | null },
   ): Promise<{ items: MemoryItem[]; changes: MemoryChange[] }> {
-    const current = await this.items(store);
-    const version = await this.version(store);
+    let current: MemoryItem[];
+    let version: string | null;
+    if (typeof this.db.batch === "function") {
+      const [itemRes, verRes] = await this.db.batch([
+        this.db.prepare(`${SELECT} WHERE m.store = ? AND m.deleted_at IS NULL ORDER BY m.position, m.created_at`).bind(store),
+        this.db.prepare("SELECT updated_at FROM memory_stores WHERE store = ?").bind(store),
+      ]);
+      current = ((itemRes?.results ?? []) as ItemRow[]).map(toItem);
+      version = ((verRes?.results ?? [])[0] as { updated_at: string } | undefined)?.updated_at ?? null;
+    } else {
+      [current, version] = await Promise.all([this.items(store), this.version(store)]);
+    }
     if (options.expectedVersion !== undefined && (options.expectedVersion ?? null) !== version) {
       throw new MemoryConflictError(version ?? EPOCH);
     }
@@ -528,14 +559,21 @@ export class D1MemoryStore implements MemoryItemStore {
 
   async get(domain: string): Promise<MemoryNote> {
     const store = toStoreName(domain);
+    if (typeof this.db.batch === "function") {
+      const [itemRes, verRes] = await this.db.batch([
+        this.db.prepare(`${SELECT} WHERE m.store = ? AND m.deleted_at IS NULL ORDER BY m.position, m.created_at`).bind(store),
+        this.db.prepare("SELECT updated_at FROM memory_stores WHERE store = ?").bind(store),
+      ]);
+      const items = ((itemRes?.results ?? []) as ItemRow[]).map(toItem);
+      const version = ((verRes?.results ?? [])[0] as { updated_at: string } | undefined)?.updated_at ?? null;
+      return noteOf(store, items, version);
+    }
     const [items, version] = await Promise.all([this.items(store), this.version(store)]);
     return noteOf(store, items, version);
   }
 
   async list(): Promise<MemoryNote[]> {
-    const items = await this.items();
-    const rows = await this.db.prepare("SELECT store, updated_at FROM memory_stores").all<{ store: MemoryStoreName; updated_at: string }>();
-    const versions = new Map(rows.results.map((row) => [row.store, row.updated_at]));
+    const { items, versions } = await this.itemsAndVersions();
     return MEMORY_STORES.map((store) =>
       noteOf(
         store,

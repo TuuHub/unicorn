@@ -39,12 +39,17 @@ const PLAYBOOK_COPY: Record<string, { ask: string; does: string }> = {
   "weekly-plan": { ask: "Plan my week.", does: "A 7-day checklist from due dates across every unit, saved as this week's plan." },
 };
 
-export async function renderPlaybooks(runtime: PanelRuntime): Promise<string> {
-  const runs = await runtime.db
-    .prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind")
-    .all<{ kind: string; last: string; n: number }>()
-    .then((rows) => new Map(rows.results.map((row) => [row.kind, row])))
-    .catch(() => new Map<string, { kind: string; last: string; n: number }>());
+export async function renderPlaybooks(
+  runtime: PanelRuntime,
+  preloaded?: { runs?: Map<string, { kind: string; last: string; n: number }> },
+): Promise<string> {
+  const runs =
+    preloaded?.runs ??
+    (await runtime.db
+      .prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind")
+      .all<{ kind: string; last: string; n: number }>()
+      .then((rows) => new Map(rows.results.map((row) => [row.kind, row])))
+      .catch(() => new Map<string, { kind: string; last: string; n: number }>()));
   const now = runtime.now ? runtime.now() : new Date();
   const cards = PLAYBOOKS.map((playbook) => {
     const copy = PLAYBOOK_COPY[playbook.id] ?? { ask: playbook.title, does: playbook.description };
@@ -72,22 +77,6 @@ export async function renderPlaybooks(runtime: PanelRuntime): Promise<string> {
       <li class="pb head"><span>Playbook</span><span>What it does · what to say</span><span class="pb-when">Runs</span></li>
       ${cards}
     </ul></section>
-    <style>
-      .pb-list{list-style:none;margin:0;padding:4px 20px 6px}
-      .pb{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 11rem;gap:8px 32px;padding:18px 0;border-top:1px solid var(--rule-2)}
-      .pb.head{padding:12px 0 10px;border-top:0;font-size:12.5px;color:var(--ink-3);font-weight:500}
-      .pb.head .pb-when{color:inherit;font-size:inherit}
-      .pb-name p{margin:3px 0 0;font-size:13px;color:var(--ink-3)}
-      .pb-does{margin:0;font-size:14.5px;color:var(--ink);max-width:62ch}
-      .pb-ask{display:flex;align-items:center;gap:6px;margin:8px 0 0}
-      .pb-quote{font-size:14.5px;color:var(--ink-2);font-style:italic}
-      .pb-ask button{height:26px;padding:0 8px;background:none;border:0;box-shadow:none;color:var(--ink-3)}
-      .pb-ask button:hover{color:var(--ink);background:var(--sel)}
-      .pb-foot{margin:8px 0 0;font-size:12.5px;color:var(--ink-3)}
-      .pb-foot code{font-size:11.5px;padding:0 4px}
-      .pb-when{font-size:13px;color:var(--ink-2);text-align:right;line-height:1.7}
-      @media (max-width:900px){.pb{grid-template-columns:minmax(0,1fr)}.pb.head{display:none}.pb-when{text-align:left}}
-    </style>
     ${PANEL_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
     title: "unicorn — playbooks",
@@ -96,6 +85,7 @@ export async function renderPlaybooks(runtime: PanelRuntime): Promise<string> {
     subtitle: "Step-by-step procedures your agent follows. Say the line, or pick the prompt from your app's prompt menu. Scheduled ones run in your AI client and file a brief: <a href=\"/panel/connect#schedule\">set that up once</a>.",
     body,
     wide: true,
+    preloadEnabled: !runtime.hosted,
   });
 }
 
@@ -200,67 +190,6 @@ export async function renderDeployment(runtime: PanelRuntime, url: URL): Promise
       </div></section>
       </div>
     </div>
-    <style>
-      .deploy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-      .deploy-grid .col{display:flex;flex-direction:column;gap:16px;min-width:0}
-      .deploy-grid .card{height:auto;margin:0}
-      @media (max-width:1000px){.deploy-grid{grid-template-columns:minmax(0,1fr)}}
-      .health{height:auto;margin-bottom:16px}
-      .health-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 20px 0}
-      .health-head h2{margin:0;font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.01em}
-      .health-head form{margin:0}
-      .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:16px 0 0;border-top:1px solid var(--separator)}
-      .fact{padding:14px 20px 16px;border-left:1px solid var(--separator)}
-      .fact:first-child{border-left:0}
-      .fact dt{color:var(--muted);font-size:12.5px}
-      .fact dd{display:flex;align-items:center;gap:7px;margin:4px 0 0;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
-      .fact dd a{font-size:12.5px;font-weight:400;color:var(--muted)}
-      .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--fg)}
-      .dot.idle{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint)}
-      .dot.bad{background:var(--danger)}
-      .group{margin:4px 0 2px;color:var(--muted);font-size:12.5px}
-      .group:not(:first-child){margin-top:16px}
-      .binds>li{padding:10px 0}
-      .binds .grow{display:flex;flex-direction:column;gap:2px}
-      .binds code{align-self:flex-start;font-size:12px}
-      .binds strong{font-weight:500}
-      .purpose{color:var(--muted);font-size:12.5px}
-      .bind-state{display:inline-flex;align-items:center;gap:7px;flex:none;font-size:13px}
-      .bind-state.idle{color:var(--muted)}
-      .bind-state.bad{color:var(--danger-text)}
-      /* Endpoints share one grid so every URL starts on the same line; the copy glyph, not
-         its hit area, sits on the card's right edge. */
-      .ends{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;column-gap:16px}
-      .ends>li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
-      .ends code.end-url{align-self:center;background:none;padding:0;font-size:12.5px;color:var(--muted)}
-      .end-copy{display:grid;place-items:center;width:32px;height:32px;margin:-4px -8px -4px -8px;padding:0;border:0;border-radius:10px;background:none;color:var(--muted);cursor:pointer}
-      .end-copy:hover{background:var(--default);color:var(--fg)}
-      .end-copy .i{width:16px;height:16px}
-      .binds code{background:none;padding:0}
-      .data-export{align-self:flex-start}
-      .group.data-group{margin:4px 0 -4px}
-      .card-body .cmd{margin:0}
-      .email-form{display:flex;flex-direction:column}
-      .email-form label.field{margin-top:12px}
-      .email-form label.field:first-of-type{margin-top:0}
-      .email-form button{align-self:flex-start;margin-top:16px}
-      .email-on{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}
-      .email-on span{display:inline-flex;align-items:center;gap:7px}
-      .email-change summary{color:var(--muted);font-size:13px;cursor:pointer}
-      .email-change[open] summary{margin-bottom:12px}
-      .card-body{gap:12px}
-      @media (max-width:760px){
-        .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-        .fact:nth-child(3){border-left:0}
-        .fact:nth-child(n+3){border-top:1px solid var(--separator)}
-        .health-head{flex-wrap:wrap}
-      }
-      @media (max-width:640px){
-        .ends{grid-template-columns:minmax(0,1fr) max-content}
-        .ends .grow{grid-column:1/-1}
-        .ends code.end-url{overflow-wrap:anywhere}
-      }
-    </style>
     ${PANEL_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
     title: "unicorn — deployment",
@@ -269,6 +198,7 @@ export async function renderDeployment(runtime: PanelRuntime, url: URL): Promise
     subtitle: `${escapeHtml(host)}, on your own Cloudflare account.`,
     body,
     wide: true,
+    preloadEnabled: !runtime.hosted,
   });
 }
 

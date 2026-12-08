@@ -11,15 +11,16 @@ import { MoodleProbeError, probeMoodle } from "./moodle-probe";
 import { D1OAuthTokenStore, handleCallback, OAuthError, startAuthorization, type OAuthEnv } from "./oauth";
 import { createOAuthProvider, DOOR_USER_ID, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
 import { actorFromUserAgent, D1ActivityLog } from "./activity";
-import { ACCESS_LOGIN_PATH, loadAccessConfig } from "./access";
+import { ACCESS_LOGIN_PATH, loadAccessConfig, type AccessConfig } from "./access";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { handlePanel, type PanelRuntime } from "./panel";
+import { parseBoard, type BoardSlot } from "./panel-board";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
-import { constantTimeEqual, D1SettingsRepository, handleSettings, type LastCycleInfo } from "./settings";
+import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, parseSettings, type LastCycleInfo } from "./settings";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, PLUGIN_ID, resolveEdCredentials, SOURCE_PRESETS } from "./sources";
 import { etagMatches } from "./ui";
@@ -208,30 +209,122 @@ function doorUserId(env: Env): string {
   return env.DOOR_USER_ID ?? DOOR_USER_ID;
 }
 
+function parseLastCycleJson(raw: string | undefined): LastCycleInfo {
+  if (!raw) return { at: null, byPlugin: {} };
+  try {
+    const cycle = JSON.parse(raw) as CycleResult;
+    const byPlugin = Object.fromEntries(
+      (cycle.sources ?? []).map((source) => [source.plugin, { lastSyncAt: source.lastSyncAt, lastError: source.lastError }]),
+    );
+    return { at: cycle.at ?? null, byPlugin };
+  } catch {
+    return { at: null, byPlugin: {} };
+  }
+}
+
+function parseAccessJson(raw: string | undefined): AccessConfig | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AccessConfig>;
+    if (typeof parsed.teamDomain === "string" && typeof parsed.aud === "string" && typeof parsed.email === "string") {
+      return parsed as AccessConfig;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function buildPanelRuntime(
   env: Env,
   oauthHelpers: OAuthHelpers | undefined,
   origin: string,
   pathname?: string,
+  options?: { method?: string; waitUntil?: (promise: Promise<unknown>) => void },
 ): Promise<PanelRuntime> {
   const path = pathname ? pathname.replace(/\/+$/, "") || "/panel" : null;
+  const demo = env.UNICORN_DEMO === "1";
+
+  // Fast path for panel POST mutations: none of the POST handlers need settings, grants,
+  // scheduler status, or item counts — skipping them saves a full remote D1/KV/DO roundtrip.
+  if (options?.method === "POST") {
+    return {
+      db: env.DB,
+      adminToken: env.ADMIN_TOKEN,
+      memory: new D1MemoryStore(env.DB),
+      activity: new D1ActivityLog(env.DB),
+      briefs: new D1BriefStore(env.DB),
+      repo: new D1DoorRepository(env.DB),
+      timezone: DEFAULT_SETTINGS.timezone,
+      gradeScale: DEFAULT_SETTINGS.gradeScale,
+      lastCycle: { at: null, byPlugin: {} },
+      itemCounts: {},
+      configuredSources: 0,
+      schedulerRunning: true,
+      doorUrl: new URL("/mcp", origin).toString(),
+      bearerToken: env.MCP_TOKEN || null,
+      bearerLabel: env.HOSTED ? "personal access token" : "MCP_TOKEN",
+      grants: [],
+      hosted: Boolean(env.HOSTED),
+      demo,
+      waitUntil: options.waitUntil,
+      deployment: env.HOSTED
+        ? undefined
+        : {
+            origin,
+            database: true,
+            bindings: {},
+            retentionDays: DEFAULT_SETTINGS.retentionDays,
+            syncEnabled: DEFAULT_SETTINGS.syncEnabled,
+            emailSignIn: null,
+          },
+    };
+  }
+
   const loadAll = path === null;
-  const needSources = loadAll || path === "/panel";
-  const needGrants = loadAll || path === "/panel" || path === "/panel/connect";
-  const needCycle = loadAll || path === "/panel/deployment";
-  const needCounts = loadAll || path === "/panel" || path === "/panel/deployment";
-  const needScheduler = loadAll || path === "/panel" || path === "/panel/deployment";
+  const isPreload = path === "/panel/api/preload";
+  const needSources = loadAll || (!demo && (path === "/panel" || isPreload));
+  const needGrants = loadAll || path === "/panel/connect" || (!demo && (path === "/panel" || isPreload));
+  const needCycle = loadAll || path === "/panel/deployment" || isPreload;
+  const needCounts = loadAll || (!demo && path === "/panel") || path === "/panel/deployment" || isPreload;
+  const needScheduler = loadAll || path === "/panel" || path === "/panel/deployment" || isPreload;
   const needEd = loadAll || (path !== null && path.startsWith("/panel/ed/"));
-  const needDeployment = !env.HOSTED && (loadAll || path === "/panel" || path === "/panel/deployment");
+  const needDeployment = !env.HOSTED && (loadAll || (!demo && path === "/panel") || path === "/panel/deployment" || isPreload);
+  const needBoard = loadAll || path === "/panel" || isPreload;
+
+  // Batch all simple D1 lookups (settings keys + item counts + gmail token check) into a single roundtrip.
+  const settingKeys = ["app"];
+  if (needCycle) settingKeys.push("last_cycle");
+  if (needDeployment) settingKeys.push("access");
+  if (needBoard) settingKeys.push("overview_board");
 
   const credentials = needSources || needEd ? new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN) : null;
-  const [settings, plugins, gmailConnected, grants, lastCycle, itemCounts, status, ed, dbOk, accessConfig] = await Promise.all([
-    new D1SettingsRepository(env.DB).get(),
+
+  const d1BatchPromise = (async () => {
+    const placeholders = settingKeys.map(() => "?").join(", ");
+    const stmts: D1PreparedStatement[] = [
+      env.DB.prepare(`SELECT key, value_json FROM settings WHERE key IN (${placeholders})`).bind(...settingKeys),
+    ];
+    const countsIdx = needCounts ? stmts.push(env.DB.prepare("SELECT source, COUNT(*) AS n FROM items WHERE archived_at IS NULL GROUP BY source")) - 1 : -1;
+    const gmailIdx = needSources ? stmts.push(env.DB.prepare("SELECT 1 AS ok FROM oauth_tokens WHERE plugin = 'gmail' LIMIT 1")) - 1 : -1;
+
+    try {
+      const results = typeof env.DB.batch === "function" ? await env.DB.batch(stmts) : await Promise.all(stmts.map((s) => s.all()));
+      const settingsRows = (results[0]?.results ?? []) as Array<{ key: string; value_json: string }>;
+      const byKey = new Map(settingsRows.map((row) => [row.key, row.value_json]));
+      const countsRows = countsIdx >= 0 ? ((results[countsIdx]?.results ?? []) as Array<{ source: string; n: number }>) : [];
+      const counts = Object.fromEntries(countsRows.map((row) => [row.source, Number(row.n)]));
+      const gmailConnected = gmailIdx >= 0 ? (results[gmailIdx]?.results ?? []).length > 0 : false;
+      return { dbOk: true, byKey, counts, gmailConnected };
+    } catch {
+      return { dbOk: false, byKey: new Map<string, string>(), counts: {} as Record<string, number>, gmailConnected: false };
+    }
+  })();
+
+  const [d1, plugins, grants, status, ed] = await Promise.all([
+    d1BatchPromise,
     needSources && credentials ? buildSourcePlugins(env, credentials).catch(() => []) : Promise.resolve([]),
-    needSources ? new D1OAuthTokenStore(env.DB).has("gmail").catch(() => false) : Promise.resolve(false),
     needGrants && oauthHelpers ? listConnectedApps(oauthHelpers, doorUserId(env)).catch(() => []) : Promise.resolve([]),
-    needCycle ? loadLastCycle(env.DB) : Promise.resolve({ at: null, byPlugin: {} }),
-    needCounts ? itemCountsByPlugin(env.DB) : Promise.resolve({}),
     needScheduler ? operationalStatus(env) : Promise.resolve({ schedulerRunning: true }),
     needEd && credentials
       ? credentials
@@ -239,14 +332,31 @@ export async function buildPanelRuntime(
           .then((lookup) => resolveEdCredentials(env, lookup))
           .catch(() => null)
       : Promise.resolve(null),
-    needDeployment
-      ? env.DB.prepare("SELECT 1")
-          .first()
-          .then(() => true)
-          .catch(() => false)
-      : Promise.resolve(true),
-    needDeployment ? loadAccessConfig(env.DB) : Promise.resolve(null),
   ]);
+
+  const rawApp = d1.byKey.get("app");
+  let settings = { ...DEFAULT_SETTINGS };
+  if (rawApp) {
+    try {
+      settings = parseSettings(JSON.parse(rawApp));
+    } catch {
+      settings = { ...DEFAULT_SETTINGS };
+    }
+  }
+  const lastCycle = needCycle ? parseLastCycleJson(d1.byKey.get("last_cycle")) : { at: null, byPlugin: {} };
+  const accessConfig = needDeployment ? parseAccessJson(d1.byKey.get("access")) : null;
+  let preloadedBoard: BoardSlot[] | undefined;
+  if (needBoard) {
+    const rawBoard = d1.byKey.get("overview_board");
+    if (rawBoard) {
+      try {
+        preloadedBoard = parseBoard(JSON.parse(rawBoard));
+      } catch {
+        preloadedBoard = undefined;
+      }
+    }
+  }
+
   return {
     db: env.DB,
     ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : {}),
@@ -258,20 +368,22 @@ export async function buildPanelRuntime(
     timezone: settings.timezone,
     gradeScale: settings.gradeScale,
     lastCycle,
-    itemCounts,
-    configuredSources: plugins.length + (gmailConnected ? 1 : 0),
+    itemCounts: d1.counts,
+    configuredSources: plugins.length + (d1.gmailConnected ? 1 : 0),
     schedulerRunning: status.schedulerRunning,
     doorUrl: new URL("/mcp", origin).toString(),
     bearerToken: env.MCP_TOKEN || null,
     bearerLabel: env.HOSTED ? "personal access token" : "MCP_TOKEN",
     grants,
     hosted: Boolean(env.HOSTED),
-    demo: env.UNICORN_DEMO === "1",
+    demo,
+    preloadedBoard,
+    waitUntil: options?.waitUntil,
     deployment: env.HOSTED
       ? undefined
       : {
           origin,
-          database: dbOk,
+          database: d1.dbOk,
           bindings: {
             ADMIN_TOKEN: Boolean(env.ADMIN_TOKEN),
             MCP_TOKEN: Boolean(env.MCP_TOKEN),
@@ -357,6 +469,8 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
     const authError = await requireAdmin(request, env.ADMIN_TOKEN);
     if (authError) return authError;
     const normalizedPath = url.pathname.replace(/\/+$/, "") || "/panel";
+    const waitUntil = typeof context?.waitUntil === "function" ? (promise: Promise<unknown>) => context.waitUntil(promise) : undefined;
+    const isFragment = request.headers.get("x-unicorn-fragment") === "1";
     if (request.method === "GET" && canCacheAcrossRequests(env.DB) && isCacheablePanelRoute(normalizedPath, url)) {
       const tenantCache = getTenantCache(env.DB);
       const panelEpoch = () =>
@@ -367,7 +481,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
             : String(tenantCache.dataEpoch);
       const startEpoch = panelEpoch();
       const minute = Math.floor(Date.now() / 60_000);
-      const cacheKey = `${url.origin}|${env.HOSTED ? 1 : 0}|${normalizedPath}${url.search}`;
+      const cacheKey = `${url.origin}|${env.HOSTED ? 1 : 0}|${isFragment ? "f" : "p"}|${normalizedPath}${url.search}`;
       const hit = getCachedPanelPage(env.DB, cacheKey, startEpoch, minute);
       if (hit) {
         const headers: Record<string, string> = {
@@ -377,28 +491,29 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
           "strict-transport-security": "max-age=63072000; includeSubDomains",
           "cache-control": "private, no-cache",
           etag: hit.etag,
-          vary: "Cookie, Authorization",
+          vary: "Cookie, Authorization, X-Unicorn-Fragment",
           ...(hit.sessionScope ? { "x-unicorn-session-scope": hit.sessionScope } : {}),
         };
         if (etagMatches(request.headers.get("if-none-match"), hit.etag)) {
           return new Response(null, { status: 304, headers });
         }
-        headers["content-type"] = "text/html; charset=utf-8";
+        headers["content-type"] = isFragment ? "application/json; charset=utf-8" : "text/html; charset=utf-8";
         headers["content-length"] = String(hit.bytes.byteLength);
         return new Response(hit.bytes, { status: 200, headers });
       }
-      const response = await handlePanel(request, await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname));
+      const response = await handlePanel(request, await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname, { method: request.method, waitUntil }));
+      const ct = response.headers.get("content-type") ?? "";
       if (
         response.status === 200 &&
-        response.headers.get("content-type")?.startsWith("text/html") &&
+        (ct.startsWith("text/html") || (isFragment && ct.startsWith("application/json"))) &&
         !/\bno-store\b/i.test(response.headers.get("cache-control") ?? "")
       ) {
         const etag = response.headers.get("etag");
-        const csp = response.headers.get("content-security-policy");
+        const csp = response.headers.get("content-security-policy") ?? "";
         const sessionScope = response.headers.get("x-unicorn-session-scope") ?? undefined;
-        if (etag && csp) {
-          const html = await response.text();
-          const bytes = utf8Encoder.encode(html);
+        if (etag) {
+          const text = await response.text();
+          const bytes = utf8Encoder.encode(text);
           if (panelEpoch() === startEpoch) {
             setCachedPanelPage(env.DB, cacheKey, { epoch: startEpoch, minute, bytes, etag, csp, sessionScope });
           }
@@ -409,7 +524,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       }
       return response;
     }
-    return handlePanel(request, await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname));
+    return handlePanel(request, await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname, { method: request.method, waitUntil }));
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
@@ -498,13 +613,22 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   if (url.pathname === "/settings" || url.pathname.startsWith("/settings/")) {
     const authError = await requireAdmin(request, env.ADMIN_TOKEN);
     if (authError) return authError;
-    const [lastCycle, itemCounts, gmailConnected, status, grants] = await Promise.all([
-      loadLastCycle(env.DB),
-      itemCountsByPlugin(env.DB),
-      new D1OAuthTokenStore(env.DB).has("gmail"),
-      operationalStatus(env),
-      listConnectedApps(oauthHelpers, doorUserId(env)),
-    ]);
+    const isActionOnlyPost =
+      request.method === "POST" &&
+      (url.pathname === "/settings/sync-now" ||
+        url.pathname === "/settings/start-scheduler" ||
+        url.pathname.endsWith("/enabled") ||
+        url.pathname.endsWith("/add") ||
+        url.pathname.endsWith("/disconnect"));
+    const [lastCycle, itemCounts, gmailConnected, status, grants] = isActionOnlyPost
+      ? [{ at: null, byPlugin: {} }, {}, false, { schedulerRunning: true }, []]
+      : await Promise.all([
+          loadLastCycle(env.DB),
+          itemCountsByPlugin(env.DB),
+          new D1OAuthTokenStore(env.DB).has("gmail"),
+          operationalStatus(env),
+          listConnectedApps(oauthHelpers, doorUserId(env)),
+        ]);
     return handleSettings(request, {
       adminToken: env.ADMIN_TOKEN,
       repository: new D1SettingsRepository(env.DB),

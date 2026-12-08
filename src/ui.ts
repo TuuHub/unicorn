@@ -8,7 +8,9 @@
 
 import { HORN_FALLBACK, HORN_SCRIPT } from "./horn";
 import { Hash128 } from "./kernel/item-fields";
-import { icon } from "./marks";
+import { icon, MARKS_SPRITE } from "./marks";
+import { PANEL_SHELL_SCRIPT } from "./panel-client";
+import { PANEL_HEAD_CSS } from "./panel-styles";
 
 interface NavLink {
   path: string;
@@ -84,6 +86,9 @@ export interface PageOptions {
   // Optional non-secret per-account scope tag stamped onto <main> so soft navigation
   // refuses to swap prefetched HTML across an account/session switch.
   sessionScope?: string;
+  // Single-tenant deployments opt into idle background preloading of core panel views
+  // into a client-side SWR fragment cache for 0ms Linear-like tab switching.
+  preloadEnabled?: boolean;
 }
 
 const CSS = `
@@ -450,7 +455,7 @@ function brand(href: string, withInstance = false): string {
 
 const ext = icon("external", "i ext");
 
-function head(title: string): string {
+function head(title: string, includePanelCss = false): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -460,7 +465,7 @@ function head(title: string): string {
   <meta name="theme-color" content="#060607" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex">
   <title>${title}</title>
-  <style>${CSS}</style>
+  <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
 
@@ -520,255 +525,7 @@ export function renderPage(options: PageOptions): string {
   const enableShell = options.connectSelf ?? (options.active === "/panel" || options.active.startsWith("/panel/"));
   const shellScripts = enableShell
     ? `<script type="speculationrules">{"prefetch":[{"where":{"and":[{"or":[{"href_matches":"/panel"},{"href_matches":"/panel/*"}]},{"not":{"href_matches":"/panel/connect"}},{"not":{"href_matches":"/panel/plans"}},{"not":{"href_matches":"/panel/plans?*"}},{"not":{"href_matches":"/panel/export"}},{"not":{"href_matches":"/panel/due.ics"}},{"not":{"href_matches":"/panel/notifications"}},{"not":{"href_matches":"/panel/ed/*"}}]},"eagerness":"moderate"}]}</script>
-      <script data-shell>
-        (function () {
-          if (window.__unicornShellBound) return;
-          window.__unicornShellBound = true;
-          function cleanFlash(href) {
-            var u = new URL(href, location.href), flags = ["saved", "synced", "schedulerStarted", "signedIn", "disconnected", "removed", "revoked", "marked", "moved", "unread", "error"];
-            var hit = flags.filter(function (f) { return u.searchParams.has(f); });
-            if (!hit.length) return;
-            hit.forEach(function (f) { u.searchParams.delete(f); });
-            history.replaceState(null, "", u.pathname + u.search + u.hash);
-          }
-          cleanFlash(location.href);
-
-          function isSoftPath(p) {
-            if (p !== "/panel" && !p.startsWith("/panel/")) return false;
-            return p !== "/panel/connect" && p !== "/panel/export" && p !== "/panel/due.ics" && p !== "/panel/notifications";
-          }
-          function isPrefetchablePath(p) {
-            return isSoftPath(p) && p !== "/panel/plans" && !p.startsWith("/panel/ed/");
-          }
-
-          // Instant "/" search shortcut when not typing in a field.
-          document.addEventListener("keydown", function (event) {
-            if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-            var el = document.activeElement;
-            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
-            var input = document.querySelector(".search-big input[type=search], .side-search input[type=search]");
-            if (!input) return;
-            event.preventDefault();
-            input.focus();
-            input.select();
-          });
-
-          // Zero-latency client-side filtering for long lists/tables (<1ms per keystroke).
-          function applyQuickFilter(input) {
-            var selector = input.getAttribute("data-filter-target");
-            if (!selector) return;
-            var q = (input.value || "").trim().toLowerCase();
-            var rows = document.querySelectorAll(selector);
-            var shown = 0;
-            for (var i = 0; i < rows.length; i++) {
-              var row = rows[i];
-              if (row.__ft === undefined) row.__ft = (row.textContent || "").toLowerCase();
-              var match = !q || row.__ft.indexOf(q) !== -1;
-              row.hidden = !match;
-              if (match) shown++;
-            }
-            var groupSel = input.getAttribute("data-filter-group");
-            if (groupSel) {
-              var groups = document.querySelectorAll(groupSel);
-              for (var g = 0; g < groups.length; g++) {
-                var grp = groups[g];
-                grp.hidden = Boolean(q) && !grp.querySelector(selector + ":not([hidden])");
-              }
-            }
-            var wrap = input.closest(".quick-filter-wrap");
-            var badge = wrap && wrap.querySelector(".quick-filter-count");
-            if (badge) badge.textContent = q ? shown + "/" + rows.length : "";
-          }
-          document.addEventListener("input", function (event) {
-            var el = event.target;
-            if (el && el.matches && el.matches("input.quick-filter[data-filter-target]")) applyQuickFilter(el);
-          });
-          document.addEventListener("keydown", function (event) {
-            var el = event.target;
-            if (event.key === "Escape" && el && el.matches && el.matches("input.quick-filter[data-filter-target]") && el.value) {
-              el.value = "";
-              applyQuickFilter(el);
-            }
-          });
-
-          // Hover/focus server + HTTP cache warmup + live-revalidating SPA soft navigation for /panel/* tabs.
-          // Never cache HTML in JS memory across clicks: every soft navigation revalidates the live
-          // session cookie against the server (304 Not Modified via ETag on same account; immediate
-          // scope mismatch -> full reload on any account/cookie switch, even without blur/storage events).
-          var warmedAt = new Map();
-          var authEpoch = 0;
-          var AUTH_KEY = "unicorn:auth-epoch";
-          var WARM_COOLDOWN = 5000;
-          var WARM_MAX = 16;
-          var saveData = navigator.connection && navigator.connection.saveData;
-          var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          function clearWarm() {
-            authEpoch++;
-            warmedAt.clear();
-          }
-          function broadcastAuthChange() {
-            try { localStorage.setItem(AUTH_KEY, String(Date.now()) + ":" + Math.random().toString(36).slice(2)); } catch (_) {}
-          }
-          document.addEventListener("submit", function (event) {
-            clearWarm();
-            var form = event.target && event.target.closest ? event.target.closest("form") : null;
-            if (form) {
-              try {
-                var ap = new URL(form.getAttribute("action") || location.href, location.href).pathname;
-                if (ap === "/logout" || ap === "/login" || ap === "/signup" || ap === "/account/delete") broadcastAuthChange();
-              } catch (_) {}
-            }
-          }, true);
-          document.addEventListener("visibilitychange", clearWarm);
-          window.addEventListener("focus", clearWarm);
-          window.addEventListener("blur", clearWarm);
-          window.addEventListener("pageshow", clearWarm);
-          window.addEventListener("storage", function (event) {
-            if (!event || !event.key || event.key === AUTH_KEY) clearWarm();
-          });
-
-          function warmPage(key, pathname) {
-            if (!isPrefetchablePath(pathname)) return;
-            var prev = warmedAt.get(key);
-            if (prev && Date.now() - prev < WARM_COOLDOWN) return;
-            if (warmedAt.size >= WARM_MAX) {
-              var oldest = warmedAt.keys().next().value;
-              if (oldest !== undefined) warmedAt.delete(oldest);
-            }
-            warmedAt.set(key, Date.now());
-            // Warm server tenant HTML cache + browser conditional HTTP cache (ETag / Vary: Cookie).
-            fetch(key, { credentials: "same-origin" }).then(function (res) {
-              return res.ok ? res.text() : "";
-            }).catch(function () {
-              warmedAt.delete(key);
-            });
-          }
-          function fetchPage(key, pathname) {
-            var allowConditional = !pathname || isPrefetchablePath(pathname);
-            var fetchOpts = allowConditional ? { credentials: "same-origin" } : { credentials: "same-origin", cache: "no-store" };
-            return fetch(key, fetchOpts).then(function (res) {
-              if (!res.ok) throw new Error("HTTP " + res.status);
-              var ct = res.headers.get("content-type") || "";
-              if (ct.indexOf("text/html") === -1) throw new Error("non-html");
-              var scope = res.headers.get("x-unicorn-session-scope") || "";
-              return res.text().then(function (html) { return { url: res.url, html: html, scope: scope }; });
-            });
-          }
-
-          if (!saveData && typeof fetch === "function") {
-            var warm = function (event) {
-              var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-              if (!link || link.target || link.hasAttribute("download") || link.hasAttribute("data-no-soft")) return;
-              var target;
-              try { target = new URL(link.href, location.href); } catch (_) { return; }
-              if (target.origin !== location.origin || !isPrefetchablePath(target.pathname)) return;
-              var key = target.pathname + target.search;
-              if (key === location.pathname + location.search) return;
-              warmPage(key, target.pathname);
-            };
-            document.addEventListener("pointerenter", warm, true);
-            document.addEventListener("focusin", warm, true);
-          }
-
-          function syncNav(pathname) {
-            var normalized = pathname || "/panel";
-            while (normalized.length > 1 && normalized.endsWith("/")) normalized = normalized.slice(0, -1);
-            var match = normalized.startsWith("/panel/units/") ? "/panel/units" : normalized;
-            document.querySelectorAll(".nav a").forEach(function (a) {
-              if (a.getAttribute("href") === match) a.setAttribute("aria-current", "page");
-              else a.removeAttribute("aria-current");
-            });
-          }
-
-          var navSeq = 0;
-          function softNavigate(href, push) {
-            var seq = ++navSeq;
-            var navEpoch = authEpoch;
-            var target = new URL(href, location.href);
-            var key = target.pathname + target.search;
-            return fetchPage(key, target.pathname).then(function (page) {
-              if (seq !== navSeq) return;
-              if (navEpoch !== authEpoch) {
-                clearWarm();
-                location.assign(href);
-                return;
-              }
-              var finalUrl = new URL(page.url || target.href, location.href);
-              if (finalUrl.origin !== location.origin || !isSoftPath(finalUrl.pathname)) {
-                location.assign(finalUrl.href);
-                return;
-              }
-              var doc = new DOMParser().parseFromString(page.html, "text/html");
-              var nextMain = doc.querySelector("main.main");
-              var curMain = document.querySelector("main.main");
-              if (!nextMain || !curMain) { location.assign(href); return; }
-              var curScope = curMain.getAttribute("data-session-scope") || "";
-              var nextScope = page.scope || nextMain.getAttribute("data-session-scope") || "";
-              if ((curScope || nextScope) && curScope !== nextScope) {
-                clearWarm();
-                location.assign(finalUrl.href);
-                return;
-              }
-              var useVt = !reducedMotion && typeof document.startViewTransition === "function";
-              var swap = function () {
-                curMain.className = nextMain.className + (useVt ? " is-soft-nav" : "");
-                if (nextScope) curMain.setAttribute("data-session-scope", nextScope);
-                curMain.innerHTML = nextMain.innerHTML;
-                document.title = doc.title || document.title;
-                syncNav(finalUrl.pathname);
-                curMain.querySelectorAll("script").forEach(function (oldScript) {
-                  if (oldScript.hasAttribute("data-shell") || oldScript.type === "speculationrules") return;
-                  var fresh = document.createElement("script");
-                  if (oldScript.type) fresh.type = oldScript.type;
-                  fresh.textContent = oldScript.textContent;
-                  oldScript.replaceWith(fresh);
-                });
-                if (push) history.pushState({ soft: 1 }, "", finalUrl.pathname + finalUrl.search + target.hash);
-                cleanFlash(location.href);
-                if (target.hash) {
-                  var anchor = document.getElementById(target.hash.slice(1));
-                  if (anchor) anchor.scrollIntoView();
-                } else {
-                  window.scrollTo(0, 0);
-                }
-                var focusEl = curMain.querySelector("[autofocus]");
-                if (focusEl && focusEl.focus) focusEl.focus();
-              };
-              if (useVt) {
-                curMain.classList.add("is-soft-nav");
-                var vt = document.startViewTransition(swap);
-                if (vt && vt.finished) {
-                  vt.finished.finally(function () { curMain.classList.remove("is-soft-nav"); });
-                } else {
-                  curMain.classList.remove("is-soft-nav");
-                }
-              } else {
-                swap();
-              }
-            }).catch(function () {
-              if (seq === navSeq) location.assign(href);
-            });
-          }
-
-          if (typeof fetch === "function" && typeof DOMParser === "function" && history.pushState) {
-            document.addEventListener("click", function (event) {
-              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-              if (!link || link.target || link.hasAttribute("download") || link.hasAttribute("data-no-soft")) return;
-              var target;
-              try { target = new URL(link.href, location.href); } catch (_) { return; }
-              if (target.origin !== location.origin || !isSoftPath(target.pathname)) return;
-              if (target.pathname === location.pathname && target.search === location.search && target.hash) return;
-              event.preventDefault();
-              softNavigate(target.href, true);
-            });
-            window.addEventListener("popstate", function () {
-              if (isSoftPath(location.pathname)) softNavigate(location.href, false);
-              else location.reload();
-            });
-          }
-        })();
-      </script>`
+      ${PANEL_SHELL_SCRIPT}`
     : `<script>
         // A confirmation shows once: drop its flag from the address so a reload doesn't repeat it.
         (function () {
@@ -780,12 +537,16 @@ export function renderPage(options: PageOptions): string {
         })();
       </script>${authBroadcastScript}`;
   const scopeAttr = options.sessionScope ? ` data-session-scope="${escapeHtml(options.sessionScope)}"` : "";
-  return `${head(options.title)}
+  const preloadAttr = options.preloadEnabled ? ' data-preload="1"' : "";
+  const activeAttr = ` data-active="${escapeHtml(options.active)}"`;
+  const shellAttr = enableShell ? ' data-has-shell="1"' : "";
+  return `${head(options.title, true)}
 <body>
+  ${MARKS_SPRITE}
   <div class="shell">
     <aside class="side">
       ${brand(brandHref, true)}
-      <form class="side-search" method="get" action="/panel/search" role="search">${icon("search")}<input type="search" name="q" placeholder="Search everything" title="Press / to search" aria-label="Search everything"></form>
+      <form class="side-search" method="get" action="/panel/search" role="search">${icon("search")}<input type="search" name="q" placeholder="Search everything" title="Press / to search" aria-label="Search everything">${enableShell ? '<kbd class="side-kbd" data-open-cmd role="button" tabindex="0" title="Command palette (⌘K)">⌘K</kbd>' : ""}</form>
       <nav class="nav" aria-label="Dashboard">${renderNav(options.active)}</nav>
       <a class="search-m" href="/panel/search" aria-label="Search">${icon("search")}</a>
       <div class="side-foot">
@@ -794,7 +555,7 @@ export function renderPage(options: PageOptions): string {
         <form method="post" action="/logout"><button type="submit" title="Sign out">${icon("signout")}<span>Sign out</span></button></form>
       </div>
     </aside>
-    <main class="main${options.wide ? " wide" : ""}"${scopeAttr}><div class="inner">
+    <main class="main${options.wide ? " wide" : ""}"${activeAttr}${scopeAttr}${preloadAttr}${shellAttr}><div class="inner">
       <header class="page-head">
         <div><h1>${options.heading}</h1>${options.subtitle ? `<p class="sub">${options.subtitle ?? ""}</p>` : ""}</div>
         ${options.actions ? `<div class="page-actions">${options.actions}</div>` : ""}
@@ -874,11 +635,46 @@ function stampSessionScope(html: string, scope: string): string {
   return html.replace(/<main class="main([^"]*)"/, `<main class="main$1" data-session-scope="${escapeHtml(scope)}"`);
 }
 
+export interface PanelFragment {
+  title: string;
+  active: string;
+  mainClass: string;
+  sessionScope: string;
+  innerHtml: string;
+}
+
+/** Extracts the <main> fragment and metadata from a full renderPage() HTML document. */
+export function extractPanelFragment(html: string, sessionScope = ""): PanelFragment {
+  const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+  const mainMatch = html.match(/<main\b([^>]*)>([\s\S]*?)<\/main>/i);
+  const attrs = mainMatch?.[1] ?? "";
+  const classMatch = attrs.match(/\bclass="([^"]*)"/i);
+  const activeMatch = attrs.match(/\bdata-active="([^"]*)"/i);
+  const scopeMatch = attrs.match(/\bdata-session-scope="([^"]*)"/i);
+  const rawInner = mainMatch?.[2] ?? html;
+  const innerHtml = rawInner
+    .replace(/<script\s+type="speculationrules">[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\s+data-shell>[\s\S]*?<\/script>/gi, "");
+  const title = (titleMatch?.[1] ?? "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"');
+  return {
+    title,
+    active: activeMatch?.[1] ?? "",
+    mainClass: classMatch?.[1] ?? "main",
+    sessionScope: sessionScope || scopeMatch?.[1] || "",
+    innerHtml,
+  };
+}
+
 /**
- * Authenticated panel HTML response with weak ETag + conditional 304 Not Modified.
- * Uses `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization` so shared
- * proxies never store user data while repeat browser navigations transfer 0 bytes when
- * unchanged and hover-prefetch warms the browser cache cleanly.
+ * Authenticated panel HTML (or compact JSON fragment when `X-Unicorn-Fragment: 1` is sent)
+ * with weak ETag + conditional 304 Not Modified.
+ * Uses `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization, X-Unicorn-Fragment`
+ * so shared proxies never store user data while repeat navigations transfer 0 bytes when
+ * unchanged and soft navigations skip ~65 KB of repeated <head> CSS and shell JS.
  */
 export function panelHtmlResponse(
   request: Request,
@@ -887,19 +683,22 @@ export function panelHtmlResponse(
   allow: { connectSelf?: boolean; workerSelf?: boolean; sessionScope?: string } = {},
 ): Response {
   const scopedBody = allow.sessionScope ? stampSessionScope(body, allow.sessionScope) : body;
-  const response = htmlResponse(scopedBody, status, { ...allow, connectSelf: true });
+  const response = htmlResponse(scopedBody, status, { ...allow, connectSelf: true, workerSelf: true });
   if (status !== 200) return response;
-  const etag = weakEtag(scopedBody);
+  const wantsFragment = request.headers.get("x-unicorn-fragment") === "1";
+  const payload = wantsFragment ? JSON.stringify(extractPanelFragment(scopedBody, allow.sessionScope ?? "")) : scopedBody;
+  const etag = weakEtag(payload);
   const headers = new Headers(response.headers);
+  if (wantsFragment) headers.set("content-type", "application/json; charset=utf-8");
   headers.set("cache-control", "private, no-cache");
   headers.set("etag", etag);
-  headers.set("vary", "Cookie, Authorization");
+  headers.set("vary", "Cookie, Authorization, X-Unicorn-Fragment");
   if (allow.sessionScope) headers.set("x-unicorn-session-scope", allow.sessionScope);
   if (etagMatches(request.headers.get("if-none-match"), etag)) {
     headers.delete("content-type");
     return new Response(null, { status: 304, headers });
   }
-  return new Response(scopedBody, { status, headers });
+  return new Response(payload, { status, headers });
 }
 
 export function escapeHtml(value: string): string {

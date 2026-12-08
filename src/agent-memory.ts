@@ -188,6 +188,19 @@ export function toView(spec: MemoryTargetSpec, note: MemoryNote | null, items?: 
 
 export async function readAllMemory(store: MemoryStore): Promise<MemoryView[]> {
   if (hasItems(store)) {
+    if (typeof store.itemsAndVersions === "function") {
+      const { items, versions } = await store.itemsAndVersions();
+      return MEMORY_TARGET_ORDER.map((target) => {
+        const spec = MEMORY_TARGETS[target];
+        const subset = items.filter((item) => item.store === target);
+        const ver = versions.get(target);
+        const note: MemoryNote | null =
+          subset.length > 0
+            ? { domain: spec.domain, content: joinEntries(subset.map((entry) => entry.content), spec.split), updatedAt: ver ?? subset[0]!.updatedAt }
+            : null;
+        return toView(spec, note, subset);
+      });
+    }
     const [items, notes] = await Promise.all([store.items(), store.list()]);
     const byDomain = new Map(notes.map((note) => [note.domain, note]));
     return MEMORY_TARGET_ORDER.map((target) => {

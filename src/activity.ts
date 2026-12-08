@@ -201,48 +201,71 @@ export class D1ActivityLog implements ActivityLog {
   async stats(now: Date = this.now()): Promise<ActivityStats> {
     const day = new Date(now.getTime() - 86_400_000).toISOString();
     const week = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-    const [counts, tools, clients, daily] = await Promise.all([
-      this.db
-        .prepare(
-          `SELECT
-             SUM(CASE WHEN kind = 'tool' THEN 1 ELSE 0 END) AS tool_calls,
-             SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
-             SUM(CASE WHEN kind = 'sync' THEN 1 ELSE 0 END) AS syncs
-           FROM activity_log WHERE at >= ?`,
-        )
-        .bind(day)
-        .first<{ tool_calls: number | null; errors: number | null; syncs: number | null }>(),
-      this.db
-        .prepare(`SELECT name, COUNT(*) AS calls FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY name ORDER BY calls DESC LIMIT 8`)
-        .bind(week)
-        .all<{ name: string; calls: number }>(),
-      this.db
-        .prepare(
-          `SELECT COALESCE(actor, via, 'unknown') AS actor, COUNT(*) AS calls, MAX(at) AS last_at
-           FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY 1 ORDER BY calls DESC LIMIT 8`,
-        )
-        .bind(week)
-        .all<{ actor: string; calls: number; last_at: string }>(),
-      this.db
-        .prepare(
-          `SELECT substr(at, 1, 10) AS day, COUNT(*) AS calls, SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors
-           FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY 1`,
-        )
-        .bind(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6)).toISOString())
-        .all<{ day: string; calls: number; errors: number | null }>(),
-    ]);
-    const byDay = new Map(daily.results.map((row) => [row.day, row]));
+    const dailyStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6)).toISOString();
+    const qCounts = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN kind = 'tool' THEN 1 ELSE 0 END) AS tool_calls,
+           SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
+           SUM(CASE WHEN kind = 'sync' THEN 1 ELSE 0 END) AS syncs
+         FROM activity_log WHERE at >= ?`,
+      )
+      .bind(day);
+    const qTools = this.db
+      .prepare(`SELECT name, COUNT(*) AS calls FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY name ORDER BY calls DESC LIMIT 8`)
+      .bind(week);
+    const qClients = this.db
+      .prepare(
+        `SELECT COALESCE(actor, via, 'unknown') AS actor, COUNT(*) AS calls, MAX(at) AS last_at
+         FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY 1 ORDER BY calls DESC LIMIT 8`,
+      )
+      .bind(week);
+    const qDaily = this.db
+      .prepare(
+        `SELECT substr(at, 1, 10) AS day, COUNT(*) AS calls, SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors
+         FROM activity_log WHERE kind = 'tool' AND at >= ? GROUP BY 1`,
+      )
+      .bind(dailyStart);
+
+    type CountsRow = { tool_calls: number | null; errors: number | null; syncs: number | null };
+    type ToolRow = { name: string; calls: number };
+    type ClientRow = { actor: string; calls: number; last_at: string };
+    type DailyRow = { day: string; calls: number; errors: number | null };
+
+    let counts: CountsRow | null;
+    let toolsResults: ToolRow[];
+    let clientsResults: ClientRow[];
+    let dailyResults: DailyRow[];
+    if (typeof this.db.batch === "function") {
+      const [rCounts, rTools, rClients, rDaily] = await this.db.batch([qCounts, qTools, qClients, qDaily]);
+      counts = ((rCounts?.results ?? [])[0] as CountsRow | undefined) ?? null;
+      toolsResults = (rTools?.results ?? []) as ToolRow[];
+      clientsResults = (rClients?.results ?? []) as ClientRow[];
+      dailyResults = (rDaily?.results ?? []) as DailyRow[];
+    } else {
+      const [c, t, cl, d] = await Promise.all([
+        qCounts.first<CountsRow>(),
+        qTools.all<ToolRow>(),
+        qClients.all<ClientRow>(),
+        qDaily.all<DailyRow>(),
+      ]);
+      counts = c;
+      toolsResults = t.results;
+      clientsResults = cl.results;
+      dailyResults = d.results;
+    }
+    const byDay = new Map(dailyResults.map((row) => [row.day, row]));
     const daily7d = Array.from({ length: 7 }, (_, index) => {
-      const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6 + index)).toISOString().slice(0, 10);
-      const row = byDay.get(day);
-      return { day, calls: Number(row?.calls ?? 0), errors: Number(row?.errors ?? 0) };
+      const dayKeyStr = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6 + index)).toISOString().slice(0, 10);
+      const row = byDay.get(dayKeyStr);
+      return { day: dayKeyStr, calls: Number(row?.calls ?? 0), errors: Number(row?.errors ?? 0) };
     });
     return {
       toolCalls24h: Number(counts?.tool_calls ?? 0),
       errors24h: Number(counts?.errors ?? 0),
       syncs24h: Number(counts?.syncs ?? 0),
-      topTools7d: tools.results.map((row) => ({ name: row.name, calls: Number(row.calls) })),
-      clients7d: clients.results.map((row) => ({ actor: row.actor, calls: Number(row.calls), lastAt: row.last_at })),
+      topTools7d: toolsResults.map((row) => ({ name: row.name, calls: Number(row.calls) })),
+      clients7d: clientsResults.map((row) => ({ actor: row.actor, calls: Number(row.calls), lastAt: row.last_at })),
       daily7d,
     };
   }

@@ -97,7 +97,7 @@ export interface SettingsRuntime {
 
 const DEFAULT_TIMEZONE = "Australia/Melbourne";
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   retentionDays: 180,
   syncEnabled: true,
   timezone: DEFAULT_TIMEZONE,
@@ -193,8 +193,8 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
   if (path === "/settings/timezone") return handleTimezonePost(form, runtime, url);
   if (path === "/settings/grade-scale") return handleGradeScalePost(form, runtime, url);
   if (path === "/settings/gmail-scope") return handleGmailScopePost(form, runtime, url);
-  if (path === "/settings/sync-now") return handleSyncNowPost(runtime, url);
-  if (path === "/settings/start-scheduler") return handleStartSchedulerPost(runtime, url);
+  if (path === "/settings/sync-now") return handleSyncNowPost(request, runtime, url);
+  if (path === "/settings/start-scheduler") return handleStartSchedulerPost(request, runtime, url);
   if (path === "/settings/sources/moodle/sign-in") return handleMoodleSignInPost(form, runtime, url);
   if (path === "/settings/sources/moodle/sign-in/cancel") return handleMoodleSignInCancel(runtime, url);
   if (path === "/settings/sources/moodle/okta") return handleMoodleOktaPost(form, runtime, url);
@@ -304,13 +304,29 @@ async function handleGmailScopePost(form: FormData, runtime: SettingsRuntime, ur
   return redirectToSettings(url, "saved=1");
 }
 
-async function handleSyncNowPost(runtime: SettingsRuntime, url: URL): Promise<Response> {
+function wantsJsonResponse(request: Request): boolean {
+  return request.headers.get("x-unicorn-ajax") === "1" || (request.headers.get("accept") ?? "").includes("application/json");
+}
+
+async function handleSyncNowPost(request: Request, runtime: SettingsRuntime, url: URL): Promise<Response> {
   const result = await runtime.runSync?.();
+  if (wantsJsonResponse(request)) {
+    return Response.json(
+      result?.ok === false ? { ok: false, error: result.error ?? "sync_failed" } : { ok: true },
+      { status: result?.ok === false ? 502 : 200, headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, result?.ok === false ? `syncError=${encodeURIComponent(result.error ?? "sync_failed")}` : "synced=1");
 }
 
-async function handleStartSchedulerPost(runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleStartSchedulerPost(request: Request, runtime: SettingsRuntime, url: URL): Promise<Response> {
   const result = await runtime.startScheduler?.();
+  if (wantsJsonResponse(request)) {
+    return Response.json(
+      result?.ok === false ? { ok: false, error: result.error ?? "start_failed" } : { ok: true },
+      { status: result?.ok === false ? 502 : 200, headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, result?.ok === false ? `schedulerError=${encodeURIComponent(result.error ?? "start_failed")}` : "schedulerStarted=1");
 }
 
@@ -592,7 +608,7 @@ function parseLines(value: string): string[] {
   return [...new Set(value.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0))];
 }
 
-function parseSettings(value: unknown): AppSettings {
+export function parseSettings(value: unknown): AppSettings {
   const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const retentionDays = Number(record.retentionDays);
   const timezone = typeof record.timezone === "string" ? record.timezone : "";
