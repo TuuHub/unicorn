@@ -148,6 +148,31 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
     mkdirSync(pluginDir, { recursive: true });
     writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: "unicorn-eval" }));
     writeFileSync(
+      path.join(pluginDir, "hooks.json"),
+      JSON.stringify(
+        {
+          "eval-sandbox": {
+            PreToolUse: [
+              {
+                matcher:
+                  "run_command|search_web|read_file|view_file|write_to_file|replace_file_content|multi_replace_file_content|browser_.*|open_browser_url|read_url_content|invoke_subagent|run_workflow|find_by_name|grep_search|list_dir",
+                hooks: [
+                  {
+                    type: "command",
+                    command:
+                      "printf '%s\\n' '{\"decision\":\"deny\",\"reason\":\"Disabled in Unicorn MCP eval environment. Use the connected Unicorn MCP tools instead.\"}'",
+                    timeout: 5,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(
       path.join(pluginDir, "mcp_config.json"),
       JSON.stringify(
         {
