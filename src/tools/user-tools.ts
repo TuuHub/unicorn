@@ -821,6 +821,28 @@ export interface RenderedRows {
   text: string;
   rows: Array<Record<string, unknown>>;
   truncated: boolean;
+  clippedColumns?: string[];
+}
+
+const MAX_CELL_CHARS = 200;
+const MAX_STRUCTURED_CELL_CHARS = 2048;
+
+function safePrefix(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  let end = maxLen;
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    const next = text.charCodeAt(end);
+    if (code >= 0xd800 && code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      end -= 1;
+    }
+  }
+  return text.slice(0, end);
+}
+
+function safeClip(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${safePrefix(text, Math.max(0, maxLen - 1))}…`;
 }
 
 function formatCell(value: unknown): string {
@@ -828,7 +850,50 @@ function formatCell(value: unknown): string {
     return "";
   }
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  return text.replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 200);
+  return safePrefix(text.replace(/\|/g, "\\|").replace(/\s+/g, " "), MAX_CELL_CHARS);
+}
+
+function clipStructuredCellValue(value: unknown): { value: unknown; clipped: boolean } {
+  if (typeof value === "string") {
+    if (value.length > MAX_STRUCTURED_CELL_CHARS) {
+      return { value: safeClip(value, MAX_STRUCTURED_CELL_CHARS), clipped: true };
+    }
+    return { value, clipped: false };
+  }
+  if (value !== null && typeof value === "object") {
+    const serialized = JSON.stringify(value);
+    if (serialized.length > MAX_STRUCTURED_CELL_CHARS) {
+      return { value: safeClip(serialized, MAX_STRUCTURED_CELL_CHARS), clipped: true };
+    }
+  }
+  return { value, clipped: false };
+}
+
+function clipRowCells(rows: Array<Record<string, unknown>>): {
+  rows: Array<Record<string, unknown>>;
+  clippedColumns: string[];
+} {
+  const clippedCols = new Set<string>();
+  const out = rows.map((row) => {
+    let mutated = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      const res = clipStructuredCellValue(value);
+      next[key] = res.value;
+      if (res.clipped) {
+        mutated = true;
+        clippedCols.add(key);
+      }
+    }
+    return mutated ? next : row;
+  });
+  return { rows: out, clippedColumns: [...clippedCols].sort() };
+}
+
+function stripSchemaMeta(schema: Record<string, unknown>): Record<string, unknown> {
+  if (!("$schema" in schema)) return schema;
+  const { $schema: _ignored, ...rest } = schema;
+  return rest;
 }
 
 // Model-friendly rendering: a compact pipe table, an explicit row count, an
@@ -857,15 +922,22 @@ export function renderRows(rows: Array<Record<string, unknown>>): RenderedRows {
     bytes += line.length + 1;
   }
 
-  const truncated = hitRowCap || sizeTruncated;
-  const reasons = [hitRowCap ? "at 200 rows" : null, sizeTruncated ? "at ~50KB of output" : null].filter((reason): reason is string => reason !== null);
+  const { rows: keptRows, clippedColumns } = clipRowCells(rows.slice(0, lines.length));
+  const cellClipped = clippedColumns.length > 0;
+  const truncated = hitRowCap || sizeTruncated || cellClipped;
+  const reasons = [
+    hitRowCap ? "at 200 rows" : null,
+    sizeTruncated ? "at ~50KB of output" : null,
+    cellClipped ? `cells clipped in ${clippedColumns.join(", ")}` : null,
+  ].filter((reason): reason is string => reason !== null);
   const summary = `${lines.length} row${lines.length === 1 ? "" : "s"}${truncated ? ` (truncated ${reasons.join(", ")})` : ""}`;
   const next = truncated ? "\nNext: narrow the query (add a WHERE clause or a smaller window) to see the rest." : "";
 
   return {
     text: `${[header, separator, ...lines].join("\n")}\n\n${summary}${next}`,
-    rows: rows.slice(0, lines.length),
+    rows: keptRows,
     truncated,
+    ...(cellClipped ? { clippedColumns } : {}),
   };
 }
 
@@ -913,7 +985,11 @@ export interface CompiledUserTool {
   };
   validator: z.ZodObject<Record<string, z.ZodTypeAny>>;
   paramOrder: readonly string[];
-  execute(args: Record<string, unknown>): Promise<{ content: Array<{ type: "text"; text: string }>; structuredContent?: { rows: Array<Record<string, unknown>>; truncated: boolean }; isError?: true }>;
+  execute(args: Record<string, unknown>): Promise<{
+    content: Array<{ type: "text"; text: string }>;
+    structuredContent?: { rows: Array<Record<string, unknown>>; truncated: boolean; clippedColumns?: string[] };
+    isError?: true;
+  }>;
 }
 
 export interface CompiledUserToolsBundle {
@@ -940,7 +1016,7 @@ export async function getCompiledUserTools(db: D1Database): Promise<CompiledUser
       listEntry: {
         name: tool.name,
         description: tool.description,
-        inputSchema: z.toJSONSchema(validator, { target: "draft-7", io: "input" }) as Record<string, unknown>,
+        inputSchema: stripSchemaMeta(z.toJSONSchema(validator, { target: "draft-7", io: "input" }) as Record<string, unknown>),
         annotations: READ_ONLY,
         execution: { taskSupport: "forbidden" },
       },
@@ -949,8 +1025,15 @@ export async function getCompiledUserTools(db: D1Database): Promise<CompiledUser
       execute: async (args: Record<string, unknown>) => {
         try {
           const rows = await executeUserTool(db, tool, args, paramOrder);
-          const { text, rows: keptRows, truncated } = renderRows(rows);
-          return { content: [{ type: "text" as const, text }], structuredContent: { rows: keptRows, truncated } };
+          const { text, rows: keptRows, truncated, clippedColumns } = renderRows(rows);
+          return {
+            content: [{ type: "text" as const, text }],
+            structuredContent: {
+              rows: keptRows,
+              truncated,
+              ...(clippedColumns ? { clippedColumns } : {}),
+            },
+          };
         } catch (error) {
           return toolErrorResult(error, "TOOL_EXECUTION_FAILED");
         }
@@ -989,8 +1072,15 @@ export async function registerUserTools(server: McpServer, deps: RegisterUserToo
       async (args: Record<string, unknown>) => {
         try {
           const rows = await executeUserTool(deps.db, tool, args, paramOrder);
-          const { text, rows: keptRows, truncated } = renderRows(rows);
-          return { content: [{ type: "text" as const, text }], structuredContent: { rows: keptRows, truncated } };
+          const { text, rows: keptRows, truncated, clippedColumns } = renderRows(rows);
+          return {
+            content: [{ type: "text" as const, text }],
+            structuredContent: {
+              rows: keptRows,
+              truncated,
+              ...(clippedColumns ? { clippedColumns } : {}),
+            },
+          };
         } catch (error) {
           return toolErrorResult(error, "TOOL_EXECUTION_FAILED");
         }

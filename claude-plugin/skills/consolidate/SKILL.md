@@ -6,22 +6,26 @@ Goal: leave memory smaller and truer than you found it, without losing anything 
 
 Door tools required: `memory`, `memory_search`, `course`, `write_brief`.
 
-1. The prefetched data holds every live entry with its id, unit, importance, expiry, evidence and
-   last use (`entries`), the units this term (`term`), entries whose evidence changed (`stale`),
-   follow-ups past their date (`expired`), and groups of entries that look alike (`clusters`).
-2. **Stale first.** For each entry in `stale`, look at what changed (`course({code})` or the item
-   itself). Patch the entry to the new truth, `confirm` it if it still holds, or remove it.
+1. The prefetched data holds a `summary`, live `entries`, this term's units (`term`), entries whose
+   evidence changed (`stale`), follow-ups past their date (`expired`), look-alike groups
+   (`clusters` + `clusterDetails`), entries for ended units (`endedUnits`), and old low-importance
+   unused entries (`unusedLowImportance`).
+2. **Stale first.** For each entry in `stale`, check what changed (`course({code})` or the item
+   itself). Use `supersede` when a fact changed meaningfully (preserves bi-temporal history),
+   `patch` for minor fixes, `confirm` if it still holds, or `remove` if obsolete.
 3. **Expired follow-ups.** Remove the ones that are clearly over. If you cannot tell, keep the
    entry and ask the user in one line at the end.
-4. **Duplicates.** For each cluster, keep the clearest entry, patch it to carry anything the others
-   add, and remove the others in the same `memory` call.
-5. **Ended units.** Entries about a unit that is not in `term` are history. Remove them unless they
-   say something about the user that outlasts the unit (a preference, a strength); move those to
-   `user` with their unit named.
-6. **Importance.** Re-rate entries whose importance no longer fits: 5 only for what must never be
-   forgotten (exam rules, accessibility needs), 1–2 for trivia. Entries that were never used in a
-   month and rate 1–2 can go.
-7. Make all edits for one store in one `memory` call with a short `reason` ("consolidate"), so
-   the user can undo the whole tidy-up in the panel at once.
+4. **Duplicates.** For each cluster in `clusterDetails`, use a `merge` operation (`{action:"merge",
+   id, drop_ids, content}`) inside `memory` to fold the duplicates into one clean entry in a single
+   atomic step (preserving evidence/tags).
+5. **Ended units.** Entries in `endedUnits` are history. Remove them unless they say something
+   about the user that outlasts the unit (a preference, a strength); move those to `user`.
+6. **Importance & tags.** Re-rate entries whose importance no longer fits: 5 only for what must
+   never be forgotten (exam rules, accessibility needs — pinned in every snapshot), 1–2 for trivia.
+   Entries in `unusedLowImportance` can go. Add bilingual `tags` where helpful for cross-lingual
+   recall.
+7. Make all edits for one store in one `memory` call (up to 100 operations) with `reason:
+   "consolidate"`, so the user can undo the whole tidy-up in the panel at once.
 8. File a short brief: `write_brief({kind:"memory", subject:<today>, title:"Memory tidied",
-   body:<counts: merged, retired, confirmed, re-rated; and any question for the user>})`.
+   body:<counts: merged, superseded, retired, confirmed, re-rated; and any question for the user>,
+   idempotencyKey:"consolidate-<today>"})`.

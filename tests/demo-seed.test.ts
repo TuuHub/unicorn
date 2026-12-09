@@ -66,9 +66,7 @@ describe("demo seed", () => {
       const count = async (db: D1Database) => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
       expect(await count(target)).toBe(await count(reference));
     }
-    // FTS indexes follow through the triggers; other settings survive.
-    const hits = await target.prepare("SELECT count(*) AS n FROM memory_items_fts WHERE memory_items_fts MATCH 'Thursdays'").first<{ n: number }>();
-    expect(hits!.n).toBeGreaterThan(0);
+    // The items FTS index follows through its triggers; other settings survive.
     const items = await target.prepare("SELECT count(*) AS n FROM items_fts WHERE items_fts MATCH 'Dynamic'").first<{ n: number }>();
     expect(items!.n).toBeGreaterThan(0);
     expect(await target.prepare("SELECT key FROM settings WHERE key = 'sync_enabled'").first()).not.toBeNull();

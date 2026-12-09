@@ -169,6 +169,15 @@ describe("CanvasPlugin.pull — submission states", () => {
     });
   });
 
+  it("keeps the assignment's maximum points as the grade range", async () => {
+    const fetcher = makeFetcher([100], {
+      assignments: () =>
+        Response.json([{ id: 1, name: "Assignment", due_at: "2026-08-01T00:00:00Z", points_possible: 10, submission: { workflow_state: "graded", score: 8 } }]),
+    });
+    const items = await assignmentItems(fetcher);
+    expect(items[0]?.facets.find((f) => f.type === "grade")?.data).toEqual({ grade: 8, range: "0–10" });
+  });
+
   it("maps a late submission", async () => {
     const items = await assignmentItems(withSubmission({ workflow_state: "submitted", missing: false, late: true }));
     const facet = items[0]?.facets.find((f) => f.type === "submission");

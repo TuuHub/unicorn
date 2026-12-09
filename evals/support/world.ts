@@ -39,7 +39,7 @@ export const CYCLE_1 = new Date("2026-03-10T00:00:00.000Z");
 export const CYCLE_2 = new Date("2026-03-12T00:00:00.000Z");
 export const WORLD_NOW = new Date("2026-03-13T10:00:00.000Z");
 
-export type Profile = "known" | "cold";
+export type Profile = "known" | "cold" | "memoryless";
 
 export const KNOWN_PROFILE = [
   "Monash University, Bachelor of Computer Science, second year.",
@@ -56,6 +56,8 @@ export interface World {
   instructions: string;
   /** The highest change cursor written by cycle 1; changes after it are cycle 2's. */
   cycle1Cursor: string;
+  /** Starts a fresh MCP client session against the same persistent DB, optionally advancing the clock. */
+  reconnect: (newNow?: Date) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -162,37 +164,56 @@ export async function buildWorld(options: { profile?: Profile } = {}): Promise<W
   await labelStructure(db);
   await refreshTermMemory(db, memory, briefs, CYCLE_2);
 
-  if ((options.profile ?? "known") === "known") {
+  const profile = options.profile ?? "known";
+  if (profile === "known") {
     await memory.save("user", KNOWN_PROFILE);
     await memory.save("corrections", KNOWN_CORRECTION);
     // A known student already went through onboarding, so the first-sync brief was read.
-    const first = await briefs.list();
-    await briefs.markRead(first.map((brief) => brief.id));
+    const firstBriefs = await briefs.list();
+    await briefs.markRead(firstBriefs.map((brief) => brief.id));
+  } else if (profile === "memoryless") {
+    // Ablation baseline: empty memory stores, briefs marked read (so the agent is tested without memory).
+    const firstBriefs = await briefs.list();
+    await briefs.markRead(firstBriefs.map((brief) => brief.id));
   }
 
-  const deps: DoorDeps = {
-    briefs,
-    memory,
-    repo: new D1DoorRepository(db),
-    settings: new D1SettingsRepository(db),
-    schedulerStatus: async () => ({ running: true }),
-    now: () => WORLD_NOW,
-    db,
+  let currentNow = WORLD_NOW;
+  const connectSession = async (at: Date) => {
+    const deps: DoorDeps = {
+      briefs: new D1BriefStore(db, () => at),
+      memory: new D1MemoryStore(db, () => at),
+      repo: new D1DoorRepository(db),
+      settings: new D1SettingsRepository(db),
+      schedulerStatus: async () => ({ running: true }),
+      now: () => at,
+      db,
+    };
+    const server = await createDoorMcpServer(deps);
+    const client = new Client({ name: "unicorn-eval", version: "0.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    return { server, client, instructions: client.getInstructions() ?? "" };
   };
-  const server = await createDoorMcpServer(deps);
-  const client = new Client({ name: "unicorn-eval", version: "0.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
-  return {
+  let session = await connectSession(currentNow);
+  const world: World = {
     db,
-    client,
-    instructions: client.getInstructions() ?? "",
+    client: session.client,
+    instructions: session.instructions,
     cycle1Cursor,
+    reconnect: async (newNow?: Date) => {
+      await session.client.close();
+      await session.server.close();
+      if (newNow) currentNow = newNow;
+      session = await connectSession(currentNow);
+      world.client = session.client;
+      world.instructions = session.instructions;
+    },
     close: async () => {
-      await client.close();
-      await server.close();
+      await session.client.close();
+      await session.server.close();
     },
   };
+  return world;
 }

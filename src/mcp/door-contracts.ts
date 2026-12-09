@@ -29,6 +29,7 @@ export interface ItemSummary {
   timestamp: string; // ISO; creation/post time
   dueAt: string | null; // ISO when the item has a temporal deadline capability
   state: string | null; // submission / answer status when present
+  grade?: string | null; // numeric or letter mark (with optional range) when graded
   course: string | null; // normalised code, e.g. "FIT3175"
   bucket: Bucket | null;
   topic: string | null;
@@ -91,6 +92,7 @@ export interface BucketGroup {
   dueAt: string | null; // the owning assessment's deadline, for assignment buckets
   state: string | null; // the owning assessment's submission state
   items: ItemSummary[]; // newest first; assessments first within an assignment bucket
+  omittedCount?: number; // older non-staff items omitted in summary mode
 }
 
 export interface CourseView {
@@ -99,7 +101,7 @@ export interface CourseView {
   title: string | null;
   term: string | null;
   ambiguous: boolean; // several offerings matched; `matches` lists them all
-  matches: CourseMatch[];
+  matches?: CourseMatch[];
   sources: string[]; // sources that know this course
   buckets: BucketGroup[]; // assignment buckets by dueAt, then general
   unlabeled: ItemSummary[]; // course-related items without a bucket yet

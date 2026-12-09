@@ -16,6 +16,7 @@ import { getAccessToken } from "../oauth";
 import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { D1MemoryStore } from "../memory";
+import { checkMemoryMaintenance } from "../memory-maintenance";
 import { refreshTermMemory } from "../term";
 import { reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
 import { scratchD1 } from "../demo/scratch-d1";
@@ -237,6 +238,9 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   );
 
   const archived = await runRetention(new D1RetentionRepository(env.DB), settings.retentionDays, now());
+  await checkMemoryMaintenance(new D1MemoryStore(env.DB, now), new D1BriefStore(env.DB, now), now()).catch((error) => {
+    console.error(JSON.stringify({ event: "memory_maintenance_failed", message: errorMessage(error) }));
+  });
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
 

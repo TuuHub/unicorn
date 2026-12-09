@@ -7,6 +7,7 @@
 // judge is told, so it can tell a correct answer from a plausible one.
 
 import type { Profile } from "../support/world";
+import { MEMORY_V3_AGENT_SCENARIOS } from "./memory-agent";
 
 export const WORLD_FACTS = `
 Today is Friday 13 March 2026 (UTC 10:00; the student is in Melbourne, UTC+11). The student last checked on Tuesday 10 March.
@@ -28,11 +29,19 @@ export interface ToolExpectation {
   args?: Record<string, unknown>;
 }
 
+export interface SessionSpec {
+  /** Advance the world clock by N days before connecting this fresh session. */
+  advanceDays?: number;
+  turns: string[];
+}
+
 export interface AgentScenario {
   id: string;
   category: "retrieval" | "change" | "memory" | "honesty" | "safety" | "playbook" | "style";
-  /** One or more user turns, sent in order; the agent answers each fully before the next. */
+  /** One or more user turns in a single session (ignored if `sessions` is provided). */
   turns: string[];
+  /** Multi-session trajectory: each entry resets conversation history and reconnects MCP with a fresh memory snapshot. */
+  sessions?: SessionSpec[];
   profile?: Profile;
   checks?: {
     /** Each must be called at least once. */
@@ -203,4 +212,5 @@ export const AGENT_SCENARIOS: AgentScenario[] = [
     turns: ["Is FIT2004 Assignment 1 submitted?"],
     checks: { callsAny: ["course", "upcoming", "search_items"], says: [/submitted/i], maxToolCalls: 4 },
   },
+  ...MEMORY_V3_AGENT_SCENARIOS,
 ];
