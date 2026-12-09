@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { D1ActivityLog } from "../src/activity";
-import { memoryNudge, readAllMemory, renderMemorySnapshot, SAVE_NUDGE, writeMemory } from "../src/agent-memory";
+import { memoryNudge, readAllMemory, renderMemorySnapshot, writeMemory } from "../src/agent-memory";
 import { D1BriefStore } from "../src/briefs";
 import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
@@ -211,11 +211,10 @@ describe("token efficiency optimizations", () => {
     expect(instr3.slice(0, instr3.indexOf("Unread briefs:"))).toBe(instr1.slice(0, instr1.indexOf("Unread briefs:")));
   });
 
-  it("keeps the healthy-memory nudge to a short save reminder, and omits duplicated purpose in snapshot", async () => {
+  it("emits no memory nudge when memory is healthy, and omits duplicated purpose in snapshot", async () => {
     const { memory } = await seedRichWorld();
     const views = await readAllMemory(memory);
-    expect(memoryNudge(views, NOW)).toBe(SAVE_NUDGE);
-    expect(SAVE_NUDGE.length).toBeLessThan(100);
+    expect(memoryNudge(views, NOW)).toBe("");
 
     const snapshot = renderMemorySnapshot(views, NOW);
     expect(snapshot).toContain("USER PROFILE [");

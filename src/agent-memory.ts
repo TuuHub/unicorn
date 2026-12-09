@@ -775,12 +775,9 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
   if (stale.length > 0) {
     return `Memory: ${stale.length} NOTES entr${stale.length === 1 ? "y is" : "ies are"} over ${STALE_DAYS} days old. When the conversation touches them, check they still hold, then patch or remove.`;
   }
-  // Kept short rather than dropped: by mid-conversation SOUL.md is far back in the context, and
-  // this line is the only thing reminding the agent to save as it goes.
-  return SAVE_NUDGE;
+  // No generic "save it now" line: the #16 ablation found no recall difference without it.
+  return "";
 }
-
-export const SAVE_NUDGE = 'Memory: learned something durable this turn? Save it now: memory({target:"user"|"notes", ...}).';
 
 // A NOTES entry that starts with a date ("2026-11-06: asked for an extension") is a follow-up;
 // after three weeks it has usually resolved one way or the other.
