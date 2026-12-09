@@ -113,13 +113,24 @@ export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpD
     "get_item",
     {
       annotations: READ_ONLY,
-      description: "Get one normalized item with its facets and raw source payload.",
+      description: "Get one normalized item with its facets. Set includeRaw:true to also return the raw source payload.",
       inputSchema: {
         source: z.string().trim().min(1),
         itemId: z.string().trim().min(1),
+        includeRaw: z.boolean().optional().default(false).describe("true to include the raw source payload (can be large)."),
+        includeFacets: z.boolean().optional().default(true).describe("false to omit facets."),
       },
     },
-    async ({ source, itemId }) => jsonResult(await repository.find(source, itemId)),
+    async ({ source, itemId, includeRaw, includeFacets }) => {
+      const item = await repository.find(source, itemId);
+      if (!item) return jsonResult(null);
+      const { raw, facets, ...rest } = item;
+      return jsonResult({
+        ...rest,
+        ...(includeFacets ? { facets } : {}),
+        ...(includeRaw ? { raw } : {}),
+      });
+    },
   );
 
   server.registerTool(
@@ -285,7 +296,7 @@ export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpD
               deps.db.prepare(`PRAGMA table_info(${view})`).all<{ name: string }>(),
               deps.db.prepare(`SELECT * FROM ${view} LIMIT 1`).first<Record<string, unknown>>(),
             ]);
-            return [view, { columns: columns.results.map((column) => column.name), example: example ?? null }] as const;
+            return [view, { columns: columns.results.map((column) => column.name), example: example ? clipExampleRow(example) : null }] as const;
           }),
         );
         return jsonResult(Object.fromEntries(entries));
@@ -389,7 +400,49 @@ export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpD
     );
   }
 
+  stripToolsListSchema(server);
   return server;
+}
+
+const EXAMPLE_STRING_LIMIT = 120;
+
+function safeClip(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  let end = Math.max(0, maxLen - 1);
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    const next = text.charCodeAt(end);
+    if (code >= 0xd800 && code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      end -= 1;
+    }
+  }
+  return `${text.slice(0, end)}…`;
+}
+
+function clipExampleRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    out[key] = typeof value === "string" ? safeClip(value, EXAMPLE_STRING_LIMIT) : value;
+  }
+  return out;
+}
+
+function stripToolsListSchema(server: McpServer): void {
+  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (...args: unknown[]) => Promise<unknown>> })._requestHandlers;
+  const orig = handlers?.get("tools/list");
+  if (!orig) return;
+  handlers!.set("tools/list", async (...args: unknown[]) => {
+    const res = (await orig(...args)) as { tools?: Array<{ inputSchema?: Record<string, unknown> }> };
+    if (Array.isArray(res?.tools)) {
+      for (const tool of res.tools) {
+        if (tool.inputSchema && "$schema" in tool.inputSchema) {
+          const { $schema: _ignored, ...rest } = tool.inputSchema;
+          tool.inputSchema = rest;
+        }
+      }
+    }
+    return res;
+  });
 }
 
 function jsonResult(payload: unknown) {
@@ -399,10 +452,10 @@ function jsonResult(payload: unknown) {
 // Cap a JSON value's serialized size for list projections; strings keep their type.
 function clipJson(value: JsonValue): JsonValue {
   if (typeof value === "string") {
-    return value.length > 160 ? `${value.slice(0, 159)}…` : value;
+    return safeClip(value, 160);
   }
   const text = JSON.stringify(value);
-  return text.length > 160 ? `${text.slice(0, 159)}…` : value;
+  return text.length > 160 ? safeClip(text, 160) : value;
 }
 
 function jsonError(message: string) {

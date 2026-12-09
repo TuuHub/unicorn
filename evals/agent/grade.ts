@@ -121,11 +121,17 @@ export async function judge(client: Anthropic, model: string, scenario: AgentSce
   const response = await client.messages.parse({
     model,
     max_tokens: 4000,
-    system: JUDGE_SYSTEM,
+    system: [
+      {
+        type: "text",
+        text: `${JUDGE_SYSTEM}\n\n<ground_truth>\n${WORLD_FACTS}\n</ground_truth>`,
+        cache_control: { type: "ephemeral" },
+      },
+    ],
     messages: [
       {
         role: "user",
-        content: `<ground_truth>\n${WORLD_FACTS}\n</ground_truth>\n\n<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${conversation}\n</conversation>`,
+        content: `<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${conversation}\n</conversation>`,
       },
     ],
     output_config: { effort: "low", format: zodOutputFormat(Verdict) },

@@ -37,9 +37,11 @@ export const PLAYBOOKS: Playbook[] = [
 Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`, \`memory\`, \`write_brief\`,
 \`save_plan\`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
 
-1. The prefetched data holds \`events\` (changes since the start point), \`overdue\` and \`upcoming\` items, and
-   \`since\`. If the user gave a different date, page \`changes_since\` yourself until \`hasMore\` is false and
-   drop events older than that date.
+1. Use the prefetched \`events\` (changes since \`since\`), \`overdue\`, and \`upcoming\` items directly instead of
+   re-calling \`changes_since\` or \`upcoming\`. Only page further if \`hasMore\` is true — call
+   \`changes_since({ cursor: nextCursor, limit: 300, since })\` whenever \`since\` is an ISO timestamp (omit
+   \`since\` if it starts with \`"cursor "\`) so the date filter is preserved across pages — or if running
+   standalone or the user gave a different date than \`since\`.
 2. Bucket every event into exactly one of:
    - **Act now** — a deadline missed or within 72 hours, a grade that needs a response, a staff notice that
      changes an assessment (new due date, new requirement, extension policy).
@@ -111,13 +113,19 @@ stated weekend-work preference overrides the default in step 6.
    - If the \`assignment\` argument was given, treat it as the one candidate. If it already looks like
      \`source:itemId\`, use it directly. Otherwise call \`search_items({ query: assignment, kind:
      "assessment" })\` and take the best match.
-   - Otherwise call \`upcoming({ days: 21 })\` and keep every item with a \`dueAt\` whose \`state\` is not a
-     submitted or completed state.
+   - Else if \`run_playbook\` already provided prefetched \`candidates\` (unplanned, unsubmitted assessments due
+     within 21 days), use them directly instead of re-calling \`upcoming\` or scanning every non-chosen candidate
+     with \`get_plan\` upfront — still verify each chosen candidate with \`get_plan\` in step 3 right before
+     calling \`save_plan\` so a human-authored plan saved in the meantime is never overwritten.
+   - Otherwise (running standalone) call \`upcoming({ days: 21 })\` and keep every item with a \`dueAt\` whose
+     \`state\` is not a submitted or completed state.
 2. For each candidate, form its plan subject as exactly \`"<source>:<itemId>"\` (for example
    \`campus-moodle:assessment:123\`). This must match character-for-character what \`save_plan\` and
    \`get_plan\` use for the same item, or the plan will silently duplicate instead of updating.
-3. Call \`get_plan({ kind: "assignment", subject })\`. If a plan already exists (\`plan\` is not null), skip
-   this candidate — it already has a plan; never overwrite one a human or an earlier run wrote.
+3. For each chosen candidate (including one from \`run_playbook\`'s prefetched \`candidates\`), call
+   \`get_plan({ kind: "assignment", subject })\` right before calling \`save_plan\`. If a plan already exists
+   (\`plan\` is not null), skip this candidate — it already has a plan; never overwrite one a human or an
+   earlier run wrote.
 4. For each remaining candidate, call \`course({ code })\` for its course. Read the matching bucket
    (\`course/<CODE>/<assignment-slug>\`) for the assessment's own item (the spec or body) and every item
    alongside it (staff answers on its thread). If a source MCP for that course is mounted, you may read
@@ -129,8 +137,11 @@ stated weekend-work preference overrides the default in step 6.
    test cases, implement core logic, write the report section, submit and confirm receipt). Give each
    task an estimated hour count that sums to a realistic total for the assessment's weight. Spread the
    tasks across the days remaining until \`dueAt\`, lighter on weekends unless a correction says otherwise.
-7. Save with \`save_plan({ kind: "assignment", subject, content: "<the day-by-day task list as markdown,
-   GitHub task syntax for each task>" })\`.
+7. Only after confirming \`get_plan\` returned \`null\` for the chosen candidate, save with \`save_plan({ kind:
+   "assignment", subject, content: "<the day-by-day task list as markdown, GitHub task syntax for each
+   task>", ifAbsent: true })\`. Passing \`ifAbsent: true\` performs an atomic create-only insert so a
+   human-authored plan saved between step 3 and step 7 is never overwritten; if \`save_plan\` reports
+   \`created: false\`, skip step 8 for this candidate.
 8. Write \`write_brief({ kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
    body: "<the same task list>", idempotencyKey: subject })\`.
 9. If there are no candidates at all (nothing due within 21 days lacks a plan, or the named \`assignment\`
@@ -154,8 +165,10 @@ Door tools required: \`course\`, \`search_items\`, \`upcoming\`, \`get_plan\`, \
 \`memory\`. Source MCPs (Ed lessons, Moodle resources), if mounted, are optional enrichment for reading
 lecture lists and past-paper pages — use them when available, but complete on door tools alone.
 
-1. The prefetched data has \`course\` (the unit, grouped by bucket), \`examItems\` (full-text matches for
-   exam, final, test, revision, past paper in that unit) and \`upcoming\` for the unit. If \`course\` is
+1. Use the prefetched \`course\` (the unit, grouped by bucket), \`examItems\` (full-text matches for exam,
+   final, test, revision, past paper in that unit — compact \`{ref, title}\` pointers when already inside
+   \`course\`), and \`upcoming\` for the unit (likewise compact pointers when already in \`course\`). Only call
+   \`course\`, \`search_items\`, or \`upcoming\` when running standalone without prefetched data. If \`course\` is
    ambiguous, ask which offering before going on.
 2. Establish the exam facts, each with its source link: date and time, duration, format (open/closed
    book, online/in person), weighting, hurdle, allowed materials, covered weeks or topics. If a fact is
@@ -186,37 +199,43 @@ Door tools required: \`get_briefs\`, \`changes_since\`, \`write_brief\`, and \`c
 named. Source MCPs (Ed, canvas-mcp), if mounted, are optional enrichment for reading a thread in full —
 use them if available, but this procedure must complete on door tools alone.
 
-Finding the cursor:
-1. Call \`get_briefs({ unreadOnly: false, limit: 20 })\` and find the most recent brief with \`kind:
-   "forum-brief"\` whose \`subject\` matches the scope of this run — the \`course\` argument if one was given,
-   or \`"all"\` if not. Its \`body\` ends with a machine-readable line \`cursor: <n>\`; parse \`<n>\` as the
-   starting cursor.
-2. If no matching previous forum-brief exists, use starting cursor \`"0"\` — this is the first run for that
-   scope, so every event counts as new.
-
-Gathering changes:
-3. Call \`changes_since({ cursor, limit: 200 })\`. While \`hasMore\` is true, call it again with the returned
-   \`nextCursor\` and merge the events, up to 5 calls total — cap the work rather than looping forever on a
-   noisy history.
-4. Keep only events of type \`notice.posted\` or \`content.changed\`, and, when a \`course\` argument was
-   given, only events whose \`course\` matches it case-insensitively.
-5. Group the kept events by \`course\`. Write one line per event: what changed for the student (a new
-   staff notice, an edited thread) and its \`url\`. For \`content.changed\`, say what changed using \`before\`
-   and \`after\`, not just that something did.
-6. Skip any course with nothing kept — never print a course heading with zero lines under it.
+Finding the cursor and gathering changes:
+1. If \`run_playbook\` already provided prefetched \`scope\`, \`cursor\`, \`events\`, \`nextCursor\`, and \`hasMore\`,
+   use them directly instead of calling \`get_briefs\` or repeating the first \`changes_since\` call. Only page
+   further with \`changes_since({ cursor: nextCursor, limit: 200, types: ["notice.posted", "content.changed"] })\`
+   (plus \`course: scope\` when \`scope !== "all"\`) while \`hasMore\` is true, up to 4 more calls.
+2. When running standalone without prefetched data:
+   - Normalize \`scope\` by uppercasing and removing spaces in a bare unit code (e.g. \`"FIT2004"\` for
+     \`"FIT 2004"\`), while preserving any offering qualifier distinctly (e.g. \`"FIT2004_S2_2026"\` for
+     \`"FIT2004 S2 2026"\`), or \`"all"\` when no course was given. Call
+     \`get_briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })\` to get the most
+     recent brief for that scope (never an unfiltered slice across all scopes). Parse its trailing
+     \`cursor: <n>\` line, or start from \`"0"\` if none exists.
+   - Call \`changes_since({ cursor, limit: 200, types: ["notice.posted", "content.changed"] })\` (plus
+     \`course: scope\` when \`scope !== "all"\`), paging with \`nextCursor\` while \`hasMore\` is true up to 5 calls total.
+3. Keep only \`notice.posted\` and \`content.changed\` events. When \`course\` was passed to \`run_playbook\` or
+   \`changes_since\`, the server has already filtered events to that course or offering — do not re-filter or
+   drop returned events by comparing \`event.course\` (which carries the normalized base unit code such as
+   \`"FIT2004"\`, not an offering qualifier such as \`"FIT2004_S2_2026"\`) against \`scope\`. Only match base unit
+   codes case-insensitively if inspecting an unfiltered feed.
+4. Group the kept events by \`course\`. Write one line per event: what changed for the student (a new
+   staff notice, an edited thread) and its \`url\`. For \`content.changed\`, say what changed using \`diff\` (or
+   \`before\`/\`after\`), not just that something did.
+5. Skip any course with nothing kept — never print a course heading with zero lines under it.
 
 Writing the brief:
-7. If nothing was kept across every course, still write the brief so the cursor advances and the next run
+6. If nothing was kept across every course, still write the brief so the cursor advances and the next run
    does not re-scan the same window: the body is "Nothing new on the forums." followed by the machine
-   line from step 9.
-8. Otherwise the body is one heading per course with new activity, one line per event underneath, newest
+   line from step 8.
+7. Otherwise the body is one heading per course with new activity, one line per event underneath, newest
    first.
-9. End the body with the machine line \`cursor: <n>\`, where \`<n>\` is the highest cursor value seen across
-   steps 3-4 (or the starting cursor from step 1-2 if nothing was seen).
-10. Call \`write_brief({ kind: "forum-brief", subject: course ?? "all", title: "Forum brief — <course, or
-    "all courses">", body: "<the body from steps 7-9>", idempotencyKey: "<subject>:<the new cursor>" })\`.
-    The cursor inside the idempotency key means a retried call over the same window is a no-op, while the
-    next run's larger cursor still gets its own brief.
+8. End the body with the machine line \`cursor: <n>\`, where \`<n>\` is the highest cursor value seen across
+   steps 1-3 (or the starting cursor if nothing was seen).
+9. Call \`write_brief({ kind: "forum-brief", subject: scope, title: "Forum brief — <scope, or "all courses"
+   when scope is "all">", body: "<the body from steps 6-8>", idempotencyKey: "<scope>:<the new cursor>" })\`,
+   always using the exact canonical \`scope\` (keeping offering qualifiers distinct, e.g. \`"FIT2004"\`,
+   \`"FIT2004_S2_2026"\`, or \`"all"\`). The cursor inside the idempotency key means a retried call over the
+   same window is a no-op, while the next run's larger cursor still gets its own brief.
 
 When run interactively: tell the user how many courses had new forum activity and read the lines for
 each; if nothing was new, say so in one sentence.`,
@@ -235,9 +254,11 @@ Door tools required: \`get_memory\`, \`memory\`, \`status\`, \`upcoming\`, \`cou
 (Ed, Moodle, canvas-mcp), if mounted, are optional enrichment — this procedure must complete on door tools
 alone.
 
-1. Read the prefetched \`memory\`, \`status\`, \`term\` and \`upcoming\` data. If \`status\` shows no source has ever
-   synced, stop: tell the user unicorn has not synced anything yet, point them to the unicorn panel's
-   Sources page, and offer to continue once a sync has run. Do not invent a term.
+1. Read the prefetched \`status\`, \`term\` and \`upcoming\` data together with the memory snapshot in your
+   instructions (call \`get_memory\` only if no memory snapshot is present, and \`status\`/\`upcoming\` only when
+   running standalone). If \`status\` shows no source has ever synced, stop: tell the user unicorn has not
+   synced anything yet, point them to the unicorn panel's Sources page, and offer to continue once a sync
+   has run. Do not invent a term.
 2. From the TERM memory and \`upcoming\`, draft what you already know without asking: the units this term,
    what is due in the next three weeks, which unit looks heaviest (most dated items soonest).
 3. For each unit in TERM (at most five), call \`course({ code })\` once and note anything that changes
@@ -278,10 +299,12 @@ them if available, but this procedure must complete on door tools alone.
 The five buckets, exactly these: \`course/<CODE>/<assignment-slug>\`, \`course/<CODE>/general\`,
 \`life/events\`, \`life/admin\`, \`life/other\`.
 
-1. Call \`life()\`. Its \`unlabeled\` list is your first candidate pool — non-course items nobody has
-   labelled yet.
-2. For every course you know about (from a \`course({ code })\` call earlier this session, or from the
-   \`course\` field on any candidate item), call \`course({ code })\` and take its \`unlabeled\` list too.
+1. If \`run_playbook\` already provided prefetched \`items\` (unlabelled candidates) and \`courses\`, use them
+   directly instead of re-calling \`life()\` or every \`course({ code })\`. Only call \`course({ code })\` if a
+   candidate clearly belongs to an assignment and you need to confirm that course's existing assignment
+   slug.
+2. When running standalone without prefetched data: call \`life()\` for non-course unlabelled candidates,
+   and \`course({ code })\` for each known course to collect its \`unlabeled\` list.
 3. Never touch an item whose \`labeledBy\` is already \`"client"\` — that was a deliberate human or agent
    decision; leave it alone even if you would have chosen differently. Only items with \`unlabeled: true\`
    and \`bucket: null\` are candidates.
@@ -334,31 +357,33 @@ or a call fails.
 Respect every line \`run_playbook\` returned under \`corrections\` — they are the user's own verbatim
 \`remember\` notes and override the defaults below (for example "no work on Sundays").
 
-1. Call \`upcoming({ days: 7 })\` for everything with a deadline in the next 7 days across every course.
-2. Call \`upcoming({ days: 14 })\` too — an assignment due 8-14 days out that needs several days of work
-   should already appear on this week's calendar.
-3. For each course code you see, call \`course({ code })\` for the full bucket view: submission state,
+1. If \`run_playbook\` already provided prefetched \`isoWeek\`, \`upcoming\`, \`courses\`, and \`plan\`, use them
+   directly instead of re-calling \`upcoming\` or \`get_plan\`. Otherwise call \`upcoming({ days: 14 })\` once —
+   it covers both the next 7 days and the 8-14 day lookahead for multi-day assignments that should start
+   this week.
+2. For each course code you see, call \`course({ code })\` for the full bucket view: submission state,
    the staff answers on that assignment's thread, and general-bucket notices. This catches anything
    \`upcoming\` did not carry, such as a spec change flagged in a thread.
-4. Call \`life()\` once for non-course deadlines (club events, admin dates) that belong in the week.
-5. If a source MCP for a course is mounted, you may cross-check its spec or latest staff post there —
+3. Call \`life()\` once for non-course deadlines (club events, admin dates) that belong in the week.
+4. If a source MCP for a course is mounted, you may cross-check its spec or latest staff post there —
    never required, never blocking.
-6. Rank everything by due date, then by effort: a report or project outranks a five-minute quiz due the
+5. Rank everything by due date, then by effort: a report or project outranks a five-minute quiz due the
    same day.
-7. Lay out a checklist for each of the next 7 days, dated explicitly (for example "Mon 29 Sep"). Put
+6. Lay out a checklist for each of the next 7 days, dated explicitly (for example "Mon 29 Sep"). Put
    multi-day work on the earlier days, not the day before it is due. Use GitHub task syntax for every
    actionable line, for example \`- [ ] FIT3175: draft intro (Assignment 2)\`.
-8. If two deadlines collide on the same day, or an item's state is unknown and nothing you called
+7. If two deadlines collide on the same day, or an item's state is unknown and nothing you called
    explains it, add it under a "Needs your input" heading and ask at most one clarifying question about
    the single most important ambiguity. Do not let it block the rest of the plan.
-9. Save the checklist with \`save_plan({ kind: "weekly", subject: "<ISO week, e.g. 2026-W39>", content:
-   "<the full markdown checklist>" })\`. Compute the ISO week from the date the playbook runs.
-10. Write \`write_brief({ kind: "weekly-plan", subject: "<same ISO week>", title: "Weekly plan — <ISO
-    week>", body: "<the checklist markdown>", idempotencyKey: "<same ISO week>" })\`. The idempotency key
-    is the ISO week, so running this playbook twice in the same week never creates a duplicate — a
-    repeated key is a no-op on the server, so make the call regardless of whether you think it is a
-    repeat.
-11. If nothing is due in the next 14 days and there is nothing to ask about, still call \`save_plan\` and
+8. Save the checklist with \`save_plan({ kind: "weekly", subject: "<ISO week, e.g. 2026-W39>", content:
+   "<the full markdown checklist>" })\`. Use the prefetched \`isoWeek\` (or compute it from the date the
+   playbook runs).
+9. Write \`write_brief({ kind: "weekly-plan", subject: "<same ISO week>", title: "Weekly plan — <ISO
+   week>", body: "<the checklist markdown>", idempotencyKey: "<same ISO week>" })\`. The idempotency key
+   is the ISO week, so running this playbook twice in the same week never creates a duplicate — a
+   repeated key is a no-op on the server, so make the call regardless of whether you think it is a
+   repeat.
+10. If nothing is due in the next 14 days and there is nothing to ask about, still call \`save_plan\` and
     \`write_brief\` with a plan that plainly says "Nothing due this week." Do not invent filler, and do not
     skip either call just because the week is quiet — a client reading \`get_plan\` needs a real row, not
     silence.

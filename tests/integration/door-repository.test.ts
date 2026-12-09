@@ -145,12 +145,12 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
   describe("course", () => {
     it("joins two active same-code offerings in the same term without a confirmed relation (rung 2)", async () => {
       const result = await client.callTool({ name: "course", arguments: { code: "FIT2004" } });
-      const view = structuredOf<{ ambiguous: boolean; matches: unknown[]; code: string | null; term: string | null; sources: string[] }>(result);
+      const view = structuredOf<{ ambiguous: boolean; matches?: unknown[]; code: string | null; term: string | null; sources: string[] }>(result);
       expect(view.ambiguous).toBe(false);
       expect(view.code).toBe("FIT2004");
       expect(view.term).toBe("S2 2026");
       expect(view.sources.sort()).toEqual(["campus-ed", "campus-moodle"]);
-      expect(view.matches).toHaveLength(2);
+      expect(view.matches).toBeUndefined();
     });
 
     it("resolves via a confirmed same-course relation (rung 1), merging term and sources", async () => {
@@ -190,8 +190,9 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
 
     it("returns an empty, non-ambiguous view for an unknown code", async () => {
       const result = await client.callTool({ name: "course", arguments: { code: "ZZZ9999" } });
-      const view = structuredOf<{ ambiguous: boolean; code: string | null; matches: unknown[] }>(result);
-      expect(view).toMatchObject({ ambiguous: false, code: null, matches: [] });
+      const view = structuredOf<{ ambiguous: boolean; code: string | null; matches?: unknown[] }>(result);
+      expect(view).toMatchObject({ ambiguous: false, code: null });
+      expect(view.matches).toBeUndefined();
     });
   });
 

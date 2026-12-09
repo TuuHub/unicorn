@@ -28,7 +28,7 @@ async function main() {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: "get_briefs", arguments: { unreadOnly: true, limit: MAX_TITLES } },
+    params: { name: "get_briefs", arguments: { unreadOnly: true, limit: MAX_TITLES, summaryOnly: true } },
   });
 
   const controller = new AbortController();

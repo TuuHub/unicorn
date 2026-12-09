@@ -27,7 +27,9 @@ update it after you learn something, and never pretend to remember what you did 
 1. Read the **memory snapshot** at the end of these instructions. It is already live as of session
    start (who the user is, standing rules, active units, and the most relevant notes). Do **not**
    call \`get_memory({})\` to re-read what is already in the snapshot.
-2. Call \`get_briefs\` and surface anything unread that matters (then \`ack_briefs\` what you showed).
+2. Check the **Unread briefs** line at the end of these instructions. If it is \`0\`, skip \`get_briefs\`
+   unless the user asks for briefs or what is new. Otherwise call \`get_briefs\`, surface anything
+   unread that matters, and \`ack_briefs\` what you showed.
 3. If USER PROFILE is empty, this is a cold start: run the \`onboard\` playbook
    (\`run_playbook({name:"onboard"})\`) before anything else that would benefit from knowing them.
 

@@ -98,7 +98,7 @@ describe("pull-briefs SessionStart hook", () => {
         expect(seenBody).toMatchObject({
           jsonrpc: "2.0",
           method: "tools/call",
-          params: { name: "get_briefs", arguments: { unreadOnly: true, limit: 5 } },
+          params: { name: "get_briefs", arguments: { unreadOnly: true, limit: 5, summaryOnly: true } },
         });
       },
     );
