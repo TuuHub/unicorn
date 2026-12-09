@@ -29,9 +29,6 @@ describe("migrations", () => {
       "items_fts_delete",
       "items_fts_insert",
       "items_fts_update",
-      "memory_items_fts_delete",
-      "memory_items_fts_insert",
-      "memory_items_fts_update",
     ]);
   });
 
@@ -58,6 +55,40 @@ describe("migrations", () => {
     expect(history?.n).toBe(4);
     const hit = await db.prepare("SELECT m.content FROM memory_items_fts JOIN memory_items m ON m.rowid = memory_items_fts.rowid WHERE memory_items_fts MATCH ?").bind('"Sunday"').all<{ content: string }>();
     expect(hit.results).toHaveLength(1);
+  });
+
+  it("0020 upgrades a database that already applied the shipped 0019, keeping ids, evidence and history", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const upTo0019 = files.slice(0, files.findIndex((file) => file.includes("0020_memory_v5")));
+    for (const file of upTo0019) applyMigrationFile(sqlite, file);
+    sqlite.exec(`
+      INSERT INTO memory_items (id, store, content, course, importance, evidence, position, author, created_at, updated_at)
+      VALUES ('m_00000001', 'notes', 'FIT2004 A2 due Friday', 'FIT2004', 4, 'campus-moodle:assessment:7', 0, 'agent', '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z');
+      INSERT INTO memory_items (id, store, content, position, author, created_at, updated_at, deleted_at)
+      VALUES ('m_00000002', 'notes', 'Old follow-up', 1, 'agent', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+      INSERT INTO memory_history (item_id, store, op, after_json, author, at)
+      VALUES ('m_00000001', 'notes', 'add', '{}', 'agent', '2026-12-01T00:00:00.000Z');
+    `);
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0020_memory_v5"))!);
+    const db = wrapSqliteD1(sqlite);
+
+    const live = await db.prepare("SELECT id, tags_json, content_verified_at, valid_from, valid_to FROM memory_items ORDER BY id").all<{ id: string; tags_json: string; content_verified_at: string; valid_from: string; valid_to: string | null }>();
+    expect(live.results).toEqual([
+      { id: "m_00000001", tags_json: "[]", content_verified_at: "2026-12-02T00:00:00.000Z", valid_from: "2026-12-01T00:00:00.000Z", valid_to: null },
+      { id: "m_00000002", tags_json: "[]", content_verified_at: "2026-11-01T00:00:00.000Z", valid_from: "2026-11-01T00:00:00.000Z", valid_to: "2026-11-20T00:00:00.000Z" },
+    ]);
+    const evidence = await db.prepare("SELECT memory_id, source, item_id FROM memory_evidence").all();
+    expect(evidence.results).toEqual([{ memory_id: "m_00000001", source: "campus-moodle", item_id: "assessment:7" }]);
+
+    const history = await db.prepare("SELECT seq, item_id, op FROM memory_history").all();
+    expect(history.results).toEqual([{ seq: 1, item_id: "m_00000001", op: "add" }]);
+    sqlite.exec("INSERT INTO memory_history (item_id, store, op, author, at) VALUES ('m_00000002', 'notes', 'supersede', 'agent', '2026-12-03T00:00:00.000Z')");
+    const next = await db.prepare("SELECT seq FROM memory_history WHERE op = 'supersede'").first<{ seq: number }>();
+    expect(next?.seq).toBe(2);
+
+    const fts = await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'memory_items_fts%'").all();
+    expect(fts.results).toEqual([]);
   });
 
   it("0012 copies existing v1 events into v2 changes, preserving old type names and item state", async () => {
