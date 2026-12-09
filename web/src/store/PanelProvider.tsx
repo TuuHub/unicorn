@@ -40,6 +40,7 @@ interface PanelContextValue {
   refreshBootstrap: () => Promise<void>;
   togglePlanTask: (planKey: string, line: number, text: string) => void;
   markDeadline: (source: string, itemId: string, mark: "done" | "ignored" | "clear") => void;
+  decideSuggestion: (id: string, decision: "accept" | "reject") => Promise<boolean>;
   setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
   markBriefRead: (id: string, opts?: { silent?: boolean }) => void;
   markBriefUnread: (id: string) => void;
@@ -470,6 +471,35 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast, refreshBootstrap],
   );
 
+  const decideSuggestion = useCallback(
+    async (id: string, decision: "accept" | "reject") => {
+      const cur = dataRef.current;
+      if (!cur) return false;
+      const suggestion = cur.suggestions?.find((x) => x.id === id);
+      // Answered suggestions leave at once; the server confirms and the refresh brings the rest.
+      setData((prev) => (prev ? { ...prev, suggestions: (prev.suggestions ?? []).filter((x) => x.id !== id) } : prev));
+      try {
+        const res = await fetch("/panel/memory/suggestion", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: new URLSearchParams({ csrf: cur.meta.csrf ?? "", id, decision }).toString(),
+        });
+        if (!res.ok) throw new Error("refused");
+        if (decision === "accept") {
+          pushToast(suggestion?.kind.startsWith("deadline.") ? "Saved. Deadlines like these follow it from now on." : "Saved to memory.");
+        }
+        void refreshBootstrap();
+        return true;
+      } catch {
+        void refreshBootstrap();
+        pushToast("Couldn't save that. Try again.", { tone: "error" });
+        return false;
+      }
+    },
+    [pushToast, refreshBootstrap],
+  );
+
   const markBriefRead = useCallback(
     (id: string, opts?: { silent?: boolean }) => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -738,6 +768,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       refreshBootstrap,
       togglePlanTask,
       markDeadline,
+      decideSuggestion,
       setPlanTaskStatus,
       markBriefRead,
       markBriefUnread,
@@ -763,6 +794,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       togglePlanTask,
+      decideSuggestion,
       setPlanTaskStatus,
       markBriefRead,
       markBriefUnread,

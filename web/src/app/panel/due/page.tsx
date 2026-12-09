@@ -2,12 +2,13 @@
 
 import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { Calendar, Check, ChevronRight, Download, EyeOff, Ellipsis, Undo2 } from "lucide-react";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
+import { Suggestions } from "@/components/Suggestions";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
@@ -175,6 +176,7 @@ const QUIET_STATES = new Set(["new", "open", ""]);
 function DeadlinesContent() {
   const params = useSearchParams();
   const { data, markDeadline } = usePanel();
+  const router = useRouter();
   const [days, setDays] = useState<"14" | "30" | "60">(() => {
     const p = params.get("days");
     return p === "14" || p === "60" ? p : "30";
@@ -237,6 +239,10 @@ function DeadlinesContent() {
         <span {...stylex.props(s.title, item.handedIn && s.titleDone)}>{item.title}</span>
         {item.markedBy === "done" ? (
           <span {...stylex.props(s.marked)}>Done (you said so)</span>
+        ) : item.markedBy === "rule" ? (
+          <span {...stylex.props(s.marked)} title="You hand these in outside the LMS. Change it on the Memory page.">
+            Done (your habit)
+          </span>
         ) : !QUIET_STATES.has(state) ? (
           <span {...stylex.props(s.state)}>{item.state}</span>
         ) : null}
@@ -276,6 +282,11 @@ function DeadlinesContent() {
               <MenuItem onClick={() => markDeadline(item.source, item.itemId, "clear")}>
                 <Undo2 size={14} />
                 Not done after all
+              </MenuItem>
+            ) : item.markedBy === "rule" ? (
+              <MenuItem onClick={() => router.push("/panel/memory")}>
+                <Undo2 size={14} />
+                Change this habit
               </MenuItem>
             ) : !item.handedIn ? (
               <MenuItem onClick={() => markDeadline(item.source, item.itemId, "done")}>
@@ -329,6 +340,12 @@ function DeadlinesContent() {
           />
         </div>
       </div>
+
+      <Suggestions
+        items={(data.suggestions ?? []).filter((x) => x.kind === "deadline.hide" || x.kind === "deadline.done")}
+        title="A pattern in your marks"
+        hint={null}
+      />
 
       {groups.length === 0 ? (
         <div {...stylex.props(ui.empty)}>

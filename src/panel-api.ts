@@ -2,6 +2,7 @@
 // Reuses every existing domain query & store so zero business logic is duplicated.
 
 import { applyDeadlineMarks, loadDeadlineMarks } from "./deadline-marks";
+import { listCandidates, loadDeadlineRules } from "./memory-candidates";
 import type { ActivityEntry, ActivityStats } from "./activity";
 import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
@@ -344,11 +345,12 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     notifVapid,
     notifSubs,
     notifOutbox,
+    suggestions,
   ] = await Promise.all([
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
-    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db)]).then(
-      ([items, marks]) => applyDeadlineMarks(items, marks),
+    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db), loadDeadlineRules(runtime.db)]).then(
+      ([items, marks, rules]) => applyDeadlineMarks(items, marks, rules, now),
     ),
     recentChanges(runtime.db, { limit: 60 }).catch((): ChangeRow[] => []),
     loadGrades(runtime.db).catch((): GradeRow[] => []),
@@ -390,6 +392,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       .all<{ id: string; channel: ChannelId; title: string; status: string; attempts: number; last_error: string | null; created_at: string; sent_at: string | null }>()
       .then((r) => r.results)
       .catch(() => []),
+    listCandidates(runtime.db, "pending"),
   ]);
 
   const termCodes = new Set(courses.map((c) => c.code));
@@ -531,6 +534,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       entries: activityEntries.map(serializeActivity),
     },
     memory,
+    suggestions: suggestions.map((c) => ({ id: c.id, kind: c.kind, target: c.target, content: c.content, count: c.count, evidences: c.evidences, rule: c.rule, proposedBy: c.proposedBy, createdAt: c.createdAt, updatedAt: c.updatedAt })),
     playbooks,
     notifications: {
       prefs: notifPrefs as NotificationPrefs,

@@ -15,6 +15,7 @@ import { D1SettingsRepository, type AppSettings } from "../settings";
 import { getAccessToken } from "../oauth";
 import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
+import { detectHabits } from "../memory-candidates";
 import { D1MemoryStore } from "../memory";
 import { checkMemoryMaintenance } from "../memory-maintenance";
 import { refreshTermMemory } from "../term";
@@ -243,6 +244,8 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   });
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
+  // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
+  await detectHabits(env.DB, now(), settings.timezone);
 
   const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived, ...(notify ? { notify } : {}) };
   await recordCycle(env.DB, cycle);

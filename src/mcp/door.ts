@@ -73,6 +73,7 @@ import {
   writeMemory,
 } from "../agent-memory";
 import type { ActivityLog, CallerInfo } from "../activity";
+import { agentRuleKey, listCandidates, proposeCandidate } from "../memory-candidates";
 import { SOUL } from "../soul.generated";
 import { PLAYBOOK_NAMES } from "./door-contracts";
 
@@ -675,8 +676,12 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         .min(1)
         .max(100),
       reason: z.string().trim().max(160).optional().describe('Why, in a few words (e.g. "user said so", "consolidate").'),
+      propose: z
+        .boolean()
+        .optional()
+        .describe("true: send these adds to the user's suggestions inbox instead of memory. Use for habits you inferred from what they do (learn-habits playbook), not for things they told you."),
     },
-    async execute({ target, operations: rawOperations, reason }, { deps, now, who, getFeedback, invalidateMemoryViews }) {
+    async execute({ target, operations: rawOperations, reason, propose }, { deps, now, who, getFeedback, invalidateMemoryViews }) {
       const operations: MemoryOperation[] = [];
       for (const item of rawOperations) {
         const action = item.action ?? item.op;
@@ -689,6 +694,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const feedback = await getFeedback();
       const rejected = rejectedAddError(feedback, target, operations);
       if (rejected) return rejected;
+      if (propose) return proposeToInbox(deps, target, operations, who, now());
       try {
         const writer = { author: "agent" as const, actor: who.actor, via: who.via, reason: reason ?? null };
         const { view, applied, touched, touchedItems = [], similar = [] } = await trackMemoryWrite(
@@ -790,7 +796,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "run_playbook",
     annotations: READ_ONLY,
     description:
-      "Fetch a playbook procedure plus prefetched data; follow the steps and write back via write_brief/save_plan/label_items/memory. Names: weekly-plan, decompose-assignment, forum-brief (opt course), triage, onboard, catch-up (opt since), exam-prep (req course), consolidate (tidy memory: merge duplicates, retire stale and finished entries).",
+      "Fetch a playbook procedure plus prefetched data; follow the steps and write back via write_brief/save_plan/label_items/memory. Names: weekly-plan, decompose-assignment, forum-brief (opt course), triage, onboard, catch-up (opt since), exam-prep (req course), consolidate (tidy memory: merge duplicates, retire stale and finished entries), learn-habits (propose habits seen in the user's panel actions).",
     inputShape: {
       name: z.enum(PLAYBOOK_NAMES as [PlaybookName, ...PlaybookName[]]),
       course: z.string().trim().min(1).max(64).optional().describe('exam-prep (required) / forum-brief (optional): unit code or offering, e.g. "FIT2004" or "FIT2004_S2_2026".'),
@@ -809,7 +815,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       }
       const currentNow = now();
       const [tz, corrections] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory)]);
-      const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory });
+      const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory, db: deps.db });
       const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections };
       return toolResult(run, renderPlaybookRun(run, playbook));
     },
@@ -2192,13 +2198,44 @@ function isSubmittedOrCompletedState(state: string | null): boolean {
   return SUBMITTED_OR_COMPLETED_STATES.has(state.trim().toLowerCase().replace(/[\s-]+/g, "_"));
 }
 
+// ADR-0058: an agent's guess about a habit goes to the user's inbox; it becomes memory only when
+// they accept it in the panel. A sentence they already rejected is not offered again.
+async function proposeToInbox(
+  deps: DoorDeps,
+  target: MemoryTarget,
+  operations: MemoryOperation[],
+  who: { actor: string | null; via: string | null },
+  now: Date,
+): Promise<ReturnType<typeof toolResult> | ReturnType<typeof errorResult>> {
+  if (!deps.db) return errorResult("memory_propose_unavailable", "This deployment has no suggestions inbox.", "Ask the user before writing the habit with memory.");
+  if (operations.some((op) => op.action !== "add" || !op.content?.trim())) {
+    return errorResult("memory_invalid", "propose:true takes add operations with content only.", 'memory({target:"user", propose:true, operations:[{action:"add", content:"...", evidences:["source:item_id"]}]})');
+  }
+  const lines: string[] = [];
+  const outcomes: Array<{ content: string; status: string; id: string | null }> = [];
+  for (const op of operations) {
+    const content = op.content!.trim();
+    const evidences = [...(op.evidences ?? []), ...(op.evidence ? [op.evidence] : [])].slice(0, 8);
+    const result = await proposeCandidate(
+      deps.db,
+      { ruleKey: await agentRuleKey(target, content), kind: "agent", target, content, evidences, count: Math.max(1, evidences.length), proposedBy: who.actor ?? "agent" },
+      now,
+    );
+    const status = result.status === "decided" ? `already ${result.candidate?.status ?? "answered"}` : result.status === "added" ? "sent to the inbox" : "already waiting";
+    outcomes.push({ content, status, id: result.candidate?.id ?? null });
+    lines.push(`- ${content} (${status})`);
+  }
+  const text = [`Proposed ${operations.length} habit${operations.length === 1 ? "" : "s"}. The user accepts or rejects each in the panel's Memory page; nothing is in memory yet.`, ...lines].join("\n");
+  return toolResult({ proposed: outcomes }, text);
+}
+
 async function playbookData(
   name: PlaybookName,
   repo: DoorRepository,
   briefs: BriefStore,
   now: Date,
   timeZone: string,
-  extra: { course?: string; since?: string; memory?: MemoryStore } = {},
+  extra: { course?: string; since?: string; memory?: MemoryStore; db?: D1Database } = {},
 ): Promise<Record<string, JsonValue>> {
   const record = (value: Record<string, unknown>): Record<string, JsonValue> => toJson(value) as Record<string, JsonValue>;
   switch (name) {
@@ -2238,6 +2275,41 @@ async function playbookData(
         items,
         courses,
         bucketShapes: ["course/<CODE>/<assignment-slug>", "course/<CODE>/general", "life/events", "life/admin", "life/other"],
+      });
+    }
+    case "learn-habits": {
+      const since = new Date(now.getTime() - 60 * 86_400_000).toISOString();
+      const [views, suggestions, rows] = await Promise.all([
+        extra.memory ? readAllMemory(extra.memory) : Promise.resolve([] as MemoryView[]),
+        extra.db ? listCandidates(extra.db) : Promise.resolve([]),
+        extra.db
+          ? extra.db
+              .prepare("SELECT at, kind, name, detail_json FROM activity_log WHERE via = 'panel' AND kind IN ('action', 'memory') AND at >= ? ORDER BY id LIMIT 600")
+              .bind(since)
+              .all<{ at: string; kind: string; name: string; detail_json: string | null }>()
+              .then((r) => r.results)
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      const actions = rows.map((row) => {
+        let detail: Record<string, unknown> = {};
+        try {
+          detail = row.detail_json ? (JSON.parse(row.detail_json) as Record<string, unknown>) : {};
+        } catch {
+          detail = {};
+        }
+        // Memory edits keep only what was touched, not their text; habits are about the act.
+        if (row.kind === "memory" && row.name !== "plan") detail = { added: Array.isArray(detail.added) ? detail.added.length : 0, removed: Array.isArray(detail.removed) ? detail.removed.length : 0 };
+        return { at: row.at, what: row.kind === "memory" ? `${row.name}.${String(detail.status ?? "edit")}` : row.name, ...detail };
+      });
+      const entries = views
+        .filter((view) => view.target !== "term")
+        .flatMap((view) => view.items.map((item) => ({ id: item.id, store: view.target, content: item.content, course: item.course })));
+      return record({
+        timeZone,
+        actions,
+        suggestions: suggestions.map((c) => ({ content: c.content, status: c.status, kind: c.kind, count: c.count })),
+        entries,
       });
     }
     case "onboard": {

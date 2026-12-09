@@ -3,7 +3,11 @@
 // deadline" for an item with a date it doesn't need. Kept as one JSON row in `settings` so no
 // schema change is needed, keyed by `source:itemId`. A sync never overwrites it.
 
+import type { ActivityLog } from "./activity";
+import { type DeadlineRule, detectDeadlineHabits, type MemoryCandidate, recordDeadlineAction, ruleMatches } from "./memory-candidates";
+
 export type DeadlineMark = "done" | "ignored";
+export type MarkedBy = DeadlineMark | "rule";
 
 export interface DeadlineMarkEntry {
   mark: DeadlineMark;
@@ -62,23 +66,43 @@ export async function saveDeadlineMark(
 
 /**
  * Applies the student's marks: an ignored deadline leaves the list, a done one counts as handed in
- * (state "done") and keeps `markedBy` so the panel can offer to undo it.
+ * (state "done") and keeps `markedBy` so the panel can offer to undo it. Then the habits they
+ * accepted (ADR-0058): a lookalike of what they always hide is left out, and a lookalike of what
+ * they always hand in elsewhere counts as done once its date has passed. A mark on the item
+ * itself always wins over a habit.
  */
-export function applyDeadlineMarks<T extends { source: string; itemId: string; state?: string | null }>(
+export function applyDeadlineMarks<T extends { source: string; itemId: string; state?: string | null; title?: string | null; course?: string | null; dueAt?: string | null }>(
   items: T[],
   marks: DeadlineMarks,
-): Array<T & { markedBy?: DeadlineMark }> {
-  if (Object.keys(marks).length === 0) return items;
-  const out: Array<T & { markedBy?: DeadlineMark }> = [];
+  rules: Array<{ kind: "deadline.hide" | "deadline.done"; rule: DeadlineRule }> = [],
+  now: Date = new Date(),
+): Array<T & { markedBy?: MarkedBy }> {
+  if (Object.keys(marks).length === 0 && rules.length === 0) return items;
+  const out: Array<T & { markedBy?: MarkedBy }> = [];
+  const nowIso = now.toISOString();
   for (const item of items) {
     const entry = marks[markKey(item.source, item.itemId)];
-    if (!entry) out.push(item);
-    else if (entry.mark === "done") out.push({ ...item, state: "done", markedBy: "done" });
+    if (entry) {
+      if (entry.mark === "done") out.push({ ...item, state: "done", markedBy: "done" });
+      continue;
+    }
+    const habit = rules.find((r) => ruleMatches(r.rule, item));
+    if (habit?.kind === "deadline.hide") continue;
+    if (habit?.kind === "deadline.done" && item.dueAt && item.dueAt <= nowIso && !isFinished(item.state)) {
+      out.push({ ...item, state: "done", markedBy: "rule" });
+      continue;
+    }
+    out.push(item);
   }
   return out;
 }
 
-export async function handleDeadlineMarkPost(db: D1Database, form: FormData, now: Date): Promise<Response> {
+function isFinished(state: string | null | undefined): boolean {
+  if (!state) return false;
+  return /^(done|submitted|submitted_for_grading|graded|marked|complete|completed|finished)$/.test(state.trim().toLowerCase().replace(/[\s-]+/g, "_"));
+}
+
+export async function handleDeadlineMarkPost(db: D1Database, form: FormData, now: Date, activity?: ActivityLog): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   const source = String(form.get("source") ?? "");
   const itemId = String(form.get("itemId") ?? "");
@@ -88,5 +112,11 @@ export async function handleDeadlineMarkPost(db: D1Database, form: FormData, now
     return Response.json({ ok: false, reason: "invalid" }, { status: 400, headers });
   }
   await saveDeadlineMark(db, source, itemId, mark, now);
-  return Response.json({ ok: true, source, itemId, mark: mark ?? "clear" }, { headers });
+  // Every mark is kept as an action so a repeated one can become a habit to suggest.
+  let suggestions: MemoryCandidate[] = [];
+  if (activity) {
+    await recordDeadlineAction(db, activity, source, itemId, mark ?? "clear");
+    suggestions = await detectDeadlineHabits(db, now).catch(() => []);
+  }
+  return Response.json({ ok: true, source, itemId, mark: mark ?? "clear", suggestions }, { headers });
 }

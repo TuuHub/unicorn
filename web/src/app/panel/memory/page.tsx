@@ -8,6 +8,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
+import { Suggestions } from "@/components/Suggestions";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -738,6 +739,8 @@ export default function MemoryPage() {
           {memory.stale ? ` · ${memory.stale} may be stale` : ""}
         </span>
       </div>
+
+      {searchHits === null ? <Suggestions items={data.suggestions ?? []} /> : null}
 
       {searchHits !== null ? (
         <section {...stylex.props(ui.card)} style={{ marginBottom: 18 }} data-mem-results>

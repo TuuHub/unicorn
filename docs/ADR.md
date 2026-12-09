@@ -1253,3 +1253,23 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 7. **Whole-store rewrites keep ids only for the same fact.** A rewritten entry keeps an old id when its text is identical, or when the two share at least half their words; anything else is a new entry, so history and evidence never follow an unrelated fact. When `remember` fills CORRECTIONS, the oldest rules move to NOTES at importance 5 and the reply says so, instead of being dropped.
 8. **The date and the way to memory sit at the top of the instructions.** Clients cut long server instructions (Claude Code keeps 2,048 characters), so the instructions open with the user's local date and time zone and say how to get memory if the snapshot near the end was cut: `get_memory({snapshot:true})` returns that same frozen snapshot, headed by the exact local time. The Claude Code plugin's SessionStart hook calls it and adds the snapshot to the session itself. What changes within a day, the minute the session started and the unread brief count, is the last line, so the rest stays identical across a day's sessions for prompt caching (the reason #13 had taken the clock out).
 9. **No generic save reminder on tool results.** #13 removed the per-call "save it now" line, and the memory-write ablation in #16 (C0 vs C1, 192 runs) found no recall difference without it. Only nudges that ask for an action stay: an empty profile, a store near its cap, stale notes, a panel edit.
+
+---
+
+## ADR-0058 — Habits: memory learnt from what the student does, kept only with their yes
+
+**Status:** Accepted (2026-12-09)
+
+**Context.** Memory so far holds what the student or their agent wrote down. The student also teaches unicorn by acting: they hide the same kind of fake deadline every week, mark quizzes done that the LMS never sees, tick their plan off on the same evening. Each of those is a fact an agent should know, and nobody writes it down. ADR-0034 rules out a model inside unicorn, and a habit guessed wrong and saved silently is worse than none.
+
+**Decision.**
+
+1. **Panel actions are logged where activity already is.** `activity_log` (ADR-0048) gains kind `action` for what the student does in the panel (a deadline marked done, hidden or restored, with the item's title, unit and kind). Plan ticks were already logged as `memory`/`plan` rows. Rows with `via = 'panel'` are kept 180 days instead of 30, so a habit that recurs every few weeks still adds up. No second event table: one log, one retention rule, still out of reach of user SQL tools.
+2. **Two ways to notice a habit, neither a model.** Counting rules in `src/memory-candidates.ts` run after each deadline mark and at the end of each sync: three or more deadlines in one unit with the same title pattern (numbers and unit codes folded) whose latest mark is "hidden" or "done", and a weekday and time of day that holds at least 40% of the last 60 days' plan ticks (at least eight). Anything subtler is the connected agent's job: the `learn-habits` playbook prefetches the last 60 days of panel actions, the suggestions already made and live memory, and the agent proposes with `memory({propose: true})`. `memory` gets a flag rather than a new tool, so its routing guidance stays in one place.
+3. **A suggestion is not memory.** Proposals go to `memory_candidates` (migration 0022), never to `memory_items`, so search, the snapshot, consolidation and staleness never see an unconfirmed guess. The student keeps or rejects each one in the panel (Memory, and on Deadlines for deadline habits). Keeping it writes it through `writeMemory` with its evidence, so it gets an id, history, undo and MAY BE STALE like any entry. A rejected suggestion stays as a row and is never offered again, by unicorn or by an agent.
+4. **A kept deadline habit acts, and stops when its entry goes.** A hidden-series habit leaves future lookalikes out of the deadline lists; a handed-in-elsewhere habit counts a lookalike as done once its date passes. Both apply only while the memory entry they wrote is live, so deleting it in the panel turns the habit off. A mark on the item itself always wins.
+
+**Consequences.**
+- The demo seeds three hidden attendance check-ins and an agent-proposed habit, so the inbox has something to show.
+- The counting rules are deliberately few and conservative; new ones belong here only when they are cheap, local and explainable in one sentence with a count.
+- Hosted mode needs `memory_candidates` in its PostgreSQL schema when ADR-0056's query layer lands.

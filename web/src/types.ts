@@ -23,7 +23,7 @@ export interface SerializedItem {
   state: string | null;
   handedIn: boolean;
   /** Set when the student said so themselves: "done" (handed in elsewhere). */
-  markedBy?: "done" | null;
+  markedBy?: "done" | "rule" | null;
   staff: boolean;
   snippet: string | null;
   timestamp: string;
@@ -278,6 +278,8 @@ export interface PanelBootstrap {
     entries: SerializedActivity[];
   };
   memory: MemoryState;
+  // Habits unicorn or an agent noticed in what the student does, waiting for a yes or no.
+  suggestions?: SerializedSuggestion[];
   playbooks: PlaybookView[];
   notifications: {
     prefs: NotificationPrefs;
@@ -393,4 +395,17 @@ export interface ConnectPayload {
     scope: string[];
     clientName: string | null;
   }>;
+}
+
+export interface SerializedSuggestion {
+  id: string;
+  kind: "deadline.hide" | "deadline.done" | "plan.rhythm" | "agent";
+  target: "user" | "notes" | "corrections";
+  content: string;
+  count: number;
+  evidences: string[];
+  rule: { course: string | null; stem: string; example: string } | null;
+  proposedBy: string;
+  createdAt: string;
+  updatedAt: string;
 }

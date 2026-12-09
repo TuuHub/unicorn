@@ -1,0 +1,442 @@
+// Habits unicorn learns from what the student does in the panel (ADR-0058).
+//
+// Every panel action lands in the activity log (kind "action", via "panel"). After each deadline
+// mark and at the end of every sync, a few counting rules read that log and propose a memory entry
+// when the same thing has happened often enough: "you hid 3 attendance check-ins in FIT2004",
+// "you tick plan tasks on Sunday evenings". No model runs here (ADR-0034). A connected agent can
+// look for subtler patterns with the learn-habits playbook and propose through
+// memory({propose:true}).
+//
+// A proposal is a candidate, not memory. The student accepts or rejects it in the panel; accepting
+// writes it through writeMemory so it has an id, history and undo. A deadline rule only acts while
+// that memory entry is live, so deleting the entry in the panel turns the rule off as well.
+
+import { MEMORY_TARGETS, type MemoryTarget, trackMemoryWrite, writeMemory } from "./agent-memory";
+import type { ActivityLog } from "./activity";
+import type { MemoryStore } from "./memory";
+
+export type CandidateKind = "deadline.hide" | "deadline.done" | "plan.rhythm" | "agent";
+export type CandidateStatus = "pending" | "accepted" | "rejected";
+
+export interface DeadlineRule {
+  course: string | null;
+  stem: string;
+  example: string;
+}
+
+export interface MemoryCandidate {
+  id: string;
+  ruleKey: string;
+  kind: CandidateKind;
+  target: MemoryTarget;
+  content: string;
+  evidences: string[];
+  rule: DeadlineRule | null;
+  count: number;
+  status: CandidateStatus;
+  proposedBy: string;
+  memoryId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt: string | null;
+}
+
+interface CandidateRow {
+  id: string;
+  rule_key: string;
+  kind: string;
+  target: string;
+  content: string;
+  evidence_json: string;
+  rule_json: string | null;
+  count: number;
+  status: string;
+  proposed_by: string;
+  memory_id: string | null;
+  created_at: string;
+  updated_at: string;
+  decided_at: string | null;
+}
+
+// How many matching actions make a habit. Three is the smallest number that is not a coincidence
+// for a student who marks a handful of deadlines a week.
+export const DEADLINE_RULE_MIN = 3;
+export const PLAN_RHYTHM_MIN_TICKS = 8;
+export const PLAN_RHYTHM_MIN_SHARE = 0.4;
+// Panel actions are kept this long so habits that recur once a fortnight still add up.
+export const ACTION_RETENTION_DAYS = 180;
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function toCandidate(row: CandidateRow): MemoryCandidate {
+  return {
+    id: row.id,
+    ruleKey: row.rule_key,
+    kind: row.kind as CandidateKind,
+    target: row.target as MemoryTarget,
+    content: row.content,
+    evidences: parseJson<string[]>(row.evidence_json, []),
+    rule: parseJson<DeadlineRule | null>(row.rule_json, null),
+    count: Number(row.count),
+    status: row.status as CandidateStatus,
+    proposedBy: row.proposed_by,
+    memoryId: row.memory_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    decidedAt: row.decided_at,
+  };
+}
+
+function newId(): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  return `c_${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * The part of a deadline title that repeats across a series: lowercased, unit codes and numbers
+ * folded, punctuation dropped. "Week 3 attendance check-in" and "Week 11 Attendance Check-in"
+ * share "week # attendance check in".
+ */
+export function titleStem(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\b[a-z]{3,4}\d{4}\b/g, " ")
+    .replace(/\d+/g, "#")
+    .replace(/[^\p{L}#]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function ruleMatches(rule: DeadlineRule, item: { title?: string | null; course?: string | null }): boolean {
+  if (!item.title) return false;
+  if ((rule.course ?? null) !== (item.course ?? null)) return false;
+  return titleStem(item.title) === rule.stem;
+}
+
+export async function listCandidates(db: D1Database, status?: CandidateStatus): Promise<MemoryCandidate[]> {
+  try {
+    const stmt = status
+      ? db.prepare("SELECT * FROM memory_candidates WHERE status = ? ORDER BY updated_at DESC LIMIT 50").bind(status)
+      : db.prepare("SELECT * FROM memory_candidates ORDER BY updated_at DESC LIMIT 200");
+    const { results } = await stmt.all<CandidateRow>();
+    return results.map(toCandidate);
+  } catch {
+    // Before migration 0022 is applied the table does not exist; nothing to suggest yet.
+    return [];
+  }
+}
+
+/** Deadline rules the student accepted whose memory entry is still there. */
+export async function loadDeadlineRules(db: D1Database): Promise<Array<{ kind: "deadline.hide" | "deadline.done"; rule: DeadlineRule }>> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT c.kind, c.rule_json FROM memory_candidates c JOIN memory_items m ON m.id = c.memory_id
+         WHERE c.status = 'accepted' AND c.kind IN ('deadline.hide', 'deadline.done') AND m.deleted_at IS NULL`,
+      )
+      .all<{ kind: "deadline.hide" | "deadline.done"; rule_json: string | null }>();
+    return results.flatMap((row) => {
+      const rule = parseJson<DeadlineRule | null>(row.rule_json, null);
+      return rule ? [{ kind: row.kind, rule }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export interface ProposeInput {
+  ruleKey: string;
+  kind: CandidateKind;
+  target: MemoryTarget;
+  content: string;
+  evidences?: string[];
+  rule?: DeadlineRule | null;
+  count: number;
+  proposedBy?: string;
+}
+
+/**
+ * Adds a candidate, or refreshes a pending one with new evidence. A decided candidate is left
+ * alone: an accepted habit is already memory, and a rejected one must not come back.
+ */
+export async function proposeCandidate(db: D1Database, input: ProposeInput, now: Date): Promise<{ status: "added" | "updated" | "decided"; candidate: MemoryCandidate | null }> {
+  const at = now.toISOString();
+  const existing = await db.prepare("SELECT * FROM memory_candidates WHERE rule_key = ?").bind(input.ruleKey).first<CandidateRow>();
+  const evidence = JSON.stringify((input.evidences ?? []).slice(0, 8));
+  if (existing) {
+    if (existing.status !== "pending") return { status: "decided", candidate: toCandidate(existing) };
+    if (existing.content === input.content && Number(existing.count) === input.count) return { status: "updated", candidate: toCandidate(existing) };
+    await db
+      .prepare("UPDATE memory_candidates SET content = ?, evidence_json = ?, rule_json = ?, count = ?, updated_at = ? WHERE id = ?")
+      .bind(input.content, evidence, input.rule ? JSON.stringify(input.rule) : null, input.count, at, existing.id)
+      .run();
+    const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(existing.id).first<CandidateRow>();
+    return { status: "updated", candidate: row ? toCandidate(row) : null };
+  }
+  const id = newId();
+  await db
+    .prepare(
+      `INSERT INTO memory_candidates (id, rule_key, kind, target, content, evidence_json, rule_json, count, status, proposed_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    )
+    .bind(id, input.ruleKey, input.kind, input.target, input.content, evidence, input.rule ? JSON.stringify(input.rule) : null, input.count, input.proposedBy ?? "unicorn", at, at)
+    .run();
+  const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
+  return { status: "added", candidate: row ? toCandidate(row) : null };
+}
+
+/** A stable key for an agent's free-text proposal, so the same sentence is not offered twice. */
+export async function agentRuleKey(target: MemoryTarget, content: string): Promise<string> {
+  const normal = content.toLowerCase().replace(/\s+/g, " ").trim();
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${target}\n${normal}`));
+  return `agent:${[...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recording what the student does
+
+export interface DeadlineActionDetail {
+  source: string;
+  itemId: string;
+  mark: "done" | "ignored" | "clear";
+  title: string | null;
+  course: string | null;
+  kind: string | null;
+}
+
+export async function recordDeadlineAction(db: D1Database, activity: ActivityLog | undefined, source: string, itemId: string, mark: DeadlineActionDetail["mark"]): Promise<DeadlineActionDetail> {
+  const item = await db
+    .prepare("SELECT kind, title, course FROM items WHERE source = ? AND item_id = ?")
+    .bind(source, itemId)
+    .first<{ kind: string; title: string; course: string | null }>()
+    .catch(() => null);
+  const detail: DeadlineActionDetail = { source, itemId, mark, title: item?.title ?? null, course: item?.course ?? null, kind: item?.kind ?? null };
+  await activity?.record({ kind: "action", name: "deadline.mark", status: "ok", via: "panel", detail: { ...detail } }).catch(() => undefined);
+  return detail;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Counting rules
+
+interface ActionRow {
+  id: number;
+  at: string;
+  name: string;
+  detail_json: string | null;
+}
+
+async function recentRows(db: D1Database, where: string, binds: unknown[], since: Date): Promise<ActionRow[]> {
+  try {
+    const { results } = await db
+      .prepare(`SELECT id, at, name, detail_json FROM activity_log WHERE ${where} AND at >= ? ORDER BY id`)
+      .bind(...binds, since.toISOString())
+      .all<ActionRow>();
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+interface Group {
+  course: string | null;
+  stem: string;
+  example: string;
+  refs: string[];
+}
+
+/** Groups items by their latest mark, so an item hidden and then restored does not count. */
+export function deadlineGroups(rows: Array<{ detail: Partial<DeadlineActionDetail> }>): Record<"done" | "ignored", Group[]> {
+  const latest = new Map<string, Partial<DeadlineActionDetail>>();
+  for (const row of rows) {
+    const d = row.detail;
+    if (!d.source || !d.itemId) continue;
+    latest.set(`${d.source}:${d.itemId}`, d);
+  }
+  const out: Record<"done" | "ignored", Map<string, Group>> = { done: new Map(), ignored: new Map() };
+  for (const [ref, d] of latest) {
+    if ((d.mark !== "done" && d.mark !== "ignored") || !d.title) continue;
+    const stem = titleStem(d.title);
+    if (stem.replace(/[#\s]/g, "").length < 3) continue;
+    const key = `${d.course ?? ""}|${stem}`;
+    const group = out[d.mark].get(key) ?? { course: d.course ?? null, stem, example: d.title, refs: [] };
+    group.refs.push(ref);
+    out[d.mark].set(key, group);
+  }
+  return { done: [...out.done.values()], ignored: [...out.ignored.values()] };
+}
+
+function describe(group: Group): string {
+  const pattern = group.example.replace(/\d+/g, "N");
+  return `"${pattern}"${group.course ? ` in ${group.course}` : ""}`;
+}
+
+export async function detectDeadlineHabits(db: D1Database, now: Date): Promise<MemoryCandidate[]> {
+  const since = new Date(now.getTime() - ACTION_RETENTION_DAYS * 86_400_000);
+  const rows = await recentRows(db, "kind = 'action' AND name = 'deadline.mark'", [], since);
+  const groups = deadlineGroups(rows.map((row) => ({ detail: parseJson<Partial<DeadlineActionDetail>>(row.detail_json, {}) })));
+  const proposed: MemoryCandidate[] = [];
+  for (const group of groups.ignored) {
+    if (group.refs.length < DEADLINE_RULE_MIN) continue;
+    const result = await proposeCandidate(
+      db,
+      {
+        ruleKey: `deadline.hide:${group.course ?? ""}:${group.stem}`,
+        kind: "deadline.hide",
+        target: "corrections",
+        content: `${describe(group)} are not real deadlines for me; leave them out of deadlines and reminders.`,
+        evidences: group.refs,
+        rule: { course: group.course, stem: group.stem, example: group.example },
+        count: group.refs.length,
+      },
+      now,
+    );
+    if (result.candidate?.status === "pending") proposed.push(result.candidate);
+  }
+  for (const group of groups.done) {
+    if (group.refs.length < DEADLINE_RULE_MIN) continue;
+    const result = await proposeCandidate(
+      db,
+      {
+        ruleKey: `deadline.done:${group.course ?? ""}:${group.stem}`,
+        kind: "deadline.done",
+        target: "corrections",
+        content: `I hand in ${describe(group)} outside the LMS, so it never shows them as submitted; once one is past its date, count it as done.`,
+        evidences: group.refs,
+        rule: { course: group.course, stem: group.stem, example: group.example },
+        count: group.refs.length,
+      },
+      now,
+    );
+    if (result.candidate?.status === "pending") proposed.push(result.candidate);
+  }
+  return proposed;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function localSlot(at: string, timeZone: string): { day: string; part: string } | null {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", hour: "numeric", hourCycle: "h23" }).formatToParts(date);
+  const day = parts.find((p) => p.type === "weekday")?.value ?? "";
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
+  if (!WEEKDAYS.includes(day)) return null;
+  const part = hour < 5 ? "late night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  return { day, part };
+}
+
+/** When the student ticks plan tasks off: one slot that holds a large share is a habit. */
+export async function detectPlanRhythm(db: D1Database, now: Date, timeZone: string): Promise<MemoryCandidate | null> {
+  const since = new Date(now.getTime() - 60 * 86_400_000);
+  const rows = await recentRows(db, "kind = 'memory' AND name = 'plan' AND via = 'panel'", [], since);
+  const ticks = rows.filter((row) => parseJson<{ status?: string }>(row.detail_json, {}).status === "ticked");
+  if (ticks.length < PLAN_RHYTHM_MIN_TICKS) return null;
+  const counts = new Map<string, number>();
+  for (const row of ticks) {
+    const slot = localSlot(row.at, timeZone);
+    if (!slot) continue;
+    const key = `${slot.day}|${slot.part}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const [best, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+  if (!best || n / ticks.length < PLAN_RHYTHM_MIN_SHARE) return null;
+  const [day, part] = best.split("|") as [string, string];
+  const result = await proposeCandidate(
+    db,
+    {
+      ruleKey: `plan.rhythm:${day}:${part}`,
+      kind: "plan.rhythm",
+      target: "user",
+      content: `Usually works through the week's plan on ${day} ${part === "late night" ? "late at night" : `${part}s`} (${n} of the last ${ticks.length} tasks were ticked off then).`,
+      count: n,
+    },
+    now,
+  );
+  return result.candidate?.status === "pending" ? result.candidate : null;
+}
+
+/** Runs every counting rule; called at the end of each sync cycle. Never throws. */
+export async function detectHabits(db: D1Database, now: Date, timeZone: string): Promise<number> {
+  try {
+    const [deadlines, rhythm] = await Promise.all([detectDeadlineHabits(db, now), detectPlanRhythm(db, now, timeZone)]);
+    return deadlines.length + (rhythm ? 1 : 0);
+  } catch {
+    return 0;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The student's decision
+
+export class CandidateError extends Error {
+  constructor(
+    readonly code: "not_found" | "decided",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function decideCandidate(
+  db: D1Database,
+  memory: MemoryStore,
+  activity: ActivityLog | undefined,
+  id: string,
+  decision: "accept" | "reject",
+  now: Date,
+  edited?: string,
+): Promise<MemoryCandidate> {
+  const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
+  if (!row) throw new CandidateError("not_found", "That suggestion is gone.");
+  if (row.status !== "pending") throw new CandidateError("decided", "That suggestion was already answered.");
+  const candidate = toCandidate(row);
+  const at = now.toISOString();
+  if (decision === "reject") {
+    await db.prepare("UPDATE memory_candidates SET status = 'rejected', decided_at = ?, updated_at = ? WHERE id = ?").bind(at, at, id).run();
+    await activity?.record({ kind: "action", name: "suggestion.reject", status: "ok", via: "panel", detail: { id, kind: candidate.kind, content: candidate.content } }).catch(() => undefined);
+    return { ...candidate, status: "rejected", decidedAt: at };
+  }
+  const content = (edited ?? "").trim() || candidate.content;
+  const target = MEMORY_TARGETS[candidate.target] ? candidate.target : "notes";
+  const agent = candidate.proposedBy !== "unicorn";
+  const writer = {
+    author: agent ? ("agent" as const) : ("unicorn" as const),
+    actor: agent ? candidate.proposedBy : null,
+    via: "suggestion",
+    reason: `You accepted a habit noticed from ${candidate.count} of your actions`,
+  };
+  const result = await trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
+    writeMemory(memory, target, [{ action: "add", content, ...(candidate.evidences.length ? { evidences: candidate.evidences } : {}) }], { now, writer }),
+  );
+  const memoryId = result.touched[result.touched.length - 1] ?? null;
+  await db
+    .prepare("UPDATE memory_candidates SET status = 'accepted', content = ?, memory_id = ?, decided_at = ?, updated_at = ? WHERE id = ?")
+    .bind(content, memoryId, at, at, id)
+    .run();
+  return { ...candidate, content, status: "accepted", memoryId, decidedAt: at };
+}
+
+export async function handleCandidatePost(db: D1Database, memory: MemoryStore, activity: ActivityLog | undefined, form: FormData, now: Date): Promise<Response> {
+  const headers = { "cache-control": "no-store" };
+  const id = String(form.get("id") ?? "");
+  const decision = String(form.get("decision") ?? "");
+  const content = form.get("content");
+  if (!/^c_[0-9a-f]{8}$/.test(id) || (decision !== "accept" && decision !== "reject")) {
+    return Response.json({ ok: false, reason: "invalid" }, { status: 400, headers });
+  }
+  try {
+    const candidate = await decideCandidate(db, memory, activity, id, decision, now, typeof content === "string" ? content.slice(0, 1000) : undefined);
+    return Response.json({ ok: true, candidate }, { headers });
+  } catch (error) {
+    if (error instanceof CandidateError) return Response.json({ ok: false, reason: error.code, error: error.message }, { status: error.code === "not_found" ? 404 : 409, headers });
+    return Response.json({ ok: false, reason: "failed", error: error instanceof Error ? error.message : String(error) }, { status: 500, headers });
+  }
+}

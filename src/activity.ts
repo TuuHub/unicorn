@@ -8,7 +8,9 @@
 
 import { bumpActivityEpoch } from "./db-cache";
 
-export type ActivityKind = "tool" | "sync" | "memory" | "system";
+// "action": something the student did in the panel (marked a deadline, answered a suggestion),
+// kept longer than the rest so habits that recur every few weeks still add up (ADR-0058).
+export type ActivityKind = "tool" | "sync" | "memory" | "system" | "action";
 
 export interface CallerInfo {
   actor: string | null;
@@ -67,6 +69,7 @@ export interface ActivityLog {
 }
 
 export const ACTIVITY_RETENTION_DAYS = 30;
+export const PANEL_ACTION_RETENTION_DAYS = 180;
 const LONG_TEXT_KEYS = new Set(["content", "body", "text", "sql"]);
 const MAX_STRING = 160;
 // A memory row's added/removed entries are kept whole: the panel shows them for review and
@@ -270,9 +273,15 @@ export class D1ActivityLog implements ActivityLog {
     };
   }
 
-  async prune(olderThanDays: number, now: Date = this.now()): Promise<number> {
+  async prune(olderThanDays: number, now: Date = this.now(), keepPanelDays: number = PANEL_ACTION_RETENTION_DAYS): Promise<number> {
     const cutoff = new Date(now.getTime() - olderThanDays * 86_400_000).toISOString();
-    const result = await this.db.prepare("DELETE FROM activity_log WHERE at < ?").bind(cutoff).run();
+    const panelCutoff = new Date(now.getTime() - Math.max(olderThanDays, keepPanelDays) * 86_400_000).toISOString();
+    // What the student did in the panel (deadline marks, plan ticks) is what habits are learnt
+    // from, so it outlives the tool and sync rows.
+    const result = await this.db
+      .prepare("DELETE FROM activity_log WHERE at < ? AND (via IS NULL OR via != 'panel' OR at < ?)")
+      .bind(cutoff, panelCutoff)
+      .run();
     return result.meta.changes;
   }
 }
