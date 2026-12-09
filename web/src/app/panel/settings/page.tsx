@@ -61,12 +61,9 @@ const s = stylex.create({
     alignItems: "start",
   },
   srcCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    boxShadow: "0 1px 2px rgba(17,19,24,0.03)",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
     display: "flex",
     flexDirection: "column",
     overflow: "hidden",
@@ -253,12 +250,9 @@ const s = stylex.create({
   // Catalog panel (+ Add source)
   catalogWrap: {
     marginBottom: 18,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    overflow: "hidden",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
   },
   catalogHead: {
     display: "flex",
@@ -299,12 +293,9 @@ const s = stylex.create({
     gap: 16,
   },
   prefSection: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    overflow: "hidden",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
   },
   prefSecHead: {
     paddingTop: 12,

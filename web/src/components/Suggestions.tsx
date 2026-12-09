@@ -6,7 +6,7 @@ import { Repeat2 } from "lucide-react";
 import { dissolve } from "@/lib/dissolve";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors } from "@/styles/tokens.stylex";
 import type { SerializedSuggestion } from "@/types";
 
 // Habits learnt from what the student does (ADR-0058). Each one is a sentence they can keep or
@@ -97,7 +97,7 @@ export function Suggestions({
 
 const s = stylex.create({
   wrap: {
-    marginBottom: 20,
+    marginBottom: 28,
   },
   head: {
     display: "flex",
@@ -118,7 +118,7 @@ const s = stylex.create({
   },
   hint: {
     margin: 0,
-    marginBottom: 10,
+    marginBottom: 8,
     fontSize: 12,
     lineHeight: 1.5,
     color: colors.muted,
@@ -129,7 +129,6 @@ const s = stylex.create({
     padding: 0,
     display: "flex",
     flexDirection: "column",
-    gap: 8,
   },
   row: {
     display: "grid",
@@ -138,10 +137,9 @@ const s = stylex.create({
     columnGap: 10,
     rowGap: 8,
     paddingBlock: 10,
-    paddingInline: 12,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    boxShadow: colors.shadowCard,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
     "@media (max-width: 560px)": {
       gridTemplateColumns: "16px minmax(0, 1fr)",
     },

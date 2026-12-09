@@ -2,40 +2,30 @@ import * as stylex from "@stylexjs/stylex";
 import { colors, fonts, radii } from "./tokens.stylex";
 
 export const ui = stylex.create({
-  // Restrained architectural panel — flat surface with crisp 1px border, never puffy drop shadows
+  // Open layout: a section is a heading, a hairline and its content, straight on the page.
+  // No boxes, no rounded panels; only things that float (menus, dialogs, toasts) get a surface.
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
     minWidth: 0,
   },
   cardHead: {
-    paddingTop: 14,
-    paddingBottom: 0,
-    paddingLeft: 16,
-    paddingRight: 16,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
   },
   cardHeadRow: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    minHeight: 42,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 16,
-    paddingRight: 16,
+    minHeight: 32,
+    paddingBottom: 8,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
   },
   cardBody: {
-    paddingTop: 12,
-    paddingBottom: 14,
-    paddingLeft: 16,
-    paddingRight: 16,
+    paddingTop: 4,
   },
   cardTitle: {
     margin: 0,

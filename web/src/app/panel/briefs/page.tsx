@@ -73,8 +73,7 @@ const s = stylex.create({
     outlineOffset: -2,
   },
   itemActive: {
-    backgroundColor: { default: colors.surface, ":hover": colors.surface },
-    boxShadow: colors.shadowCard,
+    backgroundColor: { default: colors.control, ":hover": colors.control },
   },
   dot: {
     width: 6,

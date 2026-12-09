@@ -20,10 +20,10 @@ const s = stylex.create({
   list: {
     display: "flex",
     flexDirection: "column",
-    paddingTop: 6,
-    paddingBottom: 6,
-    paddingLeft: 6,
-    paddingRight: 6,
+    paddingTop: 4,
+    paddingBottom: 4,
+    marginLeft: -10,
+    marginRight: -10,
   },
   item: {
     borderRadius: radii.md,

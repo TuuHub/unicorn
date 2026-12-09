@@ -311,7 +311,9 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
   let operations: MemoryOperation[];
   let done: string;
   if (op === "add") {
-    operations = [{ action: "add", content }];
+    // Adding under a unit in the panel files the entry under that unit.
+    const course = String(form.get("course") ?? "").trim().toUpperCase();
+    operations = [{ action: "add", content, ...(/^[A-Z]{2,5}\d{3,5}[A-Z]?$/.test(course) ? { course } : {}) }];
     done = "added";
   } else if (op === "remove" || (op === "edit" && !content)) {
     operations = [{ action: "remove", ...byId }];

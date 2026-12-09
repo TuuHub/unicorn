@@ -76,7 +76,7 @@ describe("memory page", () => {
     );
 
     const page = await (await handlePanel(new Request(`${ORIGIN}/panel/memory`), runtime)).text();
-    expect(page).toContain("<strong>Claude</strong> <span class=\"muted\">edited About you</span>");
+    expect(page).toContain("<strong>Claude</strong> <span class=\"muted\">edited your profile</span>");
     expect(page).toContain("Year 3 IT");
     expect(page).not.toContain('role="meter"');
     const [change] = await activity.list({ kind: "memory" });
@@ -86,7 +86,7 @@ describe("memory page", () => {
     expect(await entries(memory, "user")).toEqual(["Year 2 IT"]);
 
     const after = await (await handlePanel(new Request(`${ORIGIN}/panel/memory`), runtime)).text();
-    expect(after).toContain("undid a change to About you");
+    expect(after).toContain("undid a change to your profile");
     expect(after).toContain("Undone</span>");
   });
 });
