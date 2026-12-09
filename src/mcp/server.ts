@@ -279,13 +279,16 @@ export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpD
         description: "The five views user-tool SQL may read from — columns plus one example row each — so an agent can write define_tool's SQL correctly on the first try.",
       },
       async () => {
-        const schema: Record<string, { columns: string[]; example: Record<string, unknown> | null }> = {};
-        for (const view of ALLOWED_VIEWS) {
-          const columns = await deps.db.prepare(`PRAGMA table_info(${view})`).all<{ name: string }>();
-          const example = await deps.db.prepare(`SELECT * FROM ${view} LIMIT 1`).first<Record<string, unknown>>();
-          schema[view] = { columns: columns.results.map((column) => column.name), example: example ?? null };
-        }
-        return jsonResult(schema);
+        const entries = await Promise.all(
+          ALLOWED_VIEWS.map(async (view) => {
+            const [columns, example] = await Promise.all([
+              deps.db.prepare(`PRAGMA table_info(${view})`).all<{ name: string }>(),
+              deps.db.prepare(`SELECT * FROM ${view} LIMIT 1`).first<Record<string, unknown>>(),
+            ]);
+            return [view, { columns: columns.results.map((column) => column.name), example: example ?? null }] as const;
+          }),
+        );
+        return jsonResult(Object.fromEntries(entries));
       },
     );
 

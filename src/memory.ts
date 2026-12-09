@@ -23,6 +23,8 @@ import {
   hasNonLatinScript,
 } from "./cross-lingual";
 
+import { bumpMemoryEpoch } from "./db-cache";
+
 export interface MemoryNote {
   domain: string;
   content: string;
@@ -763,6 +765,7 @@ export class D1MemoryStore implements MemoryItemStore {
         .bind(store, at),
     );
     await this.db.batch(statements);
+    bumpMemoryEpoch(this.db);
 
     // Best-effort embedding refresh when an embedder is wired (never blocks or fails writes).
     if (this.embedder && toEmbed.length > 0) {
@@ -793,6 +796,7 @@ export class D1MemoryStore implements MemoryItemStore {
     if (ids.length === 0) return;
     const at = this.now().toISOString();
     await this.db.batch(ids.map((id) => this.db.prepare("UPDATE memory_items SET last_used_at = ?, use_count = use_count + 1 WHERE id = ?").bind(at, id)));
+    bumpMemoryEpoch(this.db);
   }
 
   async history(id: string): Promise<MemoryHistoryEntry[]> {

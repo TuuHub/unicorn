@@ -34,6 +34,11 @@ import { asArray, asBoolean, asNumber, asOptionalNumber, asRecord, asString, toJ
 const PER_PAGE = 100;
 const COURSE_PAGE_CAP = 2;
 const PER_COURSE_PAGE_CAP = 2;
+const COURSE_CONCURRENCY = 4;
+const MAX_CONCURRENT_REQUESTS = 4;
+const MAX_RATE_LIMIT_RETRIES = 2;
+const DEFAULT_RETRY_DELAY_MS = 250;
+const MAX_RETRY_DELAY_MS = 2_000;
 const TIMEOUT_MS = 15_000;
 const DEFAULT_ANNOUNCEMENT_WINDOW_DAYS = 60;
 const DEFAULT_DISCUSSION_LIMIT = 30;
@@ -48,12 +53,81 @@ export interface CanvasPluginOptions {
   announcementWindowDays?: number;
   /** How many discussion topics per course to pull, most recent first. Default 30. */
   discussionLimit?: number;
+  /** Base backoff delay (ms) on Canvas 403/429 rate-limit retries. Default 250. */
+  retryDelayMs?: number;
 }
 
 class CanvasApiError extends Error {
-  constructor(readonly status: number, message: string) {
+  readonly code?: string;
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly rateLimited = false,
+  ) {
     super(message);
+    if (rateLimited) {
+      this.code = "rate_limited";
+    }
   }
+}
+
+export class RequestLimiter {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(private readonly maxConcurrent: number) {}
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.maxConcurrent) {
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    } else {
+      this.active += 1;
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = this.waiters.shift();
+      if (next) {
+        // Transfer the active permit directly to the queued waiter so an
+        // arriving caller cannot sneak in before the waiter resumes.
+        next();
+      } else {
+        this.active -= 1;
+      }
+    }
+  }
+}
+
+function isRateLimitResponse(response: Response, bodyText: string): boolean {
+  if (response.status === 429) {
+    return true;
+  }
+  if (response.status !== 403) {
+    return false;
+  }
+  const remaining = response.headers.get("x-rate-limit-remaining");
+  if (remaining !== null && remaining.trim() !== "") {
+    const parsed = Number(remaining);
+    if (Number.isFinite(parsed) && parsed <= 0) {
+      return true;
+    }
+  }
+  if (response.headers.get("retry-after") !== null) {
+    return true;
+  }
+  return /rate\s*limit\s*exceeded/i.test(bodyText);
+}
+
+function retryDelayFor(response: Response, attempt: number, baseMs: number): number {
+  if (baseMs <= 0) return 0;
+  const retryAfter = response.headers.get("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(MAX_RETRY_DELAY_MS, Math.round(seconds * 1000));
+    }
+  }
+  return Math.min(MAX_RETRY_DELAY_MS, baseMs * (attempt + 1));
 }
 
 export class CanvasPlugin implements Plugin {
@@ -64,7 +138,9 @@ export class CanvasPlugin implements Plugin {
   private readonly now: () => Date;
   private readonly announcementWindowDays: number;
   private readonly discussionLimit: number;
+  private readonly retryDelayMs: number;
   private readonly origin: string;
+  private readonly limiter = new RequestLimiter(MAX_CONCURRENT_REQUESTS);
 
   constructor(options: CanvasPluginOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, "");
@@ -79,6 +155,7 @@ export class CanvasPlugin implements Plugin {
     this.now = options.now ?? (() => new Date());
     this.announcementWindowDays = options.announcementWindowDays ?? DEFAULT_ANNOUNCEMENT_WINDOW_DAYS;
     this.discussionLimit = Math.min(Math.max(options.discussionLimit ?? DEFAULT_DISCUSSION_LIMIT, 1), 100);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
   }
 
   async pull(): Promise<ItemInput[]> {
@@ -94,23 +171,23 @@ export class CanvasPlugin implements Plugin {
     const announcementSince = new Date(
       this.now().getTime() - this.announcementWindowDays * 24 * 60 * 60 * 1000,
     ).toISOString();
+    const courseIds = courses.map((course) => asNumber(course.id));
 
-    const perCourseItems = await Promise.all(
-      courses.map((course) => this.pullCourse(asNumber(course.id), announcementSince)),
-    );
+    const [batchedAnnouncements, perCourseItems] = await Promise.all([
+      this.pullBatchedAnnouncements(courseIds, announcementSince),
+      mapWithConcurrency(courseIds, COURSE_CONCURRENCY, (courseId) => this.pullCourse(courseId)),
+    ]);
 
-    return [...courseItems, ...perCourseItems.flat()];
+    return [...courseItems, ...batchedAnnouncements, ...perCourseItems.flat()];
   }
 
-  private async pullCourse(courseId: number, announcementSince: string): Promise<ItemInput[]> {
-    const [assignments, announcements, discussions] = await Promise.all([
+  private async pullCourse(courseId: number): Promise<ItemInput[]> {
+    const [assignments, discussions] = await Promise.all([
       this.pullAssignments(courseId),
-      this.pullAnnouncements(courseId, announcementSince),
       this.pullDiscussions(courseId),
     ]);
     return [
       ...assignments.map((assignment) => this.mapAssignment(asRecord(assignment), courseId)),
-      ...announcements.map((announcement) => this.mapAnnouncement(asRecord(announcement), courseId)),
       ...discussions.map((topic) => this.mapDiscussion(asRecord(topic), courseId)),
     ];
   }
@@ -122,13 +199,65 @@ export class CanvasPlugin implements Plugin {
     return this.getAllPagesTolerant(url, courseId, "assignments");
   }
 
-  private async pullAnnouncements(courseId: number, since: string): Promise<unknown[]> {
+  // Batches all courses into a single Canvas `/api/v1/announcements` request via
+  // repeated `context_codes[]=course_<id>` parameters, cutting subrequests by N-1.
+  // Falls back to per-course fetches if the batched call fails (e.g. one archived/
+  // restricted course 403/404) OR hits the shared page cap with more pages left so
+  // one noisy course can never crowd out another course's announcements.
+  private async pullBatchedAnnouncements(courseIds: number[], since: string): Promise<ItemInput[]> {
+    if (courseIds.length === 0) {
+      return [];
+    }
+    if (courseIds.length === 1) {
+      return this.pullCourseAnnouncements(courseIds[0]!, since);
+    }
     const url = new URL(`${this.baseUrl}/api/v1/announcements`);
-    url.searchParams.set("context_codes[]", `course_${courseId}`);
+    for (const courseId of courseIds) {
+      url.searchParams.append("context_codes[]", `course_${courseId}`);
+    }
     url.searchParams.set("start_date", since);
     url.searchParams.set("active_only", "true");
     url.searchParams.set("per_page", String(PER_PAGE));
-    return this.getAllPagesTolerant(url, courseId, "announcements");
+    try {
+      const { items: raw, truncated } = await this.getAllPagesWithMeta(url, PER_COURSE_PAGE_CAP);
+      if (truncated) {
+        const perCourse = await mapWithConcurrency(courseIds, COURSE_CONCURRENCY, (courseId) =>
+          this.pullCourseAnnouncements(courseId, since),
+        );
+        return perCourse.flat();
+      }
+      return raw.map((entry) => {
+        const record = asRecord(entry);
+        const courseId = announcementCourseId(record, 0);
+        return this.mapAnnouncement(record, courseId);
+      });
+    } catch (error) {
+      if (error instanceof CanvasApiError && (error.status === 401 || error.rateLimited)) {
+        throw error;
+      }
+      const perCourse = await mapWithConcurrency(courseIds, COURSE_CONCURRENCY, (courseId) =>
+        this.pullCourseAnnouncements(courseId, since),
+      );
+      return perCourse.flat();
+    }
+  }
+
+  private async pullCourseAnnouncements(courseId: number, since: string): Promise<ItemInput[]> {
+    const url = new URL(`${this.baseUrl}/api/v1/announcements`);
+    url.searchParams.append("context_codes[]", `course_${courseId}`);
+    url.searchParams.set("start_date", since);
+    url.searchParams.set("active_only", "true");
+    url.searchParams.set("per_page", String(PER_PAGE));
+    try {
+      const raw = await this.getAllPages(url, PER_COURSE_PAGE_CAP);
+      return raw.map((entry) => this.mapAnnouncement(asRecord(entry), courseId));
+    } catch (error) {
+      if (error instanceof CanvasApiError && !error.rateLimited && (error.status === 403 || error.status === 404)) {
+        console.error(JSON.stringify({ event: "canvas_tab_disabled", courseId, endpoint: "announcements" }));
+        return [];
+      }
+      throw error;
+    }
   }
 
   private async pullDiscussions(courseId: number): Promise<unknown[]> {
@@ -141,15 +270,15 @@ export class CanvasPlugin implements Plugin {
     return topics.filter((topic) => !asBoolean(asRecord(topic).is_announcement)).slice(0, this.discussionLimit);
   }
 
-  // A 403 on a per-course endpoint means that course disabled the tab (or the
-  // student's role lacks that permission there) — skip it, don't fail the pull.
-  // A 401 (bad token) is not caught here: it propagates from getPage() and
-  // fails the whole pull, per ADR-0038.
+  // A non-rate-limited 403 or 404 on a per-course endpoint means that course
+  // disabled the tab (or the student's role lacks access there) — skip it,
+  // don't fail the pull. A 401 (bad token) or rate-limit 403/429 propagates
+  // from getPage() and fails the pull loudly.
   private async getAllPagesTolerant(url: URL, courseId: number, endpoint: string): Promise<unknown[]> {
     try {
       return await this.getAllPages(url, PER_COURSE_PAGE_CAP);
     } catch (error) {
-      if (error instanceof CanvasApiError && error.status === 403) {
+      if (error instanceof CanvasApiError && !error.rateLimited && (error.status === 403 || error.status === 404)) {
         console.error(JSON.stringify({ event: "canvas_tab_disabled", courseId, endpoint }));
         return [];
       }
@@ -158,6 +287,10 @@ export class CanvasPlugin implements Plugin {
   }
 
   private async getAllPages(initialUrl: URL, pageCap: number): Promise<unknown[]> {
+    return (await this.getAllPagesWithMeta(initialUrl, pageCap)).items;
+  }
+
+  private async getAllPagesWithMeta(initialUrl: URL, pageCap: number): Promise<{ items: unknown[]; truncated: boolean }> {
     const items: unknown[] = [];
     let next: string | null = initialUrl.toString();
     let pages = 0;
@@ -174,7 +307,7 @@ export class CanvasPlugin implements Plugin {
       }
       pages += 1;
     }
-    return items;
+    return { items, truncated: next !== null };
   }
 
   private isTrustedOrigin(url: string): boolean {
@@ -186,19 +319,43 @@ export class CanvasPlugin implements Plugin {
   }
 
   private async getPage(url: string): Promise<{ items: unknown[]; next: string | null }> {
-    const response = await this.fetcher(url, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` },
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (response.status === 401) {
-      throw new CanvasApiError(401, "Canvas authentication failed.");
+    for (let attempt = 0; ; attempt += 1) {
+      const outcome = await this.limiter.run(async () => {
+        const response = await this.fetcher(url, {
+          headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` },
+          redirect: "manual",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (response.status === 401) {
+          throw new CanvasApiError(401, "Canvas authentication failed.");
+        }
+        if (!response.ok) {
+          const bodyText =
+            response.status === 403 || response.status === 429 ? await response.text().catch(() => "") : "";
+          const rateLimited = isRateLimitResponse(response, bodyText);
+          if (rateLimited && attempt < MAX_RATE_LIMIT_RETRIES) {
+            return { retryAfterMs: retryDelayFor(response, attempt, this.retryDelayMs) } as const;
+          }
+          throw new CanvasApiError(
+            response.status,
+            rateLimited
+              ? `Canvas API rate limit exceeded (HTTP ${response.status}).`
+              : `Canvas API returned HTTP ${response.status}.`,
+            rateLimited,
+          );
+        }
+        const items = asArray(await response.json());
+        return { items, next: nextPageUrl(response.headers.get("link")) } as const;
+      });
+
+      if ("retryAfterMs" in outcome && outcome.retryAfterMs !== undefined) {
+        if (outcome.retryAfterMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, outcome.retryAfterMs));
+        }
+        continue;
+      }
+      return outcome as { items: unknown[]; next: string | null };
     }
-    if (!response.ok) {
-      throw new CanvasApiError(response.status, `Canvas API returned HTTP ${response.status}.`);
-    }
-    const items = asArray(await response.json());
-    return { items, next: nextPageUrl(response.headers.get("link")) };
   }
 
   private mapCourse(course: Record<string, unknown>): ItemInput {
@@ -340,6 +497,33 @@ export class CanvasPlugin implements Plugin {
       ],
     };
   }
+}
+
+function announcementCourseId(announcement: Record<string, unknown>, fallback: number): number {
+  const contextCode = asString(announcement.context_code);
+  const fromContext = /^course_(\d+)$/.exec(contextCode);
+  if (fromContext) {
+    return Number(fromContext[1]);
+  }
+  const htmlUrl = asString(announcement.html_url);
+  const fromUrl = /\/courses\/(\d+)\//.exec(htmlUrl);
+  if (fromUrl) {
+    return Number(fromUrl[1]);
+  }
+  return fallback;
+}
+
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      out[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
 function nextPageUrl(linkHeader: string | null): string | null {

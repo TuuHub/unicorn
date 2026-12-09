@@ -341,6 +341,14 @@ input[type="checkbox"] {
   transform: translateY(-4px);
 }
 
+.event-line,
+.deadline-item,
+details.item-row,
+.brief-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
 @media (max-width: 360px) {
   body {
     padding: var(--u-space-3);

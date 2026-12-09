@@ -184,14 +184,14 @@ describe("D1DoorRepository.course resolver", () => {
 });
 
 describe("D1DoorRepository.searchItems", () => {
-  it("quotes every token so quotes, *, AND, - and CJK never reach FTS5 as syntax", async () => {
+  it("quotes every token so quotes, *, AND, - and CJK never reach FTS5 as syntax, adding prefix * only on safe ASCII tokens", async () => {
     const { db, calls } = fakeDb([{ match: "FROM items_fts", rows: [itemRow()] }]);
     const repo = new D1DoorRepository(db);
 
     await repo.searchItems({ query: 'He said "AND" -x*', limit: 10 });
 
     const ftsCall = calls.find((c) => c.sql.includes("items_fts MATCH"));
-    expect(ftsCall?.values[0]).toBe('"He" "said" """AND""" "-x*"');
+    expect(ftsCall?.values[0]).toBe('"He"* "said"* """AND""" "-x*"');
   });
 
   it("falls back to LIKE, which also covers the CJK single/double-character tokenizer gap", async () => {

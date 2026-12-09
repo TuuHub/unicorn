@@ -1,6 +1,8 @@
 // Course resolver + structural labelling (ADR-0036). Pure functions here are
 // heavily unit-tested; labelStructure is the only function that touches D1.
 
+import { bumpDataEpoch } from "../db-cache";
+
 // A unit code: 2-5 letters then 3-5 digits, with an optional trailing letter
 // (e.g. "FIT2004", "COMP1511", "CHEM1011A"), allowing at most one separator
 // between the letters and digits (e.g. "FIT 2004"). Captured in three groups
@@ -212,7 +214,22 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     courseByKey.set(itemKey(row.source, row.item_id), courseCodeFor(row));
   }
 
-  const assessmentTitlesByCourse = new Map<string, string[]>();
+  const slugCache = new Map<string, string>();
+  const cachedSlug = (text: string): string => {
+    let slug = slugCache.get(text);
+    if (slug === undefined) {
+      slug = bucketSlug(text);
+      slugCache.set(text, slug);
+    }
+    return slug;
+  };
+
+  // Precompute assessment slugs per course once (O(T + A) instead of O(T * A)
+  // repeated NFKD normalizations and regex scans per thread).
+  const assessmentIndexByCourse = new Map<
+    string,
+    { exact: Map<string, string>; entries: Array<{ title: string; slug: string }> }
+  >();
   for (const row of candidateRows.results) {
     if (!ASSESSMENT_KINDS.has(row.kind)) {
       continue;
@@ -221,10 +238,56 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     if (!code) {
       continue;
     }
-    const titles = assessmentTitlesByCourse.get(code) ?? [];
-    titles.push(row.title);
-    assessmentTitlesByCourse.set(code, titles);
+    let index = assessmentIndexByCourse.get(code);
+    if (!index) {
+      index = { exact: new Map(), entries: [] };
+      assessmentIndexByCourse.set(code, index);
+    }
+    const slug = cachedSlug(row.title);
+    if (slug && !index.exact.has(slug)) {
+      index.exact.set(slug, row.title);
+    }
+    index.entries.push({ title: row.title, slug });
   }
+
+  const categoryMatchCache = new Map<string, string | null>();
+  const matchCategory = (code: string, category: string): string | null => {
+    const cacheKey = `${code}\u0000${category}`;
+    const cached = categoryMatchCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const index = assessmentIndexByCourse.get(code);
+    if (!index) {
+      categoryMatchCache.set(cacheKey, null);
+      return null;
+    }
+    const categorySlug = cachedSlug(category);
+    if (!categorySlug) {
+      categoryMatchCache.set(cacheKey, null);
+      return null;
+    }
+    const exact = index.exact.get(categorySlug);
+    if (exact !== undefined) {
+      categoryMatchCache.set(cacheKey, exact);
+      return exact;
+    }
+    let matchedTitle: string | null = null;
+    let prefixCount = 0;
+    const categoryPrefix = `${categorySlug}-`;
+    for (const entry of index.entries) {
+      if (entry.slug.startsWith(categoryPrefix) || categorySlug.startsWith(`${entry.slug}-`)) {
+        prefixCount += 1;
+        if (prefixCount > 1) {
+          matchedTitle = null;
+          break;
+        }
+        matchedTitle = entry.title;
+      }
+    }
+    categoryMatchCache.set(cacheKey, matchedTitle);
+    return matchedTitle;
+  };
 
   const updates: Array<{ source: string; itemId: string; course: string; bucket: string }> = [];
   for (const row of candidateRows.results) {
@@ -237,11 +300,11 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     let bucket: string;
     // A grade shares its assessment's bucket: both are named after the activity.
     if (ASSESSMENT_KINDS.has(row.kind) || row.kind === "grade") {
-      bucket = `course/${code}/${bucketSlug(row.title)}`;
+      bucket = `course/${code}/${cachedSlug(row.title)}`;
     } else if (row.kind === "thread") {
       const category = categoryByItem.get(key);
-      const matched = category ? matchCategoryToAssessment(category, assessmentTitlesByCourse.get(code) ?? []) : null;
-      bucket = matched ? `course/${code}/${bucketSlug(matched)}` : `course/${code}/general`;
+      const matched = category ? matchCategory(code, category) : null;
+      bucket = matched ? `course/${code}/${cachedSlug(matched)}` : `course/${code}/general`;
     } else {
       bucket = `course/${code}/general`;
     }
@@ -258,12 +321,13 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     return { labeled: 0 };
   }
 
-  await db.batch(
-    updates.map((update) =>
-      db
-        .prepare(`UPDATE items SET course = ?, bucket = ?, labeled_by = 'structure' WHERE source = ? AND item_id = ?`)
-        .bind(update.course, update.bucket, update.source, update.itemId),
-    ),
-  );
+  const updateStmt = db.prepare(`UPDATE items SET course = ?, bucket = ?, labeled_by = 'structure' WHERE source = ? AND item_id = ?`);
+  for (let offset = 0; offset < updates.length; offset += 200) {
+    const chunk = updates.slice(offset, offset + 200);
+    await db.batch(
+      chunk.map((update) => updateStmt.bind(update.course, update.bucket, update.source, update.itemId)),
+    );
+  }
+  bumpDataEpoch(db);
   return { labeled: updates.length };
 }

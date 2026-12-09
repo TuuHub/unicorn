@@ -6,11 +6,36 @@
 // Dual-mode module: see markdown.js for why this file also runs as a plain
 // inlined script.
 
+const DATE_FMT_CACHE = new Map();
+const DAY_KEY_FMT_CACHE = new Map();
+let cachedRtf = null;
+
+function getDateTimeFormat(timezone, options) {
+  const key = `${timezone || ""}|${options ? JSON.stringify(options) : ""}`;
+  let fmt = DATE_FMT_CACHE.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(undefined, { timeZone: timezone || undefined, ...options });
+    if (DATE_FMT_CACHE.size >= 128) {
+      const oldest = DATE_FMT_CACHE.keys().next().value;
+      if (oldest !== undefined) DATE_FMT_CACHE.delete(oldest);
+    }
+    DATE_FMT_CACHE.set(key, fmt);
+  }
+  return fmt;
+}
+
+function getRelativeTimeFormat() {
+  if (!cachedRtf) {
+    cachedRtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  }
+  return cachedRtf;
+}
+
 export function formatDateTime(iso, timezone, options) {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, { timeZone: timezone || undefined, ...options }).format(date);
+  return getDateTimeFormat(timezone, options).format(date);
 }
 
 const RELATIVE_UNITS = [
@@ -33,7 +58,7 @@ export function formatRelativeTime(iso, now, timezone, pastFacing) {
   if (Number.isNaN(then.getTime())) return null;
   const reference = now instanceof Date ? now : new Date();
   const diffSeconds = (then.getTime() - reference.getTime()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = getRelativeTimeFormat();
   if (pastFacing && diffSeconds > 0) return rtf.format(0, "second");
   for (const [unit, secondsInUnit] of RELATIVE_UNITS) {
     if (Math.abs(diffSeconds) >= secondsInUnit) {
@@ -46,12 +71,22 @@ export function formatRelativeTime(iso, now, timezone, pastFacing) {
 // A stable, locale-independent calendar-day key ("2026-09-26"), for grouping
 // and comparing dates without a timezone-sensitive Date subtraction.
 function dayKey(date, timezone) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone || undefined,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  const key = timezone || "";
+  let fmt = DAY_KEY_FMT_CACHE.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone || undefined,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    if (DAY_KEY_FMT_CACHE.size >= 64) {
+      const oldest = DAY_KEY_FMT_CACHE.keys().next().value;
+      if (oldest !== undefined) DAY_KEY_FMT_CACHE.delete(oldest);
+    }
+    DAY_KEY_FMT_CACHE.set(key, fmt);
+  }
+  return fmt.format(date);
 }
 
 function daysBetween(fromKey, toKey) {
@@ -69,7 +104,7 @@ export function dayLabel(iso, now, timezone) {
   const diffDays = daysBetween(today, key);
   if (diffDays === 1) return "Tomorrow";
   if (diffDays > 1 && diffDays < 7) {
-    return new Intl.DateTimeFormat(undefined, { timeZone: timezone || undefined, weekday: "long" }).format(date);
+    return getDateTimeFormat(timezone, { weekday: "long" }).format(date);
   }
   const sameYear = key.slice(0, 4) === today.slice(0, 4);
   return formatDateTime(iso, timezone, { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });

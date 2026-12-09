@@ -4,10 +4,26 @@
 // with a deterministic "Next:" line suggesting concrete follow-up calls.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  CallToolRequestSchema,
+  GetPromptRequestSchema,
+  InitializeRequestSchema,
+  JSONRPCMessageSchema,
+  JSONRPCNotificationSchema,
+  JSONRPCRequestSchema,
+  LATEST_PROTOCOL_VERSION,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  PingRequestSchema,
+  ReadResourceRequestSchema,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { BriefStore } from "../briefs";
 import { routineBriefId } from "../briefs";
 import { CORRECTIONS_DOMAIN, type CorrectionResult, recordCorrection } from "../corrections";
+import { canCacheAcrossRequests, getTenantCache } from "../db-cache";
 import { localDateParts } from "../digest";
 import { ASSESSMENT_KINDS } from "../kernel/courses";
 import type { JsonValue } from "../kernel/types";
@@ -35,8 +51,8 @@ import {
   type StatusView,
 } from "./door-contracts";
 import type { DoorRepository, LabelItemInput } from "./door-repository";
-import { registerWidgetResources, widgetToolMeta } from "../widgets";
-import { registerUserTools } from "../tools/user-tools";
+import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
+import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
   findRejectedAdd,
   MEMORY_TARGETS,
@@ -82,6 +98,14 @@ export interface DoorDeps {
   // called it. Optional so unit tests that don't care stay unchanged.
   activity?: ActivityLog;
   caller?: CallerInfo;
+  // Stateless HTTP fast-path hints (set by handleDoor in src/index.ts): lets
+  // createDoorMcpServer skip building instructions, reading memory, or loading
+  // user_tools when the incoming JSON-RPC method does not need them.
+  rpcMethod?: string;
+  rpcToolName?: string;
+  // Optional Cloudflare/hosted ExecutionContext.waitUntil hook to record
+  // activity_log rows off the critical response path.
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 // ADR-0047: the door's system prompt is prompts/SOUL.md (compiled to src/soul.generated.ts)
@@ -129,132 +153,147 @@ function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: 
   return [header, ...lines].join("\n");
 }
 
+// Tools whose own output is memory — no nudge appended to them.
+const NO_NUDGE = new Set(["get_memory", "memory", "memory_search", "remember"]);
+
 // ADR-0057: notes about a unit with something due in the next week rank first in the snapshot.
 async function focusCourses(repo: DoorRepository, now: Date): Promise<string[]> {
   const upcoming = await repo.upcoming({ days: 7, includeOverdue: false, now }).catch(() => []);
   return [...new Set(upcoming.map((item) => item.course).filter((code): code is string => Boolean(code)))];
 }
 
-// Tools whose own output is memory — no nudge appended to them.
-const NO_NUDGE = new Set(["get_memory", "memory", "memory_search", "remember"]);
+interface DoorToolResult {
+  [key: string]: unknown;
+  content: Array<{ type: "text"; text: string }>;
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}
 
-// Async because registering ADR-0035 user tools means re-listing user_tools
-// from D1 before the server starts handling requests — see the marked call
-// below. Every caller already awaits somewhere in the same async function
-// (src/index.ts's fetch handler, tests/mcp-door.test.ts's connectClient), so
-// this stays a one-line ripple, not a redesign.
-export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
-  const now = () => (deps.now ? deps.now() : new Date());
-  const [initialMemoryViews, feedback, focus] = await Promise.all([
-    readAllMemory(deps.memory).catch((): MemoryView[] => []),
-    readMemoryFeedback(deps.activity),
-    focusCourses(deps.repo, now()),
-  ]);
-  let memoryViews = initialMemoryViews;
-  const server = new McpServer(
-    { name: "unicorn-door", version: "0.4.0" },
-    { instructions: buildInstructions(memoryViews, now(), feedback.rejections, focus) },
-  );
-  instrumentTools(server, deps, panelEditNudge(feedback, now()) ?? memoryNudge(memoryViews, now()));
-  const who = { actor: deps.caller?.actor ?? null, via: deps.caller?.via ?? null };
+interface DoorExecutionContext {
+  deps: DoorDeps;
+  now: () => Date;
+  who: { actor: string | null; via: string | null };
+  getMemoryViews: () => Promise<MemoryView[]>;
+  invalidateMemoryViews: () => void;
+  getFeedback: () => Promise<MemoryFeedback>;
+  getNudge: () => Promise<string>;
+}
 
-  registerWidgetResources(server);
+interface BuiltinToolSpec {
+  name: string;
+  annotations: typeof READ_ONLY | typeof WRITE;
+  description: string;
+  inputShape: Record<string, z.ZodTypeAny>;
+  validator: z.ZodObject<Record<string, z.ZodTypeAny>>;
+  _meta?: Record<string, unknown>;
+  execute(args: Record<string, unknown>, ctx: DoorExecutionContext): Promise<DoorToolResult>;
+}
 
-  server.registerTool(
-    "get_briefs",
-    {
-      annotations: READ_ONLY,
-      description:
-        "List briefs — durable output written by write_brief, from playbooks or the scheduler (digests, weekly plans, forum summaries, triage notes). Defaults to unread only. Call at the start of a session and whenever the user asks what is new. Do not use for live course data — use course/life/upcoming for that.",
-      inputSchema: {
-        unreadOnly: z.boolean().optional().default(true).describe("false to also see already-read briefs."),
-        limit: z.number().int().positive().max(100).optional().default(20),
-      },
-      _meta: widgetToolMeta("briefCard"),
+function defineBuiltinTool<Shape extends Record<string, z.ZodTypeAny>>(spec: {
+  name: string;
+  annotations: typeof READ_ONLY | typeof WRITE;
+  description: string;
+  inputShape: Shape;
+  _meta?: Record<string, unknown>;
+  execute(args: z.infer<z.ZodObject<Shape>>, ctx: DoorExecutionContext): Promise<DoorToolResult>;
+}): BuiltinToolSpec {
+  const validator = z.object(spec.inputShape);
+  return {
+    name: spec.name,
+    annotations: spec.annotations,
+    description: spec.description,
+    inputShape: spec.inputShape,
+    validator: validator as unknown as z.ZodObject<Record<string, z.ZodTypeAny>>,
+    _meta: spec._meta,
+    execute: spec.execute as BuiltinToolSpec["execute"],
+  };
+}
+
+// Module-level pre-compiled built-in tool registry: schemas, Zod validators,
+// descriptions, and widget _meta are constructed ONCE per isolate/process and
+// shared across both the stateless HTTP fast path and McpServer instances.
+const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
+  defineBuiltinTool({
+    name: "get_briefs",
+    annotations: READ_ONLY,
+    description:
+      "List briefs — durable output written by write_brief, from playbooks or the scheduler (digests, weekly plans, forum summaries, triage notes). Defaults to unread only. Call at the start of a session and whenever the user asks what is new. Do not use for live course data — use course/life/upcoming for that.",
+    inputShape: {
+      unreadOnly: z.boolean().optional().default(true).describe("false to also see already-read briefs."),
+      limit: z.number().int().positive().max(100).optional().default(20),
     },
-    async ({ unreadOnly, limit }) => {
+    _meta: widgetToolMeta("briefCard"),
+    async execute({ unreadOnly, limit }, { deps }) {
       const [briefs, unread] = await Promise.all([
         deps.briefs.list({ unreadOnly, limit }),
-        deps.briefs.list({ unreadOnly: true, limit: 10000 }),
+        deps.briefs.countUnread
+          ? deps.briefs.countUnread()
+          : deps.briefs.list({ unreadOnly: true, limit: 10000 }).then((items) => items.length),
       ]);
-      const list: BriefList = { briefs, unread: unread.length };
+      const list: BriefList = { briefs, unread };
       return toolResult(list, renderBriefList(list));
     },
-  );
-
-  server.registerTool(
-    "ack_briefs",
-    {
-      annotations: WRITE,
-      description: "Mark briefs as read by id, so get_briefs stops returning them by default. Call after showing a brief to the user. Never deletes anything.",
-      inputSchema: { ids: z.array(z.string().trim().min(1)).min(1).max(100).describe("Brief ids, as returned by get_briefs.") },
-    },
-    async ({ ids }) => {
+  }),
+  defineBuiltinTool({
+    name: "ack_briefs",
+    annotations: WRITE,
+    description: "Mark briefs as read by id, so get_briefs stops returning them by default. Call after showing a brief to the user. Never deletes anything.",
+    inputShape: { ids: z.array(z.string().trim().min(1)).min(1).max(100).describe("Brief ids, as returned by get_briefs.") },
+    async execute({ ids }, { deps }) {
       const acknowledged = await deps.briefs.markRead(ids);
       const text = [`Marked ${acknowledged} of ${ids.length} brief${ids.length === 1 ? "" : "s"} as read.`, nextLine(["get_briefs({})"])].join("\n\n");
       return toolResult({ acknowledged }, text);
     },
-  );
-
-  server.registerTool(
-    "write_brief",
-    {
-      annotations: WRITE,
-      description:
-        "Record a routine's finished output as a durable brief that get_briefs will surface. Idempotent on idempotencyKey — a retried call with the same key is a no-op, so always call it even when unsure if this is a repeat. Use this to file playbook output, not for ad-hoc notes (use remember for those).",
-      inputSchema: {
-        kind: z
-          .string()
-          .trim()
-          .max(40)
-          .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "kind must be a kebab-case slug, e.g. \"forum-brief\".")
-          .describe("Kebab-case label for what wrote this, e.g. \"weekly-plan\" or \"forum-brief\"."),
-        subject: z.string().trim().min(1).max(200).describe("What this brief is about, e.g. an ISO week or a course code."),
-        title: z.string().trim().min(1).max(200),
-        body: z.string().min(1).max(20000).describe("Markdown body, shown in full by get_briefs."),
-        idempotencyKey: z.string().trim().min(1).max(200).describe("Stable across retries of the same run (e.g. the ISO week or a cursor value). A repeat is a no-op."),
-      },
+  }),
+  defineBuiltinTool({
+    name: "write_brief",
+    annotations: WRITE,
+    description:
+      "Record a routine's finished output as a durable brief that get_briefs will surface. Idempotent on idempotencyKey — a retried call with the same key is a no-op, so always call it even when unsure if this is a repeat. Use this to file playbook output, not for ad-hoc notes (use remember for those).",
+    inputShape: {
+      kind: z
+        .string()
+        .trim()
+        .max(40)
+        .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'kind must be a kebab-case slug, e.g. "forum-brief".')
+        .describe('Kebab-case label for what wrote this, e.g. "weekly-plan" or "forum-brief".'),
+      subject: z.string().trim().min(1).max(200).describe("What this brief is about, e.g. an ISO week or a course code."),
+      title: z.string().trim().min(1).max(200),
+      body: z.string().min(1).max(20000).describe("Markdown body, shown in full by get_briefs."),
+      idempotencyKey: z.string().trim().min(1).max(200).describe("Stable across retries of the same run (e.g. the ISO week or a cursor value). A repeat is a no-op."),
     },
-    async ({ kind, subject, title, body, idempotencyKey }) => {
+    async execute({ kind, subject, title, body, idempotencyKey }, { deps }) {
       const brief = await deps.briefs.insert({ id: routineBriefId(kind, idempotencyKey), kind, subject, title, body });
       const text = [`Filed brief [${brief.id}] "${brief.title}" (created ${brief.createdAt}).`, nextLine(["get_briefs({unreadOnly:false})"])].join("\n\n");
       return toolResult(brief, text);
     },
-  );
-
-  server.registerTool(
-    "changes_since",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Page through what changed since a cursor: new items, deadline/state/grade/content changes, staff notices. Omit cursor for the latest 20 changes. Pass the returned nextCursor back to page forward. Do not use for current state — use course/life/upcoming for that.",
-      inputSchema: {
-        cursor: z.string().trim().regex(/^\d+$/).optional().describe("The nextCursor from a previous call. Omit on the first call."),
-        limit: z.number().int().positive().max(500).optional().default(100),
-        course: z.string().trim().min(1).optional().describe("Unit code, e.g. \"FIT3175\", to only see that course's changes."),
-        types: z.array(z.string().trim().min(1)).optional().describe("Restrict to these change types, e.g. [\"deadline.changed\",\"notice.posted\"]. Legacy type names also work."),
-      },
-      _meta: widgetToolMeta("changesFeed"),
+  }),
+  defineBuiltinTool({
+    name: "changes_since",
+    annotations: READ_ONLY,
+    description:
+      "Page through what changed since a cursor: new items, deadline/state/grade/content changes, staff notices. Omit cursor for the latest 20 changes. Pass the returned nextCursor back to page forward. Do not use for current state — use course/life/upcoming for that.",
+    inputShape: {
+      cursor: z.string().trim().regex(/^\d+$/).optional().describe("The nextCursor from a previous call. Omit on the first call."),
+      limit: z.number().int().positive().max(500).optional().default(100),
+      course: z.string().trim().min(1).optional().describe('Unit code, e.g. "FIT3175", to only see that course\'s changes.'),
+      types: z.array(z.string().trim().min(1)).optional().describe('Restrict to these change types, e.g. ["deadline.changed","notice.posted"]. Legacy type names also work.'),
     },
-    async ({ cursor, limit, course, types }) => {
-      const page = await deps.repo.changesSince({ cursor, limit, course, types });
-      const tz = await timezoneOf(deps);
+    _meta: widgetToolMeta("changesFeed"),
+    async execute({ cursor, limit, course, types }, { deps }) {
+      const [page, tz] = await Promise.all([deps.repo.changesSince({ cursor, limit, course, types }), timezoneOf(deps)]);
       return toolResult(page, renderChangesPage(page, tz));
     },
-  );
-
-  server.registerTool(
-    "course",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Get one course's assignment buckets (with due dates, submission state, staff answers) and general notices, resolved from a unit code. Returns ambiguous:true with every match when more than one offering fits — never guesses. Do not use for non-course items — use life() for those.",
-      inputSchema: { code: z.string().trim().min(1).max(20).describe("A unit code, e.g. \"FIT3175\".") },
-      _meta: widgetToolMeta("courseView"),
-    },
-    async ({ code }) => {
-      const view = await deps.repo.course(code);
-      const tz = await timezoneOf(deps);
+  }),
+  defineBuiltinTool({
+    name: "course",
+    annotations: READ_ONLY,
+    description:
+      "Get one course's assignment buckets (with due dates, submission state, staff answers) and general notices, resolved from a unit code. Returns ambiguous:true with every match when more than one offering fits — never guesses. Do not use for non-course items — use life() for those.",
+    inputShape: { code: z.string().trim().min(1).max(20).describe('A unit code, e.g. "FIT3175".') },
+    _meta: widgetToolMeta("courseView"),
+    async execute({ code }, { deps, now, getMemoryViews }) {
+      const [view, tz, memoryViews] = await Promise.all([deps.repo.course(code), timezoneOf(deps), getMemoryViews()]);
       let text = renderCourseView(view, tz);
       if (view.code && !view.ambiguous) {
         const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [view.code], now(), { limit: 3 });
@@ -262,62 +301,54 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       }
       return toolResult(view, text);
     },
-  );
-
-  server.registerTool(
-    "life",
-    {
-      annotations: READ_ONLY,
-      description: "Get non-course items grouped into life/events, life/admin, life/other, plus anything not yet labelled. Do not use for course work — use course(code) for that.",
-      inputSchema: {},
-    },
-    async () => {
-      const view = await deps.repo.life();
-      const tz = await timezoneOf(deps);
+  }),
+  defineBuiltinTool({
+    name: "life",
+    annotations: READ_ONLY,
+    description: "Get non-course items grouped into life/events, life/admin, life/other, plus anything not yet labelled. Do not use for course work — use course(code) for that.",
+    inputShape: {},
+    async execute(_args, { deps }) {
+      const [view, tz] = await Promise.all([deps.repo.life(), timezoneOf(deps)]);
       return toolResult(view, renderLifeView(view, tz));
     },
-  );
-
-  server.registerTool(
-    "search_items",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Full-text search item titles and bodies across every source, with automatic cross-lingual expansion (Chinese/Japanese/Korean/synonym queries match English Moodle/Ed items). Use to find a specific item by name when you don't already have its course or a due-date window. For deadlines use upcoming instead.",
-      inputSchema: {
-        query: z.string().trim().min(1).max(200),
-        kind: z.string().trim().min(1).optional().describe("Restrict to one kind, e.g. \"assessment\" or \"thread\"."),
-        course: z.string().trim().min(1).optional(),
-        since: z.string().trim().min(1).optional().describe("ISO timestamp; only items at or after this."),
-        limit: z.number().int().positive().max(100).optional().default(20),
-      },
-      _meta: widgetToolMeta("deadlineTimeline"),
+  }),
+  defineBuiltinTool({
+    name: "search_items",
+    annotations: READ_ONLY,
+    description:
+      "Full-text search item titles and bodies across every source, with automatic cross-lingual expansion (Chinese/Japanese/Korean/synonym queries match English Moodle/Ed items). Use to find a specific item by name when you don't already have its course or a due-date window. For deadlines use upcoming instead.",
+    inputShape: {
+      query: z.string().trim().min(1).max(200),
+      kind: z.string().trim().min(1).optional().describe('Restrict to one kind, e.g. "assessment" or "thread".'),
+      course: z.string().trim().min(1).optional(),
+      since: z.string().trim().min(1).optional().describe("ISO timestamp; only items at or after this."),
+      limit: z.number().int().positive().max(100).optional().default(20),
     },
-    async ({ query, kind, course, since, limit }) => {
-      const items = await deps.repo.searchItems({ query, kind, course, since, limit });
-      const tz = await timezoneOf(deps);
+    _meta: widgetToolMeta("deadlineTimeline"),
+    async execute({ query, kind, course, since, limit }, { deps }) {
+      const [items, tz] = await Promise.all([deps.repo.searchItems({ query, kind, course, since, limit }), timezoneOf(deps)]);
       const list: ItemList = { query, items };
       return toolResult(list, renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query)));
     },
-  );
-
-  server.registerTool(
-    "upcoming",
-    {
-      annotations: READ_ONLY,
-      description:
-        "List items with a deadline in the next N days across every course, ordered by due date. Set includeOverdue to also see missed deadlines from the last 90 days. Use this for \"what's due\" questions rather than searching each course individually.",
-      inputSchema: {
-        days: z.number().int().positive().max(180).optional().default(14),
-        course: z.string().trim().min(1).optional(),
-        includeOverdue: z.boolean().optional().default(false),
-      },
-      _meta: widgetToolMeta("deadlineTimeline"),
+  }),
+  defineBuiltinTool({
+    name: "upcoming",
+    annotations: READ_ONLY,
+    description:
+      'List items with a deadline in the next N days across every course, ordered by due date. Set includeOverdue to also see missed deadlines from the last 90 days. Use this for "what\'s due" questions rather than searching each course individually.',
+    inputShape: {
+      days: z.number().int().positive().max(180).optional().default(14),
+      course: z.string().trim().min(1).optional(),
+      includeOverdue: z.boolean().optional().default(false),
     },
-    async ({ days, course, includeOverdue }) => {
-      const currentNow = deps.now ? deps.now() : new Date();
-      const items = await deps.repo.upcoming({ days, course, includeOverdue, now: currentNow });
-      const tz = await timezoneOf(deps);
+    _meta: widgetToolMeta("deadlineTimeline"),
+    async execute({ days, course, includeOverdue }, { deps, now, getMemoryViews }) {
+      const currentNow = now();
+      const [items, tz, memoryViews] = await Promise.all([
+        deps.repo.upcoming({ days, course, includeOverdue, now: currentNow }),
+        timezoneOf(deps),
+        getMemoryViews(),
+      ]);
       const list: ItemList = { query: null, items };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
@@ -325,102 +356,88 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       return toolResult(list, text);
     },
-  );
-
-  server.registerTool(
-    "get_plan",
-    {
-      annotations: READ_ONLY,
-      description:
-        'Read the saved plan for a week or one assignment. subject is an ISO week like "2026-W39" for kind "weekly", or exactly "<source>:<itemId>" for kind "assignment" (matching what upcoming/search_items return). A null plan means none exists yet — not an error.',
-      inputSchema: { kind: z.enum(["weekly", "assignment"]), subject: z.string().trim().min(1).max(200) },
-      _meta: widgetToolMeta("planChecklist"),
-    },
-    async ({ kind, subject }) => {
+  }),
+  defineBuiltinTool({
+    name: "get_plan",
+    annotations: READ_ONLY,
+    description:
+      'Read the saved plan for a week or one assignment. subject is an ISO week like "2026-W39" for kind "weekly", or exactly "<source>:<itemId>" for kind "assignment" (matching what upcoming/search_items return). A null plan means none exists yet — not an error.',
+    inputShape: { kind: z.enum(["weekly", "assignment"]), subject: z.string().trim().min(1).max(200) },
+    _meta: widgetToolMeta("planChecklist"),
+    async execute({ kind, subject }, { deps }) {
       const plan = await deps.repo.getPlan(kind, subject);
       const result: PlanResult = { plan };
       return toolResult(result, renderPlanResult(result, kind, subject));
     },
-  );
-
-  server.registerTool(
-    "save_plan",
-    {
-      annotations: WRITE,
-      description:
-        "Save or overwrite the plan for a week or one assignment. Replaces the whole content — call get_plan first if you want to edit rather than replace. content is markdown; use GitHub task syntax (\"- [ ] text\") for checklist lines.",
-      inputSchema: {
-        kind: z.enum(["weekly", "assignment"]),
-        subject: z.string().trim().min(1).max(200),
-        content: z.string().min(1).max(20000),
-      },
-      _meta: widgetToolMeta("planChecklist"),
+  }),
+  defineBuiltinTool({
+    name: "save_plan",
+    annotations: WRITE,
+    description:
+      'Save or overwrite the plan for a week or one assignment. Replaces the whole content — call get_plan first if you want to edit rather than replace. content is markdown; use GitHub task syntax ("- [ ] text") for checklist lines.',
+    inputShape: {
+      kind: z.enum(["weekly", "assignment"]),
+      subject: z.string().trim().min(1).max(200),
+      content: z.string().min(1).max(20000),
     },
-    async ({ kind, subject, content }) => {
+    _meta: widgetToolMeta("planChecklist"),
+    async execute({ kind, subject, content }, { deps }) {
       const plan = await deps.repo.savePlan(kind, subject, content);
       const result: PlanResult = { plan };
       const text = [`Saved ${kind} plan for "${subject}" (updated ${plan.updatedAt}).`, plan.content, nextLine([`get_plan({kind:"${kind}", subject:"${subject}"})`])].join("\n\n");
       return toolResult(result, text);
     },
-  );
-
-  server.registerTool(
-    "remember",
-    {
-      annotations: WRITE,
-      description:
-        'Save a verbatim correction or standing preference for future structured output (e.g. "FIT2099 quizzes don\'t count toward the final grade"). Stored zero-LLM, exactly as written, and surfaced back via run_playbook\'s corrections. Not for one-off facts — only durable rules.',
-      inputSchema: { text: z.string().trim().min(1).max(500) },
-    },
-    async ({ text }) => {
+  }),
+  defineBuiltinTool({
+    name: "remember",
+    annotations: WRITE,
+    description:
+      'Save a verbatim correction or standing preference for future structured output (e.g. "FIT2099 quizzes don\'t count toward the final grade"). Stored zero-LLM, exactly as written, and surfaced back via run_playbook\'s corrections. Not for one-off facts — only durable rules.',
+    inputShape: { text: z.string().trim().min(1).max(500) },
+    async execute({ text }, { deps, now, who, getFeedback, invalidateMemoryViews }) {
+      const feedback = await getFeedback();
       const rejected = rejectedAddError(feedback, "corrections", [{ action: "add", content: text }]);
       if (rejected) return rejected;
       try {
         const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now()));
-        memoryViews = await readAllMemory(deps.memory).catch(() => memoryViews);
+        invalidateMemoryViews();
         return toolResult({ result }, renderRememberResult(result, text));
       } catch (error) {
         return errorResult("memory_write_failed", messageOf(error), "The correction was not saved. Retry remember with a shorter note, or ask the user to drop an older one first.");
       }
     },
-  );
-
-  server.registerTool(
-    "label_items",
-    {
-      annotations: WRITE,
-      description:
-        'Assign items to buckets: "course/<CODE>/<assignment-slug>", "course/<CODE>/general", "life/events", "life/admin", or "life/other". Use for items course() or life() returned as unlabeled. Never guess a course for something ambiguous — leave it out of the batch instead.',
-      inputSchema: {
-        items: z
-          .array(
-            z.object({
-              source: z.string().trim().min(1),
-              itemId: z.string().trim().min(1),
-              bucket: z.string().trim().min(1),
-              topic: z.string().trim().min(1).max(40).optional(),
-            }),
-          )
-          .min(1)
-          .max(200),
-        by: z.enum(["client", "triage"]).optional().default("client"),
-      },
+  }),
+  defineBuiltinTool({
+    name: "label_items",
+    annotations: WRITE,
+    description:
+      'Assign items to buckets: "course/<CODE>/<assignment-slug>", "course/<CODE>/general", "life/events", "life/admin", or "life/other". Use for items course() or life() returned as unlabeled. Never guess a course for something ambiguous — leave it out of the batch instead.',
+    inputShape: {
+      items: z
+        .array(
+          z.object({
+            source: z.string().trim().min(1),
+            itemId: z.string().trim().min(1),
+            bucket: z.string().trim().min(1),
+            topic: z.string().trim().min(1).max(40).optional(),
+          }),
+        )
+        .min(1)
+        .max(200),
+      by: z.enum(["client", "triage"]).optional().default("client"),
     },
-    async ({ items, by }) => {
+    async execute({ items, by }, { deps }) {
       const result = await deps.repo.labelItems(items as LabelItemInput[], by as LabeledBy);
       return toolResult(result, renderLabelItemsResult(result));
     },
-  );
-
-  server.registerTool(
-    "status",
-    {
-      annotations: READ_ONLY,
-      description: "Report each source's last sync time and error, whether the scheduler is running, the latest changes_since cursor, and the configured timezone. Use to explain stale or missing data.",
-      inputSchema: {},
-      _meta: widgetToolMeta("connectionStatus"),
-    },
-    async () => {
+  }),
+  defineBuiltinTool({
+    name: "status",
+    annotations: READ_ONLY,
+    description: "Report each source's last sync time and error, whether the scheduler is running, the latest changes_since cursor, and the configured timezone. Use to explain stale or missing data.",
+    inputShape: {},
+    _meta: widgetToolMeta("connectionStatus"),
+    async execute(_args, { deps }) {
       const [repoStatus, scheduler, settings, presets] = await Promise.all([
         deps.repo.sourceStatus(),
         deps.schedulerStatus(),
@@ -449,23 +466,20 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       };
       return toolResult(view, renderStatusView(view));
     },
-  );
-
-  server.registerTool(
-    "get_memory",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Read live memory entries with their ids: USER PROFILE, NOTES, TERM and CORRECTIONS. Supports optional filtering (target, course, staleOnly, expiredOnly, summaryOnly) to keep responses compact. Entries marked MAY BE STALE rest on a synced item that changed since: check them with the user or the source, then patch or confirm.",
-      inputSchema: {
-        target: z.enum(["user", "notes", "term", "corrections"]).optional().describe("Limit to one store."),
-        course: z.string().max(24).optional().describe("Limit to entries about this unit code."),
-        staleOnly: z.boolean().optional().default(false).describe("Only return entries marked MAY BE STALE."),
-        expiredOnly: z.boolean().optional().default(false).describe("Only return entries past their expiry date."),
-        summaryOnly: z.boolean().optional().default(false).describe("Return counts and stale/expired summaries instead of every entry."),
-      },
+  }),
+  defineBuiltinTool({
+    name: "get_memory",
+    annotations: READ_ONLY,
+    description:
+      "Read live memory entries with their ids: USER PROFILE, NOTES, TERM and CORRECTIONS. Supports optional filtering (target, course, staleOnly, expiredOnly, summaryOnly) to keep responses compact. Entries marked MAY BE STALE rest on a synced item that changed since: check them with the user or the source, then patch or confirm.",
+    inputShape: {
+      target: z.enum(["user", "notes", "term", "corrections"]).optional().describe("Limit to one store."),
+      course: z.string().max(24).optional().describe("Limit to entries about this unit code."),
+      staleOnly: z.boolean().optional().default(false).describe("Only return entries marked MAY BE STALE."),
+      expiredOnly: z.boolean().optional().default(false).describe("Only return entries past their expiry date."),
+      summaryOnly: z.boolean().optional().default(false).describe("Return counts and stale/expired summaries instead of every entry."),
     },
-    async ({ target, course, staleOnly, expiredOnly, summaryOnly }) => {
+    async execute({ target, course, staleOnly, expiredOnly, summaryOnly }, { deps, now }) {
       const currentNow = now();
       const [allViews, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
       const courseUpper = course?.trim().toUpperCase() || null;
@@ -499,39 +513,36 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
         [body, ...(undone ? [`## ${undone}`] : []), nextLine(next)].join("\n\n"),
       );
     },
-  );
-
-  server.registerTool(
-    "memory",
-    {
-      annotations: WRITE,
-      description:
-        'Update agent memory so future sessions on any device know this user. Every entry has a stable id (m_xxxxxxxx). target "user" = facts about the user; "notes" = working notes, follow-ups, course conventions; "corrections" = verbatim rules. Atomic operations: add {content, course?, importance?, expires?, evidence?, evidences?, tags?}; patch {id, content?, ...}; remove {id}; confirm {id} (verifies a MAY BE STALE entry); merge {id, drop_ids, content?, ...} (folds duplicates into id in one step); supersede {id, content, ...} (replaces an outdated fact while keeping bi-temporal history). Attach 2-5 bilingual/synonym tags when helpful (e.g. ["exam","closed-book","闭卷"]). After an add, unicorn lists similar existing entries: merge them rather than leaving duplicates.',
-      inputSchema: {
-        target: z.enum(["user", "notes", "corrections"]),
-        operations: z
-          .array(
-            z.object({
-              action: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Operation: add, patch, remove, confirm, merge, or supersede."),
-              op: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Alias for action."),
-              id: z.string().regex(/^m_[0-9a-f]{8}$/).optional().describe("patch/remove/confirm/merge/supersede: the target entry's id."),
-              drop_ids: z.array(z.string().regex(/^m_[0-9a-f]{8}$/)).min(1).max(20).optional().describe("merge: duplicate entry ids to retire into `id`."),
-              content: z.string().max(1000).optional().describe("add/supersede: the new entry. patch/merge: replacement text (or span for old_text)."),
-              old_text: z.string().max(400).optional().describe("patch/remove without id: a substring that identifies exactly one entry."),
-              course: z.string().max(24).nullable().optional().describe("Unit code the entry is about, e.g. FIT3171, CS101, or FIT1008/FIT2085."),
-              importance: z.number().int().min(1).max(5).optional().describe("1 trivia … 5 never forget (pinned in snapshot). Default 3."),
-              expires: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD after which the entry no longer holds."),
-              evidence: z.string().max(200).nullable().optional().describe("Primary [source:item_id] of the synced item the entry rests on."),
-              evidences: z.array(z.string().max(200)).max(8).nullable().optional().describe("Multiple [source:item_id] references the entry rests on."),
-              tags: z.array(z.string().trim().min(1).max(40)).max(12).nullable().optional().describe("Optional bilingual/synonym tags to improve search recall."),
-            }),
-          )
-          .min(1)
-          .max(100),
-        reason: z.string().trim().max(160).optional().describe("Why, in a few words (e.g. \"user said so\", \"consolidate\")."),
-      },
+  }),
+  defineBuiltinTool({
+    name: "memory",
+    annotations: WRITE,
+    description:
+      'Update agent memory so future sessions on any device know this user. Every entry has a stable id (m_xxxxxxxx). target "user" = facts about the user; "notes" = working notes, follow-ups, course conventions; "corrections" = verbatim rules. Atomic operations: add {content, course?, importance?, expires?, evidence?, evidences?, tags?}; patch {id, content?, ...}; remove {id}; confirm {id} (verifies a MAY BE STALE entry); merge {id, drop_ids, content?, ...} (folds duplicates into id in one step); supersede {id, content, ...} (replaces an outdated fact while keeping bi-temporal history). Attach 2-5 bilingual/synonym tags when helpful (e.g. ["exam","closed-book","闭卷"]). After an add, unicorn lists similar existing entries: merge them rather than leaving duplicates.',
+    inputShape: {
+      target: z.enum(["user", "notes", "corrections"]),
+      operations: z
+        .array(
+          z.object({
+            action: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Operation: add, patch, remove, confirm, merge, or supersede."),
+            op: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Alias for action."),
+            id: z.string().regex(/^m_[0-9a-f]{8}$/).optional().describe("patch/remove/confirm/merge/supersede: the target entry's id."),
+            drop_ids: z.array(z.string().regex(/^m_[0-9a-f]{8}$/)).min(1).max(20).optional().describe("merge: duplicate entry ids to retire into `id`."),
+            content: z.string().max(1000).optional().describe("add/supersede: the new entry. patch/merge: replacement text (or span for old_text)."),
+            old_text: z.string().max(400).optional().describe("patch/remove without id: a substring that identifies exactly one entry."),
+            course: z.string().max(24).nullable().optional().describe("Unit code the entry is about, e.g. FIT3171, CS101, or FIT1008/FIT2085."),
+            importance: z.number().int().min(1).max(5).optional().describe("1 trivia … 5 never forget (pinned in snapshot). Default 3."),
+            expires: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD after which the entry no longer holds."),
+            evidence: z.string().max(200).nullable().optional().describe("Primary [source:item_id] of the synced item the entry rests on."),
+            evidences: z.array(z.string().max(200)).max(8).nullable().optional().describe("Multiple [source:item_id] references the entry rests on."),
+            tags: z.array(z.string().trim().min(1).max(40)).max(12).nullable().optional().describe("Optional bilingual/synonym tags to improve search recall."),
+          }),
+        )
+        .min(1)
+        .max(100),
+      reason: z.string().trim().max(160).optional().describe('Why, in a few words (e.g. "user said so", "consolidate").'),
     },
-    async ({ target, operations: rawOperations, reason }) => {
+    async execute({ target, operations: rawOperations, reason }, { deps, now, who, getFeedback, invalidateMemoryViews }) {
       const operations: MemoryOperation[] = [];
       for (const item of rawOperations) {
         const action = item.action ?? item.op;
@@ -541,6 +552,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
         const { op: _ignoredOp, ...rest } = item;
         operations.push({ ...rest, action });
       }
+      const feedback = await getFeedback();
       const rejected = rejectedAddError(feedback, target, operations);
       if (rejected) return rejected;
       try {
@@ -554,7 +566,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
           reason ? { reason } : {},
           { selfDiffing: true },
         );
-        memoryViews = memoryViews.map((existing) => (existing.target === target ? view : existing));
+        invalidateMemoryViews();
         const similarText = similar.length
           ? [
               "Similar entries already in memory. If a new entry restates or updates one of these, merge with action:\"merge\" (keep the older id, drop the new one):",
@@ -587,27 +599,24 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
         return errorResult("memory_write_failed", messageOf(error), "Retry once; if it keeps failing, tell the user memory could not be saved.");
       }
     },
-  );
-
-  server.registerTool(
-    "memory_search",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Search memory before answering about a unit, a person, a decision or a past follow-up. Ranks entries with relevance-first multilingual scoring (0.72 relevance + 0.14 recency + 0.14 importance, plus hybrid vector RRF when configured). Matches English, Chinese, Japanese, Korean, cross-lingual academic concepts (e.g. Chinese/Japanese/Korean queries find English facts), and tags. Only high-confidence hits refresh recency.",
-      inputSchema: {
-        query: z.string().trim().max(200).describe("Words or a phrase to look for. Empty with course set lists that unit's entries."),
-        course: z.string().max(24).optional().describe("Boost entries about this unit (or restrict when courseFilter is true), e.g. FIT3171 or FIT1008/FIT2085."),
-        courseFilter: z
-          .union([z.boolean(), z.string().trim().min(1).max(24)])
-          .optional()
-          .default(false)
-          .describe("When true, restrict results strictly to `course` (or pass a unit code string directly to filter to that unit)."),
-        target: z.enum(["user", "notes", "term", "corrections"]).optional(),
-        limit: z.number().int().positive().max(30).optional().default(8),
-      },
+  }),
+  defineBuiltinTool({
+    name: "memory_search",
+    annotations: READ_ONLY,
+    description:
+      "Search memory before answering about a unit, a person, a decision or a past follow-up. Ranks entries with relevance-first multilingual scoring (0.72 relevance + 0.14 recency + 0.14 importance, plus hybrid vector RRF when configured). Matches English, Chinese, Japanese, Korean, cross-lingual academic concepts (e.g. Chinese/Japanese/Korean queries find English facts), and tags. Only high-confidence hits refresh recency.",
+    inputShape: {
+      query: z.string().trim().max(200).describe("Words or a phrase to look for. Empty with course set lists that unit's entries."),
+      course: z.string().max(24).optional().describe("Boost entries about this unit (or restrict when courseFilter is true), e.g. FIT3171 or FIT1008/FIT2085."),
+      courseFilter: z
+        .union([z.boolean(), z.string().trim().min(1).max(24)])
+        .optional()
+        .default(false)
+        .describe("When true, restrict results strictly to `course` (or pass a unit code string directly to filter to that unit)."),
+      target: z.enum(["user", "notes", "term", "corrections"]).optional(),
+      limit: z.number().int().positive().max(30).optional().default(8),
     },
-    async ({ query, course, courseFilter, target, limit }) => {
+    async execute({ query, course, courseFilter, target, limit }, { deps }) {
       const store = deps.memory as Partial<MemoryItemStore>;
       if (typeof store.search !== "function") {
         return errorResult("memory_search_unavailable", "This deployment's memory store cannot search.", "Call get_memory instead.");
@@ -641,21 +650,18 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
         : [`Nothing in memory matches "${query}"${effectiveCourse ? ` for ${effectiveCourse}` : ""}.`, nextLine(next)].join("\n");
       return toolResult({ results }, text);
     },
-  );
-
-  server.registerTool(
-    "run_playbook",
-    {
-      annotations: READ_ONLY,
-      description:
-        "Fetch a playbook's procedure text plus the data it needs, already queried. Follow the returned instructions yourself, then call write_brief/save_plan/label_items/memory as the procedure says — unicorn runs no model and takes no further action on its own. Playbooks: weekly-plan, decompose-assignment, forum-brief, triage, onboard (cold start: get to know the user), catch-up (what they missed while away; optional since), exam-prep (revision plan for one unit; needs course), consolidate (tidy memory: merge duplicates, retire stale and finished entries).",
-      inputSchema: {
-        name: z.enum(PLAYBOOK_NAMES as [PlaybookName, ...PlaybookName[]]),
-        course: z.string().trim().min(1).max(20).optional().describe("exam-prep: the unit code, e.g. \"FIT2004\"."),
-        since: z.string().trim().min(1).max(40).optional().describe("catch-up: ISO date the user was away from."),
-      },
+  }),
+  defineBuiltinTool({
+    name: "run_playbook",
+    annotations: READ_ONLY,
+    description:
+      "Fetch a playbook's procedure text plus the data it needs, already queried. Follow the returned instructions yourself, then call write_brief/save_plan/label_items/memory as the procedure says — unicorn runs no model and takes no further action on its own. Playbooks: weekly-plan, decompose-assignment, forum-brief, triage, onboard (cold start: get to know the user), catch-up (what they missed while away; optional since), exam-prep (revision plan for one unit; needs course), consolidate (tidy memory: merge duplicates, retire stale and finished entries).",
+    inputShape: {
+      name: z.enum(PLAYBOOK_NAMES as [PlaybookName, ...PlaybookName[]]),
+      course: z.string().trim().min(1).max(20).optional().describe('exam-prep: the unit code, e.g. "FIT2004".'),
+      since: z.string().trim().min(1).max(40).optional().describe("catch-up: ISO date the user was away from."),
     },
-    async ({ name, course, since }) => {
+    async execute({ name, course, since }, { deps, now }) {
       const playbook = PLAYBOOKS.find((candidate) => candidate.id === name);
       if (!playbook) {
         return errorResult("unknown_playbook", `No playbook named "${name}".`, `Call prompts/list, or use one of: ${PLAYBOOK_NAMES.join(", ")}.`);
@@ -663,13 +669,512 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       if (name === "exam-prep" && !course) {
         return errorResult("missing_argument", "exam-prep needs a course.", 'run_playbook({name:"exam-prep", course:"FIT2004"})');
       }
-      const now = deps.now ? deps.now() : new Date();
-      const data = await playbookData(name, deps.repo, deps.briefs, now, await timezoneOf(deps), { course, since, memory: deps.memory });
-      const corrections = await correctionLines(deps.memory);
+      const currentNow = now();
+      const [tz, corrections] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory)]);
+      const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory });
       const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections };
       return toolResult(run, renderPlaybookRun(run, playbook));
     },
+  }),
+];
+
+const BUILTIN_TOOL_MAP = new Map<string, BuiltinToolSpec>(BUILTIN_TOOL_SPECS.map((spec) => [spec.name, spec]));
+
+interface CompiledPromptEntry {
+  playbook: Playbook;
+  validator: z.ZodObject<Record<string, z.ZodTypeAny>>;
+}
+
+interface StaticMcpCatalog {
+  builtinTools: Array<Record<string, unknown>>;
+  builtinToolsJson: string;
+  prompts: Array<Record<string, unknown>>;
+  promptsJson: string;
+  promptsByName: Map<string, CompiledPromptEntry>;
+  resources: Array<Record<string, unknown>>;
+  resourcesJson: string;
+  resourcesByUri: Map<string, { uri: string; html: string }>;
+}
+
+let staticCatalog: StaticMcpCatalog | null = null;
+
+function getStaticCatalog(): StaticMcpCatalog {
+  if (staticCatalog) return staticCatalog;
+  const builtinTools = BUILTIN_TOOL_SPECS.map((spec) => ({
+    name: spec.name,
+    description: spec.description,
+    inputSchema: z.toJSONSchema(spec.validator, { target: "draft-7", io: "input" }),
+    annotations: spec.annotations,
+    execution: { taskSupport: "forbidden" },
+    ...(spec._meta ? { _meta: spec._meta } : {}),
+  }));
+  const prompts = PLAYBOOKS.map((playbook) => ({
+    name: playbook.id,
+    title: playbook.title,
+    description: playbook.description,
+    arguments: playbook.arguments.map((arg) => ({
+      name: arg.name,
+      description: arg.description,
+      required: Boolean(arg.required),
+    })),
+  }));
+  const promptsByName = new Map<string, CompiledPromptEntry>(
+    PLAYBOOKS.map((playbook) => [
+      playbook.id,
+      { playbook, validator: z.object(promptArgsShape(playbook)) },
+    ]),
   );
+  const resources = (Object.keys(WIDGETS) as WidgetName[]).map((name) => {
+    const widget = WIDGETS[name];
+    return {
+      uri: widget.uri,
+      name,
+      title: widget.title,
+      mimeType: WIDGET_RESOURCE_MIME_TYPE,
+      _meta: {
+        ui: {
+          csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+          prefersBorder: true,
+        },
+      },
+    };
+  });
+  const resourcesByUri = new Map(
+    (Object.keys(WIDGETS) as WidgetName[]).map((name) => {
+      const normalized = new URL(WIDGETS[name].uri).href;
+      return [normalized, { uri: normalized, html: WIDGETS[name].html }];
+    }),
+  );
+  staticCatalog = {
+    builtinTools,
+    builtinToolsJson: JSON.stringify(builtinTools),
+    prompts,
+    promptsJson: JSON.stringify(prompts),
+    promptsByName,
+    resources,
+    resourcesJson: JSON.stringify(resources),
+    resourcesByUri,
+  };
+  return staticCatalog;
+}
+
+function makeDoorContext(deps: DoorDeps): DoorExecutionContext {
+  const now = () => (deps.now ? deps.now() : new Date());
+  const who = { actor: deps.caller?.actor ?? null, via: deps.caller?.via ?? null };
+  const cache = deps.db && canCacheAcrossRequests(deps.db) ? getTenantCache(deps.db) : null;
+
+  let memoryViewsPromise: Promise<MemoryView[]> | null = null;
+  const getMemoryViews = (): Promise<MemoryView[]> => {
+    if (cache?.memoryViews && cache.memoryViews.epoch === cache.memoryEpoch) {
+      return Promise.resolve(cache.memoryViews.views as MemoryView[]);
+    }
+    if (!memoryViewsPromise) {
+      const startEpoch = cache ? cache.memoryEpoch : 0;
+      memoryViewsPromise = readAllMemory(deps.memory)
+        .then((views) => {
+          if (cache && cache.memoryEpoch === startEpoch) {
+            cache.memoryViews = { epoch: startEpoch, views };
+          }
+          return views;
+        })
+        .catch((): MemoryView[] => []);
+    }
+    return memoryViewsPromise;
+  };
+
+  let feedbackPromise: Promise<MemoryFeedback> | null = null;
+  const getFeedback = (): Promise<MemoryFeedback> => {
+    if (cache?.memoryFeedback && cache.memoryFeedback.epoch === cache.memoryEpoch) {
+      return Promise.resolve(cache.memoryFeedback.feedback as MemoryFeedback);
+    }
+    if (!feedbackPromise) {
+      const startEpoch = cache ? cache.memoryEpoch : 0;
+      feedbackPromise = readMemoryFeedback(deps.activity).then((fb) => {
+        if (cache && cache.memoryEpoch === startEpoch) {
+          cache.memoryFeedback = { epoch: startEpoch, feedback: fb };
+        }
+        return fb;
+      });
+    }
+    return feedbackPromise;
+  };
+
+  let nudgePromise: Promise<string> | null = null;
+  const getNudge = (): Promise<string> => {
+    const currentNow = now();
+    const minute = Math.floor(currentNow.getTime() / 60_000);
+    if (cache?.nudge && cache.nudge.epoch === cache.memoryEpoch && cache.nudge.minute === minute) {
+      return Promise.resolve(cache.nudge.text);
+    }
+    if (!nudgePromise) {
+      const startEpoch = cache ? cache.memoryEpoch : 0;
+      nudgePromise = Promise.all([getMemoryViews(), getFeedback()]).then(([views, fb]) => {
+        const text = panelEditNudge(fb, currentNow) ?? memoryNudge(views, currentNow);
+        if (cache && cache.memoryEpoch === startEpoch) {
+          cache.nudge = { epoch: startEpoch, minute, text };
+        }
+        return text;
+      });
+    }
+    return nudgePromise;
+  };
+
+  const invalidateMemoryViews = (): void => {
+    memoryViewsPromise = null;
+    nudgePromise = null;
+  };
+
+  return { deps, now, who, getMemoryViews, invalidateMemoryViews, getFeedback, getNudge };
+}
+
+async function runInstrumentedTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  handler: () => Promise<unknown>,
+  ctx: DoorExecutionContext,
+): Promise<unknown> {
+  const { deps, getNudge } = ctx;
+  const started = Date.now();
+  const pendingNudge = !NO_NUDGE.has(toolName) ? getNudge().catch(() => "") : null;
+  let result: unknown;
+  let thrown: unknown;
+  try {
+    result = await handler();
+  } catch (error) {
+    thrown = error;
+  }
+  const typed = result as { isError?: boolean; structuredContent?: { error?: { code?: string } }; content?: Array<{ type: string; text?: string }> } | undefined;
+  if (deps.activity) {
+    const recordPromise = deps.activity
+      .record({
+        kind: "tool",
+        name: toolName,
+        status: thrown || typed?.isError ? "error" : "ok",
+        errorCode: thrown ? "exception" : (typed?.structuredContent?.error?.code ?? null),
+        durationMs: Date.now() - started,
+        actor: deps.caller?.actor ?? null,
+        via: deps.caller?.via ?? null,
+        detail: { args, results: countResults(typed?.structuredContent), userAgent: deps.caller?.userAgent ?? undefined },
+      })
+      .catch(() => undefined);
+    if (deps.waitUntil) {
+      deps.waitUntil(recordPromise);
+    } else {
+      await recordPromise;
+    }
+  }
+  if (thrown) {
+    throw thrown;
+  }
+  if (typed && !typed.isError && pendingNudge && Array.isArray(typed.content)) {
+    const nudge = await pendingNudge;
+    const first = nudge ? typed.content.find((entry) => entry.type === "text" && typeof entry.text === "string") : undefined;
+    if (first) {
+      first.text = insertBeforeNext(first.text!, nudge);
+    }
+  }
+  return result;
+}
+
+const JSON_RPC_HEADERS = { "content-type": "application/json" } as const;
+const SUPPORTED_PROTOCOL_SET = new Set<string>(SUPPORTED_PROTOCOL_VERSIONS);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonRpcResultResponse(id: string | number, result: unknown): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { status: 200, headers: JSON_RPC_HEADERS });
+}
+
+function jsonRpcErrorResponse(status: number, id: string | number | null, code: number, message: string): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id }), { status, headers: JSON_RPC_HEADERS });
+}
+
+function isJsonContentTypeHeader(value: string | null): boolean {
+  if (!value) return false;
+  const mime = value.split(";", 1)[0]?.trim().toLowerCase();
+  return mime === "application/json";
+}
+
+/**
+ * Direct zero-allocation stateless Streamable HTTP JSON-RPC fast path for `/mcp`.
+ * Bypasses per-request `new McpServer()` + `new WebStandardStreamableHTTPServerTransport()`
+ * and 29 tool/prompt/resource registrations while keeping 100% identical MCP wire
+ * envelopes, status codes, Zod validation, memory nudges, and `waitUntil` activity logging.
+ * Returns `null` for batches, JSON-RPC responses, or exotic protocol methods so the caller
+ * falls back cleanly to the full SDK transport.
+ */
+export async function handleDoorStatelessRequest(
+  request: Request,
+  parsedBody: unknown,
+  deps: DoorDeps,
+): Promise<Response | null> {
+  const accept = request.headers.get("accept");
+  if (!accept?.includes("application/json") || !accept.includes("text/event-stream")) {
+    return jsonRpcErrorResponse(406, null, -32000, "Not Acceptable: Client must accept both application/json and text/event-stream");
+  }
+  if (!isJsonContentTypeHeader(request.headers.get("content-type"))) {
+    return jsonRpcErrorResponse(415, null, -32000, "Unsupported Media Type: Content-Type must be application/json");
+  }
+  if (!isPlainObject(parsedBody)) {
+    return null;
+  }
+  const parsedMessage = JSONRPCMessageSchema.safeParse(parsedBody);
+  if (!parsedMessage.success) {
+    return jsonRpcErrorResponse(400, null, -32700, "Parse error: Invalid JSON-RPC message");
+  }
+  // Delegate client JSON-RPC result/error responses to SDK transport.
+  if (!("method" in parsedMessage.data)) {
+    return null;
+  }
+
+  // Only a valid `initialize` request (matching the official MCP SDK schema) skips
+  // `mcp-protocol-version` header validation. Malformed initialize requests and
+  // notifications must still pass protocol version validation identically to the SDK.
+  const parsedInit = InitializeRequestSchema.safeParse(parsedBody);
+  if (!parsedInit.success) {
+    const protocolHeader = request.headers.get("mcp-protocol-version");
+    if (protocolHeader && !SUPPORTED_PROTOCOL_SET.has(protocolHeader)) {
+      return jsonRpcErrorResponse(400, null, -32000, `Unsupported protocol version: ${protocolHeader}`);
+    }
+  }
+
+  // Valid notifications have no `id` -> 202 Accepted immediately.
+  if (JSONRPCNotificationSchema.safeParse(parsedBody).success) {
+    return new Response(null, { status: 202 });
+  }
+
+  const parsedRequest = JSONRPCRequestSchema.safeParse(parsedBody);
+  if (!parsedRequest.success) {
+    return jsonRpcErrorResponse(400, null, -32700, "Parse error: Invalid JSON-RPC message");
+  }
+  const { id, method, params } = parsedRequest.data;
+  // Delegate any task-augmented request (on any method, not just tools/call) to
+  // the official MCP SDK so task capability validation matches SDK error semantics.
+  if (params !== undefined && "task" in params) {
+    return null;
+  }
+
+  if (method === "ping") {
+    const parsedPing = PingRequestSchema.safeParse(parsedBody);
+    if (!parsedPing.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedPing.error.message}`);
+    }
+    return jsonRpcResultResponse(id, {});
+  }
+
+  const ctx = makeDoorContext(deps);
+
+  if (method === "initialize") {
+    if (!parsedInit.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedInit.error.message}`);
+    }
+    const requestedVersion = parsedInit.data.params.protocolVersion;
+    const protocolVersion = SUPPORTED_PROTOCOL_SET.has(requestedVersion) ? requestedVersion : LATEST_PROTOCOL_VERSION;
+    const [memoryViews, feedback, focus] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now())]);
+    return jsonRpcResultResponse(id, {
+      protocolVersion,
+      capabilities: {
+        tools: { listChanged: true },
+        prompts: { listChanged: true },
+        resources: { listChanged: true },
+      },
+      serverInfo: { name: "unicorn-door", version: "0.4.0" },
+      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus),
+    });
+  }
+
+  if (method === "tools/list") {
+    const parsedList = ListToolsRequestSchema.safeParse(parsedBody);
+    if (!parsedList.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedList.error.message}`);
+    }
+    const catalog = getStaticCatalog();
+    if (!deps.db) {
+      return new Response(`{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":{"tools":${catalog.builtinToolsJson}}}`, {
+        status: 200,
+        headers: JSON_RPC_HEADERS,
+      });
+    }
+    const userTools = await getCompiledUserTools(deps.db);
+    if (userTools.list.length === 0) {
+      return new Response(`{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":{"tools":${catalog.builtinToolsJson}}}`, {
+        status: 200,
+        headers: JSON_RPC_HEADERS,
+      });
+    }
+    return jsonRpcResultResponse(id, { tools: [...catalog.builtinTools, ...userTools.list.map((entry) => entry.listEntry)] });
+  }
+
+  if (method === "prompts/list") {
+    const parsedList = ListPromptsRequestSchema.safeParse(parsedBody);
+    if (!parsedList.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedList.error.message}`);
+    }
+    return new Response(`{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":{"prompts":${getStaticCatalog().promptsJson}}}`, {
+      status: 200,
+      headers: JSON_RPC_HEADERS,
+    });
+  }
+
+  if (method === "prompts/get") {
+    const parsedGet = GetPromptRequestSchema.safeParse(parsedBody);
+    if (!parsedGet.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedGet.error.message}`);
+    }
+    const promptName = parsedGet.data.params.name;
+    const entry = getStaticCatalog().promptsByName.get(promptName);
+    if (!entry) {
+      return jsonRpcErrorResponse(200, id, -32602, `Prompt ${promptName} not found`);
+    }
+    const rawPromptArgs = parsedGet.data.params.arguments ?? {};
+    const parsedPromptArgs = entry.validator.safeParse(rawPromptArgs);
+    if (!parsedPromptArgs.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid arguments for prompt ${promptName}: ${parsedPromptArgs.error.message}`);
+    }
+    return jsonRpcResultResponse(id, {
+      messages: [{ role: "user", content: { type: "text", text: entry.playbook.procedure } }],
+    });
+  }
+
+  if (method === "resources/list") {
+    const parsedList = ListResourcesRequestSchema.safeParse(parsedBody);
+    if (!parsedList.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedList.error.message}`);
+    }
+    return new Response(`{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":{"resources":${getStaticCatalog().resourcesJson}}}`, {
+      status: 200,
+      headers: JSON_RPC_HEADERS,
+    });
+  }
+
+  if (method === "resources/read") {
+    const parsedRead = ReadResourceRequestSchema.safeParse(parsedBody);
+    if (!parsedRead.success) {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid params: ${parsedRead.error.message}`);
+    }
+    const rawUri = parsedRead.data.params.uri;
+    let normalizedUri: string;
+    try {
+      normalizedUri = new URL(rawUri).href;
+    } catch {
+      return jsonRpcErrorResponse(200, id, -32602, `Invalid resource URI: ${rawUri}`);
+    }
+    const resource = getStaticCatalog().resourcesByUri.get(normalizedUri);
+    if (!resource) {
+      return jsonRpcErrorResponse(200, id, -32602, `Resource ${normalizedUri} not found`);
+    }
+    return jsonRpcResultResponse(id, {
+      contents: [{ uri: resource.uri, mimeType: WIDGET_RESOURCE_MIME_TYPE, text: resource.html }],
+    });
+  }
+
+  if (method === "tools/call") {
+    const parsedCall = CallToolRequestSchema.safeParse(parsedBody);
+    if (!parsedCall.success || parsedCall.data.params.name.length === 0) {
+      return jsonRpcErrorResponse(
+        200,
+        id,
+        -32602,
+        parsedCall.success
+          ? "Invalid params: tools/call requires a non-empty name string"
+          : `Invalid params: ${parsedCall.error.message}`,
+      );
+    }
+    if (parsedCall.data.params.task !== undefined) {
+      return null; // delegate task-augmented calls to SDK
+    }
+    const toolName = parsedCall.data.params.name;
+    const rawArgs: Record<string, unknown> = parsedCall.data.params.arguments ?? {};
+    const builtin = BUILTIN_TOOL_MAP.get(toolName);
+    if (builtin) {
+      const parsed = builtin.validator.safeParse(rawArgs);
+      if (!parsed.success) {
+        return jsonRpcResultResponse(id, {
+          content: [{ type: "text", text: `Invalid arguments for tool ${toolName}: ${parsed.error.message}` }],
+          isError: true,
+        });
+      }
+      try {
+        const result = await runInstrumentedTool(toolName, parsed.data, () => builtin.execute(parsed.data, ctx), ctx);
+        return jsonRpcResultResponse(id, result);
+      } catch (error) {
+        return jsonRpcResultResponse(id, {
+          content: [{ type: "text", text: messageOf(error) }],
+          isError: true,
+        });
+      }
+    }
+    if (deps.db) {
+      const userTools = await getCompiledUserTools(deps.db);
+      const userTool = userTools.byName.get(toolName);
+      if (userTool) {
+        const parsed = userTool.validator.safeParse(rawArgs);
+        if (!parsed.success) {
+          return jsonRpcResultResponse(id, {
+            content: [{ type: "text", text: `Invalid arguments for tool ${toolName}: ${parsed.error.message}` }],
+            isError: true,
+          });
+        }
+        try {
+          const result = await runInstrumentedTool(toolName, parsed.data, () => userTool.execute(parsed.data), ctx);
+          return jsonRpcResultResponse(id, result);
+        } catch (error) {
+          return jsonRpcResultResponse(id, {
+            content: [{ type: "text", text: messageOf(error) }],
+            isError: true,
+          });
+        }
+      }
+    }
+    return jsonRpcResultResponse(id, {
+      content: [{ type: "text", text: `Tool ${toolName} not found` }],
+      isError: true,
+    });
+  }
+
+  return null;
+}
+
+// Async because registering ADR-0035 user tools means re-listing user_tools
+// from D1 before the server starts handling requests — see the marked call
+// below. Every caller already awaits somewhere in the same async function
+// (src/index.ts's fetch handler, tests/mcp-door.test.ts's connectClient), so
+// this stays a one-line ripple, not a redesign.
+export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
+  const ctx = makeDoorContext(deps);
+
+  // Only `initialize` (or stateful servers without a stateless rpcMethod hint)
+  // ever emits server instructions; stateless HTTP `tools/call` and list calls
+  // skip eager SOUL+memory rendering completely.
+  const needsInstructions = !deps.rpcMethod || deps.rpcMethod === "initialize";
+  let server: McpServer;
+  if (needsInstructions) {
+    const [memoryViews, feedback, focus] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now())]);
+    server = new McpServer(
+      { name: "unicorn-door", version: "0.4.0" },
+      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus) },
+    );
+  } else {
+    server = new McpServer({ name: "unicorn-door", version: "0.4.0" });
+  }
+  instrumentTools(server, ctx);
+
+  registerWidgetResources(server);
+
+  for (const spec of BUILTIN_TOOL_SPECS) {
+    server.registerTool(
+      spec.name,
+      {
+        annotations: spec.annotations,
+        description: spec.description,
+        inputSchema: spec.inputShape,
+        ...(spec._meta ? { _meta: spec._meta } : {}),
+      },
+      (args) => spec.execute((args ?? {}) as Record<string, unknown>, ctx),
+    );
+  }
 
   for (const playbook of PLAYBOOKS) {
     server.registerPrompt(
@@ -681,8 +1186,12 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     );
   }
 
-  // user-defined tools (ADR-0035) are registered here
-  if (deps.db) {
+  // user-defined tools (ADR-0035) are registered here — skipped on stateless
+  // HTTP calls that cannot invoke or list a custom tool (e.g. initialize,
+  // prompts/list, or built-in door tools/call).
+  const isBuiltinCall = deps.rpcMethod === "tools/call" && Boolean(deps.rpcToolName && BUILTIN_TOOL_MAP.has(deps.rpcToolName));
+  const needsUserTools = Boolean(deps.db) && (!deps.rpcMethod || deps.rpcMethod === "tools/list" || (deps.rpcMethod === "tools/call" && !isBuiltinCall));
+  if (needsUserTools && deps.db) {
     await registerUserTools(server, { db: deps.db });
   }
 
@@ -725,12 +1234,19 @@ async function timezoneOf(deps: DoorDeps): Promise<string> {
   return (await deps.settings.get()).timezone;
 }
 
+const localFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function withLocal(iso: string | null, tz: string): string {
   if (!iso) {
     return "none";
   }
   try {
-    const local = new Intl.DateTimeFormat("en-AU", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+    let formatter = localFormatters.get(tz);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-AU", { timeZone: tz, dateStyle: "medium", timeStyle: "short" });
+      if (localFormatters.size < 128) localFormatters.set(tz, formatter);
+    }
+    const local = formatter.format(new Date(iso));
     return `${iso} (${local})`;
   } catch {
     return iso;
@@ -1082,18 +1598,23 @@ async function playbookData(
     case "exam-prep": {
       const code = extra.course ?? "";
       const queries = ["exam", "final", "test", "revision", "past paper"];
-      const [course, upcoming, ...matches] = await Promise.all([
+      const [course, upcoming, ...termHits] = await Promise.all([
         repo.course(code),
         repo.upcoming({ days: 120, course: code, includeOverdue: false, now }),
-        ...queries.map((query) => repo.searchItems({ query, course: code, limit: 20 }).catch((): ItemSummary[] => [])),
+        ...queries.map((query) =>
+          repo.searchItems({ query, course: code, limit: 10 }).catch((): ItemSummary[] => []),
+        ),
       ]);
       const seen = new Set<string>();
-      const examItems = matches.flat().filter((item) => {
-        const key = `${item.source}:${item.itemId}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+      const examItems: ItemSummary[] = [];
+      for (const hits of termHits) {
+        for (const item of hits) {
+          const key = subjectOf(item);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          examItems.push(item);
+        }
+      }
       return record({ course, examItems, upcoming });
     }
     case "consolidate": {
@@ -1186,45 +1707,13 @@ function promptArgSchema(argument: PlaybookArgument): z.ZodTypeAny {
 // registerUserTools adds later — so each call is timed and written to the activity log, and so a
 // successful result's text carries a one-line memory nudge just above its closing `Next:` line.
 // Patched on the instance (not per registration site) so no tool can forget either.
-function instrumentTools(server: McpServer, deps: DoorDeps, nudge: string): void {
+function instrumentTools(server: McpServer, ctx: DoorExecutionContext): void {
   const original = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
   (server as unknown as { registerTool: (...args: unknown[]) => unknown }).registerTool = (name: unknown, config: unknown, handler: unknown) => {
     const toolName = String(name);
-    const wrapped = async (...callArgs: unknown[]) => {
-      const started = Date.now();
-      let result: unknown;
-      let thrown: unknown;
-      try {
-        result = await (handler as (...a: unknown[]) => Promise<unknown>)(...callArgs);
-      } catch (error) {
-        thrown = error;
-      }
-      const typed = result as { isError?: boolean; structuredContent?: { error?: { code?: string } }; content?: Array<{ type: string; text?: string }> } | undefined;
-      if (deps.activity) {
-        const args = callArgs.length > 1 ? callArgs[0] : undefined;
-        await deps.activity
-          .record({
-            kind: "tool",
-            name: toolName,
-            status: thrown || typed?.isError ? "error" : "ok",
-            errorCode: thrown ? "exception" : (typed?.structuredContent?.error?.code ?? null),
-            durationMs: Date.now() - started,
-            actor: deps.caller?.actor ?? null,
-            via: deps.caller?.via ?? null,
-            detail: { args: args ?? {}, results: countResults(typed?.structuredContent), userAgent: deps.caller?.userAgent ?? undefined },
-          })
-          .catch(() => undefined);
-      }
-      if (thrown) {
-        throw thrown;
-      }
-      if (typed && !typed.isError && !NO_NUDGE.has(toolName) && Array.isArray(typed.content)) {
-        const first = typed.content.find((entry) => entry.type === "text" && typeof entry.text === "string");
-        if (first) {
-          first.text = insertBeforeNext(first.text!, nudge);
-        }
-      }
-      return result;
+    const wrapped = (...callArgs: unknown[]) => {
+      const args = (callArgs.length > 1 && callArgs[0] && typeof callArgs[0] === "object" ? callArgs[0] : {}) as Record<string, unknown>;
+      return runInstrumentedTool(toolName, args, () => (handler as (...a: unknown[]) => Promise<unknown>)(...callArgs), ctx);
     };
     return original(name, config, wrapped);
   };

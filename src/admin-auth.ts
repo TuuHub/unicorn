@@ -151,6 +151,9 @@ function cookie(url: URL, value: string, maxAge: number): string {
 
 function redirect(location: string, setCookie?: string): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
-  if (setCookie) headers.append("set-cookie", setCookie);
+  if (setCookie) {
+    headers.append("set-cookie", setCookie);
+    headers.set("clear-site-data", '"cache"');
+  }
   return new Response(null, { status: 303, headers });
 }

@@ -11,6 +11,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../db-cache";
 
 const READ_ONLY = { destructiveHint: false, readOnlyHint: true } as const;
 
@@ -254,11 +255,18 @@ function tokenize(sql: string): Token[] {
   return tokens;
 }
 
+const PARAM_ORDER_CACHE = new Map<string, readonly string[]>();
+const PARAM_ORDER_CACHE_LIMIT = 256;
+
 // Distinct `:name` parameters in order of first appearance — the same order
 // SQLite assigns bind indexes to named parameters, so this is exactly the
 // order `.bind(...)` needs. Used both to validate declared params (guard
 // time) and to build the positional bind array (execution time).
 export function extractParamOrder(sql: string): string[] {
+  const cached = PARAM_ORDER_CACHE.get(sql);
+  if (cached) {
+    return [...cached];
+  }
   const seen = new Set<string>();
   const order: string[] = [];
   for (const token of tokenize(sql)) {
@@ -267,7 +275,12 @@ export function extractParamOrder(sql: string): string[] {
       order.push(token.norm);
     }
   }
-  return order;
+  if (PARAM_ORDER_CACHE.size >= PARAM_ORDER_CACHE_LIMIT) {
+    const oldest = PARAM_ORDER_CACHE.keys().next().value;
+    if (oldest !== undefined) PARAM_ORDER_CACHE.delete(oldest);
+  }
+  PARAM_ORDER_CACHE.set(sql, order);
+  return [...order];
 }
 
 export interface SqlValidation {
@@ -710,6 +723,10 @@ export interface UserToolStore {
   delete(name: string): Promise<boolean>;
 }
 
+// Per-connection cache of compiled user_tools lists, tied to dataEpoch.
+// Keeps repeated /mcp requests on long-lived tenant D1 handles from re-querying user_tools.
+const userToolListCache = new WeakMap<D1Database, { epoch: number; defs: UserToolDefinition[] }>();
+
 export class D1UserToolStore implements UserToolStore {
   constructor(
     private readonly db: D1Database,
@@ -717,8 +734,20 @@ export class D1UserToolStore implements UserToolStore {
   ) {}
 
   async list(): Promise<UserToolDefinition[]> {
+    const cache = canCacheAcrossRequests(this.db) ? getTenantCache(this.db) : null;
+    const startEpoch = cache ? cache.dataEpoch : 0;
+    if (cache) {
+      const cached = userToolListCache.get(this.db);
+      if (cached && cached.epoch === startEpoch) {
+        return cached.defs;
+      }
+    }
     const rows = await this.db.prepare("SELECT * FROM user_tools ORDER BY name").all<UserToolRow>();
-    return rows.results.map(parseRow);
+    const defs = rows.results.map(parseRow);
+    if (cache && cache.dataEpoch === startEpoch) {
+      userToolListCache.set(this.db, { epoch: startEpoch, defs });
+    }
+    return defs;
   }
 
   async get(name: string): Promise<UserToolDefinition | null> {
@@ -728,6 +757,8 @@ export class D1UserToolStore implements UserToolStore {
 
   async delete(name: string): Promise<boolean> {
     const result = await this.db.prepare("DELETE FROM user_tools WHERE name = ?").bind(name).run();
+    userToolListCache.delete(this.db);
+    bumpDataEpoch(this.db);
     return result.meta.changes > 0;
   }
 
@@ -777,6 +808,8 @@ export class D1UserToolStore implements UserToolStore {
       )
       .bind(input.name, input.description, JSON.stringify(input.inputSchema), sql, createdAt, nowIso)
       .run();
+    userToolListCache.delete(this.db);
+    bumpDataEpoch(this.db);
 
     return { name: input.name, description: input.description, inputSchema: input.inputSchema, sql, createdAt, updatedAt: nowIso };
   }
@@ -853,9 +886,9 @@ export function toolErrorResult(error: unknown, fallbackCode = "TOOL_ERROR"): To
   return { content: [{ type: "text", text: JSON.stringify({ error: toolError }) }], isError: true };
 }
 
-async function executeUserTool(db: D1Database, tool: UserToolDefinition, args: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
-  const order = extractParamOrder(tool.sql);
-  const values = order.map((name) => args[name] ?? null);
+async function executeUserTool(db: D1Database, tool: UserToolDefinition, args: Record<string, unknown>, order?: readonly string[]): Promise<Array<Record<string, unknown>>> {
+  const paramOrder = order ?? extractParamOrder(tool.sql);
+  const values = paramOrder.map((name) => args[name] ?? null);
   const result = await db
     .prepare(wrapSql(tool.sql))
     .bind(...values)
@@ -867,6 +900,70 @@ async function executeUserTool(db: D1Database, tool: UserToolDefinition, args: R
 
 export interface RegisterUserToolsDeps {
   db: D1Database;
+}
+
+export interface CompiledUserTool {
+  def: UserToolDefinition;
+  listEntry: {
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    annotations: typeof READ_ONLY;
+    execution: { taskSupport: "forbidden" };
+  };
+  validator: z.ZodObject<Record<string, z.ZodTypeAny>>;
+  paramOrder: readonly string[];
+  execute(args: Record<string, unknown>): Promise<{ content: Array<{ type: "text"; text: string }>; structuredContent?: { rows: Array<Record<string, unknown>>; truncated: boolean }; isError?: true }>;
+}
+
+export interface CompiledUserToolsBundle {
+  list: CompiledUserTool[];
+  byName: Map<string, CompiledUserTool>;
+}
+
+export async function getCompiledUserTools(db: D1Database): Promise<CompiledUserToolsBundle> {
+  const cache = canCacheAcrossRequests(db) ? getTenantCache(db) : null;
+  const startEpoch = cache ? cache.dataEpoch : 0;
+  if (cache?.compiledUserTools && (cache.compiledUserTools as { epoch: number }).epoch === startEpoch) {
+    return (cache.compiledUserTools as { epoch: number; value: CompiledUserToolsBundle }).value;
+  }
+  const defs = await new D1UserToolStore(db).list();
+  const list: CompiledUserTool[] = [];
+  const byName = new Map<string, CompiledUserTool>();
+  for (const tool of defs) {
+    if (RESERVED_DOOR_TOOL_NAMES.has(tool.name)) continue;
+    const paramOrder = extractParamOrder(tool.sql);
+    const shape = buildZodInputSchema(tool.inputSchema);
+    const validator = z.object(shape);
+    const compiled: CompiledUserTool = {
+      def: tool,
+      listEntry: {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: z.toJSONSchema(validator, { target: "draft-7", io: "input" }) as Record<string, unknown>,
+        annotations: READ_ONLY,
+        execution: { taskSupport: "forbidden" },
+      },
+      validator,
+      paramOrder,
+      execute: async (args: Record<string, unknown>) => {
+        try {
+          const rows = await executeUserTool(db, tool, args, paramOrder);
+          const { text, rows: keptRows, truncated } = renderRows(rows);
+          return { content: [{ type: "text" as const, text }], structuredContent: { rows: keptRows, truncated } };
+        } catch (error) {
+          return toolErrorResult(error, "TOOL_EXECUTION_FAILED");
+        }
+      },
+    };
+    list.push(compiled);
+    byName.set(tool.name, compiled);
+  }
+  const bundle: CompiledUserToolsBundle = { list, byName };
+  if (cache && cache.dataEpoch === startEpoch) {
+    cache.compiledUserTools = { epoch: startEpoch, value: bundle };
+  }
+  return bundle;
 }
 
 // ADR-0035 §7/§9: mounts every currently-defined user tool on the door. The
@@ -881,6 +978,7 @@ export async function registerUserTools(server: McpServer, deps: RegisterUserToo
     if (RESERVED_DOOR_TOOL_NAMES.has(tool.name)) {
       continue; // defensive: define_tool already refuses this name at write time
     }
+    const paramOrder = extractParamOrder(tool.sql);
     server.registerTool(
       tool.name,
       {
@@ -890,7 +988,7 @@ export async function registerUserTools(server: McpServer, deps: RegisterUserToo
       },
       async (args: Record<string, unknown>) => {
         try {
-          const rows = await executeUserTool(deps.db, tool, args);
+          const rows = await executeUserTool(deps.db, tool, args, paramOrder);
           const { text, rows: keptRows, truncated } = renderRows(rows);
           return { content: [{ type: "text" as const, text }], structuredContent: { rows: keptRows, truncated } };
         } catch (error) {
