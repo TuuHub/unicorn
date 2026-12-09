@@ -168,3 +168,44 @@ describe("door, against D1", () => {
     expect(data.expired.map((entry) => entry.content)).toEqual(["Email the unit chair about MAT1830"]);
   });
 });
+
+describe("whole-store rewrites keep ids honest (v5 fixes)", () => {
+  it("a rule remember adds does not inherit the id, unit or evidence of the rule it pushed out", async () => {
+    const { D1MemoryStore: Store } = await import("../src/memory");
+    const { recordCorrection } = await import("../src/corrections");
+    const { createTestDb } = await import("./support/sqlite-d1");
+    const db = await createTestDb();
+    const store = new Store(db, () => new Date("2026-12-09T05:00:00.000Z"));
+    // Fill CORRECTIONS close to its 1,400-character share.
+    for (let index = 0; index < 9; index += 1) {
+      await recordCorrection(store, `FIT2004 rule number ${index}: ${"keep this wording exactly as the student said it ".repeat(3)}`, new Date(`2026-11-0${index + 1}T00:00:00.000Z`));
+    }
+    const before = await store.items("corrections");
+    const oldest = before[0]!;
+    const moved: string[] = [];
+    await expect(recordCorrection(store, `COMP1511 labs are optional; ${"only the weekly quizzes in COMP1511 are practice and never count ".repeat(2)}`, new Date("2026-12-09T05:00:00.000Z"), { onMoved: (rules) => moved.push(...rules) })).resolves.toBe("saved");
+
+    const after = await store.items("corrections");
+    const added = after.find((item) => item.content.includes("COMP1511 labs are optional"))!;
+    expect(before.map((item) => item.id)).not.toContain(added.id);
+    expect(added.course).toBe("COMP1511");
+    expect(after.map((item) => item.id)).not.toContain(oldest.id);
+
+    // The pushed-out rule is not lost: it is a pinned note now.
+    expect(moved.length).toBeGreaterThan(0);
+    const notes = await store.items("notes");
+    const rescued = notes.find((item) => item.content.includes("FIT2004 rule number 0"))!;
+    expect(rescued.importance).toBe(5);
+    expect(rescued.content).toMatch(/^Standing rule \(said 2026-11-01, moved from CORRECTIONS/);
+  });
+
+  it("an edited entry keeps its id only while most of its words survive", async () => {
+    const { matchDrafts } = await import("../src/memory");
+    const item = (id: string, content: string, position: number) => ({ id, content, position }) as never;
+    const current = [item("a", "FIT2004 Algorithms and data structures, S2 2026, active", 0), item("b", "MAT1830 Discrete mathematics, S2 2026, active", 1)];
+    expect(matchDrafts(current, ["FIT2004 Algorithms and data structures, S2 2026, finished", "FIT3171 Databases, S2 2026, active"])).toEqual([
+      { id: "a", content: "FIT2004 Algorithms and data structures, S2 2026, finished" },
+      { content: "FIT3171 Databases, S2 2026, active" },
+    ]);
+  });
+});

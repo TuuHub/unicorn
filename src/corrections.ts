@@ -1,4 +1,4 @@
-import { MEMORY_TARGETS, screenEntry } from "./agent-memory";
+import { MEMORY_TARGETS, screenEntry, writeMemory } from "./agent-memory";
 import { MemoryCapExceededError, MemoryConflictError, type MemoryStore } from "./memory";
 
 // The corrections inbox: raw, dated, verbatim user feedback ("quiz 不算分",
@@ -10,10 +10,16 @@ const MAX_CORRECTION_CHARS = 500;
 
 export type CorrectionResult = "saved" | "duplicate" | "empty";
 
+export interface RecordCorrectionOptions {
+  /** Called with the older rules that moved to NOTES to make room. */
+  onMoved?: (rules: string[]) => void;
+}
+
 export async function recordCorrection(
   store: MemoryStore,
   text: string,
   now = new Date(),
+  options: RecordCorrectionOptions = {},
 ): Promise<CorrectionResult> {
   const clipped = text.trim().replace(/\s+/g, " ").slice(0, MAX_CORRECTION_CHARS);
   if (!clipped) {
@@ -33,7 +39,8 @@ export async function recordCorrection(
     const lines = note.content ? note.content.split("\n") : [];
     lines.push(`- [${now.toISOString().slice(0, 10)}] ${clipped}`);
     try {
-      await saveWithTrim(store, lines, note.updatedAt || undefined);
+      const moved = await saveWithTrim(store, lines, now, note.updatedAt || undefined);
+      if (moved.length > 0) options.onMoved?.(moved);
       return "saved";
     } catch (error) {
       if (error instanceof MemoryConflictError && attempt === 0) {
@@ -45,27 +52,45 @@ export async function recordCorrection(
   throw new Error("Correction write conflicted twice.");
 }
 
-// A full inbox must never reject user input: drop the oldest corrections until the
-// new one fits. Curated rules in other domains are never touched here — only the
-// raw inbox forgets FIFO.
-async function saveWithTrim(store: MemoryStore, lines: string[], expectedUpdatedAt?: string): Promise<void> {
+// A full inbox must never reject user input, and must never silently forget a rule the user
+// stated either: these are the highest-importance facts unicorn keeps. The oldest rules that no
+// longer fit move to NOTES at importance 5, which every snapshot pins near the top and
+// memory_search still finds; CORRECTIONS keeps its own share of the context budget.
+async function saveWithTrim(store: MemoryStore, lines: string[], now: Date, expectedUpdatedAt?: string): Promise<string[]> {
   const pending = [...lines];
-  // Memory v2 (ADR-0047) gives corrections its own share of the 4k-token budget, so a long
-  // inbox can no longer crowd out the user profile and notes: oldest lines go first.
   const limit = MEMORY_TARGETS.corrections.limit;
+  const dropped: string[] = [];
   while (pending.length > 1 && pending.join("\n").length > limit) {
-    pending.shift();
+    dropped.push(pending.shift()!);
   }
   while (true) {
     try {
       await store.save(CORRECTIONS_DOMAIN, pending.join("\n"), expectedUpdatedAt);
-      return;
+      break;
     } catch (error) {
       if (error instanceof MemoryCapExceededError && pending.length > 1) {
-        pending.shift();
+        dropped.push(pending.shift()!);
         continue;
       }
       throw error;
     }
+  }
+  // After the save, so a conflicting concurrent write (retried by the caller) moves nothing twice.
+  await moveToNotes(store, dropped, now);
+  return dropped;
+}
+
+async function moveToNotes(store: MemoryStore, rules: string[], now: Date): Promise<void> {
+  for (const rule of rules) {
+    const match = rule.match(/^- \[(\d{4}-\d{2}-\d{2})\]\s*(.*)$/);
+    const said = match?.[1];
+    const body = (match?.[2] ?? rule.replace(/^-\s*/, "")).trim();
+    if (!body) continue;
+    const content = `Standing rule${said ? ` (said ${said}` : " ("}${said ? ", " : ""}moved from CORRECTIONS when it filled up): ${body}`;
+    // One at a time: a rule already in NOTES (a retried call) is a duplicate, not a failure.
+    await writeMemory(store, "notes", [{ action: "add", content, importance: 5 }], {
+      now,
+      writer: { author: "user", via: "remember", reason: "CORRECTIONS was full" },
+    }).catch(() => undefined);
   }
 }
