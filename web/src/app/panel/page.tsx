@@ -20,9 +20,10 @@ import {
 import { ActivityChart } from "@/components/ActivityChart";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
-import { PlanCheckbox } from "@/components/PlanCheckbox";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
+import { UnitsList } from "@/components/overview/UnitsList";
+import { PlanBoard } from "@/components/overview/PlanBoard";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { EASE_OUT, SPRING_GENTLE } from "@/lib/motion";
@@ -475,7 +476,7 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 }
 
 export default function OverviewPage() {
-  const { data, syncing, syncNow, togglePlanTask, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
+  const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
@@ -488,21 +489,6 @@ export default function OverviewPage() {
     const shown = new Set(slots.map((x) => x.id));
     return ALL_WIDGET_IDS.filter((id) => !shown.has(id));
   }, [slots]);
-
-  const gradeAvgByCourse = useMemo(() => {
-    const sums = new Map<string, { total: number; count: number }>();
-    if (!data) return new Map<string, number>();
-    for (const g of data.grades) {
-      if (!g.course || g.percent === null) continue;
-      const entry = sums.get(g.course) ?? { total: 0, count: 0 };
-      entry.total += g.percent;
-      entry.count += 1;
-      sums.set(g.course, entry);
-    }
-    const out = new Map<string, number>();
-    for (const [k, v] of sums) out.set(k, Math.round(v.total / v.count));
-    return out;
-  }, [data]);
 
   if (!data) return null;
 
@@ -667,146 +653,11 @@ export default function OverviewPage() {
         );
       }
 
-      case "plan": {
-        const tasks = thisWeekPlan ? thisWeekPlan.blocks.flatMap((b) => (b.type === "tasks" ? b.items : [])) : [];
-        const unchecked = tasks.filter((t) => !t.checked).slice(0, 5);
-        const shownTasks = unchecked.length > 0 ? unchecked : tasks.slice(0, 5);
-        const total = thisWeekPlan?.total ?? 0;
-        const done = thisWeekPlan?.done ?? 0;
-        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-        const allDone = total > 0 && done === total;
+      case "plan":
+        return <PlanBoard plan={thisWeekPlan} editing={editing} />;
 
-        return (
-          <>
-            <div {...stylex.props(s.wHead)}>
-              <div {...stylex.props(s.wTitleRow)}>
-                <h2 {...stylex.props(s.wTitle)}>This week</h2>
-              </div>
-              <Link href="/panel/plans/" {...stylex.props(ui.moreLink)}>
-                <span>Plans</span>
-                <ArrowUpRight size={12} strokeWidth={1.7} />
-              </Link>
-            </div>
-
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)} data-overview-plan>
-              {!thisWeekPlan ? (
-                <div {...stylex.props(ui.empty)}>
-                  <p style={{ margin: 0 }}>No plan for this week.</p>
-                  <AskChip align="center" line="Plan my week." />
-                </div>
-              ) : (
-                <>
-                  <div {...stylex.props(s.cycleHead)}>
-                    <div {...stylex.props(s.cycleMetaRow)}>
-                      <span {...stylex.props(s.wMeta)}>
-                        {done} of {total} done
-                      </span>
-                    </div>
-                    {total > 0 && total <= 16 ? (
-                      <div {...stylex.props(s.segBar)} style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }}>
-                        {Array.from({ length: total }, (_, idx) => (
-                          <span
-                            key={idx}
-                            {...stylex.props(s.segCell, idx < done && (allDone ? s.segCellAllDone : s.segCellDone))}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <div {...stylex.props(ui.progressTrack)}>
-                        <motion.span
-                          animate={{ width: `${pct}%` }}
-                          transition={{ duration: 0.25, ease: EASE_OUT }}
-                          {...stylex.props(ui.progressFill, allDone && ui.progressFillDone)}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <ul {...stylex.props(s.listPad)}>
-                    {shownTasks.map((t) => (
-                      <li
-                        key={t.line}
-                        onClick={() => togglePlanTask(thisWeekPlan.key, t.line, t.text)}
-                        {...stylex.props(s.planTask)}
-                      >
-                        <PlanCheckbox
-                          size="sm"
-                          checked={t.checked}
-                          label={t.text}
-                          onToggle={() => togglePlanTask(thisWeekPlan.key, t.line, t.text)}
-                        />
-                        <span {...stylex.props(s.rowTitle, t.checked && s.rowTitleDone)}>
-                          {t.text.replace(/[*_`]/g, "")}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-          </>
-        );
-      }
-
-      case "units": {
-        return (
-          <>
-            <div {...stylex.props(s.wHead)}>
-              <div {...stylex.props(s.wTitleRow)}>
-                <h2 {...stylex.props(s.wTitle)}>Courses</h2>
-                <span {...stylex.props(s.wMeta)}>{data.units.length}</span>
-              </div>
-              <Link href="/panel/units/" {...stylex.props(ui.moreLink)}>
-                <span>All units</span>
-                <ArrowUpRight size={12} strokeWidth={1.7} />
-              </Link>
-            </div>
-
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
-              {data.units.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>Courses appear after the first sync.</div>
-              ) : (
-                <div {...stylex.props(s.courseGrid)}>
-                  {data.units.map((u) => {
-                    const avg = gradeAvgByCourse.get(u.code);
-                    const nextSt = u.nextDue ? dueStatus(u.nextDue.dueAt, u.nextDue.handedIn, nowMs) : null;
-                    return (
-                      <Link key={u.code} href={`/panel/units/?code=${encodeURIComponent(u.code)}`} {...stylex.props(s.courseCard)}>
-                        <div {...stylex.props(s.courseTop)}>
-                          <span {...stylex.props(s.courseCode)}>{u.code}</span>
-                          <span {...stylex.props(s.courseStats)}>
-                            {avg !== undefined ? <strong {...stylex.props(ui.fgText)}>{avg}%</strong> : null}
-                            <span>{u.due30d} due</span>
-                          </span>
-                        </div>
-                        <div {...stylex.props(s.courseName)}>{u.shortName || u.title || u.code}</div>
-                        <div {...stylex.props(s.courseFoot)}>
-                          {u.nextDue && nextSt ? (
-                            <>
-                              <StatusRing status={nextSt} size={12} />
-                              <span {...stylex.props(ui.truncate)} style={{ flex: 1 }}>
-                                {u.nextDue.title}
-                              </span>
-                              <span {...stylex.props(s.rowDue, nextSt === "overdue" && s.rowDueLate)}>
-                                {compactDueLabel(u.nextDue.dueAt, zone, nowMs, todayKey, tomorrowKey)}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <StatusRing status="done" size={12} />
-                              <span>Nothing due soon</span>
-                            </>
-                          )}
-                        </div>
-                      </Link>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-        );
-      }
+      case "units":
+        return <UnitsList data={data} editing={editing} />;
 
       case "changes": {
         const list = data.overview.recentChanges.slice(0, 6);

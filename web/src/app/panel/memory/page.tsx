@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { AlertTriangle, Clock, Pencil, Search, X } from "lucide-react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
@@ -142,12 +144,114 @@ const s = stylex.create({
     paddingTop: 8,
     paddingBottom: 10,
   },
+  // One framed surface: the text and its controls read as a single object being edited.
+  editor: {
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    boxShadow: {
+      default: `0 0 0 1px ${colors.border}`,
+      ":focus-within": `0 0 0 1px ${colors.faint}, 0 0 0 4px ${colors.control}`,
+    },
+    transitionProperty: "box-shadow",
+    transitionDuration: "150ms",
+  },
+  editText: {
+    display: "block",
+    width: "100%",
+    minHeight: 60,
+    margin: 0,
+    paddingTop: 10,
+    paddingBottom: 6,
+    paddingLeft: 12,
+    paddingRight: 12,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: colors.fg,
+    fontSize: 13.5,
+    lineHeight: "20px",
+    outline: "none",
+    resize: "none",
+    fieldSizing: "content",
+  },
   editBar: {
     display: "flex",
     alignItems: "center",
-    gap: 8,
-    marginTop: 8,
+    gap: 6,
     flexWrap: "wrap",
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 8,
+    paddingRight: 6,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  importance: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 8,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  dots: {
+    display: "inline-flex",
+    alignItems: "center",
+  },
+  dot: {
+    display: "grid",
+    placeItems: "center",
+    width: 18,
+    height: 22,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    cursor: "pointer",
+    outline: "none",
+    "::after": {
+      content: "''",
+      width: 7,
+      height: 7,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface3,
+      transitionProperty: "background-color, transform",
+      transitionDuration: "120ms",
+    },
+  },
+  dotOn: {
+    "::after": {
+      content: "''",
+      width: 7,
+      height: 7,
+      borderRadius: radii.pill,
+      backgroundColor: colors.fg2,
+    },
+  },
+  dotFocus: {
+    "::after": {
+      content: "''",
+      width: 7,
+      height: 7,
+      borderRadius: radii.pill,
+      transform: "scale(1.35)",
+    },
+  },
+  importanceWord: {
+    minWidth: 76,
+    color: colors.fg2,
+  },
+  deleteBtn: {
+    color: { default: colors.muted, ":hover": colors.dangerText },
+    backgroundColor: { default: "transparent", ":hover": colors.dangerSoft },
+    borderColor: "transparent",
+  },
+  deleteArmed: {
+    color: colors.accentFg,
+    backgroundColor: { default: colors.danger, ":hover": colors.danger },
+  },
+  saveHint: {
+    marginLeft: 6,
+    fontSize: 11,
+    opacity: 0.6,
   },
   addRow: {
     display: "flex",
@@ -217,12 +321,43 @@ const s = stylex.create({
 });
 
 const IMPORTANCE_LABELS: Record<number, string> = {
-  1: "1 · trivia",
-  2: "2 · low",
-  3: "3 · normal",
-  4: "4 · high",
-  5: "5 · never forget",
+  1: "Trivia",
+  2: "Low",
+  3: "Normal",
+  4: "High",
+  5: "Never forget",
 };
+
+/** Five dots, read left to right: how hard your agent should hold on to this. */
+function ImportancePicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const shown = hover ?? value;
+  return (
+    <div {...stylex.props(s.importance)}>
+      <span id="importance-label">Importance</span>
+      <RadioGroup
+        aria-labelledby="importance-label"
+        value={String(value)}
+        onValueChange={(v) => onChange(Number(v))}
+        {...stylex.props(s.dots)}
+        onMouseLeave={() => setHover(null)}
+      >
+        {[1, 2, 3, 4, 5].map((v) => (
+          <Radio.Root
+            key={v}
+            value={String(v)}
+            aria-label={IMPORTANCE_LABELS[v]}
+            onMouseEnter={() => setHover(v)}
+            className={(state) => stylex.props(s.dot, v <= shown && s.dotOn, state.checked && hover === null && s.dotFocus).className ?? ""}
+          />
+        ))}
+      </RadioGroup>
+      <span {...stylex.props(s.importanceWord)} aria-hidden="true">
+        {IMPORTANCE_LABELS[shown]}
+      </span>
+    </div>
+  );
+}
 
 const EMPTY_ASKS: Record<string, [string, string]> = {
   user: ["Nothing yet. Your agent writes this as it gets to know you.", "Get to know me."],
@@ -349,10 +484,13 @@ function MemoryEntryRow({
   const [draft, setDraft] = useState(item.text);
   const [importance, setImportance] = useState(item.importance);
   const [busy, setBusy] = useState(false);
+  // Deleting takes a second click on the same button, so a stray click never loses a memory.
+  const [armed, setArmed] = useState(false);
 
   useEffect(() => {
     setDraft(item.text);
     setImportance(item.importance);
+    setArmed(false);
   }, [item.text, item.importance, isEditing]);
 
   const submitOp = async (op: "edit" | "remove" | "confirm") => {
@@ -372,51 +510,53 @@ function MemoryEntryRow({
   if (isEditing && writable && target !== "term") {
     return (
       <div id={item.id} {...stylex.props(s.entryRow, first && s.entryRowFirst, s.editBox)}>
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={Math.min(7, Math.max(2, Math.ceil(draft.length / 68)))}
-          autoFocus
-          onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void submitOp("edit");
-            }
-          }}
-          {...stylex.props(ui.textarea)}
-        />
-        <div {...stylex.props(s.editBar)}>
-          <button type="button" disabled={busy} onClick={() => void submitOp("remove")} {...stylex.props(ui.btn, ui.btnDanger, ui.btnSm)}>
-            Delete
-          </button>
-          <span style={{ flex: 1 }} />
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
-            <span {...stylex.props(ui.muted)}>Importance</span>
-            <select
-              value={importance}
-              onChange={(e) => setImportance(Number(e.target.value))}
-              {...stylex.props(ui.input, ui.inputInset)}
-              style={{ width: "auto", height: 28, fontSize: 12.5 }}
+        <div {...stylex.props(s.editor)}>
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={2}
+            autoFocus
+            aria-label="Memory text"
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void submitOp("edit");
+              }
+            }}
+            {...stylex.props(s.editText)}
+          />
+          <div {...stylex.props(s.editBar)}>
+            <ImportancePicker value={importance} onChange={setImportance} />
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => (armed ? void submitOp("remove") : setArmed(true))}
+              onBlur={() => setArmed(false)}
+              {...stylex.props(ui.btn, ui.btnSm, s.deleteBtn, armed && s.deleteArmed)}
             >
-              {[1, 2, 3, 4, 5].map((v) => (
-                <option key={v} value={v}>
-                  {IMPORTANCE_LABELS[v]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {item.stale ? (
-            <button type="button" disabled={busy} onClick={() => void submitOp("confirm")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-              Still true
+              {armed ? "Click again to delete" : "Delete"}
             </button>
-          ) : null}
-          <button type="button" onClick={onClose} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-            Cancel
-          </button>
-          <button type="button" disabled={busy} onClick={() => void submitOp("edit")} {...stylex.props(ui.btn, ui.btnSm)}>
-            Save
-          </button>
+            {item.stale ? (
+              <button type="button" disabled={busy} onClick={() => void submitOp("confirm")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                Still true
+              </button>
+            ) : null}
+            <button type="button" onClick={onClose} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && importance === item.importance)}
+              onClick={() => void submitOp("edit")}
+              title="Save (⌘ Enter)"
+              {...stylex.props(ui.btn, ui.btnSm)}
+            >
+              {busy ? "Saving…" : "Save"}
+            </button>
+          </div>
         </div>
       </div>
     );

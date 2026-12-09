@@ -1,3 +1,7 @@
+/* unicorn's own system, taken from the landing page rather than borrowed from Linear: ink on
+   warm paper, one neutral ramp, and colour only where it means something. Geist carries the
+   interface; Paper Mono carries the numbers. The palette itself lives in styles/tokens.stylex.ts. */
+
 @layer base {
   *,
   *::before,
@@ -22,7 +26,7 @@
   body {
     margin: 0;
     min-height: 100%;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 13.5px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
@@ -55,7 +59,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid #5e6ad2;
+    outline: 2px solid currentColor;
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -79,4 +83,11 @@
   [data-unit-row] [data-move] { opacity: 0; transition: opacity 120ms ease; }
   [data-unit-row]:hover [data-move],
   [data-unit-row]:focus-within [data-move] { opacity: 1; }
+  [data-task-card] [data-reveal] { opacity: 0; }
+  [data-task-card]:hover [data-reveal],
+  [data-task-card]:focus-within [data-reveal],
+  [data-task-card] [data-reveal][data-popup-open] { opacity: 1; }
 }
+
+/* The unit row's chevron follows its panel; Base UI marks the open trigger. */
+[data-panel-open] > [data-chevron] { transform: rotate(180deg); }

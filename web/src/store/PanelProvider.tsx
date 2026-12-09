@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, SerializedPlan } from "@/types";
+import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedPlan } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -39,6 +39,7 @@ interface PanelContextValue {
   dismissToast: (id: number) => void;
   refreshBootstrap: () => Promise<void>;
   togglePlanTask: (planKey: string, line: number, text: string) => void;
+  setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
   markBriefRead: (id: string) => void;
   markBriefUnread: (id: string) => void;
   markAllBriefsRead: () => void;
@@ -326,6 +327,69 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       void flushPlanBatch(planKey);
     },
     [flushPlanBatch, pushToast],
+  );
+
+  // Moves one task between Planned, Achieving and Completed. Optimistic: the card lands at once,
+  // and goes back with a toast if the server refuses (an agent rewrote the line meanwhile).
+  const setPlanTaskStatus = useCallback(
+    (planKey: string, line: number, text: string, status: PlanTaskStatus) => {
+      const cur = dataRef.current;
+      const plan = cur?.plans.items.find((p) => p.key === planKey);
+      if (!cur || !plan) return;
+      let prevStatus: PlanTaskStatus = "todo";
+      for (const b of plan.blocks) {
+        if (b.type !== "tasks") continue;
+        const hit = b.items.find((it) => it.line === line);
+        if (hit) prevStatus = hit.status ?? (hit.checked ? "done" : "todo");
+      }
+      if (prevStatus === status) return;
+      const apply = (target: PlanTaskStatus) =>
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            plans: {
+              ...prev.plans,
+              items: prev.plans.items.map((p) => {
+                if (p.key !== planKey) return p;
+                let done = 0;
+                let total = 0;
+                const blocks = p.blocks.map((block) => {
+                  if (block.type !== "tasks") return block;
+                  return {
+                    ...block,
+                    items: block.items.map((item) => {
+                      const next = item.line === line ? { ...item, status: target, checked: target === "done" } : item;
+                      total += 1;
+                      if (next.checked) done += 1;
+                      return next;
+                    }),
+                  };
+                });
+                return { ...p, blocks, done, total };
+              }),
+            },
+          };
+        });
+      apply(status);
+      const body = new URLSearchParams({ csrf: cur.meta.csrf ?? "", kind: plan.kind, subject: plan.subject, line: String(line), text, status });
+      fetch("/panel/plans/status", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      })
+        .then(async (res) => {
+          const json = (await res.json().catch(() => null)) as { ok?: boolean; updatedAt?: string } | null;
+          if (!res.ok || !json?.ok) throw new Error("refused");
+          if (json.updatedAt) planRevs.current.set(planKey, json.updatedAt);
+        })
+        .catch(() => {
+          apply(prevStatus);
+          pushToast("The plan changed since you opened it. Reload to see the latest.", { tone: "error" });
+        });
+    },
+    [pushToast],
   );
 
   const markBriefUnread = useCallback(
@@ -622,6 +686,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       togglePlanTask,
+      setPlanTaskStatus,
       markBriefRead,
       markBriefUnread,
       markAllBriefsRead,
@@ -646,6 +711,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       togglePlanTask,
+      setPlanTaskStatus,
       markBriefRead,
       markBriefUnread,
       markAllBriefsRead,
