@@ -164,7 +164,9 @@ describe("door memory tools and instructions", () => {
     await writeMemory(new D1MemoryStore(db), "user", [{ action: "add", content: "Prefers replies in Chinese" }]);
     const client = await connect(db);
     const instructions = client.getInstructions() ?? "";
-    expect(instructions.startsWith(SOUL.slice(0, 40))).toBe(true);
+    // The clock and the way to reach memory come first, because clients may cut long instructions.
+    expect(instructions.startsWith("Session started ")).toBe(true);
+    expect(instructions).toContain(SOUL.slice(0, 40));
     expect(instructions).toContain("Memory snapshot");
     expect(instructions).toContain("Prefers replies in Chinese");
   });

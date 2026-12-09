@@ -2,7 +2,7 @@
   "name": "unicorn",
   "displayName": "unicorn",
   "version": "0.1.0",
-  "description": "The memory layer of your own campus AI agent: door MCP tools, the four playbooks as skills, and a SessionStart hook that pulls unread briefs.",
+  "description": "The memory layer of your own campus AI agent: door MCP tools, the four playbooks as skills, SessionStart hooks that load the memory snapshot and unread briefs, and a prompt hook that adds matching memory.",
   "author": {
     "name": "bunizao"
   },

@@ -110,16 +110,59 @@ export interface DoorDeps {
 
 // ADR-0047: the door's system prompt is prompts/SOUL.md (compiled to src/soul.generated.ts)
 // followed by a frozen snapshot of the agent memory, read once when the session's MCP server
-// is built — the same shape as Hermes Agent's MEMORY.md/USER.md injection. The door is
-// stateless (one server per request), so "session start" is whenever a client initializes.
-export function buildInstructions(views: MemoryView[], now: Date, rejections: Rejection[] = [], focus: string[] = []): string {
-  // Date-only stamp (not minute-level) keeps the system prompt prefix KV-cache stable across turns.
+// is built. The door is stateless (one server per request), so "session start" is whenever a
+// client initializes.
+//
+// Clients treat `instructions` as a hint and some cut it short (Claude Code keeps the first
+// 2,048 characters; OpenAI asks for the key points in the first 512). SOUL.md alone is longer
+// than that, so the two things an agent cannot work without come first, in a few hundred
+// characters: what time it is where the user lives, and how to get the memory snapshot if the
+// rest of this text never reached it. The instructions are built once per session, so the clock
+// costs nothing in caching within a session; across sessions the snapshot changes anyway.
+export function buildInstructions(
+  views: MemoryView[],
+  now: Date,
+  rejections: Rejection[] = [],
+  focus: string[] = [],
+  timeZone = "UTC",
+): string {
+  return [sessionHeader(now, timeZone), SOUL, "---", memorySnapshotSection(views, now, timeZone, rejections, focus)].join("\n\n");
+}
+
+/** The first lines of the instructions: the user's local time and where memory is. */
+export function sessionHeader(now: Date, timeZone: string): string {
   return [
-    SOUL,
-    "---",
-    `# Memory snapshot (as of ${now.toISOString().slice(0, 10)}; already live for this session — use memory_search for notes not shown below)`,
+    `Session started ${formatLocalNow(now, timeZone)}. Use this, not your own idea of today, for "today", "this week" and "due in N days".`,
+    'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section at the end of these instructions. If that section is not in your context, call get_memory({snapshot:true}) before your first answer.',
+  ].join("\n");
+}
+
+/** The memory snapshot as the instructions carry it, also served by get_memory({snapshot:true}). */
+export function memorySnapshotSection(views: MemoryView[], now: Date, timeZone: string, rejections: Rejection[] = [], focus: string[] = []): string {
+  return [
+    `# Memory snapshot (as of ${formatLocalNow(now, timeZone)}; frozen for this session — memory_search finds notes not shown, get_memory shows the live version)`,
     renderMemorySnapshot(views, now, rejections, { focus }),
   ].join("\n\n");
+}
+
+const nowFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** "Wed 2026-12-09 16:27 Australia/Melbourne (UTC+11:00)": ISO date so notes can copy it. Falls back to UTC for an unknown zone. */
+export function formatLocalNow(now: Date, timeZone: string): string {
+  let zone = timeZone || "UTC";
+  let formatter = nowFormatters.get(zone);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat("en-AU", { timeZone: zone, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
+    } catch {
+      zone = "UTC";
+      formatter = new Intl.DateTimeFormat("en-AU", { timeZone: zone, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
+    }
+    if (nowFormatters.size < 128) nowFormatters.set(zone, formatter);
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(now).map((part) => [part.type, part.value]));
+  const offset = (parts.timeZoneName ?? "GMT").replace(/^GMT$/, "UTC+00:00").replace(/^GMT/, "UTC");
+  return `${parts.weekday} ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${zone} (${offset})`;
 }
 
 // Memory-Enriched Tool Responses: surfaces relevant/stale working notes directly inside course()
@@ -399,9 +442,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const rejected = rejectedAddError(feedback, "corrections", [{ action: "add", content: text }]);
       if (rejected) return rejected;
       try {
-        const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now()));
+        const moved: string[] = [];
+        const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now(), { onMoved: (rules) => moved.push(...rules) }));
         invalidateMemoryViews();
-        return toolResult({ result }, renderRememberResult(result, text));
+        return toolResult({ result, ...(moved.length ? { movedToNotes: moved } : {}) }, renderRememberResult(result, text, moved));
       } catch (error) {
         return errorResult("memory_write_failed", messageOf(error), "The correction was not saved. Retry remember with a shorter note, or ask the user to drop an older one first.");
       }
@@ -478,9 +522,14 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       staleOnly: z.boolean().optional().default(false).describe("Only return entries marked MAY BE STALE."),
       expiredOnly: z.boolean().optional().default(false).describe("Only return entries past their expiry date."),
       summaryOnly: z.boolean().optional().default(false).describe("Return counts and stale/expired summaries instead of every entry."),
+      snapshot: z.boolean().optional().default(false).describe("Return the session-start snapshot (the same text as the end of the server instructions), for a client that cut the instructions short."),
     },
-    async execute({ target, course, staleOnly, expiredOnly, summaryOnly }, { deps, now }) {
+    async execute({ target, course, staleOnly, expiredOnly, summaryOnly, snapshot }, { deps, now }) {
       const currentNow = now();
+      if (snapshot) {
+        const [views, feedback, focus, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), focusCourses(deps.repo, currentNow), timezoneOf(deps)]);
+        return toolResult({ memory: views, undoneByUser: feedback.rejections }, [sessionHeader(currentNow, tz).split("\n")[0]!, memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus)].join("\n\n"));
+      }
       const [allViews, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
       const courseUpper = course?.trim().toUpperCase() || null;
       const views = allViews
@@ -604,9 +653,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "memory_search",
     annotations: READ_ONLY,
     description:
-      "Search memory before answering about a unit, a person, a decision or a past follow-up. Ranks entries with relevance-first multilingual scoring (0.72 relevance + 0.14 recency + 0.14 importance, plus hybrid vector RRF when configured). Matches English, Chinese, Japanese, Korean, cross-lingual academic concepts (e.g. Chinese/Japanese/Korean queries find English facts), and tags. Only high-confidence hits refresh recency.",
+      "Search memory before answering about a unit, a person, a decision or a past follow-up. Ranks entries by 0.72 relevance + 0.14 recency + 0.14 importance. Matching is by words, not meaning: when the user asks in one language and entries may be in another, or in different words, pass those phrasings in queries (e.g. query \"和谁一起复习\", queries [\"study partner\", \"studies with\"]). Only high-confidence hits refresh recency.",
     inputShape: {
       query: z.string().trim().max(200).describe("Words or a phrase to look for. Empty with course set lists that unit's entries."),
+      queries: z.array(z.string().trim().min(1).max(200)).max(4).optional().describe("Other phrasings of the same question (another language, synonyms). An entry keeps its best score."),
       course: z.string().max(24).optional().describe("Boost entries about this unit (or restrict when courseFilter is true), e.g. FIT3171 or FIT1008/FIT2085."),
       courseFilter: z
         .union([z.boolean(), z.string().trim().min(1).max(24)])
@@ -616,17 +666,17 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       target: z.enum(["user", "notes", "term", "corrections"]).optional(),
       limit: z.number().int().positive().max(30).optional().default(8),
     },
-    async execute({ query, course, courseFilter, target, limit }, { deps }) {
+    async execute({ query, queries, course, courseFilter, target, limit }, { deps }) {
       const store = deps.memory as Partial<MemoryItemStore>;
       if (typeof store.search !== "function") {
         return errorResult("memory_search_unavailable", "This deployment's memory store cannot search.", "Call get_memory instead.");
       }
       const effectiveCourse = course ?? (typeof courseFilter === "string" ? courseFilter : undefined);
       const strictCourse = typeof courseFilter === "string" ? true : courseFilter;
-      if (!query && !effectiveCourse) {
+      if (!query && !queries?.length && !effectiveCourse) {
         return errorResult("memory_search_empty", "Give a query, a course, or both.", "Call get_memory to read everything.");
       }
-      const results = await store.search(query, { course: effectiveCourse ?? null, courseFilter: strictCourse, store: target, limit });
+      const results = await store.search(query, { course: effectiveCourse ?? null, courseFilter: strictCourse, store: target, limit, ...(queries?.length ? { queries } : {}) });
       // Selective rehearsal: reinforce only high-confidence top hits (>=0.65 relevance, max 2) to prevent Hebbian runaway.
       const toTouch = results
         .filter((result) => result.relevance >= 0.65)
@@ -972,7 +1022,7 @@ export async function handleDoorStatelessRequest(
     }
     const requestedVersion = parsedInit.data.params.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOL_SET.has(requestedVersion) ? requestedVersion : LATEST_PROTOCOL_VERSION;
-    const [memoryViews, feedback, focus] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now())]);
+    const [memoryViews, feedback, focus, tz] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now()), timezoneOf(deps)]);
     return jsonRpcResultResponse(id, {
       protocolVersion,
       capabilities: {
@@ -981,7 +1031,7 @@ export async function handleDoorStatelessRequest(
         resources: { listChanged: true },
       },
       serverInfo: { name: "unicorn-door", version: "0.4.0" },
-      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus),
+      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus, tz),
     });
   }
 
@@ -1151,10 +1201,10 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   const needsInstructions = !deps.rpcMethod || deps.rpcMethod === "initialize";
   let server: McpServer;
   if (needsInstructions) {
-    const [memoryViews, feedback, focus] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now())]);
+    const [memoryViews, feedback, focus, tz] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now()), timezoneOf(deps)]);
     server = new McpServer(
       { name: "unicorn-door", version: "0.4.0" },
-      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus) },
+      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus, tz) },
     );
   } else {
     server = new McpServer({ name: "unicorn-door", version: "0.4.0" });
@@ -1444,9 +1494,12 @@ function renderBriefList(list: BriefList): string {
   return lines.join("\n");
 }
 
-function renderRememberResult(result: CorrectionResult, text: string): string {
+function renderRememberResult(result: CorrectionResult, text: string, moved: string[] = []): string {
   const line = { saved: `Saved: "${text}"`, duplicate: `Already remembered: "${text}"`, empty: "Nothing to remember — text was empty." }[result];
-  return [line, nextLine([`get_briefs({})`])].join("\n");
+  const movedLine = moved.length
+    ? `CORRECTIONS was full, so ${moved.length} older rule${moved.length === 1 ? "" : "s"} moved to NOTES at importance 5 (still pinned and searchable): ${moved.map((rule) => `"${rule.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, "").slice(0, 60)}"`).join(", ")}.`
+    : null;
+  return [line, ...(movedLine ? [movedLine] : []), nextLine([`get_briefs({})`])].join("\n");
 }
 
 // --- plan rendering -----------------------------------------------------------
