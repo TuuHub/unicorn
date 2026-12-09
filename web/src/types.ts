@@ -283,6 +283,72 @@ export interface PanelBootstrap {
   };
 }
 
+export interface SettingsSourceItem {
+  id: "moodle" | "ed" | "gmail" | "canvas";
+  label: string;
+  hue: string;
+  description: string;
+  shown: boolean;
+  configured: boolean;
+  enabled: boolean;
+  stored: boolean;
+  needsReentry: boolean;
+  state: { tone: "ok" | "warn" | "bad" | "idle"; text: string };
+  items: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  errorText: string | null;
+  instructions: string;
+  instructionsUrl: string;
+  fields: Array<{ key: string; label: string; type: "text" | "password" | "select"; placeholder?: string }>;
+  prefill: Record<string, string>;
+  okta:
+    | { state: "off" }
+    | { state: "ready"; lastSignInAt?: string | null }
+    | { state: "waiting"; failures: number; nextAttemptAt?: number | null }
+    | { state: "blocked"; message: string }
+    | null;
+  usesOkta: boolean;
+}
+
+export interface SettingsPluginItem {
+  id: string;
+  name: string;
+  enabled: boolean;
+  summary: string;
+  manifestJson: string;
+  items: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  state: { tone: "ok" | "warn" | "bad" | "idle"; text: string };
+}
+
+export interface SettingsApiPayload {
+  csrf: string;
+  now: string;
+  hosted: boolean;
+  demo: boolean;
+  schedulerRunning: boolean;
+  lastCycle: { at: string | null; byPlugin: Record<string, { lastSyncAt: string | null; lastError: string | null }> };
+  googleConfigured: boolean;
+  gmailConnected: boolean;
+  hasRemoteBrowser: boolean;
+  canAddPlugins: boolean;
+  settings: {
+    timezone: string;
+    gradeScale: string;
+    syncEnabled: boolean;
+    retentionDays: number;
+    gmailDomains: string[];
+    gmailAllowlist: string[];
+  };
+  commonTimezones: string[];
+  gradeScales: Array<{ id: string; name: string; bands: Array<{ label: string; min: number; tier: 1 | 2 | 3 | 4 | 5 }> }>;
+  sources: SettingsSourceItem[];
+  plugins: SettingsPluginItem[];
+  grants: Array<{ id: string; clientId: string; clientName: string | null; scope: string[]; createdAt: number | null }>;
+}
+
 export interface UnitDetailPayload {
   ok: boolean;
   unit: {

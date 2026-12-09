@@ -228,7 +228,7 @@ const G_ROUTES: Record<string, string> = {
   l: "/panel/playbooks/",
   n: "/panel/notifications/",
   k: "/panel/connect/",
-  s: "/settings",
+  s: "/panel/settings/",
 };
 
 function isEditableTarget(el: Element | null): boolean {
@@ -286,8 +286,7 @@ export function CommandPalette() {
         const dest = G_ROUTES[e.key.toLowerCase()];
         if (dest) {
           e.preventDefault();
-          if (dest === "/settings") window.location.assign(dest);
-          else router.push(dest);
+          router.push(dest);
           return;
         }
       }
@@ -363,7 +362,7 @@ export function CommandPalette() {
       { label: "Playbooks", href: "/panel/playbooks/", keys: ["G", "L"], icon: <BookOpen size={15} strokeWidth={1.6} /> },
       { label: "Notifications", href: "/panel/notifications/", keys: ["G", "N"], icon: <Bell size={15} strokeWidth={1.6} /> },
       { label: "Connect your AI", href: "/panel/connect/", keys: ["G", "K"], icon: <Plug size={15} strokeWidth={1.6} /> },
-      { label: "Sources", href: "/settings", keys: ["G", "S"], icon: <Sliders size={15} strokeWidth={1.6} />, hard: true },
+      { label: "Sources & Settings", href: "/panel/settings/", keys: ["G", "S"], icon: <Sliders size={15} strokeWidth={1.6} /> },
       ...(data?.meta.deployment
         ? [{ label: "Deployment", href: "/panel/deployment/", icon: <Server size={15} strokeWidth={1.6} /> }]
         : []),

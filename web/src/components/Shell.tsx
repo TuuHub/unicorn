@@ -490,7 +490,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     {
       label: "Settings",
       links: [
-        { href: "/settings", match: "/settings", label: "Sources", icon: <Sliders size={14} strokeWidth={1.65} />, hard: true },
+        { href: "/panel/settings/", match: "/panel/settings", label: "Sources", icon: <Sliders size={14} strokeWidth={1.65} /> },
         { href: "/panel/notifications/", match: "/panel/notifications", label: "Notifications", icon: <Bell size={14} strokeWidth={1.65} /> },
         ...(data?.meta.deployment
           ? [{ href: "/panel/deployment/", match: "/panel/deployment", label: "Deployment", icon: <Server size={14} strokeWidth={1.65} /> }]

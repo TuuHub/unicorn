@@ -649,6 +649,17 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   if (url.pathname === "/settings" || url.pathname.startsWith("/settings/")) {
     const authError = await requireAdmin(request, env.ADMIN_TOKEN);
     if (authError) return authError;
+    if (
+      request.method === "GET" &&
+      env.ASSETS &&
+      url.searchParams.get("ssr") !== "1" &&
+      (url.pathname === "/settings" || url.pathname === "/settings/sources/add")
+    ) {
+      const dest = new URL("/panel/settings/", url);
+      dest.search = url.search;
+      if (url.pathname === "/settings/sources/add") dest.searchParams.set("add", "1");
+      return Response.redirect(dest.toString(), 302);
+    }
     const isActionOnlyPost =
       request.method === "POST" &&
       (url.pathname === "/settings/sync-now" ||

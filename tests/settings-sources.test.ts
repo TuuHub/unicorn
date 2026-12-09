@@ -220,4 +220,34 @@ describe("adding sources", () => {
     expect(plainHtml).toContain("My school signs in through Okta");
     expect(plainHtml.indexOf("Open remote browser")).toBeLessThan(plainHtml.indexOf("My school signs in through Okta"));
   });
+
+  it("serves structured JSON via GET /settings/api and supports JSON POST mutations for the SPA", async () => {
+    const { runtime } = await setup();
+    const apiRes = await handleSettings(new Request(`${ORIGIN}/settings/api`), runtime);
+    expect(apiRes.status).toBe(200);
+    expect(apiRes.headers.get("cache-control")).toBe("no-store");
+    const apiJson = (await apiRes.json()) as {
+      csrf: string;
+      sources: Array<{ id: string; shown: boolean }>;
+      settings: { timezone: string };
+      gradeScales: Array<{ id: string }>;
+    };
+    expect(apiJson.csrf).toBeTruthy();
+    expect(apiJson.sources.map((s) => s.id)).toEqual(["moodle", "ed", "gmail", "canvas"]);
+    expect(apiJson.gradeScales.length).toBeGreaterThanOrEqual(3);
+
+    const body = new URLSearchParams({ csrf: apiJson.csrf, timezone: "Asia/Tokyo" });
+    const tzRes = await handleSettings(
+      new Request(`${ORIGIN}/settings/timezone`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body,
+      }),
+      runtime,
+    );
+    expect(tzRes.status).toBe(200);
+    const tzJson = (await tzRes.json()) as { ok: boolean; payload: { settings: { timezone: string } } };
+    expect(tzJson.ok).toBe(true);
+    expect(tzJson.payload.settings.timezone).toBe("Asia/Tokyo");
+  });
 });
