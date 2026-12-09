@@ -16,7 +16,7 @@ import {
   writeMemory,
 } from "./agent-memory";
 import { clientMark, clientTile, icon } from "./marks";
-import { type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore, MemoryConflictError, type ScoredMemory } from "./memory";
+import { isExpired, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore, MemoryConflictError, type ScoredMemory } from "./memory";
 import type { PanelRuntime } from "./panel";
 import { emptyAsk, MEMORY_PURPOSE, memoryTitle, PANEL_SCRIPT, PANEL_STYLE, shortAgo } from "./panel-kit";
 import { computeCsrfToken } from "./settings";
@@ -56,11 +56,12 @@ export async function renderMemoryPage(runtime: PanelRuntime, url: URL): Promise
   const cards = ordered.map((view) => renderStore(view, csrf, now, errorTarget === view.target ? error : null)).join("");
   const total = views.reduce((sum, view) => sum + view.items.length, 0);
   const stale = views.reduce((sum, view) => sum + view.items.filter((item) => item.stale).length, 0);
+  const expired = views.reduce((sum, view) => sum + view.items.filter((item) => isExpired(item, now)).length, 0);
   const side = history ? renderHistory(entryId!, history, views, now) : renderChanges(changes, csrf, now);
   const body = `
     ${done ? `<p class="notice" role="status">${done}</p>` : ""}
     ${error && !errorTarget ? `<p class="notice error" role="alert">${escapeHtml(error)}</p>` : ""}
-    ${items ? renderSearch(query, results, total, stale) : ""}
+    ${items ? renderSearch(query, results, total, stale, expired) : ""}
     <div class="mem-layout">
       <div class="mem-stores">${cards}</div>
       ${side}
@@ -149,6 +150,9 @@ function entryMeta(item: MemoryItem, now: Date, editable: boolean): string {
     const past = Date.parse(`${item.expiresAt.slice(0, 10)}T23:59:59Z`) < now.getTime();
     chips.push(`<span class="mem-chip${past ? " warn" : ""}">${icon("clock")}${past ? "Ended" : "Until"} ${escapeHtml(dayMonth(item.expiresAt.slice(0, 10)))}</span>`);
   }
+  if (item.tags && item.tags.length > 0) {
+    for (const tag of item.tags.slice(0, 4)) chips.push(`<span class="mem-chip">#${escapeHtml(tag)}</span>`);
+  }
   if (item.useCount > 0) chips.push(`<span class="mem-chip" title="Times an agent's search surfaced it">Used ${item.useCount}×</span>`);
   if (editable && item.author !== "agent") chips.push(`<span class="mem-chip">${item.author === "user" ? "You" : "unicorn"}</span>`);
   else if (item.actor) chips.push(`<span class="mem-chip">${escapeHtml(item.actor)}</span>`);
@@ -158,8 +162,8 @@ function entryMeta(item: MemoryItem, now: Date, editable: boolean): string {
   return `<span class="mem-chips">${chips.join("")}</span>${stale}`;
 }
 
-function renderSearch(query: string, results: ScoredMemory[] | null, total: number, stale: number): string {
-  const summary = `<span class="muted small tabular">${total} entr${total === 1 ? "y" : "ies"}${stale ? ` · <span class="mem-stale-count">${stale} may be stale</span>` : ""}</span>`;
+function renderSearch(query: string, results: ScoredMemory[] | null, total: number, stale: number, expired: number): string {
+  const summary = `<span class="muted small tabular">${total} entr${total === 1 ? "y" : "ies"}${stale ? ` · <span class="mem-stale-count">${stale} may be stale</span>` : ""}${expired ? ` · ${expired} expired` : ""}</span>`;
   const form = `<form method="get" action="/panel/memory" class="mem-search" role="search">
     ${icon("search")}<input type="search" name="q" value="${escapeHtml(query)}" placeholder="Search memory the way agents do" aria-label="Search memory" autocomplete="off">
     ${query ? `<a class="ghost sm button" href="/panel/memory">Clear</a>` : ""}
@@ -177,7 +181,7 @@ function renderSearch(query: string, results: ScoredMemory[] | null, total: numb
         )
         .join("")
     : `<li class="muted mem-none">Nothing matches.</li>`;
-  return `${form}<section class="card mem-results" aria-label="Search results"><div class="card-head"><h2>Results</h2><p class="card-sub">Ranked like agents rank them: relevance + recency + importance, each 0 to 1. Searching here does not count as use.</p></div><div class="card-body"><ol class="mem-result-list">${rows}</ol></div></section>`;
+  return `${form}<section class="card mem-results" aria-label="Search results"><div class="card-head"><h2>Results</h2><p class="card-sub">Ranked like agents rank them: 0.72 relevance + 0.14 recency + 0.14 importance. Searching here does not count as use.</p></div><div class="card-body"><ol class="mem-result-list">${rows}</ol></div></section>`;
 }
 
 function bar(label: string, value: number): string {
@@ -186,7 +190,7 @@ function bar(label: string, value: number): string {
 
 function renderHistory(id: string, history: MemoryHistoryEntry[], views: MemoryView[], now: Date): string {
   const live = views.flatMap((view) => view.items).find((item) => item.id === id);
-  const verbs: Record<MemoryHistoryEntry["op"], string> = { add: "added it", edit: "edited it", delete: "deleted it", restore: "restored it" };
+  const verbs: Record<MemoryHistoryEntry["op"], string> = { add: "added it", edit: "edited it", delete: "deleted it", restore: "restored it", supersede: "superseded it" };
   const rows = [...history]
     .reverse()
     .map((entry) => {

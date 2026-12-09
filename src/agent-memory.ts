@@ -1,27 +1,26 @@
-// Agent memory (ADR-0047, entries since ADR-0057): the agent-facing model over the D1 memory
-// store in src/memory.ts.
+// Agent memory (ADR-0047, entries since ADR-0057 / Memory v4): the agent-facing model over
+// the D1 memory store in src/memory.ts.
 //
-// Four named stores of short entries. Every entry is a row with a stable id, so the client agent
-// edits and forgets exactly the entry it means: `memory` takes add / patch / remove operations
-// addressed by id (or, as before, by a unique substring). Operations apply atomically and retry
-// on the store's version check.
-//
-// The stores, and who writes each:
+// Four named stores of atomic entries with stable ids (m_xxxxxxxx):
 //   user         who the user is: degree, year, goals, preferences   — the client agent
 //   notes        the agent's working notes: follow-ups, decisions    — the client agent
 //   term         this term's units, from synced sources              — unicorn's kernel, every cycle
 //   corrections  verbatim standing rules, via `remember`             — the client agent
 //
-// What goes into context is no longer "everything": user, term and corrections are small and
-// pinned in full, while notes can grow and are ranked (src/memory.ts: relevance + recency +
-// importance), with the snapshot taking the best ones that fit a budget and `memory_search`
-// finding the rest.
+// Supports add / patch / remove / confirm / merge / supersede operations, pure in-memory O(1)-SQL
+// write-time similarity detection, exact-rendered snapshot budgeting with importance=5 pinning,
+// evidence validation, and priority-ordered maintenance nudges.
 
 import type { ActivityLog } from "./activity";
 import {
+  buildTokenDf,
+  contentSimilarity,
+  courseParts,
   detectCourse,
+  detectCourses,
   isExpired,
   joinNote,
+  matchesCourse,
   type MemoryDraft,
   type MemoryItem,
   type MemoryItemStore,
@@ -38,14 +37,12 @@ export type MemoryTarget = "user" | "notes" | "term" | "corrections";
 export interface MemoryTargetSpec {
   target: MemoryTarget;
   domain: string;
-  // Hard cap in characters for pinned stores; for notes, the snapshot budget (notes are ranked).
+  // Hard cap in characters for pinned stores; for notes, the rendered snapshot budget.
   limit: number;
   // Hard cap on the number of entries (notes only: the other stores are bounded by `limit`).
   maxEntries?: number;
   title: string;
   purpose: string;
-  // "section": entries separated by a line holding only "§" (multi-line entries allowed).
-  // "line":    one entry per line — the format `remember` has always written.
   split: "section" | "line";
   agentWritable: boolean;
 }
@@ -92,20 +89,29 @@ export const MEMORY_TARGETS: Record<MemoryTarget, MemoryTargetSpec> = {
 
 export const MEMORY_TARGET_ORDER: MemoryTarget[] = ["user", "notes", "term", "corrections"];
 
+/** Notes count at which we nudge the agent to run the consolidate playbook. */
+export const CONSOLIDATE_NOTES_THRESHOLD = 40;
+
 export interface MemoryOperation {
-  action: "add" | "patch" | "remove" | "confirm";
-  /** patch/remove: the entry's id (m_…). Preferred over old_text. */
+  action: "add" | "patch" | "remove" | "confirm" | "merge" | "supersede";
+  /** patch/remove/confirm/merge/supersede: the target entry's id (m_…). Preferred over old_text. */
   id?: string;
+  /** merge: ids of duplicate entries to retire and mark superseded by `id`. */
+  drop_ids?: string[];
   content?: string;
   old_text?: string;
-  /** add/patch: the unit code the entry is about; null clears it. Detected from the text when omitted. */
+  /** add/patch/merge/supersede: unit code the entry is about; null clears it. */
   course?: string | null;
-  /** add/patch: 1 (trivia) … 5 (never forget). */
+  /** add/patch/merge/supersede: 1 (trivia) … 5 (never forget). */
   importance?: number;
-  /** add/patch: YYYY-MM-DD after which the entry no longer holds (a follow-up); null clears it. */
+  /** add/patch/merge/supersede: YYYY-MM-DD after which the entry no longer holds; null clears it. */
   expires?: string | null;
-  /** add/patch: "source:item_id" of the synced item the entry rests on (as tools print it in [..]). */
+  /** add/patch/merge/supersede: primary "source:item_id" of the synced item the entry rests on. */
   evidence?: string | null;
+  /** add/patch/merge/supersede: multiple "source:item_id" evidence refs (N:M). */
+  evidences?: string[] | null;
+  /** add/patch/merge/supersede: bilingual/synonym tags to improve search recall. */
+  tags?: string[] | null;
 }
 
 export interface MemoryView {
@@ -143,8 +149,6 @@ function hasItems(store: MemoryStore): store is MemoryItemStore {
   return typeof (store as Partial<MemoryItemStore>).commit === "function" && typeof (store as Partial<MemoryItemStore>).items === "function";
 }
 
-// A store that only speaks notes (a test double, an older adapter) still gets entry views; its
-// entries get positional ids that are only stable within one read.
 function itemsFromNote(spec: MemoryTargetSpec, note: MemoryNote | null): MemoryItem[] {
   const at = note?.updatedAt ?? "1970-01-01T00:00:00.000Z";
   return splitEntries(note?.content ?? "", spec.split).map((content, index) => ({
@@ -155,12 +159,18 @@ function itemsFromNote(spec: MemoryTargetSpec, note: MemoryNote | null): MemoryI
     importance: 3,
     expiresAt: null,
     evidence: null,
+    evidences: [],
+    tags: [],
     stale: null,
     position: index,
     author: spec.target === "term" ? "unicorn" : spec.target === "corrections" ? "user" : "agent",
     actor: null,
     createdAt: at,
     updatedAt: at,
+    contentVerifiedAt: at,
+    validFrom: at,
+    validTo: null,
+    supersededBy: null,
     lastUsedAt: null,
     useCount: 0,
   }));
@@ -171,7 +181,9 @@ export function toView(spec: MemoryTargetSpec, note: MemoryNote | null, items?: 
   const entries = live.map((item) => item.content);
   const chars = joinEntries(entries, spec.split).length;
   const usage = spec.maxEntries ? Math.max(entries.length / spec.maxEntries, 0) : chars / spec.limit;
-  const updatedAt = entries.length ? (note && note.content ? note.updatedAt : live.reduce((latest, item) => (item.updatedAt > latest ? item.updatedAt : latest), "")) || null : null;
+  const updatedAt = entries.length
+    ? (note && note.content ? note.updatedAt : live.reduce((latest, item) => (item.updatedAt > latest ? item.updatedAt : latest), "")) || null
+    : null;
   return {
     target: spec.target,
     title: spec.title,
@@ -188,15 +200,17 @@ export function toView(spec: MemoryTargetSpec, note: MemoryNote | null, items?: 
 
 export async function readAllMemory(store: MemoryStore): Promise<MemoryView[]> {
   if (hasItems(store)) {
-    const [items, notes] = await Promise.all([store.items(), store.list()]);
-    const byDomain = new Map(notes.map((note) => [note.domain, note]));
+    // 2 lightweight reads (items + store version stamps) instead of calling list() which re-reads items().
+    const [items, versions] = await Promise.all([
+      store.items(),
+      store.versions ? store.versions() : store.list().then((notes) => new Map(notes.map((n) => [n.domain as MemoryTarget, n.updatedAt]))),
+    ]);
     return MEMORY_TARGET_ORDER.map((target) => {
       const spec = MEMORY_TARGETS[target];
-      return toView(
-        spec,
-        byDomain.get(spec.domain) ?? null,
-        items.filter((item) => item.store === target),
-      );
+      const storeItems = items.filter((item) => item.store === target);
+      const version = versions.get(target);
+      const pseudoNote = version && storeItems.length > 0 ? { domain: spec.domain, content: "x", updatedAt: version } : null;
+      return toView(spec, pseudoNote, storeItems);
     });
   }
   const notes = await store.list();
@@ -210,7 +224,7 @@ export async function readAllMemory(store: MemoryStore): Promise<MemoryView[]> {
 // Memory is read back into the agent's context verbatim, so an entry is a prompt-injection
 // vector: a forum post the agent saves could carry instructions, and invisible Unicode can
 // hide them from the person reviewing memory in the panel. Both are rejected at write time.
-const INVISIBLE = /[​-‏‪-‮⁠-⁤﻿]|[\u{E0000}-\u{E007F}]/u;
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/u;
 const INJECTION = [
   /ignore (all |any )?(previous|prior|above) (instructions|messages|rules)/i,
   /disregard (all |any )?(previous|prior|above)/i,
@@ -238,27 +252,35 @@ function normalizeEntry(content: string, split: MemoryTargetSpec["split"]): stri
   if (split === "line") {
     return trimmed.replace(/\s+/g, " ");
   }
-  // A literal "§" line inside an entry would split it in two on the next read.
   return trimmed.replace(/^§$/gm, "§ ");
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const COURSE = /^[A-Za-z]{3,4}\d{4}[A-Za-z]?$/;
-
+const COURSE = /^[A-Za-z]{2,4}\d{3,4}[A-Za-z]?(?:\/[A-Za-z]{2,4}\d{3,4}[A-Za-z]?)?$/;
 const EVIDENCE = /^[a-z0-9][a-z0-9-]*:\S+$/;
 
-function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence"> {
-  const meta: Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence"> = {};
-  if (operation.evidence !== undefined) {
+function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence" | "evidences" | "tags"> {
+  const meta: Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence" | "evidences" | "tags"> = {};
+  if (operation.evidences !== undefined) {
+    const cleaned = (operation.evidences ?? []).map((ref) => ref.trim().replace(/^\[|\]$/g, "")).filter(Boolean);
+    for (const ref of cleaned) {
+      if (!EVIDENCE.test(ref)) {
+        throw new MemoryOperationError("invalid", `evidence must be an item reference like campus-moodle:assessment:123, as tools print it in brackets.`);
+      }
+    }
+    meta.evidences = cleaned;
+    meta.evidence = cleaned[0] ?? null;
+  } else if (operation.evidence !== undefined) {
     const evidence = operation.evidence?.trim().replace(/^\[|\]$/g, "") ?? "";
     if (evidence && !EVIDENCE.test(evidence)) {
       throw new MemoryOperationError("invalid", `evidence must be an item reference like campus-moodle:assessment:123, as tools print it in brackets.`);
     }
     meta.evidence = evidence || null;
+    meta.evidences = evidence ? [evidence] : [];
   }
   if (operation.course !== undefined) {
     if (operation.course !== null && operation.course !== "" && !COURSE.test(operation.course)) {
-      throw new MemoryOperationError("invalid", `course must be a unit code like FIT3171, not "${clip(operation.course, 30)}".`);
+      throw new MemoryOperationError("invalid", `course must be a unit code like FIT3171 or CS101, not "${clip(operation.course, 30)}".`);
     }
     meta.course = operation.course ? operation.course.toUpperCase() : null;
   }
@@ -274,12 +296,22 @@ function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "i
     }
     meta.expiresAt = operation.expires ? operation.expires : null;
   }
+  if (operation.tags !== undefined) {
+    if (operation.tags === null) {
+      meta.tags = [];
+    } else {
+      const cleaned = operation.tags.map((t) => t.trim()).filter(Boolean).slice(0, 12);
+      for (const tag of cleaned) screenEntry(tag);
+      meta.tags = cleaned;
+    }
+  }
   return meta;
 }
 
 /**
  * Applies operations in order to a copy of `drafts`; throws MemoryOperationError on the first bad
- * one. Drafts keep their ids, so the store can tell an edit from a delete plus an add.
+ * one. Drafts keep their ids, so the store can tell an edit from a delete plus an add, and
+ * tracks bi-temporal `supersedes` links for `merge` and `supersede`.
  */
 export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft[], operations: MemoryOperation[], today: string): MemoryDraft[] {
   const next = drafts.map((draft) => ({ ...draft }));
@@ -301,16 +333,99 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
       next.push({ content: entry, ...metadataOf(operation) });
       continue;
     }
+
     const index = locate(spec, next, operation);
     const entry = next[index]!;
+
     if (operation.action === "confirm") {
       next[index] = { ...entry, confirm: true };
       continue;
     }
+
     if (operation.action === "remove") {
       next.splice(index, 1);
       continue;
     }
+
+    if (operation.action === "supersede") {
+      const raw = operation.content?.trim();
+      if (!raw) {
+        throw new MemoryOperationError("invalid", "supersede needs non-empty replacement content.");
+      }
+      screenEntry(raw);
+      let content = normalizeEntry(raw, spec.split);
+      if (spec.target === "corrections" && !/^- \[\d{4}-\d{2}-\d{2}\]/.test(content)) {
+        content = `- [${today}] ${content.replace(/^-\s*/, "")}`;
+      }
+      const meta = metadataOf(operation);
+      const inherited: MemoryDraft = {
+        content,
+        course: meta.course !== undefined ? meta.course : entry.course,
+        importance: meta.importance !== undefined ? meta.importance : entry.importance,
+        expiresAt: meta.expiresAt !== undefined ? meta.expiresAt : entry.expiresAt,
+        evidence: meta.evidence !== undefined ? meta.evidence : entry.evidence,
+        evidences: meta.evidences !== undefined ? meta.evidences : entry.evidences,
+        tags: meta.tags !== undefined ? meta.tags : entry.tags,
+        supersedes: entry.id ? [entry.id] : [],
+      };
+      // Replace the old row in place with a brand-new draft (no id -> gets new id, old id recorded as superseded_by).
+      next.splice(index, 1, inherited);
+      continue;
+    }
+
+    if (operation.action === "merge") {
+      const dropIds = [...new Set((operation.drop_ids ?? []).filter((id) => id && id !== entry.id))];
+      if (dropIds.length === 0) {
+        throw new MemoryOperationError("invalid", "merge needs drop_ids: at least one other entry id to fold into this entry.");
+      }
+      const droppedEntries: MemoryDraft[] = [];
+      for (const dropId of dropIds) {
+        const dropIdx = next.findIndex((candidate) => candidate.id === dropId);
+        if (dropIdx < 0) {
+          throw new MemoryOperationError("not_found", `No ${spec.target} entry has id ${dropId} to merge.`);
+        }
+        droppedEntries.push(next[dropIdx]!);
+      }
+      const meta = metadataOf(operation);
+      let content = entry.content;
+      if (operation.content !== undefined) {
+        screenEntry(operation.content);
+        content = normalizeEntry(operation.content, spec.split);
+        if (!content) {
+          throw new MemoryOperationError("invalid", "merge content cannot be empty.");
+        }
+      }
+      // Preserve union of evidences & tags across kept + dropped entries unless explicitly overridden.
+      const mergedEvidences: string[] =
+        meta.evidences !== undefined
+          ? (meta.evidences ?? [])
+          : [...new Set([entry, ...droppedEntries].flatMap((d) => d.evidences ?? (d.evidence ? [d.evidence] : [])))];
+      const mergedTags: string[] =
+        meta.tags !== undefined
+          ? (meta.tags ?? [])
+          : [...new Set([entry, ...droppedEntries].flatMap((d) => d.tags ?? []))].slice(0, 12);
+      const mergedImportance =
+        meta.importance !== undefined
+          ? meta.importance
+          : Math.max(entry.importance ?? 3, ...droppedEntries.map((d) => d.importance ?? 3));
+      const updated: MemoryDraft = {
+        ...entry,
+        ...meta,
+        content,
+        importance: mergedImportance,
+        evidence: mergedEvidences[0] ?? null,
+        evidences: mergedEvidences,
+        tags: mergedTags,
+        supersedes: [...(entry.supersedes ?? []), ...dropIds],
+      };
+      next[index] = updated;
+      // Remove dropped entries from highest index down so positions stay intact.
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        if (next[i]!.id && dropIds.includes(next[i]!.id!)) next.splice(i, 1);
+      }
+      continue;
+    }
+
     // patch by id: content replaces the whole entry (or is omitted to change only metadata).
     // patch by old_text: content replaces that span inside the entry.
     const meta = metadataOf(operation);
@@ -332,7 +447,6 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
       next.splice(index, 1);
       continue;
     }
-    // Without an explicit course, an entry that had none gets one detected from its new text.
     const course = meta.course !== undefined ? meta.course : entry.course ?? undefined;
     const updated: MemoryDraft = { ...entry, ...meta, content: patched, course };
     if (course === undefined) delete updated.course;
@@ -353,8 +467,6 @@ function locate(spec: MemoryTargetSpec, entries: MemoryDraft[], operation: Memor
   if (!oldText) {
     throw new MemoryOperationError("invalid", `${operation.action} needs id (preferred) or old_text: a unique substring of the entry to change.`);
   }
-  // An exact whole-entry match wins over substring matches, so the panel (which sends the
-  // full entry) and an agent quoting a whole short entry never hit "ambiguous".
   const exact = entries.flatMap((entry, index) => (entry.content === oldText ? [index] : []));
   const matches = exact.length === 1 ? exact : entries.flatMap((entry, index) => (entry.content.includes(oldText) ? [index] : []));
   if (matches.length === 0) {
@@ -382,7 +494,9 @@ export interface MemoryWriteResult {
   before: string[];
   /** Ids the batch added or changed, in order. */
   touched: string[];
-  /** Older entries that look like they say the same thing as a new one (mem0's update-vs-add question). */
+  /** Entries added or edited in this batch, for compact tool responses. */
+  touchedItems?: MemoryItem[];
+  /** Older entries that look like they say the same thing as a new one. */
   similar?: SimilarEntry[];
 }
 
@@ -392,18 +506,30 @@ export interface SimilarEntry {
   relevance: number;
 }
 
-// The write-time decision mem0 makes with a model ("add, update, or no-op?") is left to the client
-// agent, which is a stronger model than anything unicorn would run: unicorn only finds the
-// candidates. An entry counts as similar when it shares most of the new entry's trigrams.
-const SIMILAR_THRESHOLD = 0.6;
+// Pure content-similarity threshold (IDF-weighted cosine over lexical tokens, unit codes stripped).
+// Computed in memory from the already-loaded store items (0 extra SQL queries, immune to recency/importance eviction).
+const SIMILAR_THRESHOLD = 0.42;
 
-async function similarTo(store: MemoryItemStore, target: MemoryTarget, added: MemoryItem[]): Promise<SimilarEntry[]> {
+function findSimilarInMemory(allItems: MemoryItem[], added: MemoryItem[]): SimilarEntry[] {
+  if (added.length === 0 || allItems.length <= added.length) return [];
+  const addedIds = new Set(added.map((item) => item.id));
+  const candidates = allItems.filter((item) => !addedIds.has(item.id));
+  if (candidates.length === 0) return [];
+  const df = buildTokenDf(allItems);
   const found: SimilarEntry[] = [];
   for (const item of added.slice(0, 5)) {
-    const hits = await store.search(item.content, { store: target, limit: 4, includeExpired: true }).catch(() => []);
-    for (const hit of hits) {
-      if (hit.item.id === item.id || added.some((other) => other.id === hit.item.id)) continue;
-      if (hit.relevance >= SIMILAR_THRESHOLD) found.push({ added: item.id, existing: hit.item, relevance: hit.relevance });
+    const itemText = [item.content, ...(item.tags ?? [])].join(" ");
+    const matches: Array<{ existing: MemoryItem; sim: number }> = [];
+    for (const candidate of candidates) {
+      if (item.course && candidate.course && !courseParts(item.course).some((p) => courseParts(candidate.course).includes(p))) continue;
+      const sim = contentSimilarity(itemText, [candidate.content, ...(candidate.tags ?? [])].join(" "), df, allItems.length);
+      if (sim >= SIMILAR_THRESHOLD) {
+        matches.push({ existing: candidate, sim });
+      }
+    }
+    matches.sort((a, b) => b.sim - a.sim);
+    for (const match of matches.slice(0, 3)) {
+      found.push({ added: item.id, existing: match.existing, relevance: Math.round(match.sim * 1000) / 1000 });
     }
   }
   return found;
@@ -428,12 +554,6 @@ function checkLimits(spec: MemoryTargetSpec, next: MemoryDraft[]): void {
   }
 }
 
-/**
- * Applies a batch of operations to one target, atomically: either every operation lands or
- * none does. Over-limit batches are rejected (never silently trimmed) so the agent consolidates
- * deliberately — except `corrections`, whose writer (`remember`) has always dropped the oldest
- * line to make room, and keeps doing so via recordCorrection.
- */
 export async function writeMemory(
   store: MemoryStore,
   target: MemoryTarget,
@@ -448,20 +568,55 @@ export async function writeMemory(
     );
   }
   const today = (options.now ?? new Date()).toISOString().slice(0, 10);
+
+  // Validate any newly supplied evidence refs against synced items (when synced items exist).
+  if (hasItems(store) && store.validateEvidences) {
+    const refsToCheck: string[] = [];
+    let courseHint: string | null = null;
+    for (const op of operations) {
+      const meta = metadataOf(op);
+      if (meta.evidences?.length) refsToCheck.push(...meta.evidences);
+      else if (meta.evidence) refsToCheck.push(meta.evidence);
+      courseHint ??= meta.course ?? (op.content ? detectCourse(op.content) : null);
+    }
+    if (refsToCheck.length > 0) {
+      const { invalid, suggestions } = await store.validateEvidences(refsToCheck, courseHint);
+      if (invalid.length > 0) {
+        const hint = suggestions.length > 0 ? ` Valid items include: ${suggestions.join(", ")}.` : "";
+        throw new MemoryOperationError("invalid", `Unknown evidence reference(s): ${invalid.join(", ")} (not found in synced items).${hint}`);
+      }
+    }
+  }
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (hasItems(store)) {
       const [items, version] = await Promise.all([store.items(target), store.version(target)]);
-      const drafts: MemoryDraft[] = items.map((item) => ({ id: item.id, content: item.content, course: item.course, importance: item.importance, expiresAt: item.expiresAt, evidence: item.evidence }));
+      const drafts: MemoryDraft[] = items.map((item) => ({
+        id: item.id,
+        content: item.content,
+        course: item.course,
+        importance: item.importance,
+        expiresAt: item.expiresAt,
+        evidence: item.evidence,
+        evidences: item.evidences,
+        tags: item.tags,
+      }));
       const next = applyDraftOperations(spec, drafts, operations, today);
       checkLimits(spec, next);
       try {
-        const { items: saved, changes } = await store.commit(target, next, { writer: options.writer ?? { author: "agent" }, expectedVersion: version });
+        const { items: saved, changes } = await store.commit(target, next, {
+          writer: options.writer ?? { author: "agent" },
+          expectedVersion: version,
+        });
+        const touchedItems = changes.filter((change) => change.after).map((change) => change.after!);
+        const added = changes.filter((change) => change.op === "add" && change.after).map((change) => change.after!);
         return {
           view: toView(spec, null, saved),
           applied: operations.length,
           before: items.map((item) => item.content),
-          touched: changes.filter((change) => change.after).map((change) => change.id),
-          similar: await similarTo(store, target, changes.filter((change) => change.op === "add").map((change) => change.after!)),
+          touched: touchedItems.map((item) => item.id),
+          touchedItems,
+          similar: findSimilarInMemory(saved, added),
         };
       } catch (error) {
         if (error instanceof MemoryConflictError && attempt < 2) continue;
@@ -501,27 +656,51 @@ export interface RankedNotes {
   expired: MemoryItem[];
 }
 
+const MAX_EXPIRED_IN_SNAPSHOT = 4;
+
+function isFocused(item: MemoryItem, focus: Set<string>): boolean {
+  if (focus.size === 0) return false;
+  for (const code of focus) {
+    if (matchesCourse(item, code)) return true;
+  }
+  return false;
+}
+
 /**
- * Picks the notes a session starts with: live ones ranked by focus + recency + importance (the
- * same three terms as search, with "relevance" being "about a unit that is due soon"), taken in
- * order until the store's budget is spent. Expired follow-ups are held back and listed.
+ * Picks the notes a session starts with:
+ *   1. `importance === 5` ("never forget") entries are pinned first so trivia never evicts them.
+ *   2. Remaining live notes rank by focus (unit due soon) + recency + importance.
+ *   3. Budget is accounted against each entry's ACTUAL rendered line length (including metadata/stale),
+ *      so the rendered snapshot stays inside `budget`.
  */
 export function rankNotes(items: MemoryItem[], now: Date, budget: number, options: SnapshotOptions = {}): RankedNotes {
   const focus = new Set((options.focus ?? []).map((code) => code.toUpperCase()));
   const expired = items.filter((item) => isExpired(item, now));
   const live = items.filter((item) => !isExpired(item, now));
   const ranked = live
-    .map((item) => ({ item, score: (item.course && focus.has(item.course) ? 1 : 0) + recencyOf(item, now) + item.importance / 5 }))
+    .map((item) => ({
+      item,
+      score:
+        (item.importance === 5 ? 10 : 0) +
+        (item.stale ? 1.5 : 0) +
+        (isFocused(item, focus) ? 1.0 : 0) +
+        0.5 * recencyOf(item, now) +
+        0.8 * (item.importance / 5),
+    }))
     .sort((left, right) => right.score - left.score || left.item.position - right.item.position);
+
+  // Reserve space for header + hidden/expired footer lines on normal budgets so the full block stays inside `budget`.
+  const footerReserve = budget >= 600 ? (expired.length > 0 ? 480 : 210) : 0;
+  const entryBudget = Math.max(0, budget - footerReserve);
+
   const shown: MemoryItem[] = [];
   let used = 0;
   for (const { item } of ranked) {
-    const cost = item.content.length + 16;
-    if (shown.length > 0 && used + cost > budget) continue;
+    const cost = renderEntry(item).length + 1;
+    if (shown.length > 0 && used + cost > entryBudget) continue;
     shown.push(item);
     used += cost;
   }
-  // Read in the order the agent wrote them, not by score: the ranking decides what, not where.
   shown.sort((left, right) => left.position - right.position);
   return { shown, hidden: live.length - shown.length, expired };
 }
@@ -533,10 +712,14 @@ export function renderEntry(item: MemoryItem, options: { meta?: boolean } = {}):
     if (item.course) meta.push(item.course);
     if (item.importance !== 3) meta.push(`importance ${item.importance}`);
     if (item.expiresAt) meta.push(`until ${item.expiresAt.slice(0, 10)}`);
+    const evidences = item.evidences && item.evidences.length > 0 ? item.evidences : item.evidence ? [item.evidence] : [];
+    if (evidences.length > 0) meta.push(`from ${evidences.map((ref) => `[${ref}]`).join(", ")}`);
+    if (item.tags && item.tags.length > 0) meta.push(`tags: ${item.tags.join(", ")}`);
   }
-  if (options.meta !== false && item.evidence) meta.push(`from [${item.evidence}]`);
   const text = item.content.replace(/^-\s*/, "").replace(/\n/g, "\n  ");
-  const stale = item.stale ? ` — MAY BE STALE: its source changed (${item.stale.type.replace(".", " ")}, ${item.stale.at.slice(0, 10)}: "${clip(item.stale.title, 60)}"). Check it, then patch it or confirm it.` : "";
+  const stale = item.stale
+    ? ` — MAY BE STALE: its source changed (${item.stale.type.replace(".", " ")}, ${item.stale.at.slice(0, 10)}: "${clip(item.stale.title, 60)}"). Verify and patch/confirm if relevant to this question.`
+    : "";
   return `- [${item.id}] ${text}${meta.length ? ` (${meta.join(" · ")})` : ""}${stale}`;
 }
 
@@ -549,7 +732,11 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
       if (view.items.length === 0) return `${header}\n(empty)`;
       const lines = shown.map((item) => renderEntry(item));
       if (hidden) lines.push(`(${hidden} more not shown: memory_search({query}) finds them.)`);
-      if (expired.length) lines.push(`(Past their date, confirm with the user then remove or patch: ${expired.map((item) => `${item.id} "${clip(item.content, 50)}"`).join(", ")})`);
+      if (expired.length) {
+        const preview = expired.slice(0, MAX_EXPIRED_IN_SNAPSHOT).map((item) => `${item.id} "${clip(item.content, 40)}"`).join(", ");
+        const more = expired.length > MAX_EXPIRED_IN_SNAPSHOT ? ` (+${expired.length - MAX_EXPIRED_IN_SNAPSHOT} more)` : "";
+        lines.push(`(Past their date, confirm then remove/patch: ${preview}${more})`);
+      }
       const stale = staleEntries(view, now).filter((entry) => shown.some((item) => item.content === entry));
       if (stale.length) lines.push(`(Possibly out of date, check with the user or remove: ${stale.map((entry) => `"${clip(entry, 50)}"`).join(", ")})`);
       return `${header}\n${lines.join("\n")}`;
@@ -564,16 +751,25 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
   return [...blocks, ...(undone ? [undone] : [])].join("\n\n");
 }
 
-/** One-line nudge appended to door tool results, so memory upkeep is never more than a glance away. */
+/** One-line nudge appended to door tool results, prioritised by urgency while staying non-disruptive. */
 export function memoryNudge(views: MemoryView[], now: Date = new Date()): string {
   const user = views.find((view) => view.target === "user");
   const notes = views.find((view) => view.target === "notes");
   if (!user || user.entries.length === 0) {
     return 'Memory: the USER PROFILE is empty. Run the onboard playbook, or save what you learn about the user with memory({target:"user", operations:[{action:"add", content:"..."}]}).';
   }
+  const staleEvidence = views.flatMap((view) => view.items).filter((item) => item.stale !== null);
+  if (staleEvidence.length > 0) {
+    return `Memory: ${staleEvidence.length} entr${staleEvidence.length === 1 ? "y is" : "ies are"} MAY BE STALE in your snapshot (source changed) — only verify or update them if relevant to this question.`;
+  }
+  const expiredCount = notes ? notes.items.filter((item) => isExpired(item, now)).length : 0;
+  const needsConsolidate = Boolean(notes && (notes.items.length >= CONSOLIDATE_NOTES_THRESHOLD || expiredCount >= 3));
   const full = [user, notes].filter((view): view is MemoryView => Boolean(view) && view!.usagePercent >= 80);
   if (full.length > 0) {
-    return `Memory: ${full.map((view) => `${view.title} is ${view.usagePercent}% full`).join(", ")}. Consolidate (patch/remove) before adding more.`;
+    return `Memory: ${full.map((view) => `${view.title} is ${view.usagePercent}% full`).join(", ")}. Consolidate (run_playbook({name:"consolidate"}) or patch/remove) before adding more.`;
+  }
+  if (needsConsolidate) {
+    return `Memory: NOTES has ${notes!.items.length} entries${expiredCount ? ` (${expiredCount} expired)` : ""} — run_playbook({name:"consolidate"}) is available if the user wants to tidy memory.`;
   }
   const stale = notes ? staleEntries(notes, now) : [];
   if (stale.length > 0) {
@@ -586,7 +782,6 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
 // after three weeks it has usually resolved one way or the other.
 export const STALE_DAYS = 21;
 
-/** The date an entry opens with, as in "2026-11-06: ..." or a correction's "- [2026-11-06] ...". */
 export function entryDate(entry: string): string | null {
   return entry.match(/^(?:- \[)?(\d{4}-\d{2}-\d{2})\b/)?.[1] ?? null;
 }
@@ -605,8 +800,9 @@ export function diffEntries(before: string[], after: string[]): { added: string[
 }
 
 /**
- * Runs a write to one target and logs what it changed as a `memory` activity row, so the panel
- * can show who changed which entries and undo it. A write that changed nothing logs nothing.
+ * Runs a write to one target and logs what it changed as a `memory` activity row.
+ * When `write()` returns a `MemoryWriteResult` (`{ before, view, touched }`), reuses it directly
+ * instead of re-reading the entire memory table before and after the write.
  */
 export async function trackMemoryWrite<T>(
   store: MemoryStore,
@@ -615,26 +811,31 @@ export async function trackMemoryWrite<T>(
   who: { actor: string | null; via: string | null },
   write: () => Promise<T>,
   extra: Record<string, unknown> = {},
+  options: { selfDiffing?: boolean } = {},
 ): Promise<T> {
+  if (!activity) return write();
   const spec = MEMORY_TARGETS[target];
-  const before = splitEntries((await store.get(spec.domain)).content, spec.split);
+  const preReadFallback = options.selfDiffing
+    ? []
+    : hasItems(store)
+      ? (await store.items(target)).map((i) => i.content)
+      : splitEntries((await store.get(spec.domain)).content, spec.split);
   const result = await write();
-  if (activity) {
-    const after = splitEntries((await store.get(spec.domain)).content, spec.split);
-    const { added, removed } = diffEntries(before, after);
-    if (added.length || removed.length) {
-      const ids = (result as { touched?: unknown } | null)?.touched;
-      const detail = { added, removed, ...(Array.isArray(ids) && ids.length ? { ids } : {}), ...extra };
-      await activity.record({ kind: "memory", name: target, status: "ok", actor: who.actor, via: who.via, detail }).catch(() => undefined);
-    }
+
+  const writeResult = result as Partial<MemoryWriteResult> | null;
+  const before = Array.isArray(writeResult?.before) ? writeResult.before : preReadFallback;
+  const after = Array.isArray(writeResult?.view?.entries)
+    ? writeResult.view.entries
+    : splitEntries((await store.get(spec.domain)).content, spec.split);
+  const { added, removed } = diffEntries(before, after);
+  if (added.length || removed.length) {
+    const ids = writeResult?.touched;
+    const detail = { added, removed, ...(Array.isArray(ids) && ids.length ? { ids } : {}), ...extra };
+    await activity.record({ kind: "memory", name: target, status: "ok", actor: who.actor, via: who.via, detail }).catch(() => undefined);
   }
   return result;
 }
 
-/**
- * The operations that put back what a logged change did. An edit (added and removed side by
- * side) is patched back in place, so the entry keeps its position; the rest is removed or re-added.
- */
 export function undoOperations(change: { added: string[]; removed: string[] }): MemoryOperation[] {
   const pairs = Math.min(change.added.length, change.removed.length);
   return [
@@ -646,18 +847,15 @@ export function undoOperations(change: { added: string[]; removed: string[] }): 
 
 // --- what the user did in the panel, fed back to agents -------------------------------------
 
-/** One agent change the user undid in the panel. */
 export interface Rejection {
   target: MemoryTarget;
   at: string;
-  // What an agent wrote that the user took out, and what an agent removed that the user put back.
   dropped: string[];
   restored: string[];
 }
 
 export interface MemoryFeedback {
   rejections: Rejection[];
-  // The newest panel edit, so a session whose snapshot predates it knows to re-read memory.
   lastPanelEditAt: string | null;
 }
 
@@ -665,11 +863,6 @@ const FEEDBACK_ROWS = 200;
 const MAX_REJECTION_LINES = 15;
 const PANEL_EDIT_WINDOW_MS = 24 * 3_600_000;
 
-/**
- * Reads the panel's undo history from the activity log. An undo of an agent's change is marked
- * `rejected` when it is written (see panel-memory.ts), so the rejection lives exactly as long as
- * the activity row: ACTIVITY_RETENTION_DAYS. Undoing the undo withdraws the rejection.
- */
 export async function readMemoryFeedback(activity: ActivityLog | undefined): Promise<MemoryFeedback> {
   if (!activity) return { rejections: [], lastPanelEditAt: null };
   const rows = await activity.list({ kind: "memory", limit: FEEDBACK_ROWS }).catch(() => []);
@@ -680,7 +873,6 @@ export async function readMemoryFeedback(activity: ActivityLog | undefined): Pro
   return { rejections, lastPanelEditAt: rows.find((row) => row.via === "panel")?.at ?? null };
 }
 
-/** The block agents read in the snapshot and get_memory; null when nothing was undone. */
 export function renderRejections(rejections: Rejection[]): string | null {
   const lines = rejections.flatMap((rejection) => {
     const where = `${rejection.target}, ${rejection.at.slice(0, 10)}`;
@@ -696,25 +888,22 @@ export function renderRejections(rejections: Rejection[]): string | null {
   ].join("\n");
 }
 
-/** The entry an add would bring back after the user took it out, if any. */
 export function findRejectedAdd(rejections: Rejection[], target: MemoryTarget, operations: MemoryOperation[]): string | null {
   const dropped = rejections.filter((rejection) => rejection.target === target).flatMap((rejection) => rejection.dropped);
   for (const operation of operations) {
-    if (operation.action !== "add" || !operation.content) continue;
+    if ((operation.action !== "add" && operation.action !== "supersede") || !operation.content) continue;
     const match = dropped.find((entry) => comparable(entry) === comparable(operation.content!));
     if (match) return match;
   }
   return null;
 }
 
-/** Tells a session whose frozen snapshot may predate a panel edit to re-read memory. */
 export function panelEditNudge(feedback: MemoryFeedback, now: Date): string | null {
   const at = feedback.lastPanelEditAt;
   if (!at || now.getTime() - Date.parse(at) > PANEL_EDIT_WINDOW_MS) return null;
   return `Memory: the user edited memory in the panel at ${at}. If your snapshot is older than that, call get_memory before relying on it.`;
 }
 
-// A correction's date prefix and spacing don't make two entries different.
 function comparable(entry: string): string {
   return entry.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, "").replace(/^-\s*/, "").replace(/\s+/g, " ").trim().toLowerCase();
 }

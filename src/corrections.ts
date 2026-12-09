@@ -1,4 +1,4 @@
-import { MEMORY_TARGETS } from "./agent-memory";
+import { MEMORY_TARGETS, screenEntry } from "./agent-memory";
 import { MemoryCapExceededError, MemoryConflictError, type MemoryStore } from "./memory";
 
 // The corrections inbox: raw, dated, verbatim user feedback ("quiz 不算分",
@@ -19,6 +19,9 @@ export async function recordCorrection(
   if (!clipped) {
     return "empty";
   }
+  // Same prompt-injection and invisible-Unicode screen that `memory` enforces: corrections are
+  // injected verbatim into every future session's instructions.
+  screenEntry(clipped);
   // Two attempts: a concurrent write (e.g. consolidation) invalidates the first.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const note = await store.get(CORRECTIONS_DOMAIN);

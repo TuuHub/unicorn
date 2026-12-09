@@ -3,8 +3,10 @@
 // (src/kernel/courses.ts) already writes at ingest time — no course-membership
 // join gymnastics like the pre-ADR-0036 admin repository still does.
 
-import { ASSESSMENT_KINDS, normalizeCourseCode, normalizeTerm } from "../kernel/courses";
+import { buildCrossLingualFtsQueries } from "../cross-lingual";
+import { ASSESSMENT_KINDS, extractCourseCodes, normalizeCourseCode, normalizeTerm } from "../kernel/courses";
 import { STAFF_ROLES } from "../kernel/staff-roles";
+import { detectCourses } from "../memory";
 import type {
   Bucket,
   BucketGroup,
@@ -483,7 +485,7 @@ export class D1DoorRepository implements DoorRepository {
     ]);
 
     const candidates: CourseCandidate[] = identityRows.results
-      .filter((row) => normalizeCourseCode(row.code ?? "") === queryCode)
+      .filter((row) => extractCourseCodes(row.code ?? "").includes(queryCode))
       .map((row) => ({ source: row.source, itemId: row.item_id, title: row.title, url: row.url, term: normalizeTerm(row.term), status: row.status }));
 
     const empty: CourseView = { query: codeQuery, code: null, title: null, term: null, ambiguous: false, matches: [], sources: [], buckets: [], unlabeled: [] };
@@ -515,16 +517,27 @@ export class D1DoorRepository implements DoorRepository {
     const terms = new Set(resolved.map((candidate) => candidate.term).filter((term): term is string => term !== null));
     const term = terms.size === 1 ? [...terms][0]! : null;
     const title = resolved[0]!.title;
+    // Dual-listed courses (e.g. "FIT1008/FIT2085") store items under their primary normalized code ("FIT1008"),
+    // so include both the queried code and the resolved offering's primary code when fetching items.
+    const itemCodes = new Set<string>([queryCode]);
+    for (const row of identityRows.results) {
+      if (resolved.some((c) => c.source === row.source && c.itemId === row.item_id)) {
+        const primary = row.code ? normalizeCourseCode(row.code) : null;
+        if (primary) itemCodes.add(primary);
+      }
+    }
+    const codeList = [...itemCodes];
+    const codePlaceholders = codeList.map(() => "?").join(", ");
 
     const [bucketRows, unlabeledRows] = await Promise.all([
       this.db
         .prepare(
           `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
            FROM items i
-           WHERE i.archived_at IS NULL AND i.course = ? AND i.bucket IS NOT NULL
+           WHERE i.archived_at IS NULL AND i.course IN (${codePlaceholders}) AND i.bucket IS NOT NULL
            ORDER BY i.bucket, i.timestamp DESC`,
         )
-        .bind(queryCode)
+        .bind(...codeList)
         .all<ItemSummaryRow>(),
       this.db
         .prepare(
@@ -532,13 +545,13 @@ export class D1DoorRepository implements DoorRepository {
            FROM items i
            LEFT JOIN facets men ON men.source = i.source AND men.item_id = i.item_id AND men.type = 'course-mention'
            WHERE i.archived_at IS NULL AND i.bucket IS NULL
-             AND (i.course = ? OR (men.data_json IS NOT NULL AND EXISTS (
-               SELECT 1 FROM json_each(men.data_json, '$.codes') c WHERE upper(c.value) = ?
+             AND (i.course IN (${codePlaceholders}) OR (men.data_json IS NOT NULL AND EXISTS (
+               SELECT 1 FROM json_each(men.data_json, '$.codes') c WHERE upper(c.value) IN (${codePlaceholders})
              )))
            ORDER BY i.timestamp DESC
            LIMIT 50`,
         )
-        .bind(queryCode, queryCode)
+        .bind(...codeList, ...codeList)
         .all<ItemSummaryRow>(),
     ]);
 
@@ -639,7 +652,7 @@ export class D1DoorRepository implements DoorRepository {
     // single/double-character CJK query (e.g. "作业") can MATCH nothing even
     // though the substring is right there in the title.
     const like = `%${escapeLike(input.query)}%`;
-    const rows = await this.db
+    const likeRows = await this.db
       .prepare(
         `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
          FROM items i
@@ -649,7 +662,73 @@ export class D1DoorRepository implements DoorRepository {
       )
       .bind(like, like, ...values, input.limit)
       .all<ItemSummaryRow>();
-    return rows.results.map(parseItemSummary);
+    if (likeRows.results.length > 0) {
+      return likeRows.results.map(parseItemSummary);
+    }
+
+    // Cross-lingual & inline-course FTS5 fallback: bridges non-English user queries
+    // (ZH/JA/KO -> English Ed/Moodle items), academic synonyms ("cheat sheet" -> "summary sheet"),
+    // campus shorthands ("A2" -> "Assignment 2"), and queries containing a unit code whose thread
+    // titles omit the unit code ("FIT2094 ERD" or bare "FIT2014").
+    const detected = !input.course ? detectCourses(input.query) : [];
+    const inlineCourse = detected.length === 1 ? detected[0]! : null;
+    const expandedQueries = buildCrossLingualFtsQueries(input.query, { stripCourse: inlineCourse ?? input.course ?? null });
+    if (expandedQueries.length > 0) {
+      const altConditions = inlineCourse ? [...conditions, "i.course = ?"] : conditions;
+      const altValues = inlineCourse ? [...values, inlineCourse] : values;
+      for (const altQuery of expandedQueries) {
+        try {
+          const rows = await this.db
+            .prepare(
+              `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+               FROM items_fts
+               JOIN items i ON i.rowid = items_fts.rowid
+               WHERE items_fts MATCH ? AND ${altConditions.join(" AND ")}
+               ORDER BY bm25(items_fts)
+               LIMIT ?`,
+            )
+            .bind(altQuery, ...altValues, input.limit)
+            .all<ItemSummaryRow>();
+          if (rows.results.length > 0) {
+            return rows.results.map(parseItemSummary);
+          }
+        } catch (error) {
+          console.error(JSON.stringify({ event: "search_items_crosslingual_failed", message: error instanceof Error ? error.message : String(error) }));
+        }
+      }
+    }
+
+    // Bare course-code fallback (e.g. search_items({query: "FIT2014"}) or dual-listed "FIT2085"):
+    // thread titles often omit the unit code, so return that course's latest items directly.
+    if (inlineCourse && input.query.trim().toUpperCase() === inlineCourse) {
+      const courseCodes = new Set<string>([inlineCourse]);
+      const idRows = await this.db
+        .prepare("SELECT json_extract(data_json, '$.code') AS code FROM facets WHERE type = 'course-identity'")
+        .all<{ code: string | null }>();
+      for (const row of idRows.results) {
+        if (row.code && extractCourseCodes(row.code).includes(inlineCourse)) {
+          const primary = normalizeCourseCode(row.code);
+          if (primary) courseCodes.add(primary);
+        }
+      }
+      const codeList = [...courseCodes];
+      const placeholders = codeList.map(() => "?").join(", ");
+      const courseRows = await this.db
+        .prepare(
+          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+           FROM items i
+           WHERE i.course IN (${placeholders}) AND ${conditions.join(" AND ")}
+           ORDER BY i.timestamp DESC
+           LIMIT ?`,
+        )
+        .bind(...codeList, ...values, input.limit)
+        .all<ItemSummaryRow>();
+      if (courseRows.results.length > 0) {
+        return courseRows.results.map(parseItemSummary);
+      }
+    }
+
+    return [];
   }
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {

@@ -72,7 +72,7 @@ describe("the snapshot", () => {
       note("m_00000003", "Ask about FIT3171 extension", { expiresAt: "2026-11-01" }),
       note("m_00000004", "FIT2004 exam closed book", { course: "FIT2004", importance: 5 }),
     ];
-    const ranked = rankNotes(items, NOW, 90, { focus: ["MAT1830"] });
+    const ranked = rankNotes(items, NOW, 130, { focus: ["MAT1830"] });
     expect(ranked.shown.map((item) => item.id)).toEqual(["m_00000002", "m_00000004"]);
     expect(ranked.hidden).toBe(1);
     expect(ranked.expired.map((item) => item.id)).toEqual(["m_00000003"]);
@@ -127,7 +127,7 @@ describe("door, against D1", () => {
     expect(text(patched)).toContain(`[${id}] FIT2004 final exam is closed book, 3 hours`);
 
     const found = await client.callTool({ name: "memory_search", arguments: { query: "closed book", limit: 5 } });
-    expect(text(found)).toMatch(new RegExp(`\\[${id}\\].*score \\d\\.\\d\\d = 1\\.00 \\+ 1\\.00 \\+ 1\\.00`));
+    expect(text(found)).toMatch(new RegExp(`\\[${id}\\].*score 1\\.00 = 0\\.72\\*1\\.00 \\+ 0\\.14\\*1\\.00 \\+ 0\\.14\\*1\\.00`));
     const row = await db.prepare("SELECT use_count FROM memory_items WHERE id = ?").bind(id).first<{ use_count: number }>();
     expect(row?.use_count).toBe(1);
   });

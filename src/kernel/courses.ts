@@ -23,6 +23,19 @@ export function normalizeCourseCode(raw: string): string | null {
   return match ? `${match[1]}${match[2]}${match[3]}` : null;
 }
 
+// Extracts all course codes from a single or dual-listed unit string such as
+// "FIT1008/FIT2085 S1 2026" -> ["FIT1008", "FIT2085"].
+export function extractCourseCodes(raw: string): string[] {
+  const codes = new Set<string>();
+  const primary = normalizeCourseCode(raw);
+  if (primary) codes.add(primary);
+  for (const part of raw.toUpperCase().split(/[\/,&+]/)) {
+    const code = normalizeCourseCode(part);
+    if (code) codes.add(code);
+  }
+  return [...codes];
+}
+
 // Normalizes a term/offering string ("S2_2026", "s2 2026", "S2  2026") to a
 // single canonical form ("S2 2026"). Returns null for empty input.
 export function normalizeTerm(raw: string | null | undefined): string | null {

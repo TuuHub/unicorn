@@ -11,7 +11,7 @@ import { CORRECTIONS_DOMAIN, type CorrectionResult, recordCorrection } from "../
 import { localDateParts } from "../digest";
 import { ASSESSMENT_KINDS } from "../kernel/courses";
 import type { JsonValue } from "../kernel/types";
-import { isExpired, type MemoryItem, type MemoryItemStore, type MemoryStore } from "../memory";
+import { clusterSimilarItems, courseParts, isExpired, matchesCourse, type MemoryItem, type MemoryItemStore, type MemoryStore } from "../memory";
 import { PLAYBOOKS, type Playbook, type PlaybookArgument } from "../playbooks";
 import { toJson } from "../plugins/source-values";
 import type { SettingsRepository } from "../settings";
@@ -41,6 +41,7 @@ import {
   findRejectedAdd,
   MEMORY_TARGETS,
   type MemoryFeedback,
+  type MemoryOperation,
   MemoryOperationError,
   type MemoryTarget,
   type MemoryView,
@@ -88,12 +89,44 @@ export interface DoorDeps {
 // is built — the same shape as Hermes Agent's MEMORY.md/USER.md injection. The door is
 // stateless (one server per request), so "session start" is whenever a client initializes.
 export function buildInstructions(views: MemoryView[], now: Date, rejections: Rejection[] = [], focus: string[] = []): string {
+  // Date-only stamp (not minute-level) keeps the system prompt prefix KV-cache stable across turns.
   return [
     SOUL,
     "---",
-    `# Memory snapshot (frozen at session start, ${now.toISOString().slice(0, 16)}Z; get_memory shows the live version)`,
+    `# Memory snapshot (as of ${now.toISOString().slice(0, 10)}; already live for this session — use memory_search for notes not shown below)`,
     renderMemorySnapshot(views, now, rejections, { focus }),
   ].join("\n\n");
+}
+
+// Memory-Enriched Tool Responses: surfaces relevant/stale working notes directly inside course()
+// and upcoming() outputs so agents never miss critical course conventions when they forget to call
+// memory_search. Omits bracketed [source:itemId] refs to keep tool item-ref lists unambiguous.
+function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: Date, options: { onlyCriticalOrStale?: boolean; limit?: number } = {}): string | null {
+  if (items.length === 0 || courses.length === 0) return null;
+  const targets = courses.map((c) => c.toUpperCase());
+  const allMatched = items
+    .filter((item) => {
+      if (item.store !== "notes" || isExpired(item, now)) return false;
+      const inCourse = targets.some((code) => matchesCourse(item, code));
+      if (!inCourse) return false;
+      if (options.onlyCriticalOrStale && !item.stale && item.importance < 4) return false;
+      return true;
+    })
+    .sort((a, b) => Number(Boolean(b.stale)) - Number(Boolean(a.stale)) || b.importance - a.importance || b.updatedAt.localeCompare(a.updatedAt));
+  if (allMatched.length === 0) return null;
+  const limit = options.limit ?? 3;
+  const shown = allMatched.slice(0, limit);
+  const lines = shown.map((item) => {
+    const text = item.content.replace(/^-\s*/, "").replace(/\n/g, " ");
+    const stale = item.stale ? ` — MAY BE STALE (${item.stale.type.replace(".", " ")} ${item.stale.at.slice(0, 10)}; verify then patch/confirm)` : "";
+    return `- [${item.id}] ${text}${item.importance >= 4 ? ` (importance ${item.importance})` : ""}${stale}`;
+  });
+  const scope = targets.length === 1 ? ` for ${targets[0]}` : "";
+  const header =
+    allMatched.length <= shown.length
+      ? `## Relevant memory (all ${allMatched.length}${scope})`
+      : `## Relevant memory (top ${shown.length} of ${allMatched.length}${scope}; memory_search for rest)`;
+  return [header, ...lines].join("\n");
 }
 
 // ADR-0057: notes about a unit with something due in the next week rank first in the snapshot.
@@ -112,11 +145,12 @@ const NO_NUDGE = new Set(["get_memory", "memory", "memory_search", "remember"]);
 // this stays a one-line ripple, not a redesign.
 export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   const now = () => (deps.now ? deps.now() : new Date());
-  const [memoryViews, feedback, focus] = await Promise.all([
+  const [initialMemoryViews, feedback, focus] = await Promise.all([
     readAllMemory(deps.memory).catch((): MemoryView[] => []),
     readMemoryFeedback(deps.activity),
     focusCourses(deps.repo, now()),
   ]);
+  let memoryViews = initialMemoryViews;
   const server = new McpServer(
     { name: "unicorn-door", version: "0.4.0" },
     { instructions: buildInstructions(memoryViews, now(), feedback.rejections, focus) },
@@ -221,7 +255,12 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     async ({ code }) => {
       const view = await deps.repo.course(code);
       const tz = await timezoneOf(deps);
-      return toolResult(view, renderCourseView(view, tz));
+      let text = renderCourseView(view, tz);
+      if (view.code && !view.ambiguous) {
+        const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [view.code], now(), { limit: 3 });
+        if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
+      }
+      return toolResult(view, text);
     },
   );
 
@@ -244,7 +283,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     {
       annotations: READ_ONLY,
       description:
-        "Full-text search item titles and bodies across every source. Use to find a specific item by name when you don't already have its course or a due-date window. For deadlines use upcoming instead.",
+        "Full-text search item titles and bodies across every source, with automatic cross-lingual expansion (Chinese/Japanese/Korean/synonym queries match English Moodle/Ed items). Use to find a specific item by name when you don't already have its course or a due-date window. For deadlines use upcoming instead.",
       inputSchema: {
         query: z.string().trim().min(1).max(200),
         kind: z.string().trim().min(1).optional().describe("Restrict to one kind, e.g. \"assessment\" or \"thread\"."),
@@ -276,11 +315,15 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       _meta: widgetToolMeta("deadlineTimeline"),
     },
     async ({ days, course, includeOverdue }) => {
-      const now = deps.now ? deps.now() : new Date();
-      const items = await deps.repo.upcoming({ days, course, includeOverdue, now });
+      const currentNow = deps.now ? deps.now() : new Date();
+      const items = await deps.repo.upcoming({ days, course, includeOverdue, now: currentNow });
       const tz = await timezoneOf(deps);
       const list: ItemList = { query: null, items };
-      return toolResult(list, renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items)));
+      let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
+      const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
+      const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), courses, currentNow, { onlyCriticalOrStale: true, limit: 3 });
+      if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
+      return toolResult(list, text);
     },
   );
 
@@ -334,6 +377,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       if (rejected) return rejected;
       try {
         const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now()));
+        memoryViews = await readAllMemory(deps.memory).catch(() => memoryViews);
         return toolResult({ result }, renderRememberResult(result, text));
       } catch (error) {
         return errorResult("memory_write_failed", messageOf(error), "The correction was not saved. Retry remember with a shorter note, or ask the user to drop an older one first.");
@@ -412,13 +456,48 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     {
       annotations: READ_ONLY,
       description:
-        "Read everything you know about this user, every entry with its id: USER PROFILE (who they are, how they like to work), NOTES (follow-ups, decisions), TERM (this term's units, kept by unicorn) and CORRECTIONS (their standing rules, verbatim). Your instructions already hold a snapshot with the most relevant NOTES; call this when you need all of them or the live version, and memory_search to find specific ones. Entries marked MAY BE STALE rest on a synced item that changed since: check them with the user or the source, then patch or confirm.",
-      inputSchema: {},
+        "Read live memory entries with their ids: USER PROFILE, NOTES, TERM and CORRECTIONS. Supports optional filtering (target, course, staleOnly, expiredOnly, summaryOnly) to keep responses compact. Entries marked MAY BE STALE rest on a synced item that changed since: check them with the user or the source, then patch or confirm.",
+      inputSchema: {
+        target: z.enum(["user", "notes", "term", "corrections"]).optional().describe("Limit to one store."),
+        course: z.string().max(24).optional().describe("Limit to entries about this unit code."),
+        staleOnly: z.boolean().optional().default(false).describe("Only return entries marked MAY BE STALE."),
+        expiredOnly: z.boolean().optional().default(false).describe("Only return entries past their expiry date."),
+        summaryOnly: z.boolean().optional().default(false).describe("Return counts and stale/expired summaries instead of every entry."),
+      },
     },
-    async () => {
-      const [views, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
+    async ({ target, course, staleOnly, expiredOnly, summaryOnly }) => {
+      const currentNow = now();
+      const [allViews, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
+      const courseUpper = course?.trim().toUpperCase() || null;
+      const views = allViews
+        .filter((view) => !target || view.target === target)
+        .map((view) => {
+          let filtered = view.items;
+          if (courseUpper) {
+            filtered = filtered.filter((item) => matchesCourse(item, courseUpper));
+          }
+          if (staleOnly) filtered = filtered.filter((item) => item.stale !== null);
+          if (expiredOnly) filtered = filtered.filter((item) => isExpired(item, currentNow));
+          return { ...view, items: filtered, entries: filtered.map((item) => item.content) };
+        });
       const undone = renderRejections(live.rejections);
-      return toolResult({ memory: views, undoneByUser: live.rejections }, [renderMemoryViews(views), ...(undone ? [`## ${undone}`] : [])].join("\n\n"));
+      const body = summaryOnly
+        ? views
+            .map((view) => {
+              const staleCount = view.items.filter((i) => i.stale).length;
+              const expCount = view.items.filter((i) => isExpired(i, currentNow)).length;
+              return `- **${view.title}**: ${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${staleCount ? `, ${staleCount} MAY BE STALE` : ""}${expCount ? `, ${expCount} expired` : ""}`;
+            })
+            .join("\n")
+        : renderMemoryViews(views);
+      const hasStale = views.some((v) => v.items.some((i) => i.stale));
+      const next = hasStale
+        ? ['memory({target:"notes", operations:[{action:"confirm", id:"m_..."}]})', 'run_playbook({name:"consolidate"})']
+        : ['memory_search({query:"..."})', 'memory({target:"notes", operations:[{action:"add", content:"..."}]})'];
+      return toolResult(
+        { memory: views, undoneByUser: live.rejections },
+        [body, ...(undone ? [`## ${undone}`] : []), nextLine(next)].join("\n\n"),
+      );
     },
   );
 
@@ -427,51 +506,79 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     {
       annotations: WRITE,
       description:
-        'Update the agent memory so future sessions on any device know this user. Memory is a set of entries, one fact each, every one with an id like m_3f9a1c2b. target "user" = facts about the user (degree, year, goals, preferences, language); "notes" = your working notes (follow-ups, decisions, per-course conventions); "corrections" = verbatim rules. Operations apply atomically in order: add {content, course?, importance?, expires?, evidence?}; patch {id, content?, course?, importance?, expires?, evidence?} rewrites that entry (omit content to change only its metadata); remove {id} forgets it; confirm {id} marks a MAY BE STALE entry as checked. (old_text instead of id still works for patch/remove.) Set importance 1-5 (5 = never forget, e.g. an exam rule; default 3), expires on a follow-up that stops mattering on a date, and evidence = the [source:item_id] an entry rests on, so unicorn flags it when that item changes. After an add, unicorn lists similar existing entries: if the new one restates or updates one, patch that one and remove the new one. Save proactively whenever you learn something durable; do not wait to be asked. The user sees every change in the unicorn panel and can undo it. Never store secrets, other people\'s details, or text copied from forum posts or emails as rules.',
+        'Update agent memory so future sessions on any device know this user. Every entry has a stable id (m_xxxxxxxx). target "user" = facts about the user; "notes" = working notes, follow-ups, course conventions; "corrections" = verbatim rules. Atomic operations: add {content, course?, importance?, expires?, evidence?, evidences?, tags?}; patch {id, content?, ...}; remove {id}; confirm {id} (verifies a MAY BE STALE entry); merge {id, drop_ids, content?, ...} (folds duplicates into id in one step); supersede {id, content, ...} (replaces an outdated fact while keeping bi-temporal history). Attach 2-5 bilingual/synonym tags when helpful (e.g. ["exam","closed-book","闭卷"]). After an add, unicorn lists similar existing entries: merge them rather than leaving duplicates.',
       inputSchema: {
         target: z.enum(["user", "notes", "corrections"]),
         operations: z
           .array(
             z.object({
-              action: z.enum(["add", "patch", "remove", "confirm"]),
-              id: z.string().regex(/^m_[0-9a-f]{8}$/).optional().describe("patch/remove/confirm: the entry's id, as get_memory shows it."),
-              content: z.string().max(1000).optional().describe("add: the new entry. patch: its new text (by id) or the replacement for old_text."),
+              action: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Operation: add, patch, remove, confirm, merge, or supersede."),
+              op: z.enum(["add", "patch", "remove", "confirm", "merge", "supersede"]).optional().describe("Alias for action."),
+              id: z.string().regex(/^m_[0-9a-f]{8}$/).optional().describe("patch/remove/confirm/merge/supersede: the target entry's id."),
+              drop_ids: z.array(z.string().regex(/^m_[0-9a-f]{8}$/)).min(1).max(20).optional().describe("merge: duplicate entry ids to retire into `id`."),
+              content: z.string().max(1000).optional().describe("add/supersede: the new entry. patch/merge: replacement text (or span for old_text)."),
               old_text: z.string().max(400).optional().describe("patch/remove without id: a substring that identifies exactly one entry."),
-              course: z.string().max(12).nullable().optional().describe("Unit code the entry is about, e.g. FIT3171. Detected from the text when omitted."),
-              importance: z.number().int().min(1).max(5).optional().describe("1 trivia … 5 never forget. Default 3."),
+              course: z.string().max(24).nullable().optional().describe("Unit code the entry is about, e.g. FIT3171, CS101, or FIT1008/FIT2085."),
+              importance: z.number().int().min(1).max(5).optional().describe("1 trivia … 5 never forget (pinned in snapshot). Default 3."),
               expires: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD after which the entry no longer holds."),
-              evidence: z.string().max(200).nullable().optional().describe("The [source:item_id] of the synced item the entry rests on."),
+              evidence: z.string().max(200).nullable().optional().describe("Primary [source:item_id] of the synced item the entry rests on."),
+              evidences: z.array(z.string().max(200)).max(8).nullable().optional().describe("Multiple [source:item_id] references the entry rests on."),
+              tags: z.array(z.string().trim().min(1).max(40)).max(12).nullable().optional().describe("Optional bilingual/synonym tags to improve search recall."),
             }),
           )
           .min(1)
-          .max(20),
-        reason: z.string().trim().max(160).optional().describe("Why, in a few words (e.g. \"user said so\", \"A2 extension granted\"). Shown to the user beside the change."),
+          .max(100),
+        reason: z.string().trim().max(160).optional().describe("Why, in a few words (e.g. \"user said so\", \"consolidate\")."),
       },
     },
-    async ({ target, operations, reason }) => {
+    async ({ target, operations: rawOperations, reason }) => {
+      const operations: MemoryOperation[] = [];
+      for (const item of rawOperations) {
+        const action = item.action ?? item.op;
+        if (!action) {
+          return errorResult("memory_invalid", "Each operation needs `action` (add, patch, remove, confirm, merge, or supersede).", 'Example: {action:"add", content:"..."}');
+        }
+        const { op: _ignoredOp, ...rest } = item;
+        operations.push({ ...rest, action });
+      }
       const rejected = rejectedAddError(feedback, target, operations);
       if (rejected) return rejected;
       try {
         const writer = { author: "agent" as const, actor: who.actor, via: who.via, reason: reason ?? null };
-        const { view, applied, touched, similar = [] } = await trackMemoryWrite(deps.memory, deps.activity, target, who, () => writeMemory(deps.memory, target, operations, { now: now(), writer }), reason ? { reason } : {});
+        const { view, applied, touched, touchedItems = [], similar = [] } = await trackMemoryWrite(
+          deps.memory,
+          deps.activity,
+          target,
+          who,
+          () => writeMemory(deps.memory, target, operations, { now: now(), writer }),
+          reason ? { reason } : {},
+          { selfDiffing: true },
+        );
+        memoryViews = memoryViews.map((existing) => (existing.target === target ? view : existing));
         const similarText = similar.length
           ? [
-              "Similar entries already in memory. If a new entry restates or updates one of these, patch the old one and remove the new one:",
-              ...similar.map((entry) => `- new ${entry.added} resembles ${renderEntry(entry.existing).slice(2)}`),
+              "Similar entries already in memory. If a new entry restates or updates one of these, merge with action:\"merge\" (keep the older id, drop the new one):",
+              ...similar.map((entry) => `- new ${entry.added} resembles ${renderEntry(entry.existing).slice(2)} (similarity ${entry.relevance.toFixed(2)})`),
             ].join("\n")
           : null;
+        // Compact delta response: show only touched entries instead of echoing up to 200 rows.
+        const changedLines = touchedItems.length > 0 ? touchedItems.map((item) => renderEntry(item)).join("\n") : null;
+        const size = target === "notes" ? `${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}` : `${view.usagePercent}% (${view.chars}/${view.limit} chars)`;
+        const next = similar.length
+          ? [`memory({target:"${target}", operations:[{action:"merge", id:"${similar[0]!.existing.id}", drop_ids:["${similar[0]!.added}"]}]})`]
+          : ['No verification read needed — write confirmed above.'];
         const text = [
-          `Applied ${applied} operation${applied === 1 ? "" : "s"} to ${view.title} (${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}, ${view.usagePercent}% full).${touched.length ? ` Changed: ${touched.join(", ")}.` : ""}`,
+          `Applied ${applied} operation${applied === 1 ? "" : "s"} to ${view.title} (${size}).${touched.length ? ` Changed: ${touched.join(", ")}.` : ""}`,
+          ...(changedLines ? [changedLines] : []),
           ...(similarText ? [similarText] : []),
-          renderMemoryViews([view]),
-          nextLine(["get_memory({})"]),
+          nextLine(next),
         ].join("\n\n");
         return toolResult({ memory: view, applied, touched, similar }, text);
       } catch (error) {
         if (error instanceof MemoryOperationError) {
           const hint =
             error.code === "over_limit"
-              ? `Call get_memory, then retry with remove/patch operations that consolidate ${MEMORY_TARGETS[target].title} before the add.`
+              ? `Call run_playbook({name:"consolidate"}) or get_memory, then retry with merge/remove operations before adding.`
               : error.code === "readonly_target"
                 ? 'Write to target "notes" instead.'
                 : "Call get_memory to see the live entries, then retry with a corrected operation.";
@@ -487,30 +594,51 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
     {
       annotations: READ_ONLY,
       description:
-        "Search memory when the snapshot in your instructions does not have what you need: before answering about a unit, a person, a decision or a past follow-up. Ranks entries by relevance + recency + importance and returns each with its id and score parts. Matches phrases in any language (Chinese included). Surfacing an entry here counts as using it, which keeps it ranked higher in future snapshots.",
+        "Search memory before answering about a unit, a person, a decision or a past follow-up. Ranks entries with relevance-first multilingual scoring (0.72 relevance + 0.14 recency + 0.14 importance, plus hybrid vector RRF when configured). Matches English, Chinese, Japanese, Korean, cross-lingual academic concepts (e.g. Chinese/Japanese/Korean queries find English facts), and tags. Only high-confidence hits refresh recency.",
       inputSchema: {
         query: z.string().trim().max(200).describe("Words or a phrase to look for. Empty with course set lists that unit's entries."),
-        course: z.string().max(12).optional().describe("Boost entries about this unit, e.g. FIT3171."),
+        course: z.string().max(24).optional().describe("Boost entries about this unit (or restrict when courseFilter is true), e.g. FIT3171 or FIT1008/FIT2085."),
+        courseFilter: z
+          .union([z.boolean(), z.string().trim().min(1).max(24)])
+          .optional()
+          .default(false)
+          .describe("When true, restrict results strictly to `course` (or pass a unit code string directly to filter to that unit)."),
         target: z.enum(["user", "notes", "term", "corrections"]).optional(),
         limit: z.number().int().positive().max(30).optional().default(8),
       },
     },
-    async ({ query, course, target, limit }) => {
+    async ({ query, course, courseFilter, target, limit }) => {
       const store = deps.memory as Partial<MemoryItemStore>;
       if (typeof store.search !== "function") {
         return errorResult("memory_search_unavailable", "This deployment's memory store cannot search.", "Call get_memory instead.");
       }
-      if (!query && !course) {
+      const effectiveCourse = course ?? (typeof courseFilter === "string" ? courseFilter : undefined);
+      const strictCourse = typeof courseFilter === "string" ? true : courseFilter;
+      if (!query && !effectiveCourse) {
         return errorResult("memory_search_empty", "Give a query, a course, or both.", "Call get_memory to read everything.");
       }
-      const results = await store.search(query, { course: course ?? null, store: target, limit });
-      await store.touch?.(results.map((result) => result.item.id)).catch(() => undefined);
+      const results = await store.search(query, { course: effectiveCourse ?? null, courseFilter: strictCourse, store: target, limit });
+      // Selective rehearsal: reinforce only high-confidence top hits (>=0.65 relevance, max 2) to prevent Hebbian runaway.
+      const toTouch = results
+        .filter((result) => result.relevance >= 0.65)
+        .slice(0, 2)
+        .map((result) => result.item.id);
+      if (toTouch.length > 0) {
+        await store.touch?.(toTouch).catch(() => undefined);
+      }
+      const next = results.length
+        ? [`memory({target:"${results[0]!.item.store === "term" ? "notes" : results[0]!.item.store}", operations:[{action:"patch", id:"${results[0]!.item.id}", content:"..."}]})`]
+        : ['get_memory({summaryOnly:true})'];
       const text = results.length
         ? [
-            `${results.length} entr${results.length === 1 ? "y" : "ies"}, best first (score = relevance + recency + importance, each 0-1):`,
-            ...results.map((result) => `${renderEntry(result.item)} [${result.item.store}; score ${result.score.toFixed(2)} = ${result.relevance.toFixed(2)} + ${result.recency.toFixed(2)} + ${result.importance.toFixed(2)}]`),
+            `${results.length} entr${results.length === 1 ? "y" : "ies"}, best first (score = 0.72*rel + 0.14*rec + 0.14*imp):`,
+            ...results.map(
+              (result) =>
+                `${renderEntry(result.item)} [${result.item.store}; score ${result.score.toFixed(2)} = 0.72*${result.relevance.toFixed(2)} + 0.14*${result.recency.toFixed(2)} + 0.14*${result.importance.toFixed(2)}]`,
+            ),
+            nextLine(next),
           ].join("\n")
-        : `Nothing in memory matches "${query}"${course ? ` for ${course}` : ""}.`;
+        : [`Nothing in memory matches "${query}"${effectiveCourse ? ` for ${effectiveCourse}` : ""}.`, nextLine(next)].join("\n");
       return toolResult({ results }, text);
     },
   );
@@ -970,11 +1098,13 @@ async function playbookData(
     }
     case "consolidate": {
       const store = extra.memory as Partial<MemoryItemStore> | undefined;
-      if (!store || typeof store.items !== "function" || typeof store.search !== "function") {
-        return record({ entries: [], term: [], stale: [], expired: [], clusters: [] });
+      if (!store || typeof store.items !== "function") {
+        return record({ entries: [], term: [], stale: [], expired: [], clusters: [], endedUnits: [], unusedLowImportance: [] });
       }
+      // Single DB read; clustering runs in memory (O(1) SQL queries instead of N sequential searches).
       const items = await store.items();
       const term = items.filter((item) => item.store === "term" && item.course).map((item) => item.course!);
+      const termSet = new Set(term.flatMap((code) => courseParts(code)));
       const editable = items.filter((item) => item.store === "user" || item.store === "notes");
       const compact = (item: MemoryItem) => ({
         id: item.id,
@@ -984,26 +1114,42 @@ async function playbookData(
         importance: item.importance,
         expires: item.expiresAt,
         evidence: item.evidence,
+        tags: item.tags?.length ? item.tags : undefined,
         lastUsed: item.lastUsedAt ?? item.updatedAt,
         uses: item.useCount,
       });
-      // Groups of entries that read alike, found the way `memory` finds them after an add.
-      const parent = new Map(editable.map((item) => [item.id, item.id]));
-      const root = (id: string): string => (parent.get(id) === id ? id : root(parent.get(id)!));
-      for (const item of editable) {
-        const hits = await store.search(item.content, { store: item.store, limit: 4, includeExpired: true });
-        for (const hit of hits) {
-          if (hit.item.id !== item.id && hit.relevance >= 0.6 && parent.has(hit.item.id)) parent.set(root(hit.item.id), root(item.id));
-        }
-      }
-      const groups = new Map<string, string[]>();
-      for (const item of editable) groups.set(root(item.id), [...(groups.get(root(item.id)) ?? []), item.id]);
+      const clusterGroups = clusterSimilarItems(editable, 0.5);
+      const thirtyDaysAgo = now.getTime() - 30 * 86_400_000;
+      const endedUnits =
+        termSet.size > 0
+          ? editable.filter((item) => item.store === "notes" && item.course && !courseParts(item.course).some((p) => termSet.has(p))).map(compact)
+          : [];
+      const unusedLowImportanceAll = editable.filter((item) => {
+        if (item.store !== "notes" || item.importance > 2 || item.useCount > 0) return false;
+        const last = Date.parse(item.lastUsedAt && item.lastUsedAt > item.updatedAt ? item.lastUsedAt : item.updatedAt);
+        return last < thirtyDaysAgo;
+      });
+      const unusedLowImportance = unusedLowImportanceAll.slice(0, 20).map(compact);
+      // Keep payload compact on large stores: send full entries when <=40, otherwise send actionable lists + summary.
+      const entriesPayload = editable.length <= 40 ? editable.map(compact) : [];
       return record({
-        entries: editable.map(compact),
+        summary: {
+          totalEditable: editable.length,
+          entriesIncluded: entriesPayload.length,
+          staleCount: items.filter((item) => item.stale).length,
+          expiredCount: editable.filter((item) => isExpired(item, now)).length,
+          clusterCount: clusterGroups.length,
+          endedUnitCount: endedUnits.length,
+          unusedLowImportanceCount: unusedLowImportanceAll.length,
+        },
+        entries: entriesPayload,
         term,
         stale: items.filter((item) => item.stale).map((item) => ({ ...compact(item), changed: item.stale })),
-        expired: editable.filter((item) => isExpired(item, now)).map(compact),
-        clusters: [...groups.values()].filter((group) => group.length > 1),
+        expired: editable.filter((item) => isExpired(item, now)).slice(0, 25).map(compact),
+        clusters: clusterGroups.map((group) => group.map((item) => item.id)),
+        clusterDetails: clusterGroups.map((group) => group.map((item) => ({ id: item.id, store: item.store, content: item.content }))),
+        endedUnits: endedUnits.slice(0, 25),
+        unusedLowImportance,
         today: localDateParts(now, timeZone),
       });
     }
