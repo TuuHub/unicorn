@@ -492,6 +492,71 @@ async function cmdStep0ScoreJudge(): Promise<void> {
   );
 }
 
+async function cmdStep0CrossJudge(): Promise<void> {
+  const refModel = argVal("ref-model", "claude-opus-5-5-medium")!;
+  const judgeModel = argVal("judge-model", "gemini-4-neon-medium")!;
+  const outDir = argVal("out", path.join(REPO_ROOT, "evals/results/memory-write"))!;
+  const concurrency = argNum("concurrency", 4);
+
+  const samples = JSON.parse(readFileSync(path.join(outDir, "judge-calibration-samples.json"), "utf8")) as JudgeCalibrationSample[];
+
+  console.log(`[step0-cross-judge] Cross-family calibration: ref=${refModel} vs judge=${judgeModel} on ${samples.length} samples...`);
+  const graded = await runPool(samples, concurrency, async (s) => {
+    const userPrompt = `<ground_truth>\n${WORLD_FACTS}\n</ground_truth>\n\n<rubric>\n${s.rubric}\n</rubric>\n\n<conversation>\n${s.conversationText}\n</conversation>`;
+    const [refVerdict, judgeVerdict] = await Promise.all([
+      judgeWithAgy(refModel, IMPACT_JUDGE_SYSTEM, userPrompt),
+      judgeWithAgy(judgeModel, IMPACT_JUDGE_SYSTEM, userPrompt),
+    ]);
+    const agree = refVerdict.pass === judgeVerdict.pass;
+    console.log(
+      `  ${s.sampleId} (${s.scenarioId}/${s.arm}): ref=${refVerdict.pass ? "PASS" : "FAIL"} judge=${judgeVerdict.pass ? "PASS" : "FAIL"} ${agree ? "AGREE" : "DISAGREE"}`,
+    );
+    if (!agree) {
+      console.log(`     ref   reason: ${refVerdict.reason}`);
+      console.log(`     judge reason: ${judgeVerdict.reason}`);
+    }
+    return { sampleId: s.sampleId, scenarioId: s.scenarioId, arm: s.arm, ref: refVerdict, judge: judgeVerdict, agree };
+  });
+
+  const agreed = graded.filter((g) => g.agree).length;
+  const total = graded.length;
+  const rate = total ? agreed / total : 0;
+  // Compute Cohen's kappa
+  const pp = graded.filter((g) => g.ref.pass && g.judge.pass).length;
+  const pf = graded.filter((g) => g.ref.pass && !g.judge.pass).length;
+  const fp = graded.filter((g) => !g.ref.pass && g.judge.pass).length;
+  const ff = graded.filter((g) => !g.ref.pass && !g.judge.pass).length;
+  const pRefPass = (pp + pf) / total;
+  const pJudgePass = (pp + fp) / total;
+  const pe = pRefPass * pJudgePass + (1 - pRefPass) * (1 - pJudgePass);
+  const kappa = pe < 1 ? (rate - pe) / (1 - pe) : 1;
+
+  console.log(`\n=== Step 0: Cross-Family Judge Calibration Result ===`);
+  console.log(`Reference (proxy) model: ${refModel}`);
+  console.log(`Judge model:             ${judgeModel}`);
+  console.log(`Confusion (ref x judge): PP=${pp}, PF=${pf}, FP=${fp}, FF=${ff}`);
+  console.log(`Agreement: ${agreed}/${total} = ${pct(rate)} | Cohen's kappa = ${kappa.toFixed(3)} (gate: >= 90.0%) -> ${rate >= 0.9 ? "PASS" : "FAIL"}`);
+  writeFileSync(
+    path.join(outDir, "step0-judge-calibration.json"),
+    JSON.stringify(
+      {
+        mode: "cross-family-proxy",
+        refModel,
+        judgeModel,
+        agreed,
+        total,
+        agreementRate: rate,
+        cohensKappa: kappa,
+        confusion: { pp, pf, fp, ff },
+        pass: rate >= 0.9,
+        details: graded,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 async function cmdStep1(): Promise<void> {
   const model = argVal("model", "gemini-4-hydrogen-medium")!;
   const outDir = argVal("out", path.join(REPO_ROOT, "evals/results/memory-write"))!;
@@ -729,6 +794,9 @@ async function main(): Promise<void> {
       break;
     case "step0-score-judge":
       await cmdStep0ScoreJudge();
+      break;
+    case "step0-cross-judge":
+      await cmdStep0CrossJudge();
       break;
     case "step1":
       await cmdStep1();
