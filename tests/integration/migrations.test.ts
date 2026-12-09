@@ -57,10 +57,10 @@ describe("migrations", () => {
     expect(hit.results).toHaveLength(1);
   });
 
-  it("0020 upgrades a database that already applied the shipped 0019, keeping ids, evidence and history", async () => {
+  it("0020 and 0021 upgrade a database that already applied the shipped 0019, keeping ids, evidence and history", async () => {
     const sqlite = await openRawSqlite();
     const files = listMigrationFiles();
-    const upTo0019 = files.slice(0, files.findIndex((file) => file.includes("0020_memory_v5")));
+    const upTo0019 = files.slice(0, files.findIndex((file) => file.includes("0020_memory_v4")));
     for (const file of upTo0019) applyMigrationFile(sqlite, file);
     sqlite.exec(`
       INSERT INTO memory_items (id, store, content, course, importance, evidence, position, author, created_at, updated_at)
@@ -70,12 +70,16 @@ describe("migrations", () => {
       INSERT INTO memory_history (item_id, store, op, after_json, author, at)
       VALUES ('m_00000001', 'notes', 'add', '{}', 'agent', '2026-12-01T00:00:00.000Z');
     `);
-    applyMigrationFile(sqlite, files.find((file) => file.includes("0020_memory_v5"))!);
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0020_memory_v4"))!);
+    // 0020 rebuilt the FTS index with tags; 0021 drops it and the unused embeddings table.
+    sqlite.exec("UPDATE memory_items SET tags_json = '[\"deadline\"]' WHERE id = 'm_00000001'");
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0021_memory_search_in_worker"))!);
+    sqlite.exec("UPDATE memory_items SET content = 'FIT2004 A2 due Monday' WHERE id = 'm_00000001'");
     const db = wrapSqliteD1(sqlite);
 
     const live = await db.prepare("SELECT id, tags_json, content_verified_at, valid_from, valid_to FROM memory_items ORDER BY id").all<{ id: string; tags_json: string; content_verified_at: string; valid_from: string; valid_to: string | null }>();
     expect(live.results).toEqual([
-      { id: "m_00000001", tags_json: "[]", content_verified_at: "2026-12-02T00:00:00.000Z", valid_from: "2026-12-01T00:00:00.000Z", valid_to: null },
+      { id: "m_00000001", tags_json: '["deadline"]', content_verified_at: "2026-12-02T00:00:00.000Z", valid_from: "2026-12-01T00:00:00.000Z", valid_to: null },
       { id: "m_00000002", tags_json: "[]", content_verified_at: "2026-11-01T00:00:00.000Z", valid_from: "2026-11-01T00:00:00.000Z", valid_to: "2026-11-20T00:00:00.000Z" },
     ]);
     const evidence = await db.prepare("SELECT memory_id, source, item_id FROM memory_evidence").all();
@@ -87,8 +91,8 @@ describe("migrations", () => {
     const next = await db.prepare("SELECT seq FROM memory_history WHERE op = 'supersede'").first<{ seq: number }>();
     expect(next?.seq).toBe(2);
 
-    const fts = await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'memory_items_fts%'").all();
-    expect(fts.results).toEqual([]);
+    const dropped = await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'memory_items_fts%' OR name = 'memory_embeddings'").all();
+    expect(dropped.results).toEqual([]);
   });
 
   it("0012 copies existing v1 events into v2 changes, preserving old type names and item state", async () => {
