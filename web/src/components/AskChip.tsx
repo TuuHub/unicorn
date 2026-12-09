@@ -13,34 +13,37 @@ const s = stylex.create({
     display: "inline-flex",
     maxWidth: "100%",
   },
+  // Quiet Linear ghost trigger (6px crisp corners, no puffy pill clutter)
   trigger: {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    height: 30,
-    paddingLeft: 10,
-    paddingRight: 12,
-    borderWidth: 0,
-    borderRadius: radii.pill,
+    height: 27,
+    paddingLeft: 9,
+    paddingRight: 10,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: radii.sm,
     backgroundColor: {
       default: colors.surface,
-      ":hover": colors.control,
+      ":hover": colors.surface2,
     },
-    boxShadow: colors.shadowCard,
-    color: colors.fg,
-    fontSize: 12.5,
-    fontWeight: 500,
+    color: colors.fg2,
+    fontSize: 12,
+    fontWeight: 480,
     cursor: "pointer",
     maxWidth: "100%",
-    transitionProperty: "background-color, transform",
-    transitionDuration: "140ms",
+    transitionProperty: "background-color, border-color, color, transform",
+    transitionDuration: "130ms",
     transform: {
       default: "none",
-      ":active": "scale(0.97)",
+      ":active": "scale(0.98)",
     },
   },
   triggerOpen: {
-    backgroundColor: colors.control,
+    backgroundColor: colors.surface2,
+    color: colors.fg,
   },
   label: {
     overflow: "hidden",
@@ -49,12 +52,12 @@ const s = stylex.create({
   },
   menu: {
     position: "absolute",
-    top: "calc(100% + 6px)",
+    top: "calc(100% + 5px)",
     left: 0,
     zIndex: 40,
-    minWidth: 196,
+    minWidth: 192,
     padding: 4,
-    borderRadius: radii.lg,
+    borderRadius: radii.md,
     backgroundColor: colors.surface,
     boxShadow: colors.shadowFloat,
     display: "flex",
@@ -64,23 +67,23 @@ const s = stylex.create({
   item: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 8,
     width: "100%",
-    height: 32,
-    paddingLeft: 9,
-    paddingRight: 9,
+    height: 30,
+    paddingLeft: 8,
+    paddingRight: 8,
     borderWidth: 0,
-    borderRadius: radii.md,
+    borderRadius: radii.xs,
     backgroundColor: {
       default: "transparent",
       ":hover": colors.control,
     },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: 12.5,
     textAlign: "left",
     cursor: "pointer",
     transitionProperty: "background-color",
-    transitionDuration: "110ms",
+    transitionDuration: "100ms",
   },
   iconMuted: {
     color: colors.muted,
@@ -122,30 +125,31 @@ export function AskChip({ line, align = "left" }: { line: string; align?: "left"
 
   return (
     <div ref={ref} {...stylex.props(s.wrap)}>
-      <button type="button" onClick={() => setOpen((v) => !v)} {...stylex.props(s.trigger, open && s.triggerOpen)} aria-expanded={open}>
-        <Sparkles size={13} strokeWidth={1.7} {...stylex.props(s.iconMuted)} />
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} {...stylex.props(s.trigger, open && s.triggerOpen)}>
+        <Sparkles size={12} strokeWidth={1.7} {...stylex.props(s.iconMuted)} />
         <span {...stylex.props(s.label)}>{line}</span>
       </button>
       <AnimatePresence>
         {open ? (
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: -3 }}
+            initial={{ opacity: 0, scale: 0.97, y: -3 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -3 }}
-            transition={{ duration: 0.14, ease: EASE_OUT }}
-            style={align === "center" ? { left: "50%", x: "-50%" } : undefined}
+            exit={{ opacity: 0, scale: 0.97, y: -3 }}
+            transition={{ duration: 0.12, ease: EASE_OUT }}
+            role="menu"
+            style={align === "center" ? { left: "50%", transform: "translateX(-50%)" } : undefined}
             {...stylex.props(s.menu)}
           >
-            <a href={`https://claude.ai/new?q=${q}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
-              <ExternalLink size={14} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />
-              <span>Open in Claude</span>
+            <a href={`https://claude.ai/new?q=${q}`} target="_blank" rel="noopener noreferrer" role="menuitem" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
+              <ExternalLink size={12.5} {...stylex.props(s.iconMuted)} />
+              <span>Ask in Claude</span>
             </a>
-            <a href={`https://chatgpt.com/?q=${q}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
-              <ExternalLink size={14} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />
-              <span>Open in ChatGPT</span>
+            <a href={`https://chatgpt.com/?q=${q}`} target="_blank" rel="noopener noreferrer" role="menuitem" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
+              <ExternalLink size={12.5} {...stylex.props(s.iconMuted)} />
+              <span>Ask in ChatGPT</span>
             </a>
-            <button type="button" onClick={copy} {...stylex.props(s.item)}>
-              {copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />}
+            <button type="button" role="menuitem" onClick={copy} {...stylex.props(s.item)}>
+              {copied ? <Check size={12.5} {...stylex.props(s.iconMuted)} /> : <Copy size={12.5} {...stylex.props(s.iconMuted)} />}
               <span>{copied ? "Copied" : "Copy prompt"}</span>
             </button>
           </motion.div>

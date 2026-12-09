@@ -27,29 +27,32 @@ const s = stylex.create({
   },
   board: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(250px, 100%), 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))",
     gap: 14,
     alignItems: "start",
   },
   lane: {
     backgroundColor: colors.surface2,
-    borderRadius: 18,
-    paddingTop: 12,
-    paddingBottom: 6,
-    paddingLeft: 6,
-    paddingRight: 6,
-    boxShadow: colors.shadowCard,
+    borderRadius: radii.md,
+    paddingTop: 10,
+    paddingBottom: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
   },
   laneHead: {
     display: "flex",
     alignItems: "center",
     gap: 7,
-    paddingTop: 0,
+    paddingTop: 2,
     paddingBottom: 10,
-    paddingLeft: 10,
-    paddingRight: 10,
-    fontSize: 13.5,
-    fontWeight: 600,
+    paddingLeft: 4,
+    paddingRight: 4,
+    fontSize: 12.5,
+    fontWeight: 560,
+    color: colors.fg,
   },
   laneCards: {
     display: "flex",
@@ -59,20 +62,22 @@ const s = stylex.create({
   taskCard: {
     display: "block",
     backgroundColor: colors.surface,
-    borderRadius: 13,
-    boxShadow: {
-      default: colors.shadowCard,
-      ":hover": colors.shadowFloat,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: {
+      default: colors.border,
+      ":hover": colors.faint,
     },
-    paddingTop: 11,
-    paddingBottom: 11,
-    paddingLeft: 13,
-    paddingRight: 13,
-    transitionProperty: "box-shadow, transform",
-    transitionDuration: "150ms",
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingLeft: 11,
+    paddingRight: 11,
+    transitionProperty: "border-color, transform",
+    transitionDuration: "130ms",
     transform: {
       default: "none",
-      ":active": "scale(0.985)",
+      ":active": "scale(0.99)",
     },
   },
   taskTop: {
@@ -347,9 +352,12 @@ function DeadlinesContent() {
       )}
       {view === "board" && pastDone.length > 0 ? (
         <section {...stylex.props(ui.card)} style={{ marginTop: 18 }}>
-          <div {...stylex.props(ui.cardHeadRow)}>
+          <div
+            {...stylex.props(ui.cardHeadRow)}
+            style={showPastDone ? undefined : { borderBottomColor: "transparent" }}
+          >
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <SourceDot hue="#3aa76a" size={7} />
+              <SourceDot hue="#2e9a5e" size={6} />
               <h2 {...stylex.props(ui.cardTitle)}>Submitted earlier</h2>
               <span {...stylex.props(ui.badge, ui.badgeOk, ui.tabular)}>{pastDone.length}</span>
             </div>
@@ -366,7 +374,7 @@ function DeadlinesContent() {
               {pastDone.map((item, idx) => (
                 <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
                   <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, flex: 1 }}>
-                    <SourceDot hue="#3aa76a" size={7} />
+                    <SourceDot hue="#2e9a5e" size={6} />
                     {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
                     <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
                       {item.title}
@@ -381,9 +389,7 @@ function DeadlinesContent() {
                 </div>
               ))}
             </div>
-          ) : (
-            <div style={{ height: 10 }} />
-          )}
+          ) : null}
         </section>
       ) : null}
     </PageFrame>

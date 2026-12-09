@@ -23,9 +23,11 @@ const s = stylex.create({
   },
   stat: {
     backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    boxShadow: colors.shadowCard,
-    padding: 15,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    padding: 14,
   },
   statLabel: {
     fontSize: 12.5,
@@ -87,14 +89,12 @@ const s = stylex.create({
     marginBottom: 14,
   },
   tableWrap: {
-    backgroundColor: colors.surface2,
-    borderRadius: 18,
-    paddingTop: 0,
-    paddingBottom: 4,
-    paddingLeft: 4,
-    paddingRight: 4,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
     overflowX: "auto",
-    boxShadow: colors.shadowCard,
   },
   table: {
     width: "100%",
@@ -243,7 +243,7 @@ export default function ActivityPage() {
             placeholder="Filter activity…"
             aria-label="Filter activity"
             {...stylex.props(ui.input)}
-            style={{ paddingLeft: 32, borderRadius: 999, height: 32 }}
+            style={{ paddingLeft: 30, height: 30 }}
           />
         </div>
       </div>

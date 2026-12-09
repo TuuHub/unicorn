@@ -15,24 +15,24 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: colors.surface,
     boxShadow: {
-      default: `inset 0 0 0 1.75px ${colors.faint}`,
-      ":hover": `inset 0 0 0 1.75px ${colors.fg}`,
+      default: `inset 0 0 0 1.5px ${colors.faint}`,
+      ":hover": `inset 0 0 0 1.5px ${colors.fg}`,
     },
     color: colors.accentFg,
     cursor: "pointer",
     transitionProperty: "background-color, box-shadow",
-    transitionDuration: "140ms",
+    transitionDuration: "130ms",
   },
   md: {
-    width: 19,
-    height: 19,
-    borderRadius: 6,
-    marginTop: 1,
-  },
-  sm: {
     width: 17,
     height: 17,
     borderRadius: 5,
+    marginTop: 1,
+  },
+  sm: {
+    width: 16,
+    height: 16,
+    borderRadius: 4.5,
   },
   checked: {
     backgroundColor: {
@@ -54,7 +54,7 @@ export function PlanCheckbox({
   label: string;
   size?: "sm" | "md";
 }) {
-  const iconSize = size === "sm" ? 11 : 12;
+  const iconSize = size === "sm" ? 10 : 11;
   return (
     <motion.button
       type="button"
@@ -66,16 +66,16 @@ export function PlanCheckbox({
         onToggle();
       }}
       whileTap={{ scale: 0.86 }}
-      animate={checked ? { scale: [0.9, 1.09, 1] } : { scale: 1 }}
+      animate={checked ? { scale: [0.9, 1.08, 1] } : { scale: 1 }}
       transition={SPRING_CHECK}
       {...stylex.props(s.box, size === "sm" ? s.sm : s.md, checked && s.checked)}
     >
-      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <motion.path
           d="M5 12.5 9.5 17 19 7.5"
           initial={false}
           animate={{ pathLength: checked ? 1 : 0, opacity: checked ? 1 : 0 }}
-          transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
         />
       </svg>
     </motion.button>

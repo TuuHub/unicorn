@@ -2,54 +2,71 @@ import * as stylex from "@stylexjs/stylex";
 
 const DARK = "@media (prefers-color-scheme: dark)";
 
+/**
+ * Unicorn Warm Paper & True Night tokens (aligned with unicorn-landing-page/src/app/globals.css)
+ * paired with Linear's flat, hairline-structured workspace geometry.
+ */
 export const colors = stylex.defineVars({
-  bg: { default: "#f2f2f5", [DARK]: "#08080b" },
-  rail: { default: "#ededf1", [DARK]: "#0b0b0f" },
-  surface: { default: "#ffffff", [DARK]: "#121217" },
-  surface2: { default: "#f6f6f8", [DARK]: "#18181f" },
-  surface3: { default: "#ececf0", [DARK]: "#202028" },
-  control: { default: "#ebebef", [DARK]: "#22222b" },
-  controlHover: { default: "#e0e0e7", [DARK]: "#2c2c37" },
-  fg: { default: "#17161c", [DARK]: "#f4f3f7" },
-  fg2: { default: "#3c3b44", [DARK]: "#d3d2db" },
-  muted: { default: "#6b6a75", [DARK]: "#9a99a6" },
-  faint: { default: "#a3a2ad", [DARK]: "#686776" },
-  border: { default: "#e3e2e8", [DARK]: "#23222b" },
-  separator: { default: "#e8e7ed", [DARK]: "#1e1e26" },
-  accent: { default: "#17161c", [DARK]: "#f4f3f7" },
-  accentFg: { default: "#ffffff", [DARK]: "#121217" },
-  accentHover: { default: "#2c2b35", [DARK]: "#dcdbe4" },
-  opal: { default: "#14a3a8", [DARK]: "#46d1d3" },
-  opalSoft: { default: "#dcf3f3", [DARK]: "#10302f" },
-  opalText: { default: "#0a7175", [DARK]: "#6fe0e1" },
-  success: { default: "#3aa76a", [DARK]: "#4cc38a" },
-  successSoft: { default: "#e1f3e8", [DARK]: "#13291c" },
-  successText: { default: "#2a7048", [DARK]: "#6fd39a" },
-  warning: { default: "#e8a23a", [DARK]: "#f0b44c" },
-  warningSoft: { default: "#fbefd9", [DARK]: "#2e2312" },
-  warningText: { default: "#94590a", [DARK]: "#f5b961" },
-  danger: { default: "#e5484d", [DARK]: "#f2555a" },
-  dangerSoft: { default: "#fce5e5", [DARK]: "#33161a" },
-  dangerText: { default: "#c4262c", [DARK]: "#ff7a7e" },
-  shadowCard: { default: "0 0 0 1px #e3e2e8", [DARK]: "0 0 0 1px #23222b" },
+  bg: { default: "#ffffff", [DARK]: "#09090b" },
+  rail: { default: "#f5f4ef", [DARK]: "#030304" },
+  surface: { default: "#ffffff", [DARK]: "#101013" },
+  surface2: { default: "#f5f4ef", [DARK]: "#141418" },
+  surface3: { default: "#ecebe4", [DARK]: "#1a1a20" },
+  control: { default: "#ecebe4", [DARK]: "#18181d" },
+  controlHover: { default: "#e3e1d9", [DARK]: "#222229" },
+
+  // Ink on Paper / Paper on Night
+  fg: { default: "#121212", [DARK]: "#f5f4ef" },
+  fg2: { default: "#45433e", [DARK]: "#b8b6ae" },
+  muted: { default: "#6e6c65", [DARK]: "#828078" },
+  faint: { default: "#9b988f", [DARK]: "#56554f" },
+
+  // Hairline rules
+  border: { default: "#dddbd2", [DARK]: "#212127" },
+  separator: { default: "#eeede7", [DARK]: "#17171c" },
+
+  // Ink is the sole primary accent
+  accent: { default: "#121212", [DARK]: "#f5f4ef" },
+  accentFg: { default: "#f5f4ef", [DARK]: "#030304" },
+  accentHover: { default: "#2b2b29", [DARK]: "#e4e3dc" },
+
+  // Signal colors — scarce, desaturated, strictly semantic
+  opal: { default: "#0e9398", [DARK]: "#3cc5c8" },
+  opalSoft: { default: "rgba(14,147,152,0.09)", [DARK]: "rgba(60,197,200,0.12)" },
+  opalText: { default: "#0a7276", [DARK]: "#6cd8da" },
+
+  success: { default: "#2e9a5e", [DARK]: "#42b878" },
+  successSoft: { default: "rgba(46,154,94,0.09)", [DARK]: "rgba(66,184,120,0.12)" },
+  successText: { default: "#247649", [DARK]: "#68cf97" },
+
+  warning: { default: "#d4881c", [DARK]: "#e5a33e" },
+  warningSoft: { default: "rgba(212,136,28,0.10)", [DARK]: "rgba(229,163,62,0.13)" },
+  warningText: { default: "#995f0d", [DARK]: "#edb45e" },
+
+  danger: { default: "#dc3e42", [DARK]: "#eb5357" },
+  dangerSoft: { default: "rgba(220,62,66,0.09)", [DARK]: "rgba(235,83,87,0.13)" },
+  dangerText: { default: "#b9282c", [DARK]: "#f47b7e" },
+
+  shadowCard: { default: "0 0 0 1px #dddbd2", [DARK]: "0 0 0 1px #212127" },
   shadowFloat: {
-    default: "0 0 0 1px #e3e2e8, 0 14px 32px -12px rgba(23,22,28,0.18)",
-    [DARK]: "0 0 0 1px #2a2934, 0 18px 42px rgba(0,0,0,0.62)",
+    default: "0 0 0 1px rgba(18,18,18,0.09), 0 14px 36px -10px rgba(18,18,18,0.14)",
+    [DARK]: "0 0 0 1px #27272f, 0 20px 48px rgba(0,0,0,0.72)",
   },
-  backdrop: { default: "rgba(8,8,11,0.28)", [DARK]: "rgba(0,0,0,0.58)" },
-  glassBar: { default: "rgba(255,255,255,0.82)", [DARK]: "rgba(18,18,23,0.82)" },
-  segActive: { default: "#ffffff", [DARK]: "#34343f" },
+  backdrop: { default: "rgba(18,18,18,0.22)", [DARK]: "rgba(0,0,0,0.65)" },
+  glassBar: { default: "rgba(245,244,239,0.88)", [DARK]: "rgba(3,3,4,0.88)" },
+  segActive: { default: "#ffffff", [DARK]: "#24242c" },
 });
 
 export const radii = stylex.defineVars({
+  xs: "4px",
   sm: "6px",
-  md: "10px",
-  lg: "12px",
-  xl: "16px",
+  md: "8px",
+  lg: "10px",
+  xl: "12px",
   pill: "999px",
 });
 
 export const fonts = stylex.defineVars({
-  sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif',
-  mono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  sans: 'var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  mono: 'var(--font-paper-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
 });

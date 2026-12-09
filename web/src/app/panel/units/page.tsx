@@ -17,14 +17,12 @@ const SPLIT_BREAK = "@media (max-width: 1020px)";
 
 const s = stylex.create({
   tableWrap: {
-    backgroundColor: colors.surface2,
-    borderRadius: 18,
-    paddingTop: 0,
-    paddingBottom: 4,
-    paddingLeft: 4,
-    paddingRight: 4,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
     overflowX: "auto",
-    boxShadow: colors.shadowCard,
   },
   table: {
     width: "100%",
@@ -116,14 +114,16 @@ const s = stylex.create({
   srcChip: {
     display: "inline-flex",
     alignItems: "center",
-    gap: 6,
-    height: 24,
-    paddingLeft: 9,
-    paddingRight: 9,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    boxShadow: colors.shadowCard,
-    fontSize: 12,
+    gap: 5,
+    height: 22,
+    paddingLeft: 7,
+    paddingRight: 7,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    fontSize: 11.5,
     fontWeight: 500,
   },
 });
@@ -419,7 +419,7 @@ function UnitsContent() {
             placeholder="Filter units…"
             aria-label="Filter units"
             {...stylex.props(ui.input)}
-            style={{ paddingLeft: 32, borderRadius: 999, height: 32 }}
+            style={{ paddingLeft: 30, height: 30 }}
           />
         </div>
       }

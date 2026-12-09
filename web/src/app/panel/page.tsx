@@ -6,71 +6,184 @@ import * as stylex from "@stylexjs/stylex";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowDown,
-  ArrowRight,
   ArrowUp,
+  ArrowUpRight,
+  Check,
   CheckCircle2,
   EyeOff,
-  FileText,
   GripVertical,
-  Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge, SourceDot } from "@/components/BrandMark";
 import { PlanCheckbox } from "@/components/PlanCheckbox";
-import { PageFrame } from "@/components/Shell";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { EASE_OUT, SPRING_GENTLE } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { BoardSlot, WidgetId, WidgetSize } from "@/types";
 
-const TABLET = "@media (max-width: 1100px)";
+const TABLET = "@media (max-width: 1040px)";
 const MOBILE = "@media (max-width: 680px)";
 
 const s = stylex.create({
-  asksBar: {
+  page: {
+    width: "100%",
+    maxWidth: 1120,
+    marginLeft: "auto",
+    marginRight: "auto",
+    paddingTop: {
+      default: 28,
+      [MOBILE]: 18,
+    },
+    paddingBottom: {
+      default: 72,
+      [MOBILE]: 48,
+    },
+    paddingLeft: {
+      default: 40,
+      [MOBILE]: 16,
+    },
+    paddingRight: {
+      default: 40,
+      [MOBILE]: 16,
+    },
+  },
+
+  // Tier 1: Quiet Hero & Signal Strip
+  heroBar: {
     display: "flex",
-    alignItems: "center",
-    gap: 8,
+    flexDirection: {
+      default: "row",
+      [MOBILE]: "column",
+    },
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: {
+      default: 20,
+      [MOBILE]: 10,
+    },
     flexWrap: "wrap",
-    marginBottom: 20,
   },
-  asksLabel: {
-    fontSize: 12.5,
-    color: colors.muted,
-    marginRight: 2,
+  heroLeft: {
+    minWidth: 0,
+    flex: 1,
   },
-  asksMore: {
-    marginLeft: 4,
-    fontSize: 12.5,
-    color: colors.muted,
-    textDecoration: "underline",
-    textDecorationColor: colors.faint,
-    textUnderlineOffset: 3,
-  },
-  overdueAccent: {
-    textDecoration: "underline",
-    textDecorationColor: colors.danger,
-    textDecorationThickness: 2,
-    textUnderlineOffset: 5,
-  },
-  demoPill: {
+  eyebrow: {
     display: "inline-flex",
     alignItems: "center",
-    height: 26,
-    paddingLeft: 9,
-    paddingRight: 9,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface2,
-    color: colors.muted,
+    gap: 7,
     fontSize: 12,
     fontWeight: 500,
-    boxShadow: colors.shadowCard,
+    color: colors.muted,
+    marginBottom: 6,
   },
+  headline: {
+    margin: 0,
+    fontSize: {
+      default: 22,
+      [MOBILE]: 20,
+    },
+    lineHeight: "30px",
+    fontWeight: 600,
+    letterSpacing: "-0.026em",
+    color: colors.fg,
+  },
+  heroActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+    paddingTop: 2,
+  },
+
+  // Inline hairline ledger — replaces loud KPI boxes
+  ledger: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 14,
+  },
+  ledgerLink: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 26,
+    paddingLeft: 7,
+    paddingRight: 7,
+    marginLeft: -7,
+    borderRadius: radii.xs,
+    fontSize: 12.5,
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.surface2,
+    },
+    transitionProperty: "background-color, color",
+    transitionDuration: "110ms",
+  },
+  ledgerNum: {
+    fontWeight: 600,
+    color: colors.fg,
+    fontVariantNumeric: "tabular-nums",
+  },
+  ledgerNumDanger: {
+    color: colors.dangerText,
+  },
+  ledgerPipe: {
+    display: {
+      default: "inline-block",
+      [MOBILE]: "none",
+    },
+    width: 1,
+    height: 11,
+    backgroundColor: colors.border,
+    marginLeft: 2,
+    marginRight: 8,
+    flexShrink: 0,
+  },
+  miniTrack: {
+    width: 34,
+    height: 3,
+    borderRadius: radii.pill,
+    backgroundColor: colors.control,
+    overflow: "hidden",
+    flexShrink: 0,
+  },
+
+  // Quiet prompt bar (max 2 prompts)
+  asksRow: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 14,
+    paddingBottom: 24,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+  },
+  asksMore: {
+    fontSize: 12,
+    color: {
+      default: colors.faint,
+      ":hover": colors.fg,
+    },
+    marginLeft: 4,
+    transitionProperty: "color",
+    transitionDuration: "110ms",
+  },
+
+  // Tier 2: Editorial Asymmetric Grid (frameless modules separated by whitespace & hairlines)
   board: {
     display: "grid",
     gridTemplateColumns: {
@@ -78,429 +191,528 @@ const s = stylex.create({
       [TABLET]: "repeat(2, minmax(0, 1fr))",
       [MOBILE]: "minmax(0, 1fr)",
     },
-    gap: 14,
-    alignItems: "stretch",
+    columnGap: {
+      default: 40,
+      [TABLET]: 28,
+      [MOBILE]: 0,
+    },
+    rowGap: {
+      default: 36,
+      [MOBILE]: 28,
+    },
+    marginTop: 28,
+    alignItems: "start",
   },
-  widget: {
+  module: {
+    minWidth: 0,
     display: "flex",
     flexDirection: "column",
-    backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    boxShadow: colors.shadowCard,
-    minWidth: 0,
   },
-  widgetEditing: {
-    boxShadow: `0 0 0 1.5px ${colors.faint}`,
+  moduleEditing: {
+    padding: 14,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.border,
+    backgroundColor: colors.surface2,
   },
-  spanS: {
-    gridColumn: {
-      default: "span 1",
-      [MOBILE]: "1 / -1",
-    },
-  },
+  spanS: { gridColumn: "span 1" },
   spanM: {
     gridColumn: {
       default: "span 2",
-      [TABLET]: "1 / -1",
-      [MOBILE]: "1 / -1",
+      [MOBILE]: "span 1",
     },
   },
   spanL: {
-    gridColumn: "1 / -1",
+    gridColumn: {
+      default: "span 3",
+      [TABLET]: "span 2",
+      [MOBILE]: "span 1",
+    },
   },
-  editStrip: {
+
+  // Section header: crisp hairline rule, quiet title + tabular count + hover link
+  secHead: {
     display: "flex",
     alignItems: "center",
-    gap: 6,
-    paddingTop: 9,
-    paddingBottom: 0,
-    paddingLeft: 12,
-    paddingRight: 12,
+    justifyContent: "space-between",
+    gap: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
   },
-  sizeGroup: {
-    display: "inline-flex",
-    gap: 2,
-    padding: 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.control,
+  secTitleWrap: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
   },
-  sizeBtn: {
-    height: 22,
-    minWidth: 26,
-    paddingLeft: 7,
-    paddingRight: 7,
-    borderWidth: 0,
-    borderRadius: radii.pill,
-    backgroundColor: "transparent",
-    color: colors.muted,
-    fontSize: 11.5,
-    fontWeight: 600,
-    cursor: "pointer",
-  },
-  sizeBtnActive: {
-    backgroundColor: colors.surface,
+  secTitle: {
+    margin: 0,
+    fontSize: 13,
+    lineHeight: "18px",
+    fontWeight: 560,
+    letterSpacing: "-0.008em",
     color: colors.fg,
-    boxShadow: colors.shadowCard,
   },
-  widgetBodyDim: {
-    opacity: 0.55,
+  secCount: {
+    fontSize: 12,
+    fontWeight: 500,
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+  },
+  secBody: {
+    paddingTop: 4,
+  },
+  secBodyDim: {
+    opacity: 0.45,
     pointerEvents: "none",
-    maxHeight: 200,
-    overflow: "hidden",
   },
+
+  // Precision Linear rows (38px optical rhythm, negative bleed hover, aligned columns)
   list: {
     listStyle: "none",
     margin: 0,
     padding: 0,
   },
-  listRow: {
+  row: {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: 10,
-    paddingTop: 9,
-    paddingBottom: 9,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
-    fontSize: 13.5,
-    minWidth: 0,
+    minHeight: 38,
+    paddingTop: 7,
+    paddingBottom: 7,
+    paddingLeft: 8,
+    paddingRight: 8,
+    marginLeft: -8,
+    marginRight: -8,
+    borderRadius: radii.sm,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.surface2,
+    },
+    transitionProperty: "background-color",
+    transitionDuration: "90ms",
   },
-  listRowFirst: {
-    borderTopWidth: 0,
-    paddingTop: 2,
+  rowLast: {
+    borderBottomColor: "transparent",
   },
-  rowGrow: {
+  rowLink: {
     display: "flex",
     alignItems: "center",
-    gap: 8,
+    gap: 10,
+    minWidth: 0,
+    flex: 1,
+  },
+  courseCol: {
+    width: 60,
+    flexShrink: 0,
+    fontFamily: fonts.mono,
+    fontSize: 11.5,
+    fontWeight: 500,
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    letterSpacing: "0.01em",
+  },
+  rowTitle: {
     flex: 1,
     minWidth: 0,
+    fontSize: 13.5,
+    lineHeight: "19px",
+    fontWeight: 460,
+    color: colors.fg,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
-  rowEnd: {
+  rowTitleSm: {
+    fontSize: 13,
+  },
+  rowTitleDone: {
+    color: colors.muted,
+    textDecoration: "line-through",
+  },
+  rowMeta: {
     flexShrink: 0,
     fontSize: 12,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
-    textAlign: "right",
+    whiteSpace: "nowrap",
   },
-  dayBlock: {
-    display: "grid",
-    gridTemplateColumns: "48px minmax(0, 1fr)",
-    gap: 10,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
-  },
-  dayBlockFirst: {
-    borderTopWidth: 0,
-    paddingTop: 0,
-  },
-  dayBadge: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "start",
-    width: 44,
-    height: 46,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surface2,
-    lineHeight: 1.1,
-  },
-  dayBadgeLate: {
-    backgroundColor: colors.dangerSoft,
+  rowMetaLate: {
     color: colors.dangerText,
+    fontWeight: 520,
   },
-  dayBadgeToday: {
-    backgroundColor: colors.fg,
-    color: colors.surface,
+  rowMetaFaint: {
+    color: colors.faint,
   },
-  dayDow: {
-    fontSize: 10.5,
-    fontWeight: 500,
-    opacity: 0.75,
-  },
-  dayDom: {
-    fontSize: 16,
-    fontWeight: 600,
-    fontVariantNumeric: "tabular-nums",
-  },
+
+  // Subtle Now hairline divider between overdue & upcoming
   nowLine: {
     display: "flex",
     alignItems: "center",
     gap: 8,
-    marginTop: 4,
-    marginBottom: 8,
+    paddingTop: 6,
+    paddingBottom: 6,
     fontSize: 11,
-    fontWeight: 600,
-    color: colors.fg,
+    fontWeight: 500,
+    color: colors.dangerText,
+    fontVariantNumeric: "tabular-nums",
   },
   nowRule: {
     flex: 1,
     height: 1,
-    backgroundColor: colors.fg,
-    opacity: 0.5,
+    backgroundColor: colors.dangerSoft,
   },
-  planMeter: {
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 10,
-  },
-  planNum: {
-    fontSize: 19,
-    fontWeight: 600,
-    letterSpacing: "-0.02em",
-    fontVariantNumeric: "tabular-nums",
-  },
+
+  // Plan row inside Overview
   planTask: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
+    minHeight: 36,
     paddingTop: 6,
     paddingBottom: 6,
-    paddingLeft: 6,
-    paddingRight: 6,
-    marginLeft: -6,
-    marginRight: -6,
-    borderRadius: radii.md,
+    paddingLeft: 8,
+    paddingRight: 8,
+    marginLeft: -8,
+    marginRight: -8,
+    borderRadius: radii.sm,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
     cursor: "pointer",
     backgroundColor: {
       default: "transparent",
       ":hover": colors.surface2,
     },
     transitionProperty: "background-color",
-    transitionDuration: "110ms",
+    transitionDuration: "90ms",
   },
-  doneText: {
-    color: colors.muted,
-    textDecoration: "line-through",
-    textDecorationColor: colors.faint,
+  planInlineProgress: {
+    width: 64,
+    flexShrink: 0,
   },
-  dock: {
-    position: "sticky",
-    bottom: 16,
-    zIndex: 25,
-    marginTop: 16,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    flexWrap: "wrap",
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 14,
-    paddingRight: 14,
-    borderRadius: radii.xl,
-    backgroundColor: colors.surface,
-    boxShadow: colors.shadowFloat,
-  },
-  tray: {
+
+  // Customize edit controls
+  editStrip: {
     display: "flex",
     alignItems: "center",
     gap: 6,
-    flexWrap: "wrap",
+    marginBottom: 10,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
   },
-  dockActions: {
+  sizeGroup: {
+    display: "inline-flex",
+    gap: 1,
+    padding: 2,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+  },
+  sizeBtn: {
+    height: 20,
+    minWidth: 22,
+    paddingLeft: 5,
+    paddingRight: 5,
+    borderWidth: 0,
+    borderRadius: 3,
+    backgroundColor: "transparent",
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: 500,
+    cursor: "pointer",
+  },
+  sizeBtnActive: {
+    backgroundColor: colors.accent,
+    color: colors.accentFg,
+  },
+  tray: {
+    marginTop: 24,
+    padding: 14,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+  },
+  floatBar: {
+    position: "fixed",
+    left: "50%",
+    bottom: 20,
+    zIndex: 60,
     display: "flex",
     alignItems: "center",
     gap: 8,
-    marginLeft: "auto",
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    boxShadow: colors.shadowFloat,
+  },
+  spin: {
+    animationName: "spin",
+    animationDuration: "800ms",
+    animationTimingFunction: "linear",
+    animationIterationCount: "infinite",
   },
 });
 
+const ALL_WIDGET_IDS: WidgetId[] = ["due", "changes", "plan", "briefs", "units", "grades", "agents", "profile", "calls"];
 const SIZES: WidgetSize[] = ["s", "m", "l"];
-const ALL_WIDGET_IDS: WidgetId[] = ["due", "changes", "units", "briefs", "plan", "grades", "agents", "profile", "calls"];
+
+function formatCompactDue(iso: string, zone: string, nowMs: number, todayKey: string): string {
+  const dk = dayKey(iso, zone);
+  if (dk === todayKey) {
+    return `Today · ${formatIn(iso, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  }
+  const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
+  if (dk === tomorrowKey) {
+    return `Tomorrow · ${formatIn(iso, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  }
+  return formatIn(iso, zone, { weekday: "short", day: "numeric", month: "short" });
+}
 
 export default function OverviewPage() {
   const { data, syncing, syncNow, togglePlanTask, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
+  const [savingBoard, setSavingBoard] = useState(false);
 
   const slots = editing && draft ? draft : data?.overview.boardLayout ?? [];
 
-  const thisWeekPlan = useMemo(() => {
-    if (!data) return null;
-    return data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
-  }, [data]);
+  const hiddenIds = useMemo(() => {
+    const shown = new Set(slots.map((x) => x.id));
+    return ALL_WIDGET_IDS.filter((id) => !shown.has(id));
+  }, [slots]);
 
   if (!data) return null;
+
   const nowMs = Date.parse(data.meta.now);
   const zone = data.meta.timezone;
   const todayKey = dayKey(data.meta.now, zone);
-
   const { overdue, ahead } = data.overview;
-  const headline =
-    overdue.length > 0 ? (
-      <>
-        <span {...stylex.props(s.overdueAccent)}>{overdue[0].title}</span> is {relativeTime(overdue[0].dueAt!, nowMs).replace(/ ago$/, "")} late
-      </>
-    ) : ahead.length > 0 ? (
-      <>
-        Next up: {ahead[0].course ? `${ahead[0].course} ` : ""}
-        {ahead[0].title}
-      </>
-    ) : (
-      "Clear week ahead"
-    );
+  const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
+  const unreadBriefs = data.briefs.filter((b) => !b.readAt);
 
-  const subtitle =
-    overdue.length > 0
-      ? `${overdue[0].course ? `${overdue[0].course} · ` : ""}${ahead.length} more due soon.`
-      : ahead.length > 0
-        ? `Due ${ahead[0].dueAt ? relativeTime(ahead[0].dueAt, nowMs) : "soon"} · ${ahead.length} upcoming in 14 days.`
-        : "Nothing overdue or due in the next 14 days.";
+  // Calm, pure-ink focus headline (zero red underline clutter)
+  let eyebrowText: string | null = null;
+  let eyebrowDot: string | null = null;
+  let headlineText = "Nothing pressing right now";
+
+  if (overdue.length > 0) {
+    const first = overdue[0];
+    const lateAgo = first.dueAt ? relativeTime(first.dueAt, nowMs).replace(/ ago$/, "") : "";
+    eyebrowDot = "#dc3e42";
+    eyebrowText = `${first.course ? `${first.course} · ` : ""}Overdue`;
+    headlineText = lateAgo ? `${first.title} is ${lateAgo} overdue` : `${first.title} is overdue`;
+  } else if (ahead.length > 0) {
+    const first = ahead[0];
+    const inWhen = first.dueAt ? relativeTime(first.dueAt, nowMs) : "soon";
+    eyebrowDot = first.dueAt && Date.parse(first.dueAt) - nowMs <= 48 * 3_600_000 ? "#d4881c" : "#2e9a5e";
+    eyebrowText = `${first.course ? `${first.course} · ` : ""}Up next`;
+    headlineText = `${first.title} is due ${inWhen}`;
+  } else if (data.meta.configuredSources === 0) {
+    headlineText = "Connect a source to begin";
+  }
 
   const startEdit = () => {
     setDraft(data.overview.boardLayout.map((x) => ({ ...x })));
     setEditing(true);
   };
+
   const cancelEdit = () => {
     setEditing(false);
     setDraft(null);
   };
+
   const commitEdit = async () => {
     if (!draft) return;
-    setEditing(false);
-    await saveBoardLayout(draft);
-    setDraft(null);
-  };
-  const handleReset = async () => {
-    setEditing(false);
-    setDraft(null);
-    await resetBoardLayout();
+    setSavingBoard(true);
+    try {
+      await saveBoardLayout(draft);
+      setEditing(false);
+      setDraft(null);
+    } finally {
+      setSavingBoard(false);
+    }
   };
 
-  const hiddenIds = ALL_WIDGET_IDS.filter((id) => !slots.some((sl) => sl.id === id));
+  const resetEdit = async () => {
+    setSavingBoard(true);
+    try {
+      await resetBoardLayout();
+      setEditing(false);
+      setDraft(null);
+    } finally {
+      setSavingBoard(false);
+    }
+  };
+
+  const widgetLinks: Record<WidgetId, { href: string; label: string } | null> = {
+    due: { href: "/panel/due/", label: "All" },
+    changes: { href: "/panel/changes/", label: "All" },
+    units: { href: "/panel/units/", label: "All" },
+    briefs: { href: "/panel/briefs/", label: "All" },
+    plan: { href: "/panel/plans/", label: "Open" },
+    grades: { href: "/panel/grades/", label: "All" },
+    agents: { href: "/panel/activity/", label: "Activity" },
+    profile: { href: "/panel/memory/", label: "Memory" },
+    calls: { href: "/panel/activity/", label: "Log" },
+  };
+
+  const widgetCount = (id: WidgetId): string | undefined => {
+    switch (id) {
+      case "due":
+        return overdue.length + ahead.length > 0 ? String(overdue.length + ahead.length) : undefined;
+      case "briefs":
+        return unreadBriefs.length > 0 ? String(unreadBriefs.length) : undefined;
+      case "plan":
+        return thisWeekPlan && thisWeekPlan.total > 0 ? `${thisWeekPlan.done}/${thisWeekPlan.total}` : undefined;
+      case "units":
+        return data.units.length > 0 ? String(data.units.length) : undefined;
+      default:
+        return undefined;
+    }
+  };
 
   const renderWidgetBody = (id: WidgetId) => {
     switch (id) {
       case "due": {
-        const grouped = new Map<string, typeof ahead>();
-        for (const item of ahead.slice(0, 10)) {
-          const dk = item.dueAt ? dayKey(item.dueAt, zone) : "soon";
-          grouped.set(dk, [...(grouped.get(dk) ?? []), item]);
-        }
-        const dayEntries = [...grouped.entries()];
-        if (overdue.length === 0 && dayEntries.length === 0) {
+        const upcomingShown = ahead.slice(0, Math.max(4, 6 - overdue.length));
+        if (overdue.length === 0 && upcomingShown.length === 0) {
           return <div {...stylex.props(ui.empty)}>Nothing due in the next 14 days.</div>;
         }
         return (
           <div>
             {overdue.length > 0 ? (
               <>
-                <div {...stylex.props(s.dayBlock, s.dayBlockFirst)}>
-                  <div {...stylex.props(s.dayBadge, s.dayBadgeLate)}>
-                    <span {...stylex.props(s.dayDow)}>Late</span>
-                    <span {...stylex.props(s.dayDom)}>{overdue.length}</span>
-                  </div>
-                  <ul {...stylex.props(s.list)}>
-                    {overdue.map((item, idx) => (
-                      <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                        <span {...stylex.props(s.rowGrow)}>
-                          <SourceDot hue="#e5484d" size={6} />
-                          {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
-                          <span {...stylex.props(ui.truncate)}>{item.title}</span>
+                <ul {...stylex.props(s.list)}>
+                  {overdue.map((item, idx) => {
+                    const href = internalHref(item.href);
+                    const content = (
+                      <>
+                        <SourceDot hue="#dc3e42" size={6} />
+                        <span {...stylex.props(s.courseCol)}>{item.course ?? "—"}</span>
+                        <span {...stylex.props(s.rowTitle)}>{item.title}</span>
+                        <span {...stylex.props(s.rowMeta, s.rowMetaLate)}>
+                          {item.dueAt ? relativeTime(item.dueAt, nowMs) : "Late"}
                         </span>
-                        <span {...stylex.props(s.rowEnd, ui.dangerText)}>
-                          {item.dueAt ? relativeTime(item.dueAt, nowMs) : ""}
-                        </span>
+                      </>
+                    );
+                    return (
+                      <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.row, idx === overdue.length - 1 && s.rowLast)}>
+                        {href && item.external ? (
+                          <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.rowLink)}>
+                            {content}
+                          </a>
+                        ) : href ? (
+                          <Link href={href} {...stylex.props(s.rowLink)}>
+                            {content}
+                          </Link>
+                        ) : (
+                          <div {...stylex.props(s.rowLink)}>{content}</div>
+                        )}
                       </li>
-                    ))}
-                  </ul>
-                </div>
-                <div {...stylex.props(s.nowLine)}>
-                  <span>Now {formatIn(data.meta.now, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
-                  <span {...stylex.props(s.nowRule)} />
-                </div>
+                    );
+                  })}
+                </ul>
+                {upcomingShown.length > 0 ? (
+                  <div {...stylex.props(s.nowLine)}>
+                    <span>Now · {formatIn(data.meta.now, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+                    <span {...stylex.props(s.nowRule)} />
+                  </div>
+                ) : null}
               </>
             ) : null}
-            {dayEntries.map(([dk, items], dIdx) => {
-              const firstIso = items[0].dueAt ?? data.meta.now;
-              const isToday = dk === todayKey;
-              return (
-                <div key={dk} {...stylex.props(s.dayBlock, dIdx === 0 && overdue.length === 0 && s.dayBlockFirst)}>
-                  <div {...stylex.props(s.dayBadge, isToday && s.dayBadgeToday)}>
-                    <span {...stylex.props(s.dayDow)}>{formatIn(firstIso, zone, { weekday: "short" })}</span>
-                    <span {...stylex.props(s.dayDom)}>{formatIn(firstIso, zone, { day: "numeric" })}</span>
-                  </div>
-                  <ul {...stylex.props(s.list)}>
-                    {items.map((item, idx) => {
-                      const hoursAway = item.dueAt ? (Date.parse(item.dueAt) - nowMs) / 3_600_000 : 999;
-                      const dotHue = item.handedIn ? "#3aa76a" : hoursAway <= 48 ? "#e8a23a" : "#a3a2ad";
-                      return (
-                        <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                          <span {...stylex.props(s.rowGrow)}>
-                            <SourceDot hue={dotHue} size={6} />
-                            {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
-                            <span {...stylex.props(ui.truncate, item.handedIn && s.doneText)}>{item.title}</span>
-                          </span>
-                          <span {...stylex.props(s.rowEnd)}>
-                            {item.dueAt ? formatIn(item.dueAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false }) : ""}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
+
+            <ul {...stylex.props(s.list)}>
+              {upcomingShown.map((item, idx) => {
+                const hoursAway = item.dueAt ? (Date.parse(item.dueAt) - nowMs) / 3_600_000 : 999;
+                const dotHue = item.handedIn ? "#2e9a5e" : hoursAway <= 48 ? "#d4881c" : "#a0a0ac";
+                const href = internalHref(item.href);
+                const content = (
+                  <>
+                    <SourceDot hue={dotHue} size={6} />
+                    <span {...stylex.props(s.courseCol)}>{item.course ?? "—"}</span>
+                    <span {...stylex.props(s.rowTitle, item.handedIn && s.rowTitleDone)}>{item.title}</span>
+                    <span {...stylex.props(s.rowMeta)}>
+                      {item.dueAt ? formatCompactDue(item.dueAt, zone, nowMs, todayKey) : ""}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.row, idx === upcomingShown.length - 1 && s.rowLast)}>
+                    {href && item.external ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.rowLink)}>
+                        {content}
+                      </a>
+                    ) : href ? (
+                      <Link href={href} {...stylex.props(s.rowLink)}>
+                        {content}
+                      </Link>
+                    ) : (
+                      <div {...stylex.props(s.rowLink)}>{content}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         );
       }
 
       case "changes": {
-        const list = data.overview.recentChanges.slice(0, 7);
-        if (list.length === 0) return <div {...stylex.props(ui.empty)}>Nothing yet. Changes show up after each sync.</div>;
+        const list = data.overview.recentChanges.slice(0, 6);
+        if (list.length === 0) return <div {...stylex.props(ui.empty)}>No recent changes.</div>;
         return (
           <ul {...stylex.props(s.list)}>
             {list.map((ch, idx) => {
               const target = internalHref(ch.href);
-              const badgeStyle =
+              const dotHue =
                 ch.type === "deadline.changed"
-                  ? ui.badgeWarn
+                  ? "#d4881c"
                   : ch.type === "grade.changed"
-                    ? ui.badgeOk
+                    ? "#2e9a5e"
                     : ch.type === "notice.posted"
-                      ? ui.badgeOpal
-                      : undefined;
-              const shortType =
-                ch.type === "deadline.changed"
-                  ? "Moved"
-                  : ch.type === "grade.changed"
-                    ? "Grade"
-                    : ch.type === "notice.posted"
-                      ? "Notice"
-                      : ch.type === "item.added"
-                        ? "New"
-                        : "Updated";
+                      ? "#0e9398"
+                      : "#a0a0ac";
+              const inner = (
+                <>
+                  <SourceDot hue={dotHue} size={5.5} />
+                  {ch.course ? <span {...stylex.props(s.courseCol)} style={{ width: 54 }}>{ch.course}</span> : null}
+                  <span {...stylex.props(s.rowTitle, s.rowTitleSm)}>{ch.title}</span>
+                  <span {...stylex.props(s.rowMeta, s.rowMetaFaint)}>{shortAgo(ch.createdAt, nowMs)}</span>
+                </>
+              );
               return (
-                <li key={ch.seq} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div {...stylex.props(s.rowGrow)}>
-                      {ch.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{ch.course}</span> : null}
-                      {target && ch.external ? (
-                        <a href={target} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.truncate)}>
-                          {ch.title}
-                        </a>
-                      ) : target ? (
-                        <Link href={target} {...stylex.props(ui.truncate)}>
-                          {ch.title}
-                        </Link>
-                      ) : (
-                        <span {...stylex.props(ui.truncate)}>{ch.title}</span>
-                      )}
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
-                      <span {...stylex.props(ui.badge, badgeStyle)}>{shortType}</span>
-                      <SourceDot hue={ch.sourceHue} size={6} />
-                      <span {...stylex.props(ui.muted, ui.small)}>{ch.sourceName}</span>
-                    </div>
-                  </div>
-                  <span {...stylex.props(s.rowEnd)}>{shortAgo(ch.createdAt, nowMs)}</span>
+                <li key={ch.seq} {...stylex.props(s.row, idx === list.length - 1 && s.rowLast)}>
+                  {target && ch.external ? (
+                    <a href={target} target="_blank" rel="noopener noreferrer" {...stylex.props(s.rowLink)}>
+                      {inner}
+                    </a>
+                  ) : target ? (
+                    <Link href={target} {...stylex.props(s.rowLink)}>
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div {...stylex.props(s.rowLink)}>{inner}</div>
+                  )}
                 </li>
               );
             })}
@@ -512,7 +724,7 @@ export default function OverviewPage() {
         if (!thisWeekPlan) {
           return (
             <div {...stylex.props(ui.empty)}>
-              <p style={{ margin: 0 }}>No plan for this week.</p>
+              <p style={{ margin: 0 }}>No plan for this week yet.</p>
               <AskChip align="center" line="Plan my week." />
             </div>
           );
@@ -520,27 +732,14 @@ export default function OverviewPage() {
         const tasks = thisWeekPlan.blocks.flatMap((b) => (b.type === "tasks" ? b.items : []));
         const visibleTasks = tasks.filter((t) => !t.checked).slice(0, 5);
         const shownTasks = visibleTasks.length > 0 ? visibleTasks : tasks.slice(0, 5);
-        const pct = thisWeekPlan.total > 0 ? (thisWeekPlan.done / thisWeekPlan.total) * 100 : 0;
         return (
           <div data-overview-plan>
-            <div {...stylex.props(s.planMeter)}>
-              <strong {...stylex.props(s.planNum)}>
-                {thisWeekPlan.done}/{thisWeekPlan.total}
-              </strong>
-              <div {...stylex.props(ui.progressTrack)} style={{ flex: 1 }}>
-                <motion.span
-                  animate={{ width: `${pct}%` }}
-                  transition={{ duration: 0.25, ease: EASE_OUT }}
-                  {...stylex.props(ui.progressFill, thisWeekPlan.total > 0 && thisWeekPlan.done === thisWeekPlan.total && ui.progressFillDone)}
-                />
-              </div>
-            </div>
             <ul {...stylex.props(s.list)}>
-              {shownTasks.map((t) => (
+              {shownTasks.map((t, idx) => (
                 <li
                   key={t.line}
                   onClick={() => togglePlanTask(thisWeekPlan.key, t.line, t.text)}
-                  {...stylex.props(s.planTask)}
+                  {...stylex.props(s.planTask, idx === shownTasks.length - 1 && s.rowLast)}
                 >
                   <PlanCheckbox
                     size="sm"
@@ -548,7 +747,7 @@ export default function OverviewPage() {
                     label={t.text}
                     onToggle={() => togglePlanTask(thisWeekPlan.key, t.line, t.text)}
                   />
-                  <span {...stylex.props(ui.truncate, t.checked && s.doneText)} style={{ fontSize: 13.5, flex: 1 }}>
+                  <span {...stylex.props(s.rowTitle, t.checked && s.rowTitleDone)}>
                     {t.text.replace(/[*_`]/g, "")}
                   </span>
                 </li>
@@ -558,53 +757,42 @@ export default function OverviewPage() {
         );
       }
 
-      case "units": {
-        if (data.units.length === 0) return <div {...stylex.props(ui.empty)}>Units appear after the first sync.</div>;
+      case "briefs": {
+        const list = unreadBriefs.slice(0, 4);
+        if (list.length === 0) {
+          return (
+            <div {...stylex.props(ui.empty)}>
+              <CheckCircle2 size={18} strokeWidth={1.6} style={{ opacity: 0.45 }} />
+              <span>All caught up.</span>
+            </div>
+          );
+        }
         return (
           <ul {...stylex.props(s.list)}>
-            {data.units.map((u, idx) => (
-              <li key={u.code} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                <Link href={`/panel/units/?code=${encodeURIComponent(u.code)}`} {...stylex.props(s.rowGrow)}>
-                  <span {...stylex.props(ui.badge, ui.badgeCourse)} style={{ minWidth: 68, justifyContent: "center" }}>
-                    {u.code}
-                  </span>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
-                      {u.shortName || u.title || u.code}
-                    </div>
-                    {u.nextDue ? (
-                      <div {...stylex.props(ui.muted, ui.small, ui.truncate)}>
-                        Next: {u.nextDue.title}
-                      </div>
-                    ) : null}
-                  </div>
+            {list.map((b, idx) => (
+              <li key={b.id} {...stylex.props(s.row, idx === list.length - 1 && s.rowLast)}>
+                <Link href="/panel/briefs/" {...stylex.props(s.rowLink)}>
+                  <SourceDot hue="#0e9398" size={5.5} />
+                  <span {...stylex.props(s.rowTitle, s.rowTitleSm)}>{b.title}</span>
+                  <span {...stylex.props(s.rowMeta, s.rowMetaFaint)}>{shortAgo(b.createdAt, nowMs)}</span>
                 </Link>
-                <span {...stylex.props(s.rowEnd)}>{u.due30d} due</span>
               </li>
             ))}
           </ul>
         );
       }
 
-      case "briefs": {
-        const unread = data.briefs.filter((b) => !b.readAt).slice(0, 5);
-        if (unread.length === 0) {
-          return (
-            <div {...stylex.props(ui.empty)}>
-              <CheckCircle2 size={20} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-              <span>You’re caught up.</span>
-            </div>
-          );
-        }
+      case "units": {
+        if (data.units.length === 0) return <div {...stylex.props(ui.empty)}>Units appear after the first sync.</div>;
         return (
           <ul {...stylex.props(s.list)}>
-            {unread.map((b, idx) => (
-              <li key={b.id} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                <Link href="/panel/briefs/" {...stylex.props(s.rowGrow)}>
-                  <FileText size={14} strokeWidth={1.6} style={{ opacity: 0.6, flexShrink: 0 }} />
-                  <span {...stylex.props(ui.truncate)}>{b.title}</span>
+            {data.units.map((u, idx) => (
+              <li key={u.code} {...stylex.props(s.row, idx === data.units.length - 1 && s.rowLast)}>
+                <Link href={`/panel/units/?code=${encodeURIComponent(u.code)}`} {...stylex.props(s.rowLink)}>
+                  <span {...stylex.props(s.courseCol)}>{u.code}</span>
+                  <span {...stylex.props(s.rowTitle)}>{u.shortName || u.title || u.code}</span>
+                  <span {...stylex.props(s.rowMeta, s.rowMetaFaint)}>{u.due30d} due</span>
                 </Link>
-                <span {...stylex.props(s.rowEnd)}>{shortAgo(b.createdAt, nowMs)}</span>
               </li>
             ))}
           </ul>
@@ -615,23 +803,16 @@ export default function OverviewPage() {
         const marked = data.grades
           .filter((g) => g.grade)
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.order - a.order)
-          .slice(0, 6);
+          .slice(0, 5);
         if (marked.length === 0) return <div {...stylex.props(ui.empty)}>No grades yet.</div>;
         return (
           <ul {...stylex.props(s.list)}>
             {marked.map((g, idx) => (
-              <li key={`${g.course}-${g.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                <span {...stylex.props(s.rowGrow)}>
-                  {g.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{g.course}</span> : null}
-                  <span {...stylex.props(ui.truncate)}>{g.title}</span>
-                </span>
-                <span {...stylex.props(s.rowEnd)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <strong {...stylex.props(ui.fgText)}>{g.percent !== null ? `${g.percent}%` : g.grade}</strong>
-                  {g.band ? (
-                    <span {...stylex.props(ui.badge, g.band.tier <= 2 ? ui.badgeOk : g.band.tier === 4 ? ui.badgeWarn : g.band.tier === 5 ? ui.badgeDanger : undefined)}>
-                      {g.band.label}
-                    </span>
-                  ) : null}
+              <li key={`${g.course}-${g.itemId}`} {...stylex.props(s.row, idx === marked.length - 1 && s.rowLast)}>
+                <span {...stylex.props(s.courseCol)} style={{ width: 54 }}>{g.course ?? "—"}</span>
+                <span {...stylex.props(s.rowTitle, s.rowTitleSm)}>{g.title}</span>
+                <span {...stylex.props(s.rowMeta, ui.fgText)} style={{ fontWeight: 560 }}>
+                  {g.percent !== null ? `${g.percent}%` : g.grade}
                 </span>
               </li>
             ))}
@@ -642,9 +823,9 @@ export default function OverviewPage() {
       case "agents": {
         const weekCalls = data.activity.stats.daily7d.reduce((sum, d) => sum + d.calls, 0);
         return (
-          <div>
-            <p {...stylex.props(ui.muted)} style={{ margin: "0 0 10px", fontSize: 13 }}>
-              <strong {...stylex.props(ui.tabular, ui.fgText)} style={{ fontSize: 19, fontWeight: 600, marginRight: 4 }}>
+          <div style={{ paddingTop: 8 }}>
+            <p {...stylex.props(ui.muted)} style={{ margin: "0 0 10px", fontSize: 12.5 }}>
+              <strong {...stylex.props(ui.tabular, ui.fgText)} style={{ fontSize: 17, fontWeight: 600, marginRight: 5 }}>
                 {weekCalls}
               </strong>
               calls in 7 days
@@ -659,16 +840,16 @@ export default function OverviewPage() {
         if (!user || user.items.length === 0) {
           return (
             <div {...stylex.props(ui.empty)}>
-              <p style={{ margin: 0 }}>No profile facts yet.</p>
-              <AskChip align="center" line="Get to know me." />
+              <p style={{ margin: 0 }}>Nothing saved about you yet.</p>
+              <AskChip align="center" line="Remember my degree, goals and how I like plans formatted." />
             </div>
           );
         }
         return (
           <ul {...stylex.props(s.list)}>
-            {user.items.slice(0, 5).map((item, idx) => (
-              <li key={item.id} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                <span>{item.text}</span>
+            {user.items.slice(0, 4).map((it, idx) => (
+              <li key={it.id} {...stylex.props(s.row, idx === Math.min(user.items.length, 4) - 1 && s.rowLast)}>
+                <span {...stylex.props(s.rowTitle, s.rowTitleSm)}>{it.text}</span>
               </li>
             ))}
           </ul>
@@ -676,19 +857,17 @@ export default function OverviewPage() {
       }
 
       case "calls": {
-        const entries = data.overview.recentActivity.slice(0, 6);
-        if (entries.length === 0) return <div {...stylex.props(ui.empty)}>No recent calls yet.</div>;
+        const list = data.overview.recentActivity.slice(0, 5);
+        if (list.length === 0) return <div {...stylex.props(ui.empty)}>No agent calls yet.</div>;
         return (
           <ul {...stylex.props(s.list)}>
-            {entries.map((entry, idx) => (
-              <li key={entry.id} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                <span {...stylex.props(s.rowGrow)}>
-                  <ClientBadge actorId={entry.actorId} size="sm" />
-                  <span {...stylex.props(ui.mono, ui.truncate)} style={{ fontSize: 12.5 }}>
-                    {entry.name}
-                  </span>
+            {list.map((act, idx) => (
+              <li key={act.id} {...stylex.props(s.row, idx === list.length - 1 && s.rowLast)}>
+                <ClientBadge actorId={act.actorId} size="sm" />
+                <span {...stylex.props(s.rowTitle, s.rowTitleSm, ui.mono)} style={{ fontSize: 12 }}>
+                  {act.name}
                 </span>
-                <span {...stylex.props(s.rowEnd)}>{shortAgo(entry.at, nowMs)}</span>
+                <span {...stylex.props(s.rowMeta, s.rowMetaFaint)}>{shortAgo(act.at, nowMs)}</span>
               </li>
             ))}
           </ul>
@@ -697,57 +876,95 @@ export default function OverviewPage() {
     }
   };
 
-  const widgetLinks: Partial<Record<WidgetId, { href: string; label: string }>> = {
-    due: { href: "/panel/due/", label: "All deadlines" },
-    changes: { href: "/panel/changes/", label: "All" },
-    units: { href: "/panel/units/", label: "All units" },
-    briefs: { href: "/panel/briefs/", label: "Briefs" },
-    plan: { href: "/panel/plans/", label: "Plans" },
-    grades: { href: "/panel/grades/", label: "All grades" },
-    agents: { href: "/panel/activity/", label: "Activity" },
-    profile: { href: "/panel/memory/", label: "Memory" },
-    calls: { href: "/panel/activity/", label: "All calls" },
-  };
-
-  const widgetCount = (id: WidgetId): number | undefined => {
-    if (id === "due") return overdue.length + ahead.length || undefined;
-    if (id === "briefs") return data.meta.unreadBriefCount || undefined;
-    return undefined;
-  };
+  const planPct = thisWeekPlan && thisWeekPlan.total > 0 ? (thisWeekPlan.done / thisWeekPlan.total) * 100 : 0;
 
   return (
-    <PageFrame
-      hero
-      title={headline}
-      subtitle={subtitle}
-      wide
-      actions={
-        <>
-          {data.meta.demo ? <span {...stylex.props(s.demoPill)}>Demo data</span> : null}
-          {!editing ? (
-            <button type="button" onClick={startEdit} data-board-edit {...stylex.props(ui.btn, ui.btnSecondary)}>
-              <Pencil size={13} strokeWidth={1.75} />
-              <span>Customize</span>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.11 }} {...stylex.props(s.page)}>
+      <header>
+        <div {...stylex.props(s.heroBar)}>
+          <div {...stylex.props(s.heroLeft)}>
+            {eyebrowText ? (
+              <div {...stylex.props(s.eyebrow)}>
+                {eyebrowDot ? <SourceDot hue={eyebrowDot} size={6} /> : null}
+                <span>{eyebrowText}</span>
+              </div>
+            ) : null}
+            <h1 {...stylex.props(s.headline)}>{headlineText}</h1>
+          </div>
+          <div {...stylex.props(s.heroActions)}>
+            <button
+              type="button"
+              data-board-edit
+              onClick={editing ? cancelEdit : startEdit}
+              {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+            >
+              <SlidersHorizontal size={12.5} strokeWidth={1.7} />
+              <span>{editing ? "Done" : "Customize"}</span>
             </button>
-          ) : null}
-          <button type="button" onClick={() => void syncNow()} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary)}>
-            <RefreshCw size={13} strokeWidth={1.75} style={syncing ? { animation: "spin 0.75s linear infinite" } : undefined} />
-            <span>{syncing ? "Syncing…" : "Sync now"}</span>
-          </button>
-        </>
-      }
-    >
-      {data.overview.asks.length > 0 ? (
-        <div {...stylex.props(s.asksBar)}>
-          <span {...stylex.props(s.asksLabel)}>Ask your agent</span>
-          {data.overview.asks.map((line) => (
-            <AskChip key={line} line={line} />
-          ))}
-          <Link href="/panel/playbooks/" {...stylex.props(s.asksMore)}>
-            All playbooks
-          </Link>
+            <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              <RefreshCw size={12.5} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
+              <span>{syncing ? "Syncing…" : "Sync"}</span>
+            </button>
+          </div>
         </div>
-      ) : null}
+
+        {/* Quiet hairline metric ledger — replaces stacked KPI cards */}
+        <div {...stylex.props(s.ledger)}>
+          {overdue.length > 0 ? (
+            <>
+              <Link href="/panel/due/" {...stylex.props(s.ledgerLink)}>
+                <SourceDot hue="#dc3e42" size={5.5} />
+                <span {...stylex.props(s.ledgerNum, s.ledgerNumDanger)}>{overdue.length}</span>
+                <span>overdue</span>
+              </Link>
+              <span {...stylex.props(s.ledgerPipe)} aria-hidden="true" />
+            </>
+          ) : null}
+          <Link href="/panel/due/" {...stylex.props(s.ledgerLink)}>
+            <span {...stylex.props(s.ledgerNum)}>{ahead.length}</span>
+            <span>due in 14 days</span>
+          </Link>
+          {thisWeekPlan ? (
+            <>
+              <span {...stylex.props(s.ledgerPipe)} aria-hidden="true" />
+              <Link href="/panel/plans/" {...stylex.props(s.ledgerLink)}>
+                <span {...stylex.props(s.ledgerNum)}>
+                  {thisWeekPlan.done}/{thisWeekPlan.total}
+                </span>
+                <span>this week</span>
+                <span {...stylex.props(s.miniTrack)} aria-hidden="true">
+                  <motion.span
+                    animate={{ width: `${planPct}%` }}
+                    transition={{ duration: 0.25, ease: EASE_OUT }}
+                    {...stylex.props(ui.progressFill, thisWeekPlan.total > 0 && thisWeekPlan.done === thisWeekPlan.total && ui.progressFillDone)}
+                  />
+                </span>
+              </Link>
+            </>
+          ) : null}
+          {unreadBriefs.length > 0 ? (
+            <>
+              <span {...stylex.props(s.ledgerPipe)} aria-hidden="true" />
+              <Link href="/panel/briefs/" {...stylex.props(s.ledgerLink)}>
+                <span {...stylex.props(s.ledgerNum)}>{unreadBriefs.length}</span>
+                <span>unread brief{unreadBriefs.length === 1 ? "" : "s"}</span>
+              </Link>
+            </>
+          ) : null}
+        </div>
+
+        {/* Max 2 restrained prompt triggers */}
+        {data.overview.asks.length > 0 ? (
+          <div {...stylex.props(s.asksRow)}>
+            {data.overview.asks.slice(0, 2).map((line) => (
+              <AskChip key={line} line={line} />
+            ))}
+            <Link href="/panel/playbooks/" {...stylex.props(s.asksMore)}>
+              All playbooks
+            </Link>
+          </div>
+        ) : null}
+      </header>
 
       <div {...stylex.props(s.board)} data-board data-editing={editing ? "1" : undefined}>
         {slots.map((slot, index) => {
@@ -762,12 +979,12 @@ export default function OverviewPage() {
               transition={SPRING_GENTLE}
               data-widget={slot.id}
               data-size={slot.size}
-              {...stylex.props(s.widget, spanStyle, editing && s.widgetEditing)}
+              {...stylex.props(s.module, spanStyle, editing && s.moduleEditing)}
             >
               {editing ? (
                 <div {...stylex.props(s.editStrip)}>
-                  <GripVertical size={14} style={{ opacity: 0.4 }} />
-                  <div {...stylex.props(s.sizeGroup)} role="group" aria-label="Widget width">
+                  <GripVertical size={13} style={{ opacity: 0.4 }} />
+                  <div {...stylex.props(s.sizeGroup)} role="group" aria-label="Module width">
                     {SIZES.map((sz) => (
                       <button
                         key={sz}
@@ -783,7 +1000,7 @@ export default function OverviewPage() {
                       </button>
                     ))}
                   </div>
-                  <div style={{ marginLeft: "auto", display: "inline-flex", gap: 4 }}>
+                  <div style={{ marginLeft: "auto", display: "inline-flex", gap: 3 }}>
                     <button
                       type="button"
                       disabled={index === 0}
@@ -798,7 +1015,7 @@ export default function OverviewPage() {
                       }
                       {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
                     >
-                      <ArrowUp size={13} />
+                      <ArrowUp size={12} />
                     </button>
                     <button
                       type="button"
@@ -814,7 +1031,7 @@ export default function OverviewPage() {
                       }
                       {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
                     >
-                      <ArrowDown size={13} />
+                      <ArrowDown size={12} />
                     </button>
                     <button
                       type="button"
@@ -822,30 +1039,35 @@ export default function OverviewPage() {
                       onClick={() => setDraft((cur) => (cur ? cur.filter((x) => x.id !== slot.id) : cur))}
                       {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
                     >
-                      <EyeOff size={13} />
+                      <EyeOff size={12} />
                     </button>
                   </div>
                 </div>
               ) : null}
 
-              <div {...stylex.props(ui.cardHeadRow)}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <h2 {...stylex.props(ui.cardTitle)}>{title}</h2>
-                  {count !== undefined ? (
-                    <span {...stylex.props(ui.badge, ui.tabular)}>
-                      {count}
-                    </span>
+              <div {...stylex.props(s.secHead)}>
+                <div {...stylex.props(s.secTitleWrap)}>
+                  <h2 {...stylex.props(s.secTitle)}>{title}</h2>
+                  {count !== undefined ? <span {...stylex.props(s.secCount)}>{count}</span> : null}
+                  {slot.id === "plan" && thisWeekPlan && thisWeekPlan.total > 0 ? (
+                    <div {...stylex.props(ui.progressTrack, s.planInlineProgress)}>
+                      <motion.span
+                        animate={{ width: `${planPct}%` }}
+                        transition={{ duration: 0.25, ease: EASE_OUT }}
+                        {...stylex.props(ui.progressFill, thisWeekPlan.done === thisWeekPlan.total && ui.progressFillDone)}
+                      />
+                    </div>
                   ) : null}
                 </div>
                 {more ? (
                   <Link href={more.href} {...stylex.props(ui.moreLink)}>
                     <span>{more.label}</span>
-                    <ArrowRight size={13} strokeWidth={1.7} />
+                    <ArrowUpRight size={12} strokeWidth={1.7} />
                   </Link>
                 ) : null}
               </div>
 
-              <div {...stylex.props(ui.cardBody, editing && s.widgetBodyDim)} style={{ flex: 1 }}>
+              <div {...stylex.props(s.secBody, editing && s.secBodyDim)}>
                 {renderWidgetBody(slot.id)}
               </div>
             </motion.section>
@@ -853,46 +1075,51 @@ export default function OverviewPage() {
         })}
       </div>
 
+      {editing && hiddenIds.length > 0 ? (
+        <div {...stylex.props(s.tray)}>
+          <span {...stylex.props(ui.muted, ui.small)} style={{ marginRight: 4 }}>
+            Pin to overview
+          </span>
+          {hiddenIds.map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: id === "units" || id === "due" || id === "plan" ? "m" : "s" }])}
+              {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+            >
+              <Plus size={12} />
+              <span>{data.overview.widgetsMeta[id] ?? id}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <AnimatePresence>
         {editing ? (
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 14, x: "-50%" }}
+            animate={{ opacity: 1, y: 0, x: "-50%" }}
+            exit={{ opacity: 0, y: 14, x: "-50%" }}
             transition={{ duration: 0.16, ease: EASE_OUT }}
-            {...stylex.props(s.dock)}
-            data-board-bar
+            {...stylex.props(s.floatBar)}
           >
-            <div {...stylex.props(s.tray)}>
-              <span {...stylex.props(ui.muted, ui.small)}>
-                {hiddenIds.length > 0 ? "Add widget:" : "All widgets shown"}
-              </span>
-              {hiddenIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setDraft((cur) => (cur ? [...cur, { id, size: "s" }] : cur))}
-                  {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
-                >
-                  <Plus size={13} />
-                  <span>{data.overview.widgetsMeta[id]}</span>
-                </button>
-              ))}
-            </div>
-            <div {...stylex.props(s.dockActions)}>
-              <button type="button" onClick={() => void handleReset()} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                Reset to default
-              </button>
-              <button type="button" onClick={cancelEdit} data-board-cancel {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-                Cancel
-              </button>
-              <button type="button" onClick={() => void commitEdit()} {...stylex.props(ui.btn, ui.btnSm)}>
-                Save layout
-              </button>
-            </div>
+            <span {...stylex.props(ui.small, ui.muted)} style={{ paddingRight: 4 }}>
+              Customize layout
+            </span>
+            <button type="button" onClick={resetEdit} disabled={savingBoard} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              <RotateCcw size={12} />
+              <span>Reset</span>
+            </button>
+            <button type="button" data-board-cancel onClick={cancelEdit} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              Cancel
+            </button>
+            <button type="button" onClick={commitEdit} disabled={savingBoard} {...stylex.props(ui.btn, ui.btnSm)}>
+              <Check size={12} />
+              <span>{savingBoard ? "Saving…" : "Save"}</span>
+            </button>
           </motion.div>
         ) : null}
       </AnimatePresence>
-    </PageFrame>
+    </motion.div>
   );
 }

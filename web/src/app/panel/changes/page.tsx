@@ -37,9 +37,8 @@ const s = stylex.create({
     pointerEvents: "none",
   },
   filterInput: {
-    paddingLeft: 32,
-    borderRadius: 999,
-    height: 32,
+    paddingLeft: 30,
+    height: 30,
   },
   dayHeading: {
     marginTop: 18,

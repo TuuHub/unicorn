@@ -48,30 +48,31 @@ const s = stylex.create({
   },
   switchTrack: {
     position: "relative",
-    width: 40,
-    height: 24,
+    width: 34,
+    height: 20,
     borderRadius: radii.pill,
-    borderWidth: 0,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
     padding: 0,
     backgroundColor: colors.control,
-    boxShadow: `inset 0 0 0 1.5px ${colors.faint}`,
     cursor: "pointer",
     flexShrink: 0,
-    transitionProperty: "background-color, box-shadow",
-    transitionDuration: "150ms",
+    transitionProperty: "background-color, border-color",
+    transitionDuration: "140ms",
   },
   switchTrackOn: {
     backgroundColor: colors.fg,
-    boxShadow: "none",
+    borderColor: colors.fg,
   },
   switchThumb: {
     position: "absolute",
-    top: 3,
-    left: 3,
-    width: 18,
-    height: 18,
+    top: 2,
+    left: 2,
+    width: 14,
+    height: 14,
     borderRadius: radii.pill,
-    backgroundColor: colors.faint,
+    backgroundColor: colors.muted,
     display: "block",
   },
   switchThumbOn: {
@@ -79,7 +80,7 @@ const s = stylex.create({
   },
   chips: {
     display: "flex",
-    gap: 8,
+    gap: 6,
     flexWrap: "wrap",
     marginTop: 8,
     marginBottom: 14,
@@ -87,23 +88,26 @@ const s = stylex.create({
   chipBtn: {
     display: "inline-flex",
     alignItems: "center",
-    gap: 6,
-    height: 30,
-    paddingLeft: 12,
-    paddingRight: 12,
-    borderWidth: 0,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface2,
-    color: colors.fg,
-    fontSize: 12.5,
+    gap: 5,
+    height: 28,
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    color: colors.fg2,
+    fontSize: 12,
     fontWeight: 500,
     cursor: "pointer",
-    transitionProperty: "background-color, color",
-    transitionDuration: "140ms",
+    transitionProperty: "background-color, border-color, color",
+    transitionDuration: "120ms",
   },
   chipBtnOn: {
     backgroundColor: colors.fg,
-    color: colors.surface,
+    borderColor: colors.fg,
+    color: colors.accentFg,
   },
   field: {
     display: "flex",
@@ -134,7 +138,7 @@ function PearlSwitch({ checked, onChange, label }: { checked: boolean; onChange:
       {...stylex.props(s.switchTrack, checked && s.switchTrackOn)}
     >
       <motion.span
-        animate={{ x: checked ? 16 : 0, scale: checked ? 1 : 0.72 }}
+        animate={{ x: checked ? 14 : 0, scale: checked ? 1 : 0.82 }}
         transition={SPRING_SNAPPY}
         {...stylex.props(s.switchThumb, checked && s.switchThumbOn)}
       />

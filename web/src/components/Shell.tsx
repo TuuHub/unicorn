@@ -32,7 +32,7 @@ import { usePanel, type ThemeMode } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
-import { BrandBadge } from "./BrandMark";
+import { BrandBadge, Wordmark } from "./BrandMark";
 
 const MOBILE = "@media (max-width: 780px)";
 
@@ -40,11 +40,11 @@ const s = stylex.create({
   root: {
     display: "grid",
     gridTemplateColumns: {
-      default: "234px minmax(0, 1fr)",
+      default: "220px minmax(0, 1fr)",
       [MOBILE]: "minmax(0, 1fr)",
     },
     minHeight: "100dvh",
-    backgroundColor: colors.rail,
+    backgroundColor: colors.bg,
     color: colors.fg,
   },
   sidebar: {
@@ -65,7 +65,7 @@ const s = stylex.create({
       [MOBILE]: "center",
     },
     gap: {
-      default: 10,
+      default: 8,
       [MOBILE]: 8,
     },
     paddingTop: {
@@ -78,11 +78,11 @@ const s = stylex.create({
     },
     paddingLeft: {
       default: 10,
-      [MOBILE]: 10,
+      [MOBILE]: 12,
     },
     paddingRight: {
       default: 10,
-      [MOBILE]: 10,
+      [MOBILE]: 12,
     },
     overflowY: {
       default: "auto",
@@ -96,22 +96,28 @@ const s = stylex.create({
       default: "none",
       [MOBILE]: "blur(14px)",
     },
+    borderRightWidth: {
+      default: 1,
+      [MOBILE]: 0,
+    },
+    borderRightStyle: "solid",
+    borderRightColor: colors.border,
     borderBottomWidth: {
       default: 0,
       [MOBILE]: 1,
     },
     borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
+    borderBottomColor: colors.border,
   },
   brandRow: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 8,
     paddingTop: 4,
     paddingBottom: 4,
     paddingLeft: 6,
     paddingRight: 6,
-    borderRadius: radii.md,
+    borderRadius: radii.sm,
     flexShrink: 0,
   },
   brandText: {
@@ -119,18 +125,27 @@ const s = stylex.create({
       default: "flex",
       [MOBILE]: "none",
     },
-    flexDirection: "column",
+    alignItems: "center",
+    gap: 6,
     minWidth: 0,
-    lineHeight: 1.2,
+    flex: 1,
   },
   brandName: {
     fontWeight: 600,
     fontSize: 13.5,
-    letterSpacing: "-0.01em",
+    letterSpacing: "-0.015em",
+    color: colors.fg,
   },
-  brandSub: {
-    fontSize: 11.5,
+  brandTag: {
+    fontSize: 10.5,
+    fontWeight: 500,
     color: colors.muted,
+    backgroundColor: colors.control,
+    paddingLeft: 5,
+    paddingRight: 5,
+    height: 17,
+    lineHeight: "17px",
+    borderRadius: radii.xs,
   },
   cmdTrigger: {
     display: {
@@ -138,23 +153,25 @@ const s = stylex.create({
       [MOBILE]: "none",
     },
     alignItems: "center",
-    gap: 8,
-    height: 32,
-    paddingLeft: 10,
-    paddingRight: 7,
-    borderWidth: 0,
-    borderRadius: radii.md,
+    gap: 7,
+    height: 28,
+    paddingLeft: 8,
+    paddingRight: 5,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: radii.sm,
     backgroundColor: {
       default: colors.surface,
       ":hover": colors.surface2,
     },
-    boxShadow: colors.shadowCard,
     color: colors.muted,
-    fontSize: 13,
+    fontSize: 12.5,
     cursor: "pointer",
     textAlign: "left",
-    transitionProperty: "background-color, color",
-    transitionDuration: "140ms",
+    marginBottom: 4,
+    transitionProperty: "background-color, border-color, color",
+    transitionDuration: "120ms",
   },
   cmdTriggerMobile: {
     display: {
@@ -162,11 +179,13 @@ const s = stylex.create({
       [MOBILE]: "grid",
     },
     placeItems: "center",
-    width: 32,
-    height: 32,
-    borderWidth: 0,
-    borderRadius: radii.pill,
-    backgroundColor: colors.control,
+    width: 30,
+    height: 30,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
     color: colors.fg,
     flexShrink: 0,
     cursor: "pointer",
@@ -179,7 +198,7 @@ const s = stylex.create({
     },
     gap: {
       default: 1,
-      [MOBILE]: 4,
+      [MOBILE]: 3,
     },
     flex: {
       default: "none",
@@ -196,13 +215,14 @@ const s = stylex.create({
       default: "block",
       [MOBILE]: "none",
     },
-    marginTop: 12,
+    marginTop: 14,
     marginBottom: 4,
     marginLeft: 8,
     marginRight: 8,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: 500,
-    color: colors.muted,
+    color: colors.faint,
+    letterSpacing: "0.01em",
   },
   navGroupFirst: {
     marginTop: 2,
@@ -211,11 +231,11 @@ const s = stylex.create({
     position: "relative",
     display: "flex",
     alignItems: "center",
-    gap: 9,
-    height: 32,
-    paddingLeft: 9,
-    paddingRight: 9,
-    borderRadius: radii.md,
+    gap: 8,
+    height: 28,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderRadius: radii.sm,
     color: {
       default: colors.fg2,
       ":hover": colors.fg,
@@ -224,25 +244,25 @@ const s = stylex.create({
       default: "transparent",
       ":hover": colors.control,
     },
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: 450,
     whiteSpace: "nowrap",
     flexShrink: 0,
     transitionProperty: "color, background-color",
-    transitionDuration: "120ms",
+    transitionDuration: "110ms",
     zIndex: 1,
   },
   navItemActive: {
     color: colors.fg,
-    fontWeight: 550,
+    fontWeight: 540,
     backgroundColor: "transparent",
   },
+  // Flat tonal Linear indicator — no floating shadowed box
   navPill: {
     position: "absolute",
     inset: 0,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    boxShadow: colors.shadowCard,
+    borderRadius: radii.sm,
+    backgroundColor: colors.control,
     zIndex: -1,
   },
   navIcon: {
@@ -252,22 +272,17 @@ const s = stylex.create({
   navIconActive: {
     color: colors.fg,
   },
+  // Quiet tabular count — never a noisy bubble
   navCount: {
     marginLeft: "auto",
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: 500,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
-    paddingLeft: 6,
-    paddingRight: 6,
-    height: 18,
-    lineHeight: "18px",
-    borderRadius: radii.pill,
-    backgroundColor: colors.control,
   },
   navCountAlert: {
-    backgroundColor: colors.dangerSoft,
     color: colors.dangerText,
+    fontWeight: 600,
   },
   sideFoot: {
     marginTop: {
@@ -280,7 +295,7 @@ const s = stylex.create({
     },
     flexDirection: "column",
     gap: 2,
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
@@ -290,26 +305,25 @@ const s = stylex.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingLeft: 8,
-    paddingRight: 4,
-    paddingTop: 4,
+    paddingRight: 2,
     paddingBottom: 6,
     fontSize: 12,
     color: colors.muted,
   },
   themeBtns: {
     display: "inline-flex",
-    gap: 2,
+    gap: 1,
     padding: 2,
-    borderRadius: radii.pill,
+    borderRadius: radii.sm,
     backgroundColor: colors.control,
   },
   themeBtn: {
     display: "grid",
     placeItems: "center",
     width: 24,
-    height: 22,
+    height: 20,
     borderWidth: 0,
-    borderRadius: radii.pill,
+    borderRadius: radii.xs,
     backgroundColor: "transparent",
     color: colors.muted,
     cursor: "pointer",
@@ -317,106 +331,94 @@ const s = stylex.create({
   themeBtnActive: {
     backgroundColor: colors.surface,
     color: colors.fg,
-    boxShadow: colors.shadowCard,
+    boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
   },
   footLink: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 8,
     width: "100%",
-    height: 30,
+    height: 28,
     paddingLeft: 8,
     paddingRight: 8,
     borderWidth: 0,
-    borderRadius: radii.md,
+    borderRadius: radii.sm,
     backgroundColor: {
       default: "transparent",
       ":hover": colors.control,
     },
     color: colors.muted,
-    fontSize: 13,
+    fontSize: 12.5,
     cursor: "pointer",
     textAlign: "left",
   },
-  canvasFrame: {
-    paddingTop: {
-      default: 8,
-      [MOBILE]: 0,
-    },
-    paddingRight: {
-      default: 8,
-      [MOBILE]: 0,
-    },
-    paddingBottom: {
-      default: 8,
-      [MOBILE]: 0,
-    },
-    paddingLeft: 0,
+  canvas: {
     minWidth: 0,
+    backgroundColor: colors.bg,
     display: "flex",
     flexDirection: "column",
   },
-  canvas: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: colors.bg,
-    borderRadius: {
-      default: 14,
-      [MOBILE]: 0,
-    },
-    boxShadow: {
-      default: colors.shadowCard,
-      [MOBILE]: "none",
-    },
-    overflow: "clip",
-  },
   mainInner: {
-    maxWidth: 920,
+    width: "100%",
+    maxWidth: 960,
     marginLeft: "auto",
     marginRight: "auto",
     paddingTop: {
-      default: 22,
+      default: 28,
+      [MOBILE]: 18,
+    },
+    paddingBottom: {
+      default: 68,
+      [MOBILE]: 48,
+    },
+    paddingLeft: {
+      default: 40,
       [MOBILE]: 16,
     },
-    paddingBottom: 56,
-    paddingLeft: {
-      default: 28,
-      [MOBILE]: 14,
-    },
     paddingRight: {
-      default: 28,
-      [MOBILE]: 14,
+      default: 40,
+      [MOBILE]: 16,
     },
   },
   mainWide: {
-    maxWidth: 1320,
+    maxWidth: 1160,
   },
   pageHead: {
     display: "flex",
     alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: 14,
+    gap: 16,
     flexWrap: "wrap",
-    marginBottom: 20,
+    paddingBottom: 18,
+    marginBottom: 24,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+  },
+  pageHeadBorderless: {
+    paddingBottom: 0,
+    borderBottomWidth: 0,
   },
   h1: {
     margin: 0,
-    fontSize: 21,
-    lineHeight: "28px",
+    fontSize: 19,
+    lineHeight: "26px",
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: "-0.022em",
     color: colors.fg,
   },
   h1Hero: {
-    fontSize: 24,
-    lineHeight: "32px",
+    fontSize: 22,
+    lineHeight: "30px",
+    letterSpacing: "-0.026em",
   },
   subtitle: {
     marginTop: 4,
     marginBottom: 0,
-    fontSize: 13.5,
+    fontSize: 13,
+    lineHeight: "19px",
     color: colors.muted,
-    maxWidth: "70ch",
+    maxWidth: "66ch",
   },
   actions: {
     display: "flex",
@@ -445,26 +447,26 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
 
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
-      label: "Campus",
+      label: "Workspace",
       links: [
-        { href: "/panel/", match: "/panel", label: "Overview", icon: <LayoutGrid size={15} strokeWidth={1.65} /> },
-        { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={15} strokeWidth={1.65} /> },
+        { href: "/panel/", match: "/panel", label: "Overview", icon: <LayoutGrid size={14} strokeWidth={1.65} /> },
+        { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={14} strokeWidth={1.65} /> },
         {
           href: "/panel/due/",
           match: "/panel/due",
           label: "Deadlines",
-          icon: <Calendar size={15} strokeWidth={1.65} />,
+          icon: <Calendar size={14} strokeWidth={1.65} />,
           badge: data?.meta.overdueCount ? data.meta.overdueCount : undefined,
           alert: Boolean(data?.meta.overdueCount),
         },
-        { href: "/panel/changes/", match: "/panel/changes", label: "Changes", icon: <Sparkles size={15} strokeWidth={1.65} /> },
-        { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={15} strokeWidth={1.65} /> },
-        { href: "/panel/units/", match: "/panel/units", label: "Units", icon: <GraduationCap size={15} strokeWidth={1.65} /> },
+        { href: "/panel/changes/", match: "/panel/changes", label: "Changes", icon: <Sparkles size={14} strokeWidth={1.65} /> },
+        { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={14} strokeWidth={1.65} /> },
+        { href: "/panel/units/", match: "/panel/units", label: "Units", icon: <GraduationCap size={14} strokeWidth={1.65} /> },
         {
           href: "/panel/briefs/",
           match: "/panel/briefs",
           label: "Briefs",
-          icon: <FileText size={15} strokeWidth={1.65} />,
+          icon: <FileText size={14} strokeWidth={1.65} />,
           badge: data?.meta.unreadBriefCount ? data.meta.unreadBriefCount : undefined,
         },
       ],
@@ -472,19 +474,19 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     {
       label: "Agents",
       links: [
-        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={15} strokeWidth={1.65} /> },
-        { href: "/panel/memory/", match: "/panel/memory", label: "Memory", icon: <Brain size={15} strokeWidth={1.65} /> },
-        { href: "/panel/playbooks/", match: "/panel/playbooks", label: "Playbooks", icon: <BookOpen size={15} strokeWidth={1.65} /> },
-        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.65} /> },
+        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={14} strokeWidth={1.65} /> },
+        { href: "/panel/memory/", match: "/panel/memory", label: "Memory", icon: <Brain size={14} strokeWidth={1.65} /> },
+        { href: "/panel/playbooks/", match: "/panel/playbooks", label: "Playbooks", icon: <BookOpen size={14} strokeWidth={1.65} /> },
+        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={14} strokeWidth={1.65} /> },
       ],
     },
     {
-      label: "Setup",
+      label: "Settings",
       links: [
-        { href: "/settings", match: "/settings", label: "Sources", icon: <Sliders size={15} strokeWidth={1.65} />, hard: true },
-        { href: "/panel/notifications/", match: "/panel/notifications", label: "Notifications", icon: <Bell size={15} strokeWidth={1.65} /> },
+        { href: "/settings", match: "/settings", label: "Sources", icon: <Sliders size={14} strokeWidth={1.65} />, hard: true },
+        { href: "/panel/notifications/", match: "/panel/notifications", label: "Notifications", icon: <Bell size={14} strokeWidth={1.65} /> },
         ...(data?.meta.deployment
-          ? [{ href: "/panel/deployment/", match: "/panel/deployment", label: "Deployment", icon: <Server size={15} strokeWidth={1.65} /> }]
+          ? [{ href: "/panel/deployment/", match: "/panel/deployment", label: "Deployment", icon: <Server size={14} strokeWidth={1.65} /> }]
           : []),
       ],
     },
@@ -496,9 +498,9 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
   };
 
   const themes: Array<{ mode: ThemeMode; icon: React.ReactNode; label: string }> = [
-    { mode: "system", icon: <Monitor size={12} strokeWidth={1.8} />, label: "System" },
-    { mode: "light", icon: <Sun size={12} strokeWidth={1.8} />, label: "Light" },
-    { mode: "dark", icon: <Moon size={12} strokeWidth={1.8} />, label: "Dark" },
+    { mode: "system", icon: <Monitor size={11.5} strokeWidth={1.75} />, label: "System" },
+    { mode: "light", icon: <Sun size={11.5} strokeWidth={1.75} />, label: "Light" },
+    { mode: "dark", icon: <Moon size={11.5} strokeWidth={1.75} />, label: "Dark" },
   ];
 
   return (
@@ -506,31 +508,33 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
       <div {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
-            <BrandBadge />
+            <BrandBadge size={22} />
             <span {...stylex.props(s.brandText)}>
-              <span {...stylex.props(s.brandName)}>unicorn</span>
-              <span {...stylex.props(s.brandSub)}>{data?.meta.demo ? "Demo workspace" : data?.meta.hosted ? "Hosted" : "Self-hosted"}</span>
+              <Wordmark />
+              {data?.meta.demo ? <span {...stylex.props(s.brandTag)}>Demo</span> : null}
             </span>
           </Link>
 
           <button type="button" onClick={() => setCmdOpen(true)} {...stylex.props(s.cmdTrigger)} data-open-cmd>
-            <Search size={14} strokeWidth={1.7} />
-            <span style={{ flex: 1 }}>Search or jump…</span>
+            <Search size={13} strokeWidth={1.7} />
+            <span style={{ flex: 1 }}>Search…</span>
             <kbd {...stylex.props(ui.kbd)}>⌘K</kbd>
           </button>
 
-          <nav {...stylex.props(s.nav)} aria-label="Dashboard">
-            {groups.map((group, gi) => (
+          <nav {...stylex.props(s.nav)} aria-label="Workspace">
+            {groups.map((group, gIdx) => (
               <React.Fragment key={group.label}>
-                <p {...stylex.props(s.navGroup, gi === 0 && s.navGroupFirst)}>{group.label}</p>
+                <div {...stylex.props(s.navGroup, gIdx === 0 && s.navGroupFirst)}>{group.label}</div>
                 {group.links.map((item) => {
                   const active = isActive(item.match);
-                  const content = (
+                  const inner = (
                     <>
-                      {active ? <motion.span layoutId="sidebar-active" transition={SPRING_SNAPPY} {...stylex.props(s.navPill)} aria-hidden="true" /> : null}
+                      {active ? (
+                        <motion.span layoutId="sidebar-active" transition={SPRING_SNAPPY} {...stylex.props(s.navPill)} aria-hidden="true" />
+                      ) : null}
                       <span {...stylex.props(s.navIcon, active && s.navIconActive)}>{item.icon}</span>
                       <span>{item.label}</span>
-                      {item.badge !== undefined ? (
+                      {item.badge ? (
                         <span {...stylex.props(s.navCount, item.alert && s.navCountAlert)}>{item.badge}</span>
                       ) : null}
                     </>
@@ -538,18 +542,13 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
                   if (item.hard) {
                     return (
                       <a key={item.href} href={item.href} {...stylex.props(s.navItem)}>
-                        {content}
+                        {inner}
                       </a>
                     );
                   }
                   return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      aria-current={active ? "page" : undefined}
-                      {...stylex.props(s.navItem, active && s.navItemActive)}
-                    >
-                      {content}
+                    <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} {...stylex.props(s.navItem, active && s.navItemActive)}>
+                      {inner}
                     </Link>
                   );
                 })}
@@ -557,13 +556,13 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
             ))}
           </nav>
 
-          <button type="button" onClick={() => setCmdOpen(true)} {...stylex.props(s.cmdTriggerMobile)} aria-label="Search">
-            <Search size={15} strokeWidth={1.7} />
+          <button type="button" onClick={() => setCmdOpen(true)} aria-label="Search or jump" {...stylex.props(s.cmdTriggerMobile)}>
+            <Search size={14} strokeWidth={1.75} />
           </button>
 
           <div {...stylex.props(s.sideFoot)}>
             <div {...stylex.props(s.themeRow)}>
-              <span>Appearance</span>
+              <span>Theme</span>
               <div {...stylex.props(s.themeBtns)} role="group" aria-label="Theme">
                 {themes.map((t) => (
                   <button
@@ -581,24 +580,22 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
               </div>
             </div>
             <a href="https://unicorn.tuuhub.com/docs/unicorn" target="_blank" rel="noopener noreferrer" {...stylex.props(s.footLink)}>
-              <BookOpen size={14} strokeWidth={1.6} />
+              <BookOpen size={13} strokeWidth={1.65} />
               <span style={{ flex: 1 }}>Docs</span>
-              <ExternalLink size={12} strokeWidth={1.6} />
+              <ExternalLink size={11.5} strokeWidth={1.6} />
             </a>
             <form method="post" action="/logout" style={{ margin: 0 }}>
               <button type="submit" {...stylex.props(s.footLink)}>
-                <LogOut size={14} strokeWidth={1.6} />
+                <LogOut size={13} strokeWidth={1.65} />
                 <span>Sign out</span>
               </button>
             </form>
           </div>
         </aside>
 
-        <div {...stylex.props(s.canvasFrame)}>
-          <main {...stylex.props(s.canvas)} data-active={normalizedPath}>
-            {children}
-          </main>
-        </div>
+        <main {...stylex.props(s.canvas)} data-active={normalizedPath}>
+          {children}
+        </main>
         {overlays}
       </div>
     </MotionConfig>
@@ -611,6 +608,7 @@ export function PageFrame({
   actions,
   wide = true,
   hero = false,
+  borderless = false,
   children,
 }: {
   title: React.ReactNode;
@@ -618,17 +616,18 @@ export function PageFrame({
   actions?: React.ReactNode;
   wide?: boolean;
   hero?: boolean;
+  borderless?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.11 }}
       {...stylex.props(s.mainInner, wide && s.mainWide)}
     >
-      <header {...stylex.props(s.pageHead)}>
-        <div>
+      <header {...stylex.props(s.pageHead, borderless && s.pageHeadBorderless)}>
+        <div style={{ minWidth: 0 }}>
           <h1 {...stylex.props(s.h1, hero && s.h1Hero)}>{title}</h1>
           {subtitle ? <p {...stylex.props(s.subtitle)}>{subtitle}</p> : null}
         </div>
