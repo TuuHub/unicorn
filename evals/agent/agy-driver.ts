@@ -1,11 +1,13 @@
 // Headless `agy` CLI driver for multi-turn MCP agent evaluations and structured LLM judging.
 //
-// Each trial runs in a fresh temp directory with its own `.git` boundary and `.agents/plugins/unicorn-eval/`
-// pointing to the bundled Unicorn stdio MCP server (.wrangler/eval/door-stdio.mjs), ensuring:
-//   - Zero bleed from parent repo rules or prior sessions
-//   - Native MCP `instructions` delivery (C0/C1/C3) and genuine dropped-instructions ablation (C2)
-//   - Real persistent SQLite DB inspection after the session completes
-//   - Exact MCP-server-side tool call traces tagged per user turn
+// Each trial runs in a fresh temp directory with:
+//   - Its own `.git` boundary (prevents walking up to parent repo)
+//   - Its own unique plugin/MCP namespace (`ue-<id>`) so parallel trials NEVER collide in
+//     `~/.gemini/antigravity-cli/mcp/`
+//   - Pre-seeded persistent SQLite DB + exact condition-transformed SOUL.md & snapshot injected
+//     into `rules/AGENTS.md` (for C0/C1/C3/KW_*; omitted for C2!) AND MCP `instructions`
+//   - A `PreToolUse` sandbox hook denying host shell/write/web/browser tools while ALLOWING
+//     `read_file`/`view_file` so `agy` cleanly loads lazy MCP tool schemas (`*.json`)
 
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -15,13 +17,14 @@ import path from "node:path";
 import readline from "node:readline";
 import { build } from "esbuild";
 import {
+  buildWorld,
   openMigratedFileDb,
   readMemorySnapshotMap,
   readRawMemoryMap,
   type MemorySeed,
   type Profile,
 } from "../support/world";
-import { C3_WRAPUP_PROMPT, type EvalCondition } from "./conditions";
+import { C3_WRAPUP_PROMPT, transformInstructions, type EvalCondition } from "./conditions";
 import type { MemorySnapshotMap } from "./memory-metrics";
 import type { ToolCallRecord, Transcript, Usage } from "./runner";
 
@@ -75,9 +78,9 @@ interface AgyResultEvent {
 let cachedBundlePath: string | null = null;
 
 /** Bundles evals/agent/door-stdio.ts once to `.wrangler/eval/door-stdio.mjs` (depth 2 from repo root). */
-export async function ensureDoorStdioBundle(repoRoot: string): Promise<string> {
+export async function ensureDoorStdioBundle(repoRoot: string, force = false): Promise<string> {
   const outfile = path.join(repoRoot, ".wrangler/eval/door-stdio.mjs");
-  if (cachedBundlePath === outfile && existsSync(outfile)) {
+  if (!force && cachedBundlePath === outfile && existsSync(outfile)) {
     return outfile;
   }
   mkdirSync(path.dirname(outfile), { recursive: true });
@@ -121,11 +124,12 @@ function cleanAgyConversation(conversationId: string | null): void {
 
 export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRunResult> {
   const bundlePath = await ensureDoorStdioBundle(options.repoRoot);
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), `unicorn-eval-${options.scenarioId.slice(0, 18)}-`));
+  const runId = randomUUID().replace(/-/g, "").slice(0, 10);
+  const pluginName = `ue-${runId}`;
+  const mcpCacheDir = path.join(os.homedir(), ".gemini", "antigravity-cli", "mcp", `${pluginName}_unicorn`);
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), `unicorn-eval-${options.scenarioId.slice(0, 16)}-`));
   const dbPath = path.join(tmpDir, "world.sqlite");
   const tracePath = path.join(tmpDir, "trace.jsonl");
-  const beforeMemPath = path.join(tmpDir, "before-mem.json");
-  const seedPath = path.join(tmpDir, "seed.json");
   const started = Date.now();
 
   const effectiveTurns = options.condition === "C3" ? [...options.turns, C3_WRAPUP_PROMPT] : [...options.turns];
@@ -135,18 +139,43 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
   let stopReason = "";
   let runError: string | undefined;
   let lastUsage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  let beforeMemory: MemorySnapshotMap = { user: [], notes: [], corrections: [] };
 
   try {
     // Isolate workspace boundary so agy never walks up to parent repos.
     execFileSync("git", ["init", "-q"], { cwd: tmpDir, stdio: "ignore" });
 
-    if (options.memorySeed) {
-      writeFileSync(seedPath, JSON.stringify(options.memorySeed));
+    // Pre-build the persistent SQLite DB once, capture exact baseline memory & server instructions.
+    const prebuiltWorld = await buildWorld({
+      profile: options.profile ?? "known",
+      dbPath,
+      memorySeed: options.memorySeed,
+    });
+    let rawInstructions: string;
+    try {
+      beforeMemory = await readMemorySnapshotMap(prebuiltWorld.db);
+      rawInstructions = prebuiltWorld.instructions;
+    } finally {
+      await prebuiltWorld.close();
     }
 
-    const pluginDir = path.join(tmpDir, ".agents", "plugins", "unicorn-eval");
+    const effectiveInstructions = transformInstructions(rawInstructions, options.condition);
+
+    const pluginDir = path.join(tmpDir, ".agents", "plugins", pluginName);
     mkdirSync(pluginDir, { recursive: true });
-    writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: "unicorn-eval" }));
+    writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: pluginName }));
+
+    // Inject SOUL.md + frozen memory snapshot directly into system prompt via plugin rules/AGENTS.md
+    // for all conditions except C2 (which simulates a client that drops MCP server instructions).
+    if (effectiveInstructions) {
+      const rulesDir = path.join(pluginDir, "rules");
+      mkdirSync(rulesDir, { recursive: true });
+      writeFileSync(path.join(rulesDir, "AGENTS.md"), effectiveInstructions);
+    }
+
+    // Block host shell/write/web/browser tools so the agent cannot shell out to local CLIs
+    // (like edstem-cli or moodle-cli), while ALLOWING read_file/view_file so agy can read
+    // its lazy-loaded MCP tool schema JSON files cleanly.
     writeFileSync(
       path.join(pluginDir, "hooks.json"),
       JSON.stringify(
@@ -155,7 +184,7 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
             PreToolUse: [
               {
                 matcher:
-                  "run_command|search_web|read_file|view_file|write_to_file|replace_file_content|multi_replace_file_content|browser_.*|open_browser_url|read_url_content|invoke_subagent|run_workflow|find_by_name|grep_search|list_dir",
+                  "run_command|search_web|write_to_file|replace_file_content|multi_replace_file_content|browser_.*|open_browser_url|read_url_content|invoke_subagent|run_workflow",
                 hooks: [
                   {
                     type: "command",
@@ -172,6 +201,7 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
         2,
       ),
     );
+
     writeFileSync(
       path.join(pluginDir, "mcp_config.json"),
       JSON.stringify(
@@ -183,10 +213,9 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
               env: {
                 UNICORN_EVAL_DB: dbPath,
                 UNICORN_EVAL_TRACE: tracePath,
-                UNICORN_EVAL_BEFORE_MEM: beforeMemPath,
+                UNICORN_EVAL_PREBUILT: "1",
                 UNICORN_EVAL_CONDITION: options.condition,
                 UNICORN_EVAL_PROFILE: options.profile ?? "known",
-                ...(options.memorySeed ? { UNICORN_EVAL_SEED_JSON: seedPath } : {}),
               },
             },
           },
@@ -357,12 +386,7 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
       }
     }
 
-    const emptyMap: MemorySnapshotMap = { user: [], notes: [], corrections: [] };
-    const beforeMemory: MemorySnapshotMap = existsSync(beforeMemPath)
-      ? (JSON.parse(readFileSync(beforeMemPath, "utf8")) as MemorySnapshotMap)
-      : emptyMap;
-
-    let afterMemory: MemorySnapshotMap = emptyMap;
+    let afterMemory: MemorySnapshotMap = { user: [], notes: [], corrections: [] };
     let afterRawMemory: Record<"user" | "notes" | "corrections", string> = { user: "", notes: "", corrections: "" };
     if (existsSync(dbPath)) {
       const opened = await openMigratedFileDb(dbPath, false);
@@ -398,6 +422,9 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
     }
     try {
       rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
+    try {
+      rmSync(mcpCacheDir, { recursive: true, force: true });
     } catch {}
   }
 }

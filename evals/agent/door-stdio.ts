@@ -1,15 +1,18 @@
 // Real stdio MCP server wrapping Unicorn's eval World + ablation conditions (C0-C3, KW_*).
-// Spawned by `agy` via `.agents/plugins/unicorn-eval/mcp_config.json` in an isolated trial dir.
+// Spawned by `agy` via `.agents/plugins/<unique>/mcp_config.json` in an isolated trial dir.
 //
 // Env vars:
 //   UNICORN_EVAL_DB          Required. Path to persistent SQLite DB file for this trial.
 //   UNICORN_EVAL_TRACE       Required. Path to NDJSON file logging every MCP tool call.
+//   UNICORN_EVAL_PREBUILT    Optional ("1"). Open pre-seeded DB instead of re-ingesting world.
 //   UNICORN_EVAL_BEFORE_MEM  Optional. Path to JSON file where initial memory snapshot is written.
 //   UNICORN_EVAL_CONDITION   Optional. C0 (default) | C1 | C2 | C3 | KW_NO_TOOLS | KW_NO_SOUL_MEM.
 //   UNICORN_EVAL_PROFILE     Optional. known (default) | cold.
 //   UNICORN_EVAL_SEED_JSON   Optional. Path to JSON MemorySeed file for Session-2 carryover/oracle.
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -20,8 +23,20 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { D1BriefStore } from "../../src/briefs";
+import { createDoorMcpServer, type DoorDeps } from "../../src/mcp/door";
+import { D1DoorRepository } from "../../src/mcp/door-repository";
+import { D1MemoryStore } from "../../src/memory";
+import { D1SettingsRepository } from "../../src/settings";
 import { textOf } from "../support/door";
-import { buildWorld, readMemorySnapshotMap, type MemorySeed, type Profile } from "../support/world";
+import {
+  buildWorld,
+  openMigratedFileDb,
+  readMemorySnapshotMap,
+  WORLD_NOW,
+  type MemorySeed,
+  type Profile,
+} from "../support/world";
 import {
   isMemoryWriteTool,
   parseCondition,
@@ -30,6 +45,44 @@ import {
   transformInstructions,
   transformTools,
 } from "./conditions";
+
+async function openWorldHandle(params: {
+  dbPath: string;
+  prebuilt: boolean;
+  profile: Profile;
+  memorySeed?: MemorySeed;
+}): Promise<{ db: D1Database; client: Client; instructions: string; close: () => Promise<void> }> {
+  if (!params.prebuilt) {
+    return await buildWorld({ profile: params.profile, dbPath: params.dbPath, memorySeed: params.memorySeed });
+  }
+  const { db, closeSqlite } = await openMigratedFileDb(params.dbPath, false);
+  const memory = new D1MemoryStore(db, () => WORLD_NOW);
+  const briefs = new D1BriefStore(db, () => WORLD_NOW);
+  const deps: DoorDeps = {
+    briefs,
+    memory,
+    repo: new D1DoorRepository(db),
+    settings: new D1SettingsRepository(db),
+    schedulerStatus: async () => ({ running: true }),
+    now: () => WORLD_NOW,
+    db,
+  };
+  const server = await createDoorMcpServer(deps);
+  const client = new Client({ name: "unicorn-eval", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return {
+    db,
+    client,
+    instructions: client.getInstructions() ?? "",
+    close: async () => {
+      await client.close();
+      await server.close();
+      closeSqlite();
+    },
+  };
+}
 
 async function main(): Promise<void> {
   const dbPath = process.env.UNICORN_EVAL_DB;
@@ -40,10 +93,11 @@ async function main(): Promise<void> {
 
   const condition = parseCondition(process.env.UNICORN_EVAL_CONDITION);
   const profile = (process.env.UNICORN_EVAL_PROFILE === "cold" ? "cold" : "known") as Profile;
+  const prebuilt = process.env.UNICORN_EVAL_PREBUILT === "1";
   const seedPath = process.env.UNICORN_EVAL_SEED_JSON;
   const memorySeed = seedPath ? (JSON.parse(readFileSync(seedPath, "utf8")) as MemorySeed) : undefined;
 
-  const world = await buildWorld({ profile, dbPath, memorySeed });
+  const world = await openWorldHandle({ dbPath, prebuilt, profile, memorySeed });
 
   if (process.env.UNICORN_EVAL_BEFORE_MEM) {
     const before = await readMemorySnapshotMap(world.db);
@@ -89,7 +143,7 @@ async function main(): Promise<void> {
 
     try {
       const result = await world.client.callTool({ name, arguments: args });
-      let content = Array.isArray(result.content)
+      const content = Array.isArray(result.content)
         ? result.content.map((entry) => {
             if (
               shouldStripNudge(condition) &&
