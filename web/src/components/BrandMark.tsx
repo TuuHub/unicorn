@@ -5,8 +5,6 @@ import * as stylex from "@stylexjs/stylex";
 import { Bot, Clock, KeyRound, Sparkles, Terminal } from "lucide-react";
 import { colors } from "@/styles/tokens.stylex";
 
-const SPECTRUM = ["#f66c6d", "#fa9947", "#f4cd4b", "#67d283", "#4baeed", "#9b7be9"];
-
 const s = stylex.create({
   dot: {
     display: "inline-block",
@@ -29,22 +27,15 @@ const s = stylex.create({
   tileSm: { width: 22, height: 22 },
   tileMd: { width: 28, height: 28 },
   wordmark: {
-    display: "inline-flex",
-    alignItems: "baseline",
     fontWeight: 600,
-    fontSize: 14.5,
+    fontSize: 14,
     lineHeight: 1,
-    letterSpacing: "-0.04em",
+    letterSpacing: "-0.025em",
     color: colors.fg,
     userSelect: "none",
   },
-  iDotWrap: {
-    position: "relative",
-    display: "inline-block",
-  },
 });
 
-/** The horn mark in one stroke, two ridges winding up it (exact geometry from unicorn-landing-page/src/components/logo.tsx). */
 export function UnicornHorn({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -54,8 +45,8 @@ export function UnicornHorn({ size = 16 }: { size?: number }) {
   );
 }
 
-/** Official Unicorn app icon — exact copy of unicorn-landing-page/src/app/icon.svg (spectral horn on night squircle). */
-export function BrandBadge({ size = 22 }: { size?: number }) {
+/** Official Unicorn app icon — exact copy of unicorn-landing-page/src/app/icon.svg. */
+export function BrandBadge({ size = 20 }: { size?: number }) {
   const gradId = useId().replace(/:/g, "");
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width={size} height={size} style={{ flexShrink: 0, display: "block" }} aria-hidden="true">
@@ -77,36 +68,8 @@ export function BrandBadge({ size = 22 }: { size?: number }) {
   );
 }
 
-/** Official Unicorn wordmark in Geist 600 with the spectral dot on its i (from unicorn-landing-page/src/components/wordmark.tsx). */
 export function Wordmark() {
-  const gradId = useId().replace(/:/g, "");
-  const n = SPECTRUM.length;
-  return (
-    <svg viewBox="0 0 56 16" height={15} style={{ display: "block", width: "auto", overflow: "visible" }} role="img" aria-label="unicorn">
-      <defs>
-        <linearGradient id={`uw-${gradId}`} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="1.8" y2="4.4">
-          {SPECTRUM.flatMap((c, i) => [
-            <stop key={`${c}a`} offset={i / n} stopColor={c} />,
-            <stop key={`${c}b`} offset={(i + 1) / n} stopColor={c} />,
-          ])}
-          <stop offset="1" stopColor="currentColor" />
-        </linearGradient>
-      </defs>
-      <text
-        x="0"
-        y="13.2"
-        fontSize="15.2"
-        fill="currentColor"
-        style={{
-          fontFamily: "var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif",
-          fontWeight: 600,
-          letterSpacing: "-0.04em",
-        }}
-      >
-        un<tspan fill={`url(#uw-${gradId})`}>i</tspan>corn
-      </text>
-    </svg>
-  );
+  return <span {...stylex.props(s.wordmark)}>unicorn</span>;
 }
 
 export function SourceDot({ hue, size = 6 }: { hue: string; size?: number }) {
@@ -118,9 +81,9 @@ const CLIENT_COLORS: Record<string, string> = {
   "claude-code": "#D97757",
   chatgpt: "#10A37F",
   codex: "#10A37F",
-  cursor: "#6E7BF2",
-  gemini: "#4285F4",
-  unicorn: "#0e9398",
+  cursor: "#5e6ad2",
+  gemini: "#3b82f6",
+  unicorn: "#0891b2",
 };
 
 export function ClientBadge({ actorId, size = "sm" }: { actorId: string; size?: "sm" | "md" }) {

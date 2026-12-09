@@ -181,10 +181,10 @@ function DeadlinesContent() {
     }
     return {
       lanes: [
-        { id: "overdue", label: "Overdue", hue: "#e5484d", items: overdue, hideEmpty: true },
-        { id: "week", label: "This week", hue: "#e8a23a", items: thisWeek, hideEmpty: false },
-        { id: "next", label: "Next week", hue: "#6366f1", items: nextWeek, hideEmpty: false },
-        { id: "later", label: "Later", hue: "#a3a2ad", items: later, hideEmpty: false },
+        { id: "overdue", label: "Overdue", hue: "#dc2626", items: overdue, hideEmpty: true },
+        { id: "week", label: "This week", hue: "#ea580c", items: thisWeek, hideEmpty: false },
+        { id: "next", label: "Next week", hue: "#5e6ad2", items: nextWeek, hideEmpty: false },
+        { id: "later", label: "Later", hue: "#9ca3af", items: later, hideEmpty: false },
       ].filter((l) => !l.hideEmpty || l.items.length > 0),
       pastDone: completed,
     };
@@ -332,7 +332,7 @@ function DeadlinesContent() {
               return (
                 <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
                   <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, flex: 1 }}>
-                    <SourceDot hue={isLate ? "#e5484d" : item.handedIn ? "#3aa76a" : item.sourceHue} size={7} />
+                    <SourceDot hue={isLate ? "#dc2626" : item.handedIn ? "#16a34a" : item.sourceHue} size={7} />
                     {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
                     <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
                       {item.title}
@@ -357,7 +357,7 @@ function DeadlinesContent() {
             style={showPastDone ? undefined : { borderBottomColor: "transparent" }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <SourceDot hue="#2e9a5e" size={6} />
+              <SourceDot hue="#16a34a" size={6} />
               <h2 {...stylex.props(ui.cardTitle)}>Submitted earlier</h2>
               <span {...stylex.props(ui.badge, ui.badgeOk, ui.tabular)}>{pastDone.length}</span>
             </div>
@@ -374,7 +374,7 @@ function DeadlinesContent() {
               {pastDone.map((item, idx) => (
                 <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
                   <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, flex: 1 }}>
-                    <SourceDot hue="#2e9a5e" size={6} />
+                    <SourceDot hue="#16a34a" size={6} />
                     {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
                     <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
                       {item.title}

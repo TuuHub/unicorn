@@ -65,15 +65,15 @@ const s = stylex.create({
       [MOBILE]: "center",
     },
     gap: {
-      default: 8,
+      default: 6,
       [MOBILE]: 8,
     },
     paddingTop: {
-      default: 12,
+      default: 10,
       [MOBILE]: 8,
     },
     paddingBottom: {
-      default: 12,
+      default: 10,
       [MOBILE]: 8,
     },
     paddingLeft: {
@@ -113,8 +113,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 8,
-    paddingTop: 4,
-    paddingBottom: 4,
+    height: 30,
     paddingLeft: 6,
     paddingRight: 6,
     borderRadius: radii.sm,
@@ -129,12 +128,6 @@ const s = stylex.create({
     gap: 6,
     minWidth: 0,
     flex: 1,
-  },
-  brandName: {
-    fontWeight: 600,
-    fontSize: 13.5,
-    letterSpacing: "-0.015em",
-    color: colors.fg,
   },
   brandTag: {
     fontSize: 10.5,
@@ -216,13 +209,12 @@ const s = stylex.create({
       [MOBILE]: "none",
     },
     marginTop: 14,
-    marginBottom: 4,
+    marginBottom: 3,
     marginLeft: 8,
     marginRight: 8,
     fontSize: 11,
     fontWeight: 500,
     color: colors.faint,
-    letterSpacing: "0.01em",
   },
   navGroupFirst: {
     marginTop: 2,
@@ -249,7 +241,7 @@ const s = stylex.create({
     whiteSpace: "nowrap",
     flexShrink: 0,
     transitionProperty: "color, background-color",
-    transitionDuration: "110ms",
+    transitionDuration: "100ms",
     zIndex: 1,
   },
   navItemActive: {
@@ -257,7 +249,6 @@ const s = stylex.create({
     fontWeight: 540,
     backgroundColor: "transparent",
   },
-  // Flat tonal Linear indicator — no floating shadowed box
   navPill: {
     position: "absolute",
     inset: 0,
@@ -272,7 +263,6 @@ const s = stylex.create({
   navIconActive: {
     color: colors.fg,
   },
-  // Quiet tabular count — never a noisy bubble
   navCount: {
     marginLeft: "auto",
     fontSize: 11.5,
@@ -298,7 +288,7 @@ const s = stylex.create({
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+    borderTopColor: colors.border,
   },
   themeRow: {
     display: "flex",
@@ -331,7 +321,7 @@ const s = stylex.create({
   themeBtnActive: {
     backgroundColor: colors.surface,
     color: colors.fg,
-    boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
+    boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
   },
   footLink: {
     display: "flex",
@@ -358,73 +348,90 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
   },
+
+  // Linear-style 48px sticky view header bar
+  topBar: {
+    position: "sticky",
+    top: 0,
+    zIndex: 20,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    minHeight: 48,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: {
+      default: 24,
+      [MOBILE]: 14,
+    },
+    paddingRight: {
+      default: 24,
+      [MOBILE]: 14,
+    },
+    backgroundColor: colors.glassBar,
+    backdropFilter: "blur(12px)",
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
+    flexWrap: "wrap",
+  },
+  topBarLeft: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 10,
+    minWidth: 0,
+    flexWrap: "wrap",
+  },
+  topTitle: {
+    margin: 0,
+    fontSize: 14,
+    lineHeight: "20px",
+    fontWeight: 600,
+    letterSpacing: "-0.014em",
+    color: colors.fg,
+  },
+  topSub: {
+    margin: 0,
+    fontSize: 12.5,
+    lineHeight: "18px",
+    color: colors.muted,
+    display: {
+      default: "inline",
+      [MOBILE]: "none",
+    },
+  },
+  topActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+
   mainInner: {
     width: "100%",
-    maxWidth: 960,
+    maxWidth: 1040,
     marginLeft: "auto",
     marginRight: "auto",
     paddingTop: {
-      default: 28,
-      [MOBILE]: 18,
+      default: 20,
+      [MOBILE]: 14,
     },
     paddingBottom: {
-      default: 68,
-      [MOBILE]: 48,
+      default: 56,
+      [MOBILE]: 40,
     },
     paddingLeft: {
-      default: 40,
-      [MOBILE]: 16,
+      default: 24,
+      [MOBILE]: 14,
     },
     paddingRight: {
-      default: 40,
-      [MOBILE]: 16,
+      default: 24,
+      [MOBILE]: 14,
     },
   },
   mainWide: {
-    maxWidth: 1160,
-  },
-  pageHead: {
-    display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 16,
-    flexWrap: "wrap",
-    paddingBottom: 18,
-    marginBottom: 24,
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
-  },
-  pageHeadBorderless: {
-    paddingBottom: 0,
-    borderBottomWidth: 0,
-  },
-  h1: {
-    margin: 0,
-    fontSize: 19,
-    lineHeight: "26px",
-    fontWeight: 600,
-    letterSpacing: "-0.022em",
-    color: colors.fg,
-  },
-  h1Hero: {
-    fontSize: 22,
-    lineHeight: "30px",
-    letterSpacing: "-0.026em",
-  },
-  subtitle: {
-    marginTop: 4,
-    marginBottom: 0,
-    fontSize: 13,
-    lineHeight: "19px",
-    color: colors.muted,
-    maxWidth: "66ch",
-  },
-  actions: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
+    maxWidth: 1240,
   },
 });
 
@@ -508,7 +515,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
       <div {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
-            <BrandBadge size={22} />
+            <BrandBadge size={20} />
             <span {...stylex.props(s.brandText)}>
               <Wordmark />
               {data?.meta.demo ? <span {...stylex.props(s.brandTag)}>Demo</span> : null}
@@ -607,8 +614,6 @@ export function PageFrame({
   subtitle,
   actions,
   wide = true,
-  hero = false,
-  borderless = false,
   children,
 }: {
   title: React.ReactNode;
@@ -620,20 +625,22 @@ export function PageFrame({
   children: React.ReactNode;
 }) {
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.11 }}
-      {...stylex.props(s.mainInner, wide && s.mainWide)}
-    >
-      <header {...stylex.props(s.pageHead, borderless && s.pageHeadBorderless)}>
-        <div style={{ minWidth: 0 }}>
-          <h1 {...stylex.props(s.h1, hero && s.h1Hero)}>{title}</h1>
-          {subtitle ? <p {...stylex.props(s.subtitle)}>{subtitle}</p> : null}
+    <>
+      <header {...stylex.props(s.topBar)}>
+        <div {...stylex.props(s.topBarLeft)}>
+          <h1 {...stylex.props(s.topTitle)}>{title}</h1>
+          {subtitle ? <span {...stylex.props(s.topSub)}>{subtitle}</span> : null}
         </div>
-        {actions ? <div {...stylex.props(s.actions)}>{actions}</div> : null}
+        {actions ? <div {...stylex.props(s.topActions)}>{actions}</div> : null}
       </header>
-      {children}
-    </motion.div>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.1 }}
+        {...stylex.props(s.mainInner, wide && s.mainWide)}
+      >
+        {children}
+      </motion.div>
+    </>
   );
 }

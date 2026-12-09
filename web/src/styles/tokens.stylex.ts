@@ -3,58 +3,62 @@ import * as stylex from "@stylexjs/stylex";
 const DARK = "@media (prefers-color-scheme: dark)";
 
 /**
- * Unicorn Warm Paper & True Night tokens (aligned with unicorn-landing-page/src/app/globals.css)
- * paired with Linear's flat, hairline-structured workspace geometry.
+ * Linear-grade neutral-cool design system — zero yellow/cream, crisp architectural contrast.
  */
 export const colors = stylex.defineVars({
-  bg: { default: "#ffffff", [DARK]: "#09090b" },
-  rail: { default: "#f5f4ef", [DARK]: "#030304" },
-  surface: { default: "#ffffff", [DARK]: "#101013" },
-  surface2: { default: "#f5f4ef", [DARK]: "#141418" },
-  surface3: { default: "#ecebe4", [DARK]: "#1a1a20" },
-  control: { default: "#ecebe4", [DARK]: "#18181d" },
-  controlHover: { default: "#e3e1d9", [DARK]: "#222229" },
+  bg: { default: "#f9fafb", [DARK]: "#0f1013" },
+  rail: { default: "#f3f4f6", [DARK]: "#0a0b0e" },
+  surface: { default: "#ffffff", [DARK]: "#14161b" },
+  surface2: { default: "#f4f5f7", [DARK]: "#1a1c23" },
+  surface3: { default: "#ecedf0", [DARK]: "#22252e" },
+  control: { default: "#ebedf0", [DARK]: "#1d2028" },
+  controlHover: { default: "#e1e4e8", [DARK]: "#262934" },
 
-  // Ink on Paper / Paper on Night
-  fg: { default: "#121212", [DARK]: "#f5f4ef" },
-  fg2: { default: "#45433e", [DARK]: "#b8b6ae" },
-  muted: { default: "#6e6c65", [DARK]: "#828078" },
-  faint: { default: "#9b988f", [DARK]: "#56554f" },
+  // Crisp cool-slate ink hierarchy
+  fg: { default: "#111318", [DARK]: "#f2f3f5" },
+  fg2: { default: "#3e434d", [DARK]: "#c2c5ce" },
+  muted: { default: "#6b7280", [DARK]: "#858a96" },
+  faint: { default: "#9ca3af", [DARK]: "#555a66" },
 
-  // Hairline rules
-  border: { default: "#dddbd2", [DARK]: "#212127" },
-  separator: { default: "#eeede7", [DARK]: "#17171c" },
+  // Razor-crisp borders & hairlines
+  border: { default: "#e4e6eb", [DARK]: "#22252e" },
+  separator: { default: "#eef0f3", [DARK]: "#1b1e25" },
 
-  // Ink is the sole primary accent
-  accent: { default: "#121212", [DARK]: "#f5f4ef" },
-  accentFg: { default: "#f5f4ef", [DARK]: "#030304" },
-  accentHover: { default: "#2b2b29", [DARK]: "#e4e3dc" },
+  // Primary ink action & subtle Linear indigo focus/selection accent
+  accent: { default: "#111318", [DARK]: "#f2f3f5" },
+  accentFg: { default: "#ffffff", [DARK]: "#0f1013" },
+  accentHover: { default: "#272b35", [DARK]: "#dfe1e6" },
+  brand: { default: "#5e6ad2", [DARK]: "#717ce1" },
+  brandSoft: { default: "rgba(94,106,210,0.09)", [DARK]: "rgba(113,124,225,0.14)" },
 
-  // Signal colors — scarce, desaturated, strictly semantic
-  opal: { default: "#0e9398", [DARK]: "#3cc5c8" },
-  opalSoft: { default: "rgba(14,147,152,0.09)", [DARK]: "rgba(60,197,200,0.12)" },
-  opalText: { default: "#0a7276", [DARK]: "#6cd8da" },
+  // Restrained semantic signal tones (zero muddy yellow)
+  opal: { default: "#0891b2", [DARK]: "#38bdf8" },
+  opalSoft: { default: "rgba(8,145,178,0.09)", [DARK]: "rgba(56,189,248,0.12)" },
+  opalText: { default: "#0e7490", [DARK]: "#7dd3fc" },
 
-  success: { default: "#2e9a5e", [DARK]: "#42b878" },
-  successSoft: { default: "rgba(46,154,94,0.09)", [DARK]: "rgba(66,184,120,0.12)" },
-  successText: { default: "#247649", [DARK]: "#68cf97" },
+  success: { default: "#16a34a", [DARK]: "#4ade80" },
+  successSoft: { default: "rgba(22,163,74,0.09)", [DARK]: "rgba(74,222,128,0.12)" },
+  successText: { default: "#15803d", [DARK]: "#86efac" },
 
-  warning: { default: "#d4881c", [DARK]: "#e5a33e" },
-  warningSoft: { default: "rgba(212,136,28,0.10)", [DARK]: "rgba(229,163,62,0.13)" },
-  warningText: { default: "#995f0d", [DARK]: "#edb45e" },
+  warning: { default: "#ea580c", [DARK]: "#fb923c" },
+  warningSoft: { default: "rgba(234,88,12,0.09)", [DARK]: "rgba(251,146,60,0.12)" },
+  warningText: { default: "#c2410c", [DARK]: "#fdba74" },
 
-  danger: { default: "#dc3e42", [DARK]: "#eb5357" },
-  dangerSoft: { default: "rgba(220,62,66,0.09)", [DARK]: "rgba(235,83,87,0.13)" },
-  dangerText: { default: "#b9282c", [DARK]: "#f47b7e" },
+  danger: { default: "#dc2626", [DARK]: "#f87171" },
+  dangerSoft: { default: "rgba(220,38,38,0.08)", [DARK]: "rgba(248,113,113,0.12)" },
+  dangerText: { default: "#b91c1c", [DARK]: "#fca5a5" },
 
-  shadowCard: { default: "0 0 0 1px #dddbd2", [DARK]: "0 0 0 1px #212127" },
-  shadowFloat: {
-    default: "0 0 0 1px rgba(18,18,18,0.09), 0 14px 36px -10px rgba(18,18,18,0.14)",
-    [DARK]: "0 0 0 1px #27272f, 0 20px 48px rgba(0,0,0,0.72)",
+  shadowCard: {
+    default: "0 1px 2px rgba(17,19,24,0.03), 0 0 0 1px #e4e6eb",
+    [DARK]: "0 1px 2px rgba(0,0,0,0.28), 0 0 0 1px #22252e",
   },
-  backdrop: { default: "rgba(18,18,18,0.22)", [DARK]: "rgba(0,0,0,0.65)" },
-  glassBar: { default: "rgba(245,244,239,0.88)", [DARK]: "rgba(3,3,4,0.88)" },
-  segActive: { default: "#ffffff", [DARK]: "#24242c" },
+  shadowFloat: {
+    default: "0 0 0 1px rgba(17,19,24,0.08), 0 14px 36px -10px rgba(17,19,24,0.14)",
+    [DARK]: "0 0 0 1px #2b2f3b, 0 22px 52px rgba(0,0,0,0.72)",
+  },
+  backdrop: { default: "rgba(17,19,24,0.22)", [DARK]: "rgba(0,0,0,0.64)" },
+  glassBar: { default: "rgba(249,250,251,0.88)", [DARK]: "rgba(15,16,19,0.88)" },
+  segActive: { default: "#ffffff", [DARK]: "#252834" },
 });
 
 export const radii = stylex.defineVars({
@@ -67,6 +71,6 @@ export const radii = stylex.defineVars({
 });
 
 export const fonts = stylex.defineVars({
-  sans: 'var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  mono: 'var(--font-paper-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
+  sans: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  mono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 });

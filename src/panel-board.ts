@@ -30,9 +30,9 @@ export type WidgetId = keyof typeof WIDGETS;
 
 export const DEFAULT_BOARD: BoardSlot[] = [
   { id: "due", size: "m" },
+  { id: "plan", size: "s" },
+  { id: "units", size: "m" },
   { id: "changes", size: "s" },
-  { id: "plan", size: "m" },
-  { id: "briefs", size: "s" },
 ];
 
 const SIZES: WidgetSize[] = ["s", "m", "l"];

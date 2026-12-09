@@ -5,7 +5,7 @@ export const ui = stylex.create({
   // Restrained architectural panel — flat surface with crisp 1px border, never puffy drop shadows
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: colors.border,
@@ -138,18 +138,20 @@ export const ui = stylex.create({
     color: colors.fg2,
     flexShrink: 0,
   },
-  // Course codes: quiet monospace architectural identifier (NO noisy grey pill!)
+  // Course codes: clean sans-serif tabular identifier (Linear issue-key style, never monospace)
   badgeCourse: {
-    backgroundColor: "transparent",
-    paddingLeft: 0,
-    paddingRight: 0,
-    height: "auto",
-    borderRadius: 0,
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    paddingLeft: 6,
+    paddingRight: 6,
+    height: 20,
+    borderRadius: radii.xs,
     color: {
-      default: colors.muted,
+      default: colors.fg2,
       ":hover": colors.fg,
     },
-    fontFamily: fonts.mono,
     fontSize: 11.5,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
@@ -320,7 +322,7 @@ export const ui = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.surface2,
     color: colors.muted,
-    fontFamily: fonts.mono,
+    fontFamily: fonts.sans,
     fontSize: 10.5,
     fontWeight: 500,
     borderWidth: 1,

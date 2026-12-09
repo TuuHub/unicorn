@@ -21,10 +21,10 @@ const s = stylex.create({
   split: {
     display: "grid",
     gridTemplateColumns: {
-      default: "minmax(0, 1.75fr) minmax(240px, 280px)",
+      default: "minmax(0, 1.75fr) minmax(240px, 300px)",
       [SPLIT_BREAK]: "minmax(0, 1fr)",
     },
-    gap: 36,
+    gap: 16,
     alignItems: "start",
   },
   stage: {
