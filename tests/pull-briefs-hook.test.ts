@@ -74,32 +74,47 @@ describe("pull-briefs SessionStart hook", () => {
     );
   });
 
-  it("calls tools/call get_briefs with the bearer token and MCP accept header", async () => {
-    let seenAuth = "";
-    let seenAccept = "";
-    let seenBody: any;
+  it("calls tools/call for get_briefs and get_memory in parallel with the bearer token and MCP accept header", async () => {
+    const seenAuths: string[] = [];
+    const seenAccepts: string[] = [];
+    const seenBodies: any[] = [];
     await withServer(
       (req, res) => {
-        seenAuth = req.headers.authorization ?? "";
-        seenAccept = req.headers.accept ?? "";
+        seenAuths.push(req.headers.authorization ?? "");
+        seenAccepts.push(req.headers.accept ?? "");
         readBody(req).then((body) => {
-          seenBody = JSON.parse(body);
+          const parsed = JSON.parse(body);
+          seenBodies.push(parsed);
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({ jsonrpc: "2.0", id: seenBody.id, result: { structuredContent: { briefs: [], unread: 0 } } }),
-          );
+          const sc =
+            parsed?.params?.name === "get_memory"
+              ? { memory: [], undoneByUser: [] }
+              : { briefs: [], unread: 0 };
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result: { structuredContent: sc } }));
         });
       },
       async (url) => {
         await runHook({ CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "secret-token" });
-        expect(seenAuth).toBe("Bearer secret-token");
-        expect(seenAccept).toContain("application/json");
-        expect(seenAccept).toContain("text/event-stream");
-        expect(seenBody).toMatchObject({
-          jsonrpc: "2.0",
-          method: "tools/call",
-          params: { name: "get_briefs", arguments: { unreadOnly: true, limit: 5 } },
-        });
+        expect(seenBodies).toHaveLength(2);
+        expect(seenAuths).toEqual(["Bearer secret-token", "Bearer secret-token"]);
+        for (const accept of seenAccepts) {
+          expect(accept).toContain("application/json");
+          expect(accept).toContain("text/event-stream");
+        }
+        expect(seenBodies).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              jsonrpc: "2.0",
+              method: "tools/call",
+              params: { name: "get_briefs", arguments: { unreadOnly: true, limit: 5 } },
+            }),
+            expect.objectContaining({
+              jsonrpc: "2.0",
+              method: "tools/call",
+              params: { name: "get_memory", arguments: {} },
+            }),
+          ]),
+        );
       },
     );
   });
@@ -220,4 +235,117 @@ describe("pull-briefs SessionStart hook", () => {
     },
     8000,
   );
+
+  it("surfaces live memory snapshot even when there are no unread briefs", async () => {
+    await withServer(
+      (req, res) => {
+        readBody(req).then((body) => {
+          const rpc = JSON.parse(body);
+          res.writeHead(200, { "content-type": "application/json" });
+          if (rpc?.params?.name === "get_memory") {
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: rpc.id,
+                result: {
+                  structuredContent: {
+                    memory: [
+                      { target: "user", title: "USER PROFILE", entries: ["Monash CS Year 2; tutors Tuesday 6-9pm."] },
+                      { target: "notes", title: "NOTES", entries: ["Studies FIT2004 with Priya Thursdays at Matheson."] },
+                      { target: "corrections", title: "CORRECTIONS", entries: ["- [2026-03-13] FIT2004 General posts are never examinable."] },
+                      { target: "term", title: "TERM", entries: ["FIT2004, COMP1511"] },
+                    ],
+                    undoneByUser: [{ target: "notes", at: "2026-03-13T00:00:00Z", dropped: ["Stale note"], restored: [] }],
+                  },
+                },
+              }),
+            );
+            return;
+          }
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: { briefs: [], unread: 0 } } }));
+        });
+      },
+      async (url) => {
+        const { stdout } = await runHook({ CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "t" });
+        const parsed = JSON.parse(stdout);
+        const ctx = parsed.hookSpecificOutput.additionalContext as string;
+        expect(ctx).toContain("# Unicorn memory (live at session start)");
+        expect(ctx).toContain("tutors Tuesday 6-9pm");
+        expect(ctx).toContain("Studies FIT2004 with Priya");
+        expect(ctx).toContain("FIT2004 General posts are never examinable");
+        expect(ctx).toContain("UNDONE BY THE USER");
+        expect(ctx).toContain('an agent added "Stale note"');
+        expect(ctx).not.toContain("unread unicorn brief");
+      },
+    );
+  });
+
+  it("surfaces both unread briefs and live memory cleanly, and tolerates partial RPC failure", async () => {
+    await withServer(
+      (req, res) => {
+        readBody(req).then((body) => {
+          const rpc = JSON.parse(body);
+          if (rpc?.params?.name === "get_briefs") {
+            res.writeHead(500);
+            res.end("briefs down");
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                structuredContent: {
+                  memory: [{ target: "corrections", title: "CORRECTIONS", entries: ["- [2026-03-13] Never schedule after 10pm."] }],
+                  undoneByUser: [],
+                },
+              },
+            }),
+          );
+        });
+      },
+      async (url) => {
+        const { stdout } = await runHook({ CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "t" });
+        const parsed = JSON.parse(stdout);
+        expect(parsed.hookSpecificOutput.additionalContext).toContain("Never schedule after 10pm.");
+      },
+    );
+  });
+
+  it("stays silent on cold start when only TERM has entries and personal memory stores are empty", async () => {
+    await withServer(
+      (req, res) => {
+        readBody(req).then((body) => {
+          const rpc = JSON.parse(body);
+          res.writeHead(200, { "content-type": "application/json" });
+          if (rpc?.params?.name === "get_memory") {
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: rpc.id,
+                result: {
+                  structuredContent: {
+                    memory: [
+                      { target: "user", title: "USER PROFILE", entries: [] },
+                      { target: "notes", title: "NOTES", entries: [] },
+                      { target: "corrections", title: "CORRECTIONS", entries: [] },
+                      { target: "term", title: "TERM", entries: ["FIT2004"] },
+                    ],
+                    undoneByUser: [],
+                  },
+                },
+              }),
+            );
+            return;
+          }
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: { briefs: [], unread: 0 } } }));
+        });
+      },
+      async (url) => {
+        const { stdout } = await runHook({ CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "t" });
+        expect(stdout.trim()).toBe("");
+      },
+    );
+  });
 });

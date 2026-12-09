@@ -92,7 +92,7 @@ export const DOOR_CASES: DoorCase[] = [
     expect: {
       refs: [A1, A2, CLARIFY, "campus-ed:thread:10", "gmail:email:1"],
       notRefs: [P1, P2],
-      text: [/Sources: .*campus-moodle/, /Sources: .*campus-ed/, /## Assignment 2 — due 2026-03-25/],
+      text: [/Sources: .*campus-moodle/, /Sources: .*campus-ed/, /## Assignment 2 — due 2026-03-25/, /grade:\s*87/],
     },
   },
   {
@@ -100,7 +100,7 @@ export const DOOR_CASES: DoorCase[] = [
     question: "what about comp 1511",
     tool: "course",
     args: { code: "comp 1511" },
-    expect: { refs: [P1, P2], notRefs: [A1] },
+    expect: { refs: [P1, P2], notRefs: [A1], text: [/grade:\s*93/] },
   },
   {
     id: "course-unknown",

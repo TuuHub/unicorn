@@ -100,9 +100,20 @@ const ITEM_BASE_COLUMNS = `
   i.course, i.bucket, i.topic, i.labeled_by
 `;
 
+const GRADE_KINDS_SQL = [...ASSESSMENT_KINDS, "grade"].map((kind) => `'${kind}'`).join(", ");
+
+const ITEM_GRADE_COLUMN = `
+  IIF(
+    i.kind IN (${GRADE_KINDS_SQL}),
+    (SELECT f.data_json FROM facets f WHERE f.source = i.source AND f.item_id = i.item_id AND f.type = 'grade'),
+    NULL
+  ) AS grade_json
+`;
+
 const ITEM_EXTRA_COLUMNS = `
   i.due_at, i.state, i.is_staff, i.snippet,
-  IIF(i.content_hash IS NULL, i.body, NULL) AS body
+  IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+  ${ITEM_GRADE_COLUMN}
 `;
 
 interface ItemSummaryRow {
@@ -119,11 +130,44 @@ interface ItemSummaryRow {
   labeled_by: LabeledBy | null;
   due_at: string | null;
   state: string | number | null;
+  grade_json?: string | null;
   is_staff?: number | boolean | null;
   snippet?: string | null;
   author_role?: string | null;
   pin_status?: string | null;
   thread_type?: string | null;
+}
+
+const EMPTY_GRADE_MARKERS = new Set(["", "-", "–", "—"]);
+
+/** Formats a stored `grade` facet JSON payload into a concise summary string (e.g. "87", "87.00 (0–100)"). */
+export function parseGradeSummary(gradeJson: string | null | undefined): string | null {
+  if (!gradeJson) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(gradeJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const data = parsed as Record<string, unknown>;
+  const raw = data.grade ?? data.score;
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  const value = String(raw).trim();
+  if (EMPTY_GRADE_MARKERS.has(value)) {
+    return null;
+  }
+  const range = typeof data.range === "string" ? data.range.trim() : "";
+  if (range && !/[/%()]/.test(value)) {
+    return `${value} (${range})`;
+  }
+  return value;
 }
 
 function isStaffRow(row: Pick<ItemSummaryRow, "is_staff" | "author_role" | "pin_status" | "thread_type">): boolean {
@@ -144,6 +188,7 @@ function parseItemSummary(row: ItemSummaryRow): ItemSummary {
     timestamp: row.timestamp,
     dueAt: row.due_at,
     state: row.state === null || row.state === undefined ? null : String(row.state),
+    grade: parseGradeSummary(row.grade_json),
     course: row.course,
     bucket: row.bucket,
     topic: row.topic,
@@ -821,7 +866,8 @@ export class D1DoorRepository implements DoorRepository {
                json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
              ) AS due_at,
              i.state, i.is_staff, i.snippet,
-             IIF(i.content_hash IS NULL, i.body, NULL) AS body
+             IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+             ${ITEM_GRADE_COLUMN}
            FROM items i
            CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
            CROSS JOIN json_each(f.capabilities_json) b

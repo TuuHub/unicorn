@@ -306,8 +306,14 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
   return [...blocks, ...(undone ? [undone] : [])].join("\n\n");
 }
 
-/** One-line nudge appended to door tool results, so memory upkeep is never more than a glance away. */
-export function memoryNudge(views: MemoryView[], now: Date = new Date()): string {
+/**
+ * Conditional one-line nudge appended to door tool results only when memory needs
+ * attention (cold start, >=80% capacity pressure, or stale dated follow-ups).
+ *
+ * Returns null in steady state: controlled C0 vs C1 ablation (384 trials) showed the
+ * generic per-call reminder added zero recall lift while burning tokens on every tool result.
+ */
+export function memoryNudge(views: MemoryView[], now: Date = new Date()): string | null {
   const user = views.find((view) => view.target === "user");
   const notes = views.find((view) => view.target === "notes");
   if (!user || user.entries.length === 0) {
@@ -321,7 +327,7 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
   if (stale.length > 0) {
     return `Memory: ${stale.length} NOTES entr${stale.length === 1 ? "y is" : "ies are"} over ${STALE_DAYS} days old. When the conversation touches them, check they still hold, then patch or remove.`;
   }
-  return 'Memory: if this turn taught you something durable (a preference, a follow-up, a decision), save it now with memory({target:"user"|"notes", ...}).';
+  return null;
 }
 
 // A NOTES entry that starts with a date ("2026-11-06: asked for an extension") is a follow-up;

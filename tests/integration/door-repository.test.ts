@@ -210,10 +210,15 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
   describe("search_items", () => {
     it("ranks by FTS5 bm25 and is case-insensitive", async () => {
       const result = await client.callTool({ name: "search_items", arguments: { query: "assignment", limit: 20 } });
-      const { items } = structuredOf<{ items: Array<{ itemId: string }> }>(result);
+      const { items } = structuredOf<{ items: Array<{ itemId: string; grade?: string | null }> }>(result);
       expect(items.map((item) => item.itemId)).toEqual(
         expect.arrayContaining(["assessment:1", "assessment:2", "thread:10", "thread:12"]),
       );
+      expect(items.find((item) => item.itemId === "assessment:1")?.grade).toBe("87");
+      expect(items.find((item) => item.itemId === "assessment:2")?.grade).toBeNull();
+      expect(items.find((item) => item.itemId === "thread:10")?.grade).toBeNull();
+      const text = (result.content as Array<{ text: string }>)[0]!.text;
+      expect(text).toContain("grade: 87");
     });
 
     it.each([['"'], ["*"], ["AND"], ["-x"], ["NEAR("]])("never throws on a hostile FTS5 query: %s", async (query) => {

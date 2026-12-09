@@ -29,7 +29,7 @@ export interface TenantCache {
   settings?: { epoch: number; value: unknown };
   memoryViews?: { epoch: number; views: unknown[] };
   memoryFeedback?: { epoch: number; feedback: unknown };
-  nudge?: { epoch: number; minute: number; text: string };
+  nudge?: { epoch: number; minute: number; text: string | null };
   unreadBriefs?: { epoch: number; count: number };
   courseMeta?: { epoch: number; identities: unknown[]; relations: unknown[] };
   compiledUserTools?: { epoch: number; value: unknown };
