@@ -10,11 +10,11 @@ import { describe, expect, it } from "vitest";
 import { MEMORY_TARGETS, memoryNudge, rankNotes, readAllMemory, renderMemorySnapshot, writeMemory } from "../src/agent-memory";
 import { D1BriefStore } from "../src/briefs";
 import { recordCorrection } from "../src/corrections";
-import { D1MemoryStore, detectCourse, estimateTokens, type MemoryEmbedder } from "../src/memory";
+import { D1MemoryStore, detectCourse, estimateTokens } from "../src/memory";
 import { D1DoorRepository } from "../src/mcp/door-repository";
 import { checkMemoryMaintenance } from "../src/memory-maintenance";
 import { createTestDb } from "../tests/support/sqlite-d1";
-import { CORPUS_ENTRIES, DAY_MS, DEDUP_PAIRS, FOCUS_COURSES, MEMORY_EVAL_NOW, RETRIEVAL_CASES } from "./cases/memory";
+import { CORPUS_ENTRIES, DAY_MS, DEDUP_PAIRS, FOCUS_COURSES, HELDOUT_CASES, MEMORY_EVAL_NOW, RETRIEVAL_CASES } from "./cases/memory";
 import { hitAtK, mrr, wrapCountingD1 } from "./memory/metrics";
 import { seedMemoryWorld } from "./memory/seed";
 import { lastLine, textOf } from "./support/door";
@@ -215,15 +215,20 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     }
   });
 
-  it("GAP-13: buildInstructions snapshot is KV-cache stable across consecutive minutes", async () => {
+  it("GAP-13: instructions open with the user's local time and a way to reach memory, inside what clients keep", async () => {
     const world = await seedMemoryWorld({ entries: CORPUS_ENTRIES.slice(0, 15) });
-    const door1 = await world.connectDoor(() => MEMORY_EVAL_NOW);
-    const door2 = await world.connectDoor(() => new Date(MEMORY_EVAL_NOW.getTime() + 60_000));
+    const door = await world.connectDoor(() => MEMORY_EVAL_NOW);
     try {
-      expect(door1.instructions).toBe(door2.instructions);
+      // Claude Code keeps 2,048 characters of server instructions; OpenAI asks for the key points in 512.
+      const head = door.instructions.slice(0, 512);
+      expect(head).toMatch(/^Session started \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
+      expect(head).toContain("get_memory({snapshot:true})");
+      const snapshot = await door.client.callTool({ name: "get_memory", arguments: { snapshot: true } });
+      const text = (snapshot.content as Array<{ text: string }>)[0]!.text;
+      expect(text).toContain("# Memory snapshot");
+      expect(door.instructions).toContain(text.split("\n\n").slice(1).join("\n\n"));
     } finally {
-      await door1.close();
-      await door2.close();
+      await door.close();
     }
   });
 });
@@ -259,9 +264,8 @@ describe("memory v4: bi-temporal supersession, hybrid tags/RRF, enriched tools, 
     expect(oldAlex?.validTo).not.toBeNull();
   });
 
-  it("bridges cross-lingual and synonym queries via bilingual tags and optional RRF embedder", async () => {
+  it("bridges cross-lingual and synonym queries via the writer's tags and the reader's extra phrasings", async () => {
     const db = await createTestDb();
-    // 1. Bilingual tags (zero-LLM)
     const store = new D1MemoryStore(db, () => MEMORY_EVAL_NOW);
     await writeMemory(
       store,
@@ -279,30 +283,15 @@ describe("memory v4: bi-temporal supersession, hybrid tags/RRF, enriched tools, 
     expect((await store.search("FIT2004 闭卷考试"))[0]?.item.content).toContain("closed book");
     expect((await store.search("cheat sheet"))[0]?.item.content).toContain("summary sheet");
 
-    // 2. Pluggable Hybrid Vector RRF embedder (simulated semantic vectors)
-    const db2 = await createTestDb();
-    const fakeEmbedder: MemoryEmbedder = {
-      model: "test-bge-m3",
-      async embed(texts: string[]) {
-        return texts.map((t) => {
-          const isConcise = /short|concise|brief|简短/i.test(t) ? 1 : 0;
-          const isSchedule = /tuesday|thursday|work|shift/i.test(t) ? 1 : 0;
-          return [isConcise, isSchedule, 0.1];
-        });
-      },
-    };
-    const hybridStore = new D1MemoryStore(db2, () => MEMORY_EVAL_NOW, fakeEmbedder);
-    await writeMemory(
-      hybridStore,
-      "user",
-      [
-        { action: "add", content: "Prefers short answers" },
-        { action: "add", content: "Works Tuesday and Thursday evenings" },
-      ],
-      { now: MEMORY_EVAL_NOW },
-    );
-    const semanticHits = await hybridStore.search("concise replies");
-    expect(semanticHits[0]?.item.content).toBe("Prefers short answers");
+    // A phrasing nothing in the glossary bridges is still found when the agent adds the words the
+    // entry itself uses; an extra phrasing that matches nothing changes nothing.
+    await writeMemory(store, "user", [{ action: "add", content: "Prefers short answers" }, { action: "add", content: "Works Tuesday and Thursday evenings" }], { now: MEMORY_EVAL_NOW });
+    expect(await store.search("话少一点", { store: "user" })).toEqual([]);
+    const bridged = await store.search("话少一点", { store: "user", queries: ["keep it short", "short answers"] });
+    expect(bridged[0]?.item.content).toBe("Prefers short answers");
+    const unchanged = await store.search("short answers", { store: "user" });
+    const withNoise = await store.search("short answers", { store: "user", queries: ["zzzz qqqq"] });
+    expect(withNoise.map((hit) => hit.item.id)).toEqual(unchanged.map((hit) => hit.item.id));
   });
 
   it("rejects non-existent evidence refs when synced items exist and suggests real ones", async () => {
@@ -538,5 +527,36 @@ describe("memory v5: zero-LLM cross-lingual bridge (ZH/JA/KO -> EN), dual-listed
     } finally {
       await door.close();
     }
+  });
+});
+
+// The cases above were written alongside the scorer and the glossary, so they measure fit, not
+// generalisation. HELDOUT_CASES were written afterwards and must never be used to tune either;
+// these floors guard against a change that only helps the tuned cases.
+describe("memory v5: held-out retrieval (not used for tuning)", () => {
+  async function heldOut(withPhrasings: boolean) {
+    const world = await seedMemoryWorld();
+    let hit5 = 0;
+    let reciprocal = 0;
+    for (const tc of HELDOUT_CASES) {
+      const relIds = new Set(tc.expectedKeys.map((k) => world.keyToId.get(k)!).filter(Boolean));
+      expect(relIds.size, `${tc.id} names a key the seed does not have`).toBeGreaterThan(0);
+      const hits = await world.memory.search(tc.query, { limit: 8, ...(withPhrasings ? { queries: tc.phrasings } : {}) });
+      const ids = hits.map((hit) => hit.item.id);
+      hit5 += hitAtK(ids, relIds, 5);
+      reciprocal += mrr(ids, relIds);
+    }
+    return { hit5: hit5 / HELDOUT_CASES.length, mrr: reciprocal / HELDOUT_CASES.length };
+  }
+
+  it("finds the note in the top 5 for most held-out queries on the user's words alone", async () => {
+    const result = await heldOut(false);
+    expect(result.hit5).toBeGreaterThanOrEqual(0.75);
+  });
+
+  it("finds every held-out note once the agent adds the phrasings SOUL.md asks for", async () => {
+    const result = await heldOut(true);
+    expect(result.hit5).toBeGreaterThanOrEqual(0.9);
+    expect(result.mrr).toBeGreaterThanOrEqual(0.8);
   });
 });
