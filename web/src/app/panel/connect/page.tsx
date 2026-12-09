@@ -82,7 +82,7 @@ function CopyLine({ value, prefix }: { value: string; prefix?: string }) {
 export default function ConnectPage() {
   const { data } = usePanel();
   const [info, setInfo] = useState<ConnectPayload | null>(null);
-  const [client, setClient] = useState<"claude" | "chatgpt" | "claude-code" | "cursor" | "mcp">("claude");
+  const [client, setClient] = useState<"claude" | "chatgpt" | "claude-code" | "gemini-cli" | "cursor" | "cherrystudio" | "mcp">("claude");
 
   useEffect(() => {
     let cancelled = false;
@@ -116,7 +116,7 @@ export default function ConnectPage() {
   return (
     <PageFrame
       title="Connect your AI"
-      subtitle="Use unicorn from Claude, ChatGPT or any MCP client"
+      subtitle="Use unicorn from Claude, ChatGPT, Gemini or any MCP client"
       wide={false}
     >
       <section {...stylex.props(ui.card)} style={{ marginBottom: 16 }}>
@@ -147,7 +147,9 @@ export default function ConnectPage() {
               { value: "claude", label: "Claude" },
               { value: "chatgpt", label: "ChatGPT" },
               { value: "claude-code", label: "Claude Code" },
+              { value: "gemini-cli", label: "Gemini CLI" },
               { value: "cursor", label: "Cursor" },
+              { value: "cherrystudio", label: "Cherry Studio" },
               { value: "mcp", label: "JSON" },
             ]}
           />
@@ -175,6 +177,22 @@ export default function ConnectPage() {
                 value={`claude mcp add --transport http unicorn ${doorUrl}${info?.bearerToken ? ` --header "Authorization: Bearer ${token}"` : ""}`}
               />
             </>
+          ) : client === "gemini-cli" ? (
+            <>
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "0 0 6px" }}>
+                Run once in your terminal:
+              </p>
+              <CopyLine
+                prefix="$ "
+                value={`gemini mcp add --transport http unicorn ${doorUrl}${info?.bearerToken ? ` --header "Authorization: Bearer ${token}"` : ""}`}
+              />
+            </>
+          ) : client === "cherrystudio" ? (
+            <ol {...stylex.props(s.steps)}>
+              <li>Open Settings → MCP Servers → Add server, type Streamable HTTP.</li>
+              <li>Paste your Door address above{info?.bearerToken ? " and add the header Authorization: Bearer <your token>" : ""}.</li>
+              <li>Turn the server on in a chat with DeepSeek, Qwen, Kimi or any model that can call tools.</li>
+            </ol>
           ) : client === "cursor" ? (
             <>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>

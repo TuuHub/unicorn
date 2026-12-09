@@ -149,6 +149,7 @@ const CLIENTS: Array<ClientMark & { match: string[] }> = [
   { id: "chatgpt", name: "ChatGPT", color: null, path: LOGOS.openai, match: ["chatgpt", "openai"] },
   { id: "cursor", name: "Cursor", color: null, path: LOGOS.cursor, match: ["cursor"] },
   { id: "windsurf", name: "Windsurf", color: null, path: LOGOS.windsurf, match: ["windsurf", "codeium"] },
+  { id: "gemini-cli", name: "Gemini CLI", color: "#8E75B2", path: LOGOS.gemini, match: ["gemini cli", "gemini-cli", "geminicli"] },
   { id: "gemini", name: "Gemini", color: "#8E75B2", path: LOGOS.gemini, match: ["gemini", "google"] },
   { id: "copilot", name: "GitHub Copilot", color: null, path: LOGOS.copilot, match: ["copilot", "github"] },
   { id: "vscode", name: "VS Code", color: "#0A7ACA", path: LOGOS.vscode, match: ["visual studio code", "vscode", "vs code"] },
@@ -156,6 +157,20 @@ const CLIENTS: Array<ClientMark & { match: string[] }> = [
   { id: "cline", name: "Cline", color: null, path: LOGOS.cline, match: ["cline"] },
   { id: "perplexity", name: "Perplexity", color: "#1FB8CD", path: LOGOS.perplexity, match: ["perplexity"] },
   { id: "raycast", name: "Raycast", color: "#FF6363", path: LOGOS.raycast, match: ["raycast"] },
+  // Logos for these come from the panel's own set (web/src/lib/client-logos.ts); the server-
+  // rendered pages fall back to a monogram.
+  { id: "trae", name: "Trae", color: null, path: null, match: ["trae"] },
+  { id: "grok", name: "Grok", color: null, path: null, match: ["grok", "xai"] },
+  { id: "mistral", name: "Le Chat", color: null, path: null, match: ["mistral", "le chat"] },
+  { id: "deepseek", name: "DeepSeek", color: null, path: null, match: ["deepseek", "深度求索"] },
+  { id: "qwen", name: "Qwen", color: null, path: null, match: ["qwen", "tongyi", "通义", "千问", "alibaba", "dashscope"] },
+  { id: "kimi", name: "Kimi", color: null, path: null, match: ["kimi", "moonshot", "月之暗面"] },
+  { id: "zhipu", name: "Zhipu GLM", color: null, path: null, match: ["zhipu", "chatglm", "glm", "智谱", "z.ai"] },
+  { id: "doubao", name: "Doubao", color: null, path: null, match: ["doubao", "豆包", "volcengine", "bytedance"] },
+  { id: "minimax", name: "MiniMax", color: null, path: null, match: ["minimax", "海螺"] },
+  { id: "hunyuan", name: "Hunyuan", color: null, path: null, match: ["hunyuan", "混元", "yuanbao", "元宝", "tencent"] },
+  { id: "wenxin", name: "ERNIE", color: null, path: null, match: ["ernie", "wenxin", "文心", "yiyan", "baidu"] },
+  { id: "cherrystudio", name: "Cherry Studio", color: null, path: null, match: ["cherry"] },
 ];
 
 /**

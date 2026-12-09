@@ -878,7 +878,7 @@ export default function OverviewPage() {
                 <ul {...stylex.props(s.listPad)}>
                   {list.map((act) => (
                     <li key={act.id} {...stylex.props(s.row)}>
-                      <ClientBadge actorId={act.actorId} size="sm" />
+                      <ClientBadge actorId={act.actorId} name={act.actorName} size="sm" />
                       <span {...stylex.props(s.rowTitle)}>{act.name}</span>
                       <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(act.at, nowMs)}</span>
                     </li>

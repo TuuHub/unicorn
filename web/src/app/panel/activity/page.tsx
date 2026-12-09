@@ -272,7 +272,7 @@ export default function ActivityPage() {
                 <tr key={entry.id}>
                   <td {...stylex.props(s.td)}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <ClientBadge actorId={entry.actorId} size="sm" />
+                      <ClientBadge actorId={entry.actorId} name={entry.actorName} size="sm" />
                       <span>{entry.actorName}</span>
                     </span>
                   </td>

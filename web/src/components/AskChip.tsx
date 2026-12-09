@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, ExternalLink, Sparkles } from "lucide-react";
+import { Check, Copy, Sparkles } from "lucide-react";
+import { ClientLogo } from "@/components/BrandMark";
 import { EASE_OUT } from "@/lib/motion";
 import { colors, radii } from "@/styles/tokens.stylex";
 
@@ -141,11 +142,11 @@ export function AskChip({ line, align = "left" }: { line: string; align?: "left"
             {...stylex.props(s.menu)}
           >
             <a href={`https://claude.ai/new?q=${q}`} target="_blank" rel="noopener noreferrer" role="menuitem" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
-              <ExternalLink size={12.5} {...stylex.props(s.iconMuted)} />
+              <ClientLogo actorId="claude" size={13} />
               <span>Ask in Claude</span>
             </a>
             <a href={`https://chatgpt.com/?q=${q}`} target="_blank" rel="noopener noreferrer" role="menuitem" onClick={() => setOpen(false)} {...stylex.props(s.item)}>
-              <ExternalLink size={12.5} {...stylex.props(s.iconMuted)} />
+              <ClientLogo actorId="chatgpt" size={13} />
               <span>Ask in ChatGPT</span>
             </a>
             <button type="button" role="menuitem" onClick={copy} {...stylex.props(s.item)}>

@@ -8,6 +8,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { Suggestions } from "@/components/Suggestions";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
@@ -110,6 +111,93 @@ const s = stylex.create({
     color: colors.fg,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
+  },
+  topicBar: {
+    paddingTop: 12,
+    paddingBottom: 4,
+    paddingLeft: 16,
+    paddingRight: 16,
+    overflowX: "auto",
+  },
+  addTop: {
+    marginTop: 8,
+    paddingLeft: 16,
+    paddingRight: 16,
+  },
+  topicBody: {
+    paddingLeft: 16,
+    paddingRight: 16,
+    paddingBottom: 6,
+  },
+  topic: {
+    paddingTop: 18,
+  },
+  topicHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 8,
+    paddingBottom: 4,
+    minWidth: 0,
+  },
+  topicTitle: {
+    margin: 0,
+    fontSize: 13,
+    fontWeight: 550,
+    color: colors.fg,
+    flexShrink: 0,
+  },
+  topicCount: {
+    fontSize: 12,
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  },
+  topicHint: {
+    fontSize: 12,
+    color: colors.muted,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+  },
+  topicWhen: {
+    marginLeft: "auto",
+    fontSize: 12,
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  },
+  topicEmpty: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    flexWrap: "wrap",
+    paddingTop: 8,
+    paddingBottom: 10,
+    fontSize: 12.5,
+    color: colors.muted,
+  },
+  meta: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 6,
+    rowGap: 2,
+    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: colors.muted,
+  },
+  metaDot: {
+    color: colors.faint,
+  },
+  metaStrong: {
+    color: colors.fg,
+  },
+  metaLink: {
+    color: { default: colors.muted, ":hover": colors.fg },
+    textDecorationLine: "none",
+    fontVariantNumeric: "tabular-nums",
   },
   chips: {
     display: "flex",
@@ -376,103 +464,151 @@ interface LinkState {
 }
 const LinkContext = React.createContext<LinkState>({ key: null, from: null, set: () => undefined, changes: [], reveal: () => undefined });
 
+// Memory is atomic: one fact per entry, filed under one of four topics, the same split Claude
+// Code's own memory uses (user, feedback, project, reference). Stores keep their names in the
+// API; the panel speaks in topics.
+type Topic = MemoryStoreView["target"];
+const TOPICS: Array<{ target: Topic; label: string; hint: string }> = [
+  { target: "user", label: "About you", hint: "Who you are and how you like to work." },
+  { target: "corrections", label: "Feedback", hint: "Rules you gave your agent: what to do and what to skip." },
+  { target: "notes", label: "Projects", hint: "What you are working on: follow-ups, decisions, plans." },
+  { target: "term", label: "Reference", hint: "Your units this term. unicorn keeps these in sync." },
+];
+const TOPIC_LABEL: Record<Topic, string> = { user: "About you", corrections: "Feedback", notes: "Projects", term: "Reference" };
+
 const EMPTY_ASKS: Record<string, [string, string]> = {
   user: ["Nothing yet. Your agent writes this as it gets to know you.", "Get to know me."],
   notes: ["No follow-ups or decisions yet.", "What should you keep track of for me this week?"],
   corrections: ["No rules yet. Tell your agent when it gets something wrong.", "Remember that I never want reminders on Sundays."],
+  term: ["Filled after the first sync.", ""],
 };
 
-function MemoryStoreCard({
-  store,
+function MemoryTopics({
+  stores,
   nowMs,
   editingId,
   setEditingId,
 }: {
-  store: MemoryStoreView;
+  stores: MemoryStoreView[];
   nowMs: number;
   editingId: string | null;
   setEditingId: (id: string | null) => void;
 }) {
   const { mutateMemory } = usePanel();
+  const [topic, setTopic] = useState<"all" | Topic>("all");
+  const [addTo, setAddTo] = useState<Exclude<Topic, "term">>("notes");
   const [newText, setNewText] = useState("");
   const [savingAdd, setSavingAdd] = useState(false);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("unicorn.memory.topic");
+    if (saved === "all" || TOPICS.some((t) => t.target === saved)) setTopic(saved as "all" | Topic);
+  }, []);
+  const choose = (next: "all" | Topic) => {
+    setTopic(next);
+    window.localStorage.setItem("unicorn.memory.topic", next);
+    if (next !== "all" && next !== "term") setAddTo(next);
+  };
+
+  const byTarget = new Map(stores.map((store) => [store.target, store]));
+  const total = stores.reduce((n, store) => n + store.items.length, 0);
+  const shown = TOPICS.filter((t) => topic === "all" || t.target === topic).map((t) => ({ ...t, store: byTarget.get(t.target) }));
+  const target: Exclude<Topic, "term"> = topic === "all" || topic === "term" ? addTo : topic;
 
   const onAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = newText.trim();
-    if (!content || !store.writable || store.target === "term") return;
+    if (!content) return;
     setSavingAdd(true);
-    const ok = await mutateMemory(store.target, { op: "add", content });
+    const ok = await mutateMemory(target, { op: "add", content });
     setSavingAdd(false);
     if (ok) setNewText("");
   };
 
   return (
     <section {...stylex.props(ui.card)}>
-      <div {...stylex.props(ui.cardHeadRow)}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <h2 {...stylex.props(ui.cardTitle)}>{store.title}</h2>
-            <span {...stylex.props(ui.badge, ui.tabular)}>
-              {store.items.length}
-            </span>
-          </div>
-          <p {...stylex.props(ui.cardSub)}>{store.purpose}</p>
-        </div>
-        {store.updatedAt ? (
-          <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
-            {shortAgo(store.updatedAt, nowMs)}
-          </span>
-        ) : null}
+      <div {...stylex.props(s.topicBar)}>
+        <SegmentedControl
+          layoutKey="memory-topic"
+          value={topic}
+          onChange={choose}
+          ariaLabel="Memory topic"
+          options={[
+            { value: "all", label: `All ${total}` },
+            ...TOPICS.map((t) => ({ value: t.target, label: `${t.label} ${byTarget.get(t.target)?.items.length ?? 0}` })),
+          ]}
+        />
       </div>
 
-      <div {...stylex.props(ui.cardBody)}>
-        {store.items.length === 0 ? (
-          store.writable && EMPTY_ASKS[store.target] ? (
-            <div {...stylex.props(ui.empty)}>
-              <p style={{ margin: 0 }}>{EMPTY_ASKS[store.target][0]}</p>
-              <AskChip align="center" line={EMPTY_ASKS[store.target][1]} />
-            </div>
-          ) : (
-            <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
-              Filled after the first sync.
-            </p>
-          )
-        ) : (
-          <div>
-            {store.items.map((item, idx) => (
-              <MemoryEntryRow
-                key={item.id}
-                target={store.target}
-                writable={store.writable}
-                item={item}
-                first={idx === 0}
-                nowMs={nowMs}
-                isEditing={editingId === item.id}
-                onOpen={() => setEditingId(item.id)}
-                onClose={() => setEditingId(null)}
-              />
-            ))}
-          </div>
-        )}
+      {topic !== "term" ? (
+        <form onSubmit={(e) => void onAdd(e)} {...stylex.props(s.addRow, s.addTop)}>
+          <input
+            type="text"
+            value={newText}
+            onChange={(e) => setNewText(e.target.value)}
+            maxLength={1000}
+            placeholder={target === "corrections" ? "Add a rule for your agent…" : target === "user" ? "Add something about you…" : "Add a follow-up or decision…"}
+            aria-label={`New entry in ${TOPIC_LABEL[target]}`}
+            {...stylex.props(ui.input, ui.inputInset)}
+            style={{ flex: 1 }}
+          />
+          {topic === "all" ? (
+            <Menu>
+              <MenuTrigger aria-label="Topic for the new entry" {...stylex.props(ui.btn, ui.btnGhost)}>
+                {TOPIC_LABEL[addTo]}
+                <ChevronDown size={13} strokeWidth={1.75} />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {TOPICS.filter((t) => t.target !== "term").map((t) => (
+                  <MenuItem key={t.target} onClick={() => setAddTo(t.target as Exclude<Topic, "term">)}>
+                    {t.target === addTo ? <Check size={14} /> : <span style={{ width: 14 }} />}
+                    {t.label}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          <button type="submit" disabled={savingAdd || !newText.trim()} {...stylex.props(ui.btn, ui.btnSecondary)}>
+            {savingAdd ? "Adding…" : "Add"}
+          </button>
+        </form>
+      ) : null}
 
-        {store.writable && store.target !== "term" ? (
-          <form onSubmit={(e) => void onAdd(e)} {...stylex.props(s.addRow)}>
-            <input
-              type="text"
-              value={newText}
-              onChange={(e) => setNewText(e.target.value)}
-              maxLength={1000}
-              placeholder={store.target === "corrections" ? "Add a rule…" : "Add an entry…"}
-              aria-label={`New ${store.title} entry`}
-              {...stylex.props(ui.input, ui.inputInset)}
-              style={{ flex: 1 }}
-            />
-            <button type="submit" disabled={savingAdd || !newText.trim()} {...stylex.props(ui.btn, ui.btnSecondary)}>
-              {savingAdd ? "Adding…" : "Add"}
-            </button>
-          </form>
-        ) : null}
+      <div {...stylex.props(s.topicBody)}>
+        {shown.map(({ target: t, label, hint, store }) => {
+          const items = store?.items ?? [];
+          const empty = EMPTY_ASKS[t];
+          return (
+            <section key={t} aria-label={label} {...stylex.props(s.topic)}>
+              <header {...stylex.props(s.topicHead)}>
+                <h2 {...stylex.props(s.topicTitle)}>{label}</h2>
+                <span {...stylex.props(s.topicCount)}>{items.length}</span>
+                <span {...stylex.props(s.topicHint)}>{hint}</span>
+                {store?.updatedAt ? <span {...stylex.props(s.topicWhen)}>{shortAgo(store.updatedAt, nowMs)}</span> : null}
+              </header>
+              {items.length === 0 ? (
+                <div {...stylex.props(s.topicEmpty)}>
+                  <span>{empty[0]}</span>
+                  {empty[1] ? <AskChip line={empty[1]} /> : null}
+                </div>
+              ) : (
+                items.map((item, idx) => (
+                  <MemoryEntryRow
+                    key={item.id}
+                    target={t}
+                    writable={Boolean(store?.writable) && t !== "term"}
+                    item={item}
+                    first={idx === 0}
+                    nowMs={nowMs}
+                    isEditing={editingId === item.id}
+                    onOpen={() => setEditingId(item.id)}
+                    onClose={() => setEditingId(null)}
+                  />
+                ))
+              )}
+            </section>
+          );
+        })}
       </div>
     </section>
   );
@@ -487,7 +623,9 @@ function MemoryEntryRow({
   isEditing,
   onOpen,
   onClose,
+  showTopic = false,
 }: {
+  showTopic?: boolean;
   target: MemoryStoreView["target"];
   writable: boolean;
   item: MemoryItemView;
@@ -583,6 +721,50 @@ function MemoryEntryRow({
   const k = memKey(item.text);
   const history = link.changes.filter((ch) => changeTouches(ch, k)).length;
   const lit = link.from === "change" && link.key !== null && (link.key === k || k.includes(link.key) || link.key.includes(k));
+  // One quiet line of facts. Who wrote it lives in Changes and the entry's history, not here.
+  const parts: React.ReactNode[] = [];
+  if (showTopic) parts.push(<span key="t">{TOPIC_LABEL[target]}</span>);
+  if (item.course) {
+    parts.push(
+      <Link key="c" href={`/panel/units/?code=${encodeURIComponent(item.course)}`} onClick={(e) => e.stopPropagation()} {...stylex.props(s.metaLink)}>
+        {item.course}
+      </Link>,
+    );
+  }
+  if (item.importance !== 3) {
+    parts.push(
+      <span key="i" title={IMPORTANCE_HINTS[item.importance]} {...stylex.props(item.importance >= 4 && s.metaStrong)}>
+        {IMPORTANCE_LABELS[item.importance]}
+      </span>,
+    );
+  }
+  if (item.expiresAt) parts.push(<span key="e">Until {dayMonth(item.expiresAt)}</span>);
+  if (item.useCount > 0) parts.push(<span key="u" title="Times an agent's search surfaced it">Used {item.useCount}×</span>);
+  if (history > 1) {
+    parts.push(
+      <span
+        key="h"
+        role="link"
+        tabIndex={0}
+        onClick={(e) => {
+          e.stopPropagation();
+          link.reveal(k);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.stopPropagation();
+            e.preventDefault();
+            link.reveal(k);
+          }
+        }}
+        {...stylex.props(s.historyLink)}
+      >
+        <History size={11} />
+        {history} changes
+      </span>,
+    );
+  }
+  const meta = parts.flatMap((part, i) => (i === 0 ? [part] : [<span key={`d${i}`} aria-hidden {...stylex.props(s.metaDot)}>·</span>, part]));
   return (
     <div
       id={item.id}
@@ -601,51 +783,7 @@ function MemoryEntryRow({
       >
         <div style={{ flex: 1, minWidth: 0 }}>
           <div {...stylex.props(s.entryText)}>{item.text}</div>
-          <div {...stylex.props(s.chips)}>
-            {item.course ? (
-              <Link
-                href={`/panel/units/?code=${encodeURIComponent(item.course)}`}
-                onClick={(e) => e.stopPropagation()}
-                {...stylex.props(ui.badge, ui.badgeCourse)}
-              >
-                {item.course}
-              </Link>
-            ) : null}
-            {item.importance !== 3 ? (
-              <span {...stylex.props(s.chip)} title={IMPORTANCE_HINTS[item.importance]}>
-                {IMPORTANCE_LABELS[item.importance]}
-              </span>
-            ) : null}
-            {item.expiresAt ? (
-              <span {...stylex.props(s.chip)}>
-                <Clock size={10} />
-                Until {dayMonth(item.expiresAt)}
-              </span>
-            ) : null}
-            {item.useCount > 0 ? <span {...stylex.props(s.chip)}>Used {item.useCount}×</span> : null}
-            {history > 1 ? (
-              <span
-                role="link"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  link.reveal(k);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    link.reveal(k);
-                  }
-                }}
-                {...stylex.props(s.historyLink)}
-              >
-                <History size={11} />
-                {history} changes
-              </span>
-            ) : null}
-            {item.actor ? <span {...stylex.props(s.chip)}>{item.actor}</span> : item.author === "user" ? <span {...stylex.props(s.chip)}>You</span> : null}
-          </div>
+          {meta.length > 0 ? <div {...stylex.props(s.meta)}>{meta}</div> : null}
           {item.stale ? (
             <div {...stylex.props(s.staleNote)}>
               <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
@@ -783,15 +921,7 @@ export default function MemoryPage() {
       <LinkContext.Provider value={{ key: linkKey, from: linkFrom, set: setLink, changes: memory.changes, reveal }}>
       <div {...stylex.props(s.layout)}>
         <div {...stylex.props(s.stores)}>
-          {memory.stores.map((store) => (
-            <MemoryStoreCard
-              key={store.target}
-              store={store}
-              nowMs={nowMs}
-              editingId={editingId}
-              setEditingId={setEditingId}
-            />
-          ))}
+          <MemoryTopics stores={memory.stores} nowMs={nowMs} editingId={editingId} setEditingId={setEditingId} />
         </div>
 
         <aside {...stylex.props(ui.card, s.side)}>
@@ -814,7 +944,7 @@ export default function MemoryPage() {
                   {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey) && s.changeLit)}
                 >
                   <div {...stylex.props(s.changeHead)}>
-                    <ClientBadge actorId={ch.actorId} size="sm" />
+                    <ClientBadge actorId={ch.actorId} name={ch.actorName} size="sm" />
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <strong>{ch.actorName}</strong> <span {...stylex.props(ui.muted)}>{ch.verb}</span>
                     </span>

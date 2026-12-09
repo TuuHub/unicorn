@@ -46,7 +46,8 @@ export const MEMORY_PURPOSE: Record<string, string> = {
 };
 
 export function memoryTitle(value: string): string {
-  const known: Record<string, string> = { "USER PROFILE": "User profile", NOTES: "Notes", TERM: "Term", user: "User profile", notes: "Notes", corrections: "Corrections", term: "Term" };
+  // The panel names memory by topic, as Claude Code does: user, feedback, project, reference.
+  const known: Record<string, string> = { "USER PROFILE": "About you", NOTES: "Projects", TERM: "Reference", CORRECTIONS: "Feedback", user: "About you", notes: "Projects", corrections: "Feedback", term: "Reference" };
   return known[value] ?? capitalize(value.toLowerCase());
 }
 
