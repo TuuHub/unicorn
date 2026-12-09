@@ -19,7 +19,7 @@ import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
 import { loadTermCourses, type TermCourse } from "./term";
 import { escapeHtml, renderPage } from "./ui";
-import { listChecklistItems, checklistProgress, toggleChecklistLine } from "./widgets/checklist.js";
+import { type ChecklistStatus, listChecklistItems, checklistProgress, setChecklistStatus, toggleChecklistLine } from "./widgets/checklist.js";
 import { renderMarkdown } from "./widgets/markdown.js";
 
 const now = (runtime: PanelRuntime) => (runtime.now ? runtime.now() : new Date());
@@ -990,6 +990,47 @@ export async function togglePlanItem(runtime: PanelRuntime, form: FormData, url:
     );
   }
   return new Response(null, { status: 303, headers: { location: new URL(target, url).toString() } });
+}
+
+/**
+ * POST /panel/plans/status: move one task between Planned, Achieving and Completed (the Overview
+ * board). Writes "[ ]", "[/]" or "[x]" on that line only, and only if the line still reads as the
+ * person saw it: an agent may have rewritten the plan since.
+ */
+export async function setPlanItemStatus(runtime: PanelRuntime, form: FormData): Promise<Response> {
+  const kind = String(form.get("kind")) === "assignment" ? "assignment" : "weekly";
+  const subject = String(form.get("subject") ?? "");
+  const line = Number(form.get("line"));
+  const text = String(form.get("text") ?? "");
+  const status = String(form.get("status") ?? "") as ChecklistStatus;
+  const headers = { "cache-control": "no-store" };
+  if (!Number.isInteger(line) || line < 0 || !["todo", "doing", "done"].includes(status)) {
+    return Response.json({ ok: false, reason: "invalid" }, { status: 400, headers });
+  }
+  for (let attempt = 0; attempt < MAX_PLAN_CAS_RETRIES; attempt += 1) {
+    const plan = await runtime.repo.getPlan(kind, subject);
+    if (!plan) return Response.json({ ok: false, reason: "not_found" }, { status: 409, headers });
+    const item = listChecklistItems(plan.content).find((entry) => entry.line === line);
+    if (!item || item.text !== text) return Response.json({ ok: false, reason: "mismatch" }, { status: 409, headers });
+    if (item.status === status) {
+      return Response.json({ ok: true, kind, subject, line, status, updatedAt: plan.updatedAt, ...checklistProgress(plan.content) }, { headers });
+    }
+    const nextContent = setChecklistStatus(plan.content, line, status);
+    let saved: { updatedAt: string; content: string } | null;
+    if (runtime.repo.compareAndSwapPlan) {
+      saved = await runtime.repo.compareAndSwapPlan(kind, subject, plan.updatedAt, nextContent);
+      if (!saved) continue;
+    } else {
+      saved = await runtime.repo.savePlan(kind, subject, nextContent);
+    }
+    const recordPromise = runtime.activity
+      .record({ kind: "memory", name: "plan", status: "ok", via: "panel", detail: { status: status === "done" ? "ticked" : status === "doing" ? "started" : "unticked", subject } })
+      .catch(() => undefined);
+    if (runtime.waitUntil) runtime.waitUntil(recordPromise);
+    else await recordPromise;
+    return Response.json({ ok: true, kind, subject, line, status, updatedAt: saved.updatedAt, ...checklistProgress(saved.content) }, { headers });
+  }
+  return Response.json({ ok: false, reason: "conflict" }, { status: 409, headers });
 }
 
 // --- search -------------------------------------------------------------------------------------

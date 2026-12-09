@@ -19,7 +19,7 @@ import { PLAYBOOKS } from "./playbooks";
 import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
 import { loadTermCourses, type TermCourse } from "./term";
-import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
+import { type ChecklistStatus, checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 
 const WRITABLE_MEMORY = new Set<string>(["user", "notes", "corrections"]);
 const CORRECTION_PREFIX = /^- \[\d{4}-\d{2}-\d{2}\] /;
@@ -162,14 +162,14 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
 export type PlanBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "prose"; markdown: string }
-  | { type: "tasks"; items: Array<{ line: number; checked: boolean; text: string }> };
+  | { type: "tasks"; items: Array<{ line: number; checked: boolean; status: ChecklistStatus; text: string }> };
 
 function parsePlanBlocks(content: string): PlanBlock[] {
   const lines = content.split("\n");
   const tasksByLine = new Map(listChecklistItems(content).map((item) => [item.line, item]));
   const blocks: PlanBlock[] = [];
   let proseBuf: string[] = [];
-  let taskBuf: Array<{ line: number; checked: boolean; text: string }> = [];
+  let taskBuf: Array<{ line: number; checked: boolean; status: ChecklistStatus; text: string }> = [];
 
   const flushProse = () => {
     const joined = proseBuf.join("\n").trim();
@@ -185,7 +185,7 @@ function parsePlanBlocks(content: string): PlanBlock[] {
     const task = tasksByLine.get(idx);
     if (task) {
       flushProse();
-      taskBuf.push({ line: task.line, checked: task.checked, text: task.text });
+      taskBuf.push({ line: task.line, checked: task.checked, status: task.status, text: task.text });
       return;
     }
     const headingMatch = raw.match(/^(#{1,4})\s+(.+)$/);

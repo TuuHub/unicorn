@@ -62,6 +62,7 @@ import {
   renderSearchJson,
   renderUnit,
   renderUnits,
+  setPlanItemStatus,
   togglePlanItem,
 } from "./panel-campus";
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
@@ -136,6 +137,7 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/briefs/unread") return markBriefsUnread(runtime, form, url, ajax);
     if (path === "/panel/label") return moveItem(runtime, form, url, ajax);
     if (path === "/panel/plans/toggle") return togglePlanItem(runtime, form, url, ajax);
+    if (path === "/panel/plans/status") return setPlanItemStatus(runtime, form);
     if (path === "/panel/board") return handleBoardPost(runtime.db, form, url, ajax);
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
     if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url, ajax);
