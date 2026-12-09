@@ -66,7 +66,9 @@ describe("memory-write eval suite structure & conditions", () => {
   });
 
   it("strips the real Memory: nudge from live door tool output without breaking Next:", async () => {
-    const world = await buildWorld({ profile: "known" });
+    // Use profile: "cold" so the test exercises a real Door Memory: nudge both before and after
+    // trimming the steady-state generic nudge (PR #17).
+    const world = await buildWorld({ profile: "cold" });
     try {
       const res = await world.client.callTool({ name: "upcoming", arguments: { days: 14 } });
       const raw = textOf(res);
