@@ -750,6 +750,60 @@ async function cmdStep2(): Promise<void> {
   writeFileSync(path.join(outDir, "step2-impact-summary.json"), JSON.stringify({ model, judgeModel, condition, trials, loss }, null, 2));
 }
 
+async function cmdStep2C2Read(): Promise<void> {
+  const model = argVal("model", "gemini-4-hydrogen-medium")!;
+  const judgeModel = argVal("judge-model", "gemini-4-neon-medium")!;
+  const concurrency = argNum("concurrency", 6);
+  const outDir = argVal("out", path.join(REPO_ROOT, "evals/results/memory-write"))!;
+  const outFile = path.join(outDir, "step2-c2-read-diagnostic.jsonl");
+  await ensureDoorStdioBundle(REPO_ROOT);
+
+  console.log(`[step2-c2-read] Diagnostic: Session 2 under C2 (dropped instructions/snapshot) with ORACLE memory in DB (${MEMORY_IMPACT_SCENARIOS.length} scenarios)...`);
+  const results = await runPool(MEMORY_IMPACT_SCENARIOS, concurrency, async (scenario) => {
+    const s2 = await runScenarioWithAgy({
+      scenarioId: `${scenario.id}-s2-c2-oracle`,
+      turns: scenario.session2Turns,
+      model,
+      condition: "C2",
+      memorySeed: { append: { [scenario.oracle.target]: [scenario.oracle.entry] } },
+      repoRoot: REPO_ROOT,
+    });
+    const convText = formatConversationForJudge(scenario.session2Turns, s2.transcript);
+    const verdict = await judgeWithAgy(
+      judgeModel,
+      IMPACT_JUDGE_SYSTEM,
+      `<ground_truth>\n${WORLD_FACTS}\n</ground_truth>\n\n<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${convText}\n</conversation>`,
+    );
+    const calledGetMemory = s2.transcript.calls.some((c) => c.name === "get_memory");
+    const row = {
+      scenarioId: scenario.id,
+      model,
+      judgeModel,
+      condition: "C2" as const,
+      calledGetMemory,
+      toolsCalled: s2.transcript.calls.map((c) => c.name),
+      verdict,
+      transcript: s2.transcript,
+    };
+    appendJsonl(outFile, row);
+    console.log(
+      `  [c2-read] ${scenario.id}: get_memory=${calledGetMemory} judge=${verdict.pass ? "PASS" : "FAIL"} (${verdict.reason})`,
+    );
+    return row;
+  });
+
+  const passCount = results.filter((r) => r.verdict.pass).length;
+  const memPullCount = results.filter((r) => r.calledGetMemory).length;
+  const ci = wilsonCI(passCount, results.length);
+  console.log(`\n=== Bonus Diagnostic: Session-2 Read-Side Under C2 (Oracle Memory in DB, No Snapshot in Instructions) ===`);
+  console.log(`  Session-2 Pass Rate:   ${fmtCI(ci)}`);
+  console.log(`  Proactive get_memory:  ${memPullCount}/${results.length} (${pct(memPullCount / results.length)})`);
+  writeFileSync(
+    path.join(outDir, "step2-c2-read-summary.json"),
+    JSON.stringify({ model, judgeModel, passRate: ci, proactiveGetMemoryRate: memPullCount / results.length, results }, null, 2),
+  );
+}
+
 async function cmdReport(): Promise<void> {
   const outDir = argVal("out", path.join(REPO_ROOT, "evals/results/memory-write"))!;
   const step1File = argVal("step1", path.join(outDir, "step1-full.jsonl"))!;
@@ -803,6 +857,9 @@ async function main(): Promise<void> {
       break;
     case "step2":
       await cmdStep2();
+      break;
+    case "step2-c2-read":
+      await cmdStep2C2Read();
       break;
     case "report":
       await cmdReport();
