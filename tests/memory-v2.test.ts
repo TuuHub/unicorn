@@ -165,7 +165,7 @@ describe("door memory tools and instructions", () => {
     const client = await connect(db);
     const instructions = client.getInstructions() ?? "";
     // The clock and the way to reach memory come first, because clients may cut long instructions.
-    expect(instructions.startsWith("Session started ")).toBe(true);
+    expect(instructions.startsWith("Today is ")).toBe(true);
     expect(instructions).toContain(SOUL.slice(0, 40));
     expect(instructions).toContain("Memory snapshot");
     expect(instructions).toContain("Prefers replies in Chinese");

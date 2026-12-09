@@ -728,7 +728,7 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
   const blocks = views.map((view) => {
     if (view.target === "notes") {
       const { shown, hidden, expired } = rankNotes(view.items, now, view.limit, options);
-      const header = `${view.title} — ${view.purpose} [${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${hidden ? `; the ${shown.length} most relevant shown` : ""}]`;
+      const header = `${view.title} [${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${hidden ? `; the ${shown.length} most relevant shown` : ""}]`;
       if (view.items.length === 0) return `${header}\n(empty)`;
       const lines = shown.map((item) => renderEntry(item));
       if (hidden) lines.push(`(${hidden} more not shown: memory_search({query}) finds them.)`);
@@ -741,7 +741,7 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
       if (stale.length) lines.push(`(Possibly out of date, check with the user or remove: ${stale.map((entry) => `"${clip(entry, 50)}"`).join(", ")})`);
       return `${header}\n${lines.join("\n")}`;
     }
-    const header = `${view.title} — ${view.purpose} [${view.chars}/${view.limit} chars]`;
+    const header = `${view.title} [${view.chars}/${view.limit} chars]`;
     if (view.items.length === 0) {
       return `${header}\n(empty)`;
     }
@@ -775,8 +775,12 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
   if (stale.length > 0) {
     return `Memory: ${stale.length} NOTES entr${stale.length === 1 ? "y is" : "ies are"} over ${STALE_DAYS} days old. When the conversation touches them, check they still hold, then patch or remove.`;
   }
-  return 'Memory: if this turn taught you something durable (a preference, a follow-up, a decision), save it now with memory({target:"user"|"notes", ...}).';
+  // Kept short rather than dropped: by mid-conversation SOUL.md is far back in the context, and
+  // this line is the only thing reminding the agent to save as it goes.
+  return SAVE_NUDGE;
 }
+
+export const SAVE_NUDGE = 'Memory: learned something durable this turn? Save it now: memory({target:"user"|"notes", ...}).';
 
 // A NOTES entry that starts with a date ("2026-11-06: asked for an extension") is a follow-up;
 // after three weeks it has usually resolved one way or the other.

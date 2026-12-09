@@ -215,17 +215,19 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     }
   });
 
-  it("GAP-13: instructions open with the user's local time and a way to reach memory, inside what clients keep", async () => {
+  it("GAP-13: instructions open with the user's local date and a way to reach memory, inside what clients keep", async () => {
     const world = await seedMemoryWorld({ entries: CORPUS_ENTRIES.slice(0, 15) });
     const door = await world.connectDoor(() => MEMORY_EVAL_NOW);
     try {
       // Claude Code keeps 2,048 characters of server instructions; OpenAI asks for the key points in 512.
       const head = door.instructions.slice(0, 512);
-      expect(head).toMatch(/^Session started \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
+      expect(head).toMatch(/^Today is \w{3} \d{4}-\d{2}-\d{2} \(/);
+      expect(door.instructions.split("\n\n").at(-1)).toMatch(/^Session started \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
       expect(head).toContain("get_memory({snapshot:true})");
       const snapshot = await door.client.callTool({ name: "get_memory", arguments: { snapshot: true } });
       const text = (snapshot.content as Array<{ text: string }>)[0]!.text;
       expect(text).toContain("# Memory snapshot");
+      expect(text).toMatch(/^Now: \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
       expect(door.instructions).toContain(text.split("\n\n").slice(1).join("\n\n"));
     } finally {
       await door.close();

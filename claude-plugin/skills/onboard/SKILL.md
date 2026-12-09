@@ -9,9 +9,11 @@ Door tools required: `get_memory`, `memory`, `status`, `upcoming`, `course`, `wr
 (Ed, Moodle, canvas-mcp), if mounted, are optional enrichment — this procedure must complete on door tools
 alone.
 
-1. Read the prefetched `memory`, `status`, `term` and `upcoming` data. If `status` shows no source has ever
-   synced, stop: tell the user unicorn has not synced anything yet, point them to the unicorn panel's
-   Sources page, and offer to continue once a sync has run. Do not invent a term.
+1. Read the prefetched `status`, `term` and `upcoming` data together with the memory snapshot in your
+   instructions (call `get_memory` only if no memory snapshot is present, and `status`/`upcoming` only when
+   running standalone). If `status` shows no source has ever synced, stop: tell the user unicorn has not
+   synced anything yet, point them to the unicorn panel's Sources page, and offer to continue once a sync
+   has run. Do not invent a term.
 2. From the TERM memory and `upcoming`, draft what you already know without asking: the units this term,
    what is due in the next three weeks, which unit looks heaviest (most dated items soonest).
 3. For each unit in TERM (at most five), call `course({ code })` once and note anything that changes

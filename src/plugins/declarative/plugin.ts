@@ -715,52 +715,309 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function parseFeed(xml: string): JsonValue[] {
-  const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, trimValues: true });
-  const document = parser.parse(xml) as Record<string, unknown>;
-  const rssItems = asArray(asRecord(asRecord(document.rss).channel).item);
-  const atomItems = asArray(asRecord(document.feed).entry);
-  const entries = rssItems.length ? rssItems : atomItems;
-  return entries.map((entry) => {
-    const item = asRecord(entry);
-    const link = feedLink(item.link);
-    const published = textValue(item.pubDate) || textValue(item.published) || textValue(item.updated);
-    const publishedAt = new Date(published).toISOString();
-    return {
-      guid: textValue(item.guid) || textValue(item.id) || link,
-      title: textValue(item.title),
-      link,
-      publishedAt,
-      description: textValue(item.description) || textValue(item.summary) || textValue(item.content),
-      author: textValue(item.author),
-      categories: asArray(item.category).map(textValue).filter(Boolean),
-    };
+const HTML_ENTITIES = new Map<string, string>([
+  ["nbsp", " "],
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (full, body: string) => {
+    if (body.startsWith("#x") || body.startsWith("#X")) {
+      const cp = Number.parseInt(body.slice(2), 16);
+      return cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : full;
+    }
+    if (body.startsWith("#")) {
+      const cp = Number.parseInt(body.slice(1), 10);
+      return cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : full;
+    }
+    return HTML_ENTITIES.get(body.toLowerCase()) ?? full;
   });
 }
 
-function feedLink(value: unknown): string {
-  if (Array.isArray(value)) {
-    const alternate = value.map(asRecord).find((link) => !link["@_rel"] || link["@_rel"] === "alternate");
-    return textValue(alternate?.["@_href"]);
-  }
-  const record = asRecord(value);
-  return textValue(record["@_href"]) || textValue(value);
+const INLINE_HTML_TAGS = /^(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)$/i;
+const HTML_TAG_PATTERN = /<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?\/?>|<![A-Za-z][^>]*>/g;
+const PRE_BLOCK_PATTERN = /<pre(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/pre>/gi;
+
+function stripHtmlFragment(fragment: string): string {
+  // Match real HTML tags (quote-aware so `>` inside attributes like `title="1 > 0"` never
+  // terminates the tag early) and declarations while preserving inequalities like `x < y && y > z`.
+  const withoutTags = fragment.replace(
+    HTML_TAG_PATTERN,
+    (_full, tagName?: string) => (tagName && INLINE_HTML_TAGS.test(tagName) ? "" : " "),
+  );
+  return decodeHtmlEntities(withoutTags).replace(/\s+/g, " ").trim();
 }
 
-function textValue(value: unknown): string {
-  if (typeof value === "string" || typeof value === "number") {
-    return String(value);
-  }
-  const record = asRecord(value);
-  const text = record["#text"];
-  return typeof text === "string" || typeof text === "number" ? String(text) : "";
+function stripPreFragment(fragment: string): string {
+  // Inside <pre>, strip nested HTML tags (like <code>/<span>) while preserving internal
+  // newlines and indentation verbatim; convert explicit <br> or nested block tags to newlines.
+  const withoutTags = fragment.replace(HTML_TAG_PATTERN, (_full, tagName?: string) => {
+    if (!tagName) return "";
+    if (tagName.toLowerCase() === "br") return "\n";
+    return INLINE_HTML_TAGS.test(tagName) ? "" : "\n";
+  });
+  return decodeHtmlEntities(withoutTags).replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
 }
 
-function asArray(value: unknown): unknown[] {
-  if (value === undefined || value === null) {
-    return [];
+function htmlToText(html: string): string {
+  if (!html) {
+    return "";
   }
-  return Array.isArray(value) ? value : [value];
+  const withoutCommentsAndScripts = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>[\s\S]*?<\/\1>/gi, " ");
+  if (!/<pre[\s>]/i.test(withoutCommentsAndScripts)) {
+    return stripHtmlFragment(withoutCommentsAndScripts);
+  }
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of withoutCommentsAndScripts.matchAll(PRE_BLOCK_PATTERN)) {
+    const idx = match.index!;
+    if (idx > last) {
+      const before = stripHtmlFragment(withoutCommentsAndScripts.slice(last, idx));
+      if (before) parts.push(before);
+    }
+    const preText = stripPreFragment(match[1] ?? "");
+    if (preText) parts.push(preText);
+    last = idx + match[0].length;
+  }
+  if (last < withoutCommentsAndScripts.length) {
+    const after = stripHtmlFragment(withoutCommentsAndScripts.slice(last));
+    if (after) parts.push(after);
+  }
+  return parts.join("\n");
+}
+
+type OrderedXmlNode = Record<string, unknown>;
+
+function orderedTagName(node: OrderedXmlNode): string | null {
+  for (const key of Object.keys(node)) {
+    if (key !== ":@" && key !== "#text") {
+      return key;
+    }
+  }
+  return null;
+}
+
+function orderedChildren(nodes: unknown, tagName: string): OrderedXmlNode[] {
+  if (!Array.isArray(nodes)) return [];
+  return nodes.filter((node): node is OrderedXmlNode => typeof node === "object" && node !== null && tagName in node);
+}
+
+function orderedFirstChild(nodes: unknown, tagName: string): OrderedXmlNode | null {
+  if (!Array.isArray(nodes)) return null;
+  for (const node of nodes) {
+    if (typeof node === "object" && node !== null && tagName in node) {
+      return node as OrderedXmlNode;
+    }
+  }
+  return null;
+}
+
+function orderedAttr(node: OrderedXmlNode | null, attrName: string): string | null {
+  if (!node) return null;
+  const attrs = asRecord(node[":@"]);
+  const value = attrs[attrName];
+  return typeof value === "string" || typeof value === "number" ? String(value) : null;
+}
+
+function orderedDirectText(node: OrderedXmlNode | null): string {
+  if (!node) return "";
+  const tag = orderedTagName(node);
+  if (!tag) return "";
+  const children = node[tag];
+  if (!Array.isArray(children)) return "";
+  let out = "";
+  for (const child of children) {
+    if (typeof child === "object" && child !== null && "#text" in child) {
+      const text = (child as Record<string, unknown>)["#text"];
+      if (typeof text === "string" || typeof text === "number") {
+        out += String(text);
+      }
+    }
+  }
+  return out;
+}
+
+function orderedXhtmlRaw(nodes: unknown, inPre: boolean): string {
+  if (!Array.isArray(nodes)) return "";
+  let out = "";
+  for (const child of nodes) {
+    if (typeof child !== "object" || child === null) continue;
+    const record = child as OrderedXmlNode;
+    if ("#text" in record) {
+      const text = record["#text"];
+      if (typeof text === "string" || typeof text === "number") {
+        out += String(text);
+      }
+      continue;
+    }
+    const tag = orderedTagName(record);
+    if (!tag) continue;
+    const lowerTag = tag.toLowerCase();
+    if (lowerTag === "script" || lowerTag === "style") {
+      out += " ";
+      continue;
+    }
+    if (lowerTag === "br") {
+      out += inPre ? "\n" : " ";
+      continue;
+    }
+    const inner = orderedXhtmlRaw(record[tag], inPre);
+    if (inPre) {
+      out += INLINE_HTML_TAGS.test(tag) ? inner : `\n${inner}\n`;
+    } else {
+      out += INLINE_HTML_TAGS.test(tag) ? inner : ` ${inner} `;
+    }
+  }
+  return out;
+}
+
+function collectXhtmlSegments(nodes: unknown, segments: Array<{ pre: boolean; text: string }>): void {
+  if (!Array.isArray(nodes)) return;
+  const pushFlow = (text: string) => {
+    const prev = segments[segments.length - 1];
+    if (prev && !prev.pre) {
+      prev.text += text;
+    } else {
+      segments.push({ pre: false, text });
+    }
+  };
+  for (const child of nodes) {
+    if (typeof child !== "object" || child === null) continue;
+    const record = child as OrderedXmlNode;
+    if ("#text" in record) {
+      const text = record["#text"];
+      if (typeof text === "string" || typeof text === "number") {
+        pushFlow(String(text));
+      }
+      continue;
+    }
+    const tag = orderedTagName(record);
+    if (!tag) continue;
+    const lowerTag = tag.toLowerCase();
+    if (lowerTag === "script" || lowerTag === "style") {
+      pushFlow(" ");
+      continue;
+    }
+    if (lowerTag === "pre") {
+      const preText = orderedXhtmlRaw(record[tag], true).replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+      if (preText) segments.push({ pre: true, text: preText });
+      continue;
+    }
+    if (!INLINE_HTML_TAGS.test(tag)) pushFlow(" ");
+    collectXhtmlSegments(record[tag], segments);
+    if (!INLINE_HTML_TAGS.test(tag)) pushFlow(" ");
+  }
+}
+
+function orderedXhtmlText(nodes: unknown, collapseWhitespace: boolean): string {
+  if (collapseWhitespace) {
+    return orderedXhtmlRaw(nodes, false).replace(/\s+/g, " ").trim();
+  }
+  const segments: Array<{ pre: boolean; text: string }> = [];
+  collectXhtmlSegments(nodes, segments);
+  const parts: string[] = [];
+  for (const seg of segments) {
+    const text = seg.pre ? seg.text : seg.text.replace(/\s+/g, " ").trim();
+    if (text) parts.push(text);
+  }
+  return parts.join("\n");
+}
+
+function parseFeedTextNode(
+  node: OrderedXmlNode | null,
+  options: { defaultPlainText: boolean; collapseWhitespace?: boolean },
+): string {
+  if (!node) return "";
+  const typeAttr = orderedAttr(node, "@_type")?.trim().toLowerCase() ?? null;
+  if (typeAttr === "xhtml" || typeAttr === "application/xhtml+xml") {
+    const tag = orderedTagName(node);
+    return tag ? orderedXhtmlText(node[tag], Boolean(options.collapseWhitespace)) : "";
+  }
+  const raw = orderedDirectText(node);
+  const plainText = options.collapseWhitespace ? raw.replace(/\s+/g, " ").trim() : raw.trim();
+  if (options.defaultPlainText) {
+    // RFC 4287 §3.1 / §4.1.3.1: Atom <title>, <summary>, and <content> (and RSS <title>)
+    // default to plain text when type is omitted — only strip HTML when explicitly HTML/XHTML.
+    if (typeAttr === "html" || typeAttr === "text/html") {
+      const converted = htmlToText(raw);
+      return options.collapseWhitespace ? converted.replace(/\s+/g, " ").trim() : converted;
+    }
+    return plainText;
+  }
+  if (typeAttr === "text") {
+    return plainText;
+  }
+  const converted = htmlToText(raw);
+  return options.collapseWhitespace ? converted.replace(/\s+/g, " ").trim() : converted;
+}
+
+function orderedFeedLink(entryChildren: unknown): string {
+  const links = orderedChildren(entryChildren, "link");
+  if (links.length === 0) return "";
+  if (links.length === 1) {
+    return orderedAttr(links[0]!, "@_href")?.trim() || orderedDirectText(links[0]!).trim();
+  }
+  const alternate = links.find((link) => {
+    const rel = orderedAttr(link, "@_rel")?.trim();
+    return !rel || rel === "alternate";
+  });
+  return alternate ? orderedAttr(alternate, "@_href")?.trim() || orderedDirectText(alternate).trim() : "";
+}
+
+function parseFeed(xml: string): JsonValue[] {
+  // Native XML 1.0 parsing with preserveOrder handles DOCTYPE entities, XML comments,
+  // processing instructions, CDATA sections, and inline XHTML trees in exact document order.
+  const parser = new XMLParser({
+    preserveOrder: true,
+    ignoreAttributes: false,
+    removeNSPrefix: true,
+    trimValues: false,
+    parseTagValue: false,
+    processEntities: true,
+    ignorePiTags: true,
+  });
+  const rootNodes = parser.parse(xml) as unknown;
+  const rssNode = orderedFirstChild(rootNodes, "rss");
+  const channelNode = rssNode ? orderedFirstChild(rssNode.rss, "channel") : null;
+  const rssItems = channelNode ? orderedChildren(channelNode.channel, "item") : [];
+  const feedNode = orderedFirstChild(rootNodes, "feed");
+  const atomItems = feedNode ? orderedChildren(feedNode.feed, "entry") : [];
+  const isRss = rssItems.length > 0;
+  const entries = isRss ? rssItems : atomItems;
+  const entryTag = isRss ? "item" : "entry";
+  return entries.map((entry) => {
+    const children = entry[entryTag];
+    const link = orderedFeedLink(children);
+    const published =
+      orderedDirectText(orderedFirstChild(children, "pubDate")).trim() ||
+      orderedDirectText(orderedFirstChild(children, "published")).trim() ||
+      orderedDirectText(orderedFirstChild(children, "updated")).trim();
+    const publishedAt = new Date(published).toISOString();
+    const description =
+      parseFeedTextNode(orderedFirstChild(children, "description"), { defaultPlainText: false }) ||
+      parseFeedTextNode(orderedFirstChild(children, "summary"), { defaultPlainText: true }) ||
+      parseFeedTextNode(orderedFirstChild(children, "content"), { defaultPlainText: true });
+    return {
+      guid:
+        orderedDirectText(orderedFirstChild(children, "guid")).trim() ||
+        orderedDirectText(orderedFirstChild(children, "id")).trim() ||
+        link,
+      title: parseFeedTextNode(orderedFirstChild(children, "title"), { defaultPlainText: true, collapseWhitespace: true }),
+      link,
+      publishedAt,
+      description,
+      author: orderedDirectText(orderedFirstChild(children, "author")).trim(),
+      categories: orderedChildren(children, "category")
+        .map((cat) => orderedDirectText(cat).trim())
+        .filter(Boolean),
+    };
+  });
 }
 
 function readSpec(record: unknown, spec: ValueSpec, parent?: unknown): JsonValue | undefined {

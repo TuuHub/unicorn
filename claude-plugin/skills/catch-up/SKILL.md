@@ -7,9 +7,11 @@ Goal: turn a pile of missed changes into "here is what matters, in order, and a 
 Door tools required: `changes_since`, `upcoming`, `course`, `get_memory`, `memory`, `write_brief`,
 `save_plan`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
 
-1. The prefetched data holds `events` (changes since the start point), `overdue` and `upcoming` items, and
-   `since`. If the user gave a different date, page `changes_since` yourself until `hasMore` is false and
-   drop events older than that date.
+1. Use the prefetched `events` (changes since `since`), `overdue`, and `upcoming` items directly instead of
+   re-calling `changes_since` or `upcoming`. Only page further if `hasMore` is true — call
+   `changes_since({ cursor: nextCursor, limit: 300, since })` whenever `since` is an ISO timestamp (omit
+   `since` if it starts with `"cursor "`) so the date filter is preserved across pages — or if running
+   standalone or the user gave a different date than `since`.
 2. Bucket every event into exactly one of:
    - **Act now** — a deadline missed or within 72 hours, a grade that needs a response, a staff notice that
      changes an assessment (new due date, new requirement, extension policy).

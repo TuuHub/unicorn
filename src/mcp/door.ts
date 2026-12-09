@@ -25,7 +25,7 @@ import { routineBriefId } from "../briefs";
 import { CORRECTIONS_DOMAIN, type CorrectionResult, recordCorrection } from "../corrections";
 import { canCacheAcrossRequests, getTenantCache } from "../db-cache";
 import { localDateParts } from "../digest";
-import { ASSESSMENT_KINDS } from "../kernel/courses";
+import { ASSESSMENT_KINDS, normalizeCourseCode } from "../kernel/courses";
 import type { JsonValue } from "../kernel/types";
 import { clusterSimilarItems, courseParts, isExpired, matchesCourse, type MemoryItem, type MemoryItemStore, type MemoryStore } from "../memory";
 import { PLAYBOOKS, type Playbook, type PlaybookArgument } from "../playbooks";
@@ -116,31 +116,58 @@ export interface DoorDeps {
 // Clients treat `instructions` as a hint and some cut it short (Claude Code keeps the first
 // 2,048 characters; OpenAI asks for the key points in the first 512). SOUL.md alone is longer
 // than that, so the two things an agent cannot work without come first, in a few hundred
-// characters: what time it is where the user lives, and how to get the memory snapshot if the
-// rest of this text never reached it. The instructions are built once per session, so the clock
-// costs nothing in caching within a session; across sessions the snapshot changes anyway.
+// characters: the user's local date, and how to get the memory snapshot if the rest of this text
+// never reached it. Everything that changes within a day (the minute, the unread brief count)
+// sits in the last line, so the prefix stays identical across a day's sessions for prompt caching.
 export function buildInstructions(
   views: MemoryView[],
   now: Date,
   rejections: Rejection[] = [],
-  focus: string[] = [],
-  timeZone = "UTC",
+  options: { focus?: string[]; timeZone?: string; unreadBriefs?: number; lastPanelEditAt?: string | null } = {},
 ): string {
-  return [sessionHeader(now, timeZone), SOUL, "---", memorySnapshotSection(views, now, timeZone, rejections, focus)].join("\n\n");
+  const timeZone = options.timeZone ?? "UTC";
+  const lastEdit = lastMemoryEdit(views, options.lastPanelEditAt);
+  return [
+    sessionHeader(now, timeZone),
+    SOUL,
+    "---",
+    memorySnapshotSection(views, now, timeZone, rejections, options.focus ?? [], lastEdit),
+    sessionTail(now, timeZone, options.unreadBriefs),
+  ].join("\n\n");
 }
 
-/** The first lines of the instructions: the user's local time and where memory is. */
+/** The latest write to memory, from the stores or the panel, so the snapshot says how fresh it is. */
+function lastMemoryEdit(views: MemoryView[], lastPanelEditAt?: string | null): string | null {
+  return [...views.map((view) => view.updatedAt), ...(lastPanelEditAt ? [lastPanelEditAt] : [])]
+    .filter((ts): ts is string => Boolean(ts))
+    .sort()
+    .at(-1) ?? null;
+}
+
+/** The first lines of the instructions: the user's local date and where memory is. Stable all day. */
 export function sessionHeader(now: Date, timeZone: string): string {
   return [
-    `Session started ${formatLocalNow(now, timeZone)}. Use this, not your own idea of today, for "today", "this week" and "due in N days".`,
-    'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section at the end of these instructions. If that section is not in your context, call get_memory({snapshot:true}) before your first answer.',
+    `Today is ${formatLocalDate(now, timeZone)} for this user. Use this, not your own idea of today, for "today", "this week" and "due in N days"; the last line of these instructions has the time.`,
+    'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section near the end of these instructions. If that section is not in your context, call get_memory({snapshot:true}) before your first answer.',
   ].join("\n");
 }
 
+/** The last line: what changes within a day, kept out of the cached prefix. */
+export function sessionTail(now: Date, timeZone: string, unreadBriefs?: number): string {
+  const clock = `Session started ${formatLocalNow(now, timeZone)}.`;
+  if (unreadBriefs === undefined) return clock;
+  const briefs =
+    unreadBriefs === 0
+      ? "Unread briefs: 0 (skip get_briefs at session start unless the user asks for briefs or updates)."
+      : `Unread briefs: ${unreadBriefs} — call get_briefs to surface them.`;
+  return `${clock} ${briefs}`;
+}
+
 /** The memory snapshot as the instructions carry it, also served by get_memory({snapshot:true}). */
-export function memorySnapshotSection(views: MemoryView[], now: Date, timeZone: string, rejections: Rejection[] = [], focus: string[] = []): string {
+export function memorySnapshotSection(views: MemoryView[], now: Date, timeZone: string, rejections: Rejection[] = [], focus: string[] = [], lastEdit: string | null = null): string {
+  const asOf = lastEdit ? `as of ${localDateParts(now, timeZone).date}, updated ${lastEdit}` : `as of ${localDateParts(now, timeZone).date}`;
   return [
-    `# Memory snapshot (as of ${formatLocalNow(now, timeZone)}; frozen for this session — memory_search finds notes not shown, get_memory shows the live version)`,
+    `# Memory snapshot (${asOf}; frozen for this session — memory_search finds notes not shown, get_memory shows the live version)`,
     renderMemorySnapshot(views, now, rejections, { focus }),
   ].join("\n\n");
 }
@@ -163,6 +190,12 @@ export function formatLocalNow(now: Date, timeZone: string): string {
   const parts = Object.fromEntries(formatter.formatToParts(now).map((part) => [part.type, part.value]));
   const offset = (parts.timeZoneName ?? "GMT").replace(/^GMT$/, "UTC+00:00").replace(/^GMT/, "UTC");
   return `${parts.weekday} ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${zone} (${offset})`;
+}
+
+/** "Wed 2026-12-09 (Australia/Melbourne, UTC+11:00)": the date part of formatLocalNow. */
+export function formatLocalDate(now: Date, timeZone: string): string {
+  const match = /^(\S+ \S+) \S+ (\S+) \((.+)\)$/.exec(formatLocalNow(now, timeZone))!;
+  return `${match[1]} (${match[2]}, ${match[3]})`;
 }
 
 // Memory-Enriched Tool Responses: surfaces relevant/stale working notes directly inside course()
@@ -260,28 +293,38 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "get_briefs",
     annotations: READ_ONLY,
     description:
-      "List briefs — durable output written by write_brief, from playbooks or the scheduler (digests, weekly plans, forum summaries, triage notes). Defaults to unread only. Call at the start of a session and whenever the user asks what is new. Do not use for live course data — use course/life/upcoming for that.",
+      "List durable briefs from playbooks/scheduler (digests, weekly plans, forum summaries). Defaults to unread only. Pass summaryOnly:true for titles/metadata without bodies. Use course/life/upcoming for live course data.",
     inputShape: {
-      unreadOnly: z.boolean().optional().default(true).describe("false to also see already-read briefs."),
+      unreadOnly: z.boolean().optional().default(true).describe("false to include read briefs."),
       limit: z.number().int().positive().max(100).optional().default(20),
+      kind: z.string().trim().min(1).max(40).optional().describe('Filter by kind, e.g. "forum-brief" or "digest".'),
+      subject: z.string().trim().min(1).max(200).optional().describe('Filter by subject/scope, e.g. "FIT2004" or "all".'),
+      summaryOnly: z.boolean().optional().default(false).describe("true to omit brief bodies and return titles/metadata only."),
     },
     _meta: widgetToolMeta("briefCard"),
-    async execute({ unreadOnly, limit }, { deps }) {
+    async execute({ unreadOnly, limit, kind, subject, summaryOnly }, { deps }) {
+      const listQuery = {
+        unreadOnly,
+        limit,
+        ...(kind ? { kind } : {}),
+        ...(subject ? { subject } : {}),
+        ...(summaryOnly ? { summaryOnly } : {}),
+      };
       const [briefs, unread] = await Promise.all([
-        deps.briefs.list({ unreadOnly, limit }),
+        deps.briefs.list(listQuery),
         deps.briefs.countUnread
           ? deps.briefs.countUnread()
           : deps.briefs.list({ unreadOnly: true, limit: 10000 }).then((items) => items.length),
       ]);
       const list: BriefList = { briefs, unread };
-      return toolResult(list, renderBriefList(list));
+      return toolResult(list, renderBriefList(list, summaryOnly));
     },
   }),
   defineBuiltinTool({
     name: "ack_briefs",
     annotations: WRITE,
-    description: "Mark briefs as read by id, so get_briefs stops returning them by default. Call after showing a brief to the user. Never deletes anything.",
-    inputShape: { ids: z.array(z.string().trim().min(1)).min(1).max(100).describe("Brief ids, as returned by get_briefs.") },
+    description: "Mark briefs as read by id after showing them to the user. Never deletes anything.",
+    inputShape: { ids: z.array(z.string().trim().min(1)).min(1).max(100).describe("Brief ids from get_briefs.") },
     async execute({ ids }, { deps }) {
       const acknowledged = await deps.briefs.markRead(ids);
       const text = [`Marked ${acknowledged} of ${ids.length} brief${ids.length === 1 ? "" : "s"} as read.`, nextLine(["get_briefs({})"])].join("\n\n");
@@ -292,18 +335,18 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "write_brief",
     annotations: WRITE,
     description:
-      "Record a routine's finished output as a durable brief that get_briefs will surface. Idempotent on idempotencyKey — a retried call with the same key is a no-op, so always call it even when unsure if this is a repeat. Use this to file playbook output, not for ad-hoc notes (use remember for those).",
+      "File a routine's output as a durable brief surfaced by get_briefs. Idempotent on idempotencyKey (a repeat is a no-op). Use remember/memory for notes instead.",
     inputShape: {
       kind: z
         .string()
         .trim()
         .max(40)
         .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'kind must be a kebab-case slug, e.g. "forum-brief".')
-        .describe('Kebab-case label for what wrote this, e.g. "weekly-plan" or "forum-brief".'),
-      subject: z.string().trim().min(1).max(200).describe("What this brief is about, e.g. an ISO week or a course code."),
+        .describe('Kebab-case slug, e.g. "weekly-plan" or "forum-brief".'),
+      subject: z.string().trim().min(1).max(200).describe("ISO week, course code, or date."),
       title: z.string().trim().min(1).max(200),
-      body: z.string().min(1).max(20000).describe("Markdown body, shown in full by get_briefs."),
-      idempotencyKey: z.string().trim().min(1).max(200).describe("Stable across retries of the same run (e.g. the ISO week or a cursor value). A repeat is a no-op."),
+      body: z.string().min(1).max(20000).describe("Markdown body."),
+      idempotencyKey: z.string().trim().min(1).max(200).describe("Stable retry key (e.g. ISO week or cursor)."),
     },
     async execute({ kind, subject, title, body, idempotencyKey }, { deps }) {
       const brief = await deps.briefs.insert({ id: routineBriefId(kind, idempotencyKey), kind, subject, title, body });
@@ -315,28 +358,53 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "changes_since",
     annotations: READ_ONLY,
     description:
-      "Page through what changed since a cursor: new items, deadline/state/grade/content changes, staff notices. Omit cursor for the latest 20 changes. Pass the returned nextCursor back to page forward. Do not use for current state — use course/life/upcoming for that.",
+      "Page changes since a cursor (new items, deadline/state/grade/content changes, staff notices). Omit cursor for the latest 20; pass nextCursor to page forward. Use course/life/upcoming for current state.",
     inputShape: {
-      cursor: z.string().trim().regex(/^\d+$/).optional().describe("The nextCursor from a previous call. Omit on the first call."),
+      cursor: z.string().trim().regex(/^\d+$/).optional().describe("nextCursor from a previous call."),
       limit: z.number().int().positive().max(500).optional().default(100),
-      course: z.string().trim().min(1).optional().describe('Unit code, e.g. "FIT3175", to only see that course\'s changes.'),
-      types: z.array(z.string().trim().min(1)).optional().describe('Restrict to these change types, e.g. ["deadline.changed","notice.posted"]. Legacy type names also work.'),
+      course: z.string().trim().min(1).optional().describe('Unit code, e.g. "FIT3175".'),
+      types: z.array(z.string().trim().min(1)).optional().describe('Change types, e.g. ["deadline.changed","notice.posted"].'),
+      since: z
+        .string()
+        .trim()
+        .regex(
+          /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/,
+          'since must be an ISO 8601 date ("YYYY-MM-DD") or timestamp with timezone (e.g. "2026-10-28T00:00:00.000Z").',
+        )
+        .refine((v) => parseSinceIso(v) !== null, "since must be a valid calendar date and ISO 8601 timestamp.")
+        .optional()
+        .describe('ISO date/timestamp lower bound (e.g. "2026-10-28" or "2026-10-28T00:00:00.000Z") to preserve a catch-up window while paging.'),
+      fullDiff: z.boolean().optional().describe("true to render full unclipped before/after text on content.changed events."),
     },
     _meta: widgetToolMeta("changesFeed"),
-    async execute({ cursor, limit, course, types }, { deps }) {
-      const [page, tz] = await Promise.all([deps.repo.changesSince({ cursor, limit, course, types }), timezoneOf(deps)]);
-      return toolResult(page, renderChangesPage(page, tz));
+    async execute({ cursor, limit, course, types, since, fullDiff }, { deps }) {
+      const sinceIso = since ? parseSinceIso(since)! : undefined;
+      const effectiveCursor = cursor === undefined && sinceIso ? "0" : cursor;
+      const [page, tz] = await Promise.all([
+        deps.repo.changesSince({ cursor: effectiveCursor, limit, course, types, ...(sinceIso ? { since: sinceIso } : {}) }),
+        timezoneOf(deps),
+      ]);
+      return toolResult(page, renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) }));
     },
   }),
   defineBuiltinTool({
     name: "course",
     annotations: READ_ONLY,
     description:
-      "Get one course's assignment buckets (with due dates, submission state, staff answers) and general notices, resolved from a unit code. Returns ambiguous:true with every match when more than one offering fits — never guesses. Do not use for non-course items — use life() for those.",
-    inputShape: { code: z.string().trim().min(1).max(20).describe('A unit code, e.g. "FIT3175".') },
+      "Get one course's assignment buckets (due dates, state, staff answers) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
+    inputShape: {
+      code: z.string().trim().min(1).max(20).describe('Unit code, e.g. "FIT3175".'),
+      detail: z.enum(["summary", "full"]).optional().describe('"summary" (default) caps noisy student threads per bucket while keeping all assessments & staff posts; "full" returns all items.'),
+      limitPerBucket: z.number().int().positive().max(200).optional().describe("Max items per bucket (default 12 in summary, 200 in full)."),
+    },
     _meta: widgetToolMeta("courseView"),
-    async execute({ code }, { deps, now, getMemoryViews }) {
-      const [view, tz, memoryViews] = await Promise.all([deps.repo.course(code), timezoneOf(deps), getMemoryViews()]);
+    async execute({ code, detail, limitPerBucket }, { deps, now, getMemoryViews }) {
+      const options = detail !== undefined || limitPerBucket !== undefined ? { detail, limitPerBucket } : undefined;
+      const [view, tz, memoryViews] = await Promise.all([
+        options ? deps.repo.course(code, options) : deps.repo.course(code),
+        timezoneOf(deps),
+        getMemoryViews(),
+      ]);
       let text = renderCourseView(view, tz);
       if (view.code && !view.ambiguous) {
         const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [view.code], now(), { limit: 3 });
@@ -348,10 +416,17 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
   defineBuiltinTool({
     name: "life",
     annotations: READ_ONLY,
-    description: "Get non-course items grouped into life/events, life/admin, life/other, plus anything not yet labelled. Do not use for course work — use course(code) for that.",
-    inputShape: {},
-    async execute(_args, { deps }) {
-      const [view, tz] = await Promise.all([deps.repo.life(), timezoneOf(deps)]);
+    description: "Get non-course items in life/events, life/admin, life/other plus unlabelled items. Use course(code) for course work.",
+    inputShape: {
+      detail: z.enum(["summary", "full"]).optional().describe('"summary" (default) or "full".'),
+      limitPerBucket: z.number().int().positive().max(200).optional().describe("Max items per bucket."),
+    },
+    async execute({ detail, limitPerBucket }, { deps }) {
+      const options = detail !== undefined || limitPerBucket !== undefined ? { detail, limitPerBucket } : undefined;
+      const [view, tz] = await Promise.all([
+        options ? deps.repo.life(options) : deps.repo.life(),
+        timezoneOf(deps),
+      ]);
       return toolResult(view, renderLifeView(view, tz));
     },
   }),
@@ -359,12 +434,12 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "search_items",
     annotations: READ_ONLY,
     description:
-      "Full-text search item titles and bodies across every source, with automatic cross-lingual expansion (Chinese/Japanese/Korean/synonym queries match English Moodle/Ed items). Use to find a specific item by name when you don't already have its course or a due-date window. For deadlines use upcoming instead.",
+      "Full-text search item titles and bodies across every source, with cross-lingual expansion (Chinese/Japanese/Korean queries match English items). Use to find a specific item; use upcoming for deadlines.",
     inputShape: {
       query: z.string().trim().min(1).max(200),
-      kind: z.string().trim().min(1).optional().describe('Restrict to one kind, e.g. "assessment" or "thread".'),
+      kind: z.string().trim().min(1).optional().describe('e.g. "assessment" or "thread".'),
       course: z.string().trim().min(1).optional(),
-      since: z.string().trim().min(1).optional().describe("ISO timestamp; only items at or after this."),
+      since: z.string().trim().min(1).optional().describe("ISO timestamp lower bound."),
       limit: z.number().int().positive().max(100).optional().default(20),
     },
     _meta: widgetToolMeta("deadlineTimeline"),
@@ -378,20 +453,18 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "upcoming",
     annotations: READ_ONLY,
     description:
-      'List items with a deadline in the next N days across every course, ordered by due date. Set includeOverdue to also see missed deadlines from the last 90 days. Use this for "what\'s due" questions rather than searching each course individually.',
+      "List items with a deadline in the next N days ordered by due date. Set includeOverdue:true for missed deadlines up to 90 days back.",
     inputShape: {
       days: z.number().int().positive().max(180).optional().default(14),
       course: z.string().trim().min(1).optional(),
       includeOverdue: z.boolean().optional().default(false),
+      limit: z.number().int().positive().max(200).optional().describe("Max items to return (default 200)."),
     },
     _meta: widgetToolMeta("deadlineTimeline"),
-    async execute({ days, course, includeOverdue }, { deps, now, getMemoryViews }) {
+    async execute({ days, course, includeOverdue, limit }, { deps, now, getMemoryViews }) {
       const currentNow = now();
-      const [items, tz, memoryViews] = await Promise.all([
-        deps.repo.upcoming({ days, course, includeOverdue, now: currentNow }),
-        timezoneOf(deps),
-        getMemoryViews(),
-      ]);
+      const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow };
+      const [items, tz, memoryViews] = await Promise.all([deps.repo.upcoming(query), timezoneOf(deps), getMemoryViews()]);
       const list: ItemList = { query: null, items };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
@@ -404,7 +477,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "get_plan",
     annotations: READ_ONLY,
     description:
-      'Read the saved plan for a week or one assignment. subject is an ISO week like "2026-W39" for kind "weekly", or exactly "<source>:<itemId>" for kind "assignment" (matching what upcoming/search_items return). A null plan means none exists yet — not an error.',
+      'Read a saved weekly (subject: ISO week like "2026-W39") or assignment (subject: "<source>:<itemId>") plan. Null means none exists yet.',
     inputShape: { kind: z.enum(["weekly", "assignment"]), subject: z.string().trim().min(1).max(200) },
     _meta: widgetToolMeta("planChecklist"),
     async execute({ kind, subject }, { deps }) {
@@ -417,17 +490,29 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "save_plan",
     annotations: WRITE,
     description:
-      'Save or overwrite the plan for a week or one assignment. Replaces the whole content — call get_plan first if you want to edit rather than replace. content is markdown; use GitHub task syntax ("- [ ] text") for checklist lines.',
+      'Save or replace a weekly/assignment markdown plan (use GitHub "- [ ] task" checklist lines). Call get_plan first if editing an existing plan; pass ifAbsent:true to atomically create only when no plan exists yet.',
     inputShape: {
       kind: z.enum(["weekly", "assignment"]),
       subject: z.string().trim().min(1).max(200),
       content: z.string().min(1).max(20000),
+      ifAbsent: z.boolean().optional().describe("true to create atomically only when no plan exists yet (preserves any existing plan untouched)."),
     },
     _meta: widgetToolMeta("planChecklist"),
-    async execute({ kind, subject, content }, { deps }) {
-      const plan = await deps.repo.savePlan(kind, subject, content);
-      const result: PlanResult = { plan };
-      const text = [`Saved ${kind} plan for "${subject}" (updated ${plan.updatedAt}).`, plan.content, nextLine([`get_plan({kind:"${kind}", subject:"${subject}"})`])].join("\n\n");
+    async execute({ kind, subject, content, ifAbsent }, { deps }) {
+      const saved = ifAbsent
+        ? await deps.repo.savePlan(kind, subject, content, { ifAbsent: true })
+        : await deps.repo.savePlan(kind, subject, content);
+      const created = saved.created !== false;
+      const plan = { kind: saved.kind, subject: saved.subject, content: saved.content, updatedAt: saved.updatedAt };
+      const result: PlanResult & { created?: boolean } = ifAbsent ? { plan, created } : { plan };
+      const lineCount = plan.content.split("\n").length;
+      const summary = created
+        ? `Saved ${kind} plan for "${subject}" (${plan.content.length} chars, ${lineCount} line${lineCount === 1 ? "" : "s"}, updated ${plan.updatedAt}).`
+        : `Existing ${kind} plan for "${subject}" preserved untouched (updated ${plan.updatedAt}; ifAbsent:true skipped overwrite).`;
+      const text = [
+        summary,
+        nextLine([`get_plan({kind:"${kind}", subject:"${subject}"})`]),
+      ].join("\n\n");
       return toolResult(result, text);
     },
   }),
@@ -435,7 +520,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "remember",
     annotations: WRITE,
     description:
-      'Save a verbatim correction or standing preference for future structured output (e.g. "FIT2099 quizzes don\'t count toward the final grade"). Stored zero-LLM, exactly as written, and surfaced back via run_playbook\'s corrections. Not for one-off facts — only durable rules.',
+      'Save a verbatim standing rule or correction (e.g. "FIT2099 quizzes don\'t count"). Surfaced via run_playbook corrections. Use memory() for profile/notes.',
     inputShape: { text: z.string().trim().min(1).max(500) },
     async execute({ text }, { deps, now, who, getFeedback, invalidateMemoryViews }) {
       const feedback = await getFeedback();
@@ -455,7 +540,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "label_items",
     annotations: WRITE,
     description:
-      'Assign items to buckets: "course/<CODE>/<assignment-slug>", "course/<CODE>/general", "life/events", "life/admin", or "life/other". Use for items course() or life() returned as unlabeled. Never guess a course for something ambiguous — leave it out of the batch instead.',
+      'Assign unlabelled items to "course/<CODE>/<slug>", "course/<CODE>/general", "life/events", "life/admin", or "life/other". Never guess ambiguous courses.',
     inputShape: {
       items: z
         .array(
@@ -478,7 +563,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
   defineBuiltinTool({
     name: "status",
     annotations: READ_ONLY,
-    description: "Report each source's last sync time and error, whether the scheduler is running, the latest changes_since cursor, and the configured timezone. Use to explain stale or missing data.",
+    description: "Report per-source last sync time/error, scheduler state, latest cursor, and timezone. Use to diagnose stale or missing data.",
     inputShape: {},
     _meta: widgetToolMeta("connectionStatus"),
     async execute(_args, { deps }) {
@@ -528,7 +613,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const currentNow = now();
       if (snapshot) {
         const [views, feedback, focus, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), focusCourses(deps.repo, currentNow), timezoneOf(deps)]);
-        return toolResult({ memory: views, undoneByUser: feedback.rejections }, [sessionHeader(currentNow, tz).split("\n")[0]!, memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus)].join("\n\n"));
+        return toolResult({ memory: views, undoneByUser: feedback.rejections }, [`Now: ${formatLocalNow(currentNow, tz)}.`, memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus, lastMemoryEdit(views, feedback.lastPanelEditAt))].join("\n\n"));
       }
       const [allViews, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
       const courseUpper = course?.trim().toUpperCase() || null;
@@ -705,11 +790,11 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "run_playbook",
     annotations: READ_ONLY,
     description:
-      "Fetch a playbook's procedure text plus the data it needs, already queried. Follow the returned instructions yourself, then call write_brief/save_plan/label_items/memory as the procedure says — unicorn runs no model and takes no further action on its own. Playbooks: weekly-plan, decompose-assignment, forum-brief, triage, onboard (cold start: get to know the user), catch-up (what they missed while away; optional since), exam-prep (revision plan for one unit; needs course), consolidate (tidy memory: merge duplicates, retire stale and finished entries).",
+      "Fetch a playbook procedure plus prefetched data; follow the steps and write back via write_brief/save_plan/label_items/memory. Names: weekly-plan, decompose-assignment, forum-brief (opt course), triage, onboard, catch-up (opt since), exam-prep (req course), consolidate (tidy memory: merge duplicates, retire stale and finished entries).",
     inputShape: {
       name: z.enum(PLAYBOOK_NAMES as [PlaybookName, ...PlaybookName[]]),
-      course: z.string().trim().min(1).max(20).optional().describe('exam-prep: the unit code, e.g. "FIT2004".'),
-      since: z.string().trim().min(1).max(40).optional().describe("catch-up: ISO date the user was away from."),
+      course: z.string().trim().min(1).max(64).optional().describe('exam-prep (required) / forum-brief (optional): unit code or offering, e.g. "FIT2004" or "FIT2004_S2_2026".'),
+      since: z.string().trim().min(1).max(40).optional().describe("catch-up: ISO date away from."),
     },
     async execute({ name, course, since }, { deps, now }) {
       const playbook = PLAYBOOKS.find((candidate) => candidate.id === name);
@@ -718,6 +803,9 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       }
       if (name === "exam-prep" && !course) {
         return errorResult("missing_argument", "exam-prep needs a course.", 'run_playbook({name:"exam-prep", course:"FIT2004"})');
+      }
+      if (name === "catch-up" && since && !parseSinceIso(since)) {
+        return errorResult("invalid_argument", `Invalid ISO date/timestamp for since: "${since}".`, 'Use YYYY-MM-DD or an ISO 8601 timestamp with timezone, e.g. "2026-10-28".');
       }
       const currentNow = now();
       const [tz, corrections] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory)]);
@@ -748,12 +836,35 @@ interface StaticMcpCatalog {
 
 let staticCatalog: StaticMcpCatalog | null = null;
 
+function stripSchemaMeta(schema: Record<string, unknown>): Record<string, unknown> {
+  if (!("$schema" in schema)) return schema;
+  const { $schema: _ignored, ...rest } = schema;
+  return rest;
+}
+
+function stripToolsListSchema(server: McpServer): void {
+  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (...args: unknown[]) => Promise<unknown>> })._requestHandlers;
+  const orig = handlers?.get("tools/list");
+  if (!orig) return;
+  handlers!.set("tools/list", async (...args: unknown[]) => {
+    const res = (await orig(...args)) as { tools?: Array<{ inputSchema?: Record<string, unknown> }> };
+    if (Array.isArray(res?.tools)) {
+      for (const tool of res.tools) {
+        if (tool.inputSchema && "$schema" in tool.inputSchema) {
+          tool.inputSchema = stripSchemaMeta(tool.inputSchema);
+        }
+      }
+    }
+    return res;
+  });
+}
+
 function getStaticCatalog(): StaticMcpCatalog {
   if (staticCatalog) return staticCatalog;
   const builtinTools = BUILTIN_TOOL_SPECS.map((spec) => ({
     name: spec.name,
     description: spec.description,
-    inputSchema: z.toJSONSchema(spec.validator, { target: "draft-7", io: "input" }),
+    inputSchema: stripSchemaMeta(z.toJSONSchema(spec.validator, { target: "draft-7", io: "input" }) as Record<string, unknown>),
     annotations: spec.annotations,
     execution: { taskSupport: "forbidden" },
     ...(spec._meta ? { _meta: spec._meta } : {}),
@@ -1022,7 +1133,13 @@ export async function handleDoorStatelessRequest(
     }
     const requestedVersion = parsedInit.data.params.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOL_SET.has(requestedVersion) ? requestedVersion : LATEST_PROTOCOL_VERSION;
-    const [memoryViews, feedback, focus, tz] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now()), timezoneOf(deps)]);
+    const [memoryViews, feedback, unreadBriefs, focus, tz] = await Promise.all([
+      ctx.getMemoryViews(),
+      ctx.getFeedback(),
+      deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
+      focusCourses(deps.repo, ctx.now()),
+      timezoneOf(deps),
+    ]);
     return jsonRpcResultResponse(id, {
       protocolVersion,
       capabilities: {
@@ -1031,7 +1148,7 @@ export async function handleDoorStatelessRequest(
         resources: { listChanged: true },
       },
       serverInfo: { name: "unicorn-door", version: "0.4.0" },
-      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus, tz),
+      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt }),
     });
   }
 
@@ -1201,10 +1318,16 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   const needsInstructions = !deps.rpcMethod || deps.rpcMethod === "initialize";
   let server: McpServer;
   if (needsInstructions) {
-    const [memoryViews, feedback, focus, tz] = await Promise.all([ctx.getMemoryViews(), ctx.getFeedback(), focusCourses(deps.repo, ctx.now()), timezoneOf(deps)]);
+    const [memoryViews, feedback, unreadBriefs, focus, tz] = await Promise.all([
+      ctx.getMemoryViews(),
+      ctx.getFeedback(),
+      deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
+      focusCourses(deps.repo, ctx.now()),
+      timezoneOf(deps),
+    ]);
     server = new McpServer(
       { name: "unicorn-door", version: "0.4.0" },
-      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, focus, tz) },
+      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt }) },
     );
   } else {
     server = new McpServer({ name: "unicorn-door", version: "0.4.0" });
@@ -1244,6 +1367,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   if (needsUserTools && deps.db) {
     await registerUserTools(server, { db: deps.db });
   }
+  stripToolsListSchema(server);
 
   return server;
 }
@@ -1284,20 +1408,38 @@ async function timezoneOf(deps: DoorDeps): Promise<string> {
   return (await deps.settings.get()).timezone;
 }
 
-const localFormatters = new Map<string, Intl.DateTimeFormat>();
+const localPartFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function withLocal(iso: string | null, tz: string): string {
   if (!iso) {
     return "none";
   }
   try {
-    let formatter = localFormatters.get(tz);
+    let formatter = localPartFormatters.get(tz);
     if (!formatter) {
-      formatter = new Intl.DateTimeFormat("en-AU", { timeZone: tz, dateStyle: "medium", timeStyle: "short" });
-      if (localFormatters.size < 128) localFormatters.set(tz, formatter);
+      formatter = new Intl.DateTimeFormat("en-AU", {
+        timeZone: tz,
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      if (localPartFormatters.size < 128) localPartFormatters.set(tz, formatter);
     }
-    const local = formatter.format(new Date(iso));
-    return `${iso} (${local})`;
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+      return iso;
+    }
+    const parts = Object.fromEntries(formatter.formatToParts(date).map((p) => [p.type, p.value]));
+    const utcDate = iso.slice(0, 10);
+    const localIso = localDateParts(date, tz).date;
+    const weekday = parts.weekday ?? "";
+    const hhmm = `${parts.hour ?? "00"}:${parts.minute ?? "00"}`;
+    const localLabel = localIso === utcDate ? `${weekday} ${hhmm}` : `${weekday} ${parts.day} ${parts.month} ${hhmm}`;
+    return `${utcDate} (${localLabel.trim()})`;
   } catch {
     return iso;
   }
@@ -1305,7 +1447,7 @@ function withLocal(iso: string | null, tz: string): string {
 
 // --- item / bucket rendering -------------------------------------------------
 
-function itemLine(item: ItemSummary, tz: string): string {
+function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean } = {}): string {
   const bits = [`[${item.source}:${item.itemId}] ${item.title}`];
   if (item.dueAt) {
     bits.push(`due ${withLocal(item.dueAt, tz)}`);
@@ -1313,10 +1455,12 @@ function itemLine(item: ItemSummary, tz: string): string {
   if (item.state) {
     bits.push(`state: ${item.state}`);
   }
-  if (item.bucket) {
-    bits.push(item.bucket);
-  } else if (item.unlabeled) {
-    bits.push("unlabeled");
+  if (!options.hideBucket) {
+    if (item.bucket) {
+      bits.push(item.bucket);
+    } else if (item.unlabeled) {
+      bits.push("unlabeled");
+    }
   }
   if (item.staff) {
     bits.push("staff");
@@ -1358,7 +1502,7 @@ function upcomingNextSuggestions(items: ItemSummary[]): string[] {
   return due ? [`run_playbook({name:"decompose-assignment"})`, `course({code:"${due.course ?? ""}"})`].filter((s) => !s.includes('""')) : [`course({code:"${items[0]!.course ?? ""}"})`];
 }
 
-function renderBucketGroup(group: BucketGroup, tz: string): string[] {
+function renderBucketGroup(group: BucketGroup, tz: string, courseCode?: string | null): string[] {
   const header = [`## ${group.label}`];
   if (group.dueAt) {
     header.push(`due ${withLocal(group.dueAt, tz)}`);
@@ -1371,7 +1515,11 @@ function renderBucketGroup(group: BucketGroup, tz: string): string[] {
     lines.push("Nothing here.");
   } else {
     for (const item of group.items) {
-      lines.push(itemLine(item, tz));
+      lines.push(itemLine(item, tz, { hideBucket: true }));
+    }
+    if (group.omittedCount && group.omittedCount > 0) {
+      const expandHint = courseCode ? `course({code:"${courseCode}", detail:"full"})` : `life({detail:"full"})`;
+      lines.push(`… ${group.omittedCount} older item${group.omittedCount === 1 ? "" : "s"} omitted (${expandHint} or search_items to inspect)`);
     }
   }
   return lines;
@@ -1382,8 +1530,9 @@ function renderCourseView(view: CourseView, tz: string): string {
     return [`No course matches "${view.query}".`, nextLine([`search_items({query:"${view.query}"})`])].join("\n");
   }
   if (view.ambiguous) {
-    const lines = [`"${view.query}" is ambiguous — ${view.matches.length} offerings matched, none resolved as current:`];
-    for (const match of view.matches) {
+    const matches = view.matches ?? [];
+    const lines = [`"${view.query}" is ambiguous — ${matches.length} offerings matched, none resolved as current:`];
+    for (const match of matches) {
       lines.push(`- [${match.source}:${match.itemId}] ${match.title}${match.term ? ` (${match.term})` : ""}`);
     }
     lines.push(nextLine([`search_items({query:"${view.code ?? view.query}"})`]));
@@ -1394,12 +1543,12 @@ function renderCourseView(view: CourseView, tz: string): string {
     lines.push("No labelled items yet.");
   }
   for (const group of view.buckets) {
-    lines.push(...renderBucketGroup(group, tz));
+    lines.push(...renderBucketGroup(group, tz, view.code));
   }
   if (view.unlabeled.length > 0) {
     lines.push(`## Unlabeled (${view.unlabeled.length})`);
     for (const item of view.unlabeled) {
-      lines.push(itemLine(item, tz));
+      lines.push(itemLine(item, tz, { hideBucket: true }));
     }
   }
   const next = [`upcoming({course:"${view.code}"})`];
@@ -1418,7 +1567,7 @@ function renderLifeView(view: LifeView, tz: string): string {
   if (view.unlabeled.length > 0) {
     lines.push(`## Unlabeled (${view.unlabeled.length})`);
     for (const item of view.unlabeled) {
-      lines.push(itemLine(item, tz));
+      lines.push(itemLine(item, tz, { hideBucket: true }));
     }
   }
   const next = view.unlabeled.length > 0 ? [`run_playbook({name:"triage"})`, `label_items({items:[...]})`] : [`changes_since({})`];
@@ -1428,7 +1577,386 @@ function renderLifeView(view: LifeView, tz: string): string {
 
 // --- changes_since rendering -------------------------------------------------
 
-function changeLine(event: ChangeEvent, tz: string): string {
+const ISO_SINCE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+function parseSinceIso(value: string): string | null {
+  const trimmed = value.trim();
+  if (!ISO_SINCE_RE.test(trimmed)) return null;
+  const [y, m, d] = trimmed.slice(0, 10).split("-").map(Number) as [number, number, number];
+  const dateCheck = new Date(Date.UTC(y, m - 1, d));
+  if (dateCheck.getUTCFullYear() !== y || dateCheck.getUTCMonth() + 1 !== m || dateCheck.getUTCDate() !== d) {
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+const CONTENT_DIFF_SHORT_LIMIT = 280;
+const CONTENT_DIFF_EXCERPT_LIMIT = 240;
+const CONTENT_DIFF_LEAD_CONTEXT = 60;
+const CONTENT_DIFF_HUNK_SIDE_LIMIT = 220;
+const CONTENT_DIFF_TOTAL_BUDGET = 520;
+const MYERS_MAX_D = 64;
+const MYERS_MAX_SEGMENTS = 1500;
+
+interface DiffHunk {
+  before: string;
+  after: string;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function safeSlice(text: string, start: number, end: number): string {
+  let s = Math.max(0, Math.min(text.length, start));
+  let e = Math.max(s, Math.min(text.length, end));
+  if (s > 0 && s < text.length && isLowSurrogate(text.charCodeAt(s)) && isHighSurrogate(text.charCodeAt(s - 1))) {
+    s -= 1;
+  }
+  if (e > s && e < text.length && isHighSurrogate(text.charCodeAt(e - 1)) && isLowSurrogate(text.charCodeAt(e))) {
+    e -= 1;
+  }
+  return text.slice(s, e);
+}
+
+function safeClip(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 1) return "…";
+  return `${safeSlice(text, 0, maxChars - 1)}…`;
+}
+
+function safeTailClip(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 1) return "…";
+  return `…${safeSlice(text, text.length - (maxChars - 1), text.length)}`;
+}
+
+function collapseWs(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function splitSentences(text: string): string[] {
+  return collapseWs(text)
+    .split(/(?<=[.!?])\s+|(?<=[。！？])\s*/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+}
+
+function splitDiffSegments(beforeRaw: string, afterRaw: string): { a: string[]; b: string[]; joiner: string; wordLevel: boolean } {
+  if (/\r?\n/.test(beforeRaw) || /\r?\n/.test(afterRaw)) {
+    const a = beforeRaw.split(/\r?\n/).map(collapseWs).filter((line) => line.length > 0);
+    const b = afterRaw.split(/\r?\n/).map(collapseWs).filter((line) => line.length > 0);
+    return { a, b, joiner: "\n", wordLevel: false };
+  }
+  const aSent = splitSentences(beforeRaw);
+  const bSent = splitSentences(afterRaw);
+  if (aSent.length > 1 || bSent.length > 1) {
+    return { a: aSent, b: bSent, joiner: " ", wordLevel: false };
+  }
+  const aWords = collapseWs(beforeRaw).split(" ").filter(Boolean);
+  const bWords = collapseWs(afterRaw).split(" ").filter(Boolean);
+  if (aWords.length > 1 || bWords.length > 1) {
+    return { a: aWords, b: bWords, joiner: " ", wordLevel: true };
+  }
+  return { a: [collapseWs(beforeRaw)], b: [collapseWs(afterRaw)], joiner: " ", wordLevel: false };
+}
+
+// Computes contiguous changed hunks between two segment arrays using Myers O((N+M)D) diff.
+// Returns null if edit distance exceeds MYERS_MAX_D or input exceeds MYERS_MAX_SEGMENTS.
+function diffSegmentHunks(a: string[], b: string[], joiner: string, contextSegments = 0): DiffHunk[] | null {
+  let start = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (start < minLen && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  if (start === endA && start === endB) return [];
+
+  const sa = a.slice(start, endA);
+  const sb = b.slice(start, endB);
+  const n = sa.length;
+  const m = sb.length;
+  if (n + m > MYERS_MAX_SEGMENTS) return null;
+
+  const ops: Array<{ op: "eq" | "del" | "ins"; text: string }> = [];
+  if (n === 0 || m === 0) {
+    for (const text of sa) ops.push({ op: "del", text });
+    for (const text of sb) ops.push({ op: "ins", text });
+  } else {
+    const maxD = Math.min(MYERS_MAX_D, n + m);
+    const offset = maxD;
+    const v = new Int32Array(2 * maxD + 1);
+    const trace: Int32Array[] = [];
+
+    let foundD = -1;
+    outer: for (let d = 0; d <= maxD; d += 1) {
+      trace.push(v.slice());
+      for (let k = -d; k <= d; k += 2) {
+        let x: number;
+        if (k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)) {
+          x = v[offset + k + 1]!;
+        } else {
+          x = v[offset + k - 1]! + 1;
+        }
+        let y = x - k;
+        while (x < n && y < m && sa[x] === sb[y]) {
+          x += 1;
+          y += 1;
+        }
+        v[offset + k] = x;
+        if (x >= n && y >= m) {
+          foundD = d;
+          break outer;
+        }
+      }
+    }
+    if (foundD === -1) return null;
+
+    let x = n;
+    let y = m;
+    for (let d = foundD; d > 0; d -= 1) {
+      const prevV = trace[d]!;
+      const k = x - y;
+      const prevK = k === -d || (k !== d && prevV[offset + k - 1]! < prevV[offset + k + 1]!) ? k + 1 : k - 1;
+      const prevX = prevV[offset + prevK]!;
+      const prevY = prevX - prevK;
+      while (x > prevX && y > prevY) {
+        ops.push({ op: "eq", text: sa[x - 1]! });
+        x -= 1;
+        y -= 1;
+      }
+      if (x === prevX) {
+        ops.push({ op: "ins", text: sb[y - 1]! });
+        y -= 1;
+      } else {
+        ops.push({ op: "del", text: sa[x - 1]! });
+        x -= 1;
+      }
+    }
+    while (x > 0 && y > 0) {
+      ops.push({ op: "eq", text: sa[x - 1]! });
+      x -= 1;
+      y -= 1;
+    }
+    ops.reverse();
+  }
+
+  // Group consecutive del/ins ops into distinct hunks (attaching tiny neighbor context on word-level diffs).
+  const fullOps: Array<{ op: "eq" | "del" | "ins"; text: string }> = [
+    ...(contextSegments > 0 ? a.slice(Math.max(0, start - contextSegments), start).map((text) => ({ op: "eq" as const, text })) : []),
+    ...ops,
+    ...(contextSegments > 0 ? a.slice(endA, Math.min(a.length, endA + contextSegments)).map((text) => ({ op: "eq" as const, text })) : []),
+  ];
+
+  const hunks: DiffHunk[] = [];
+  let idx = 0;
+  while (idx < fullOps.length) {
+    if (fullOps[idx]!.op === "eq") {
+      idx += 1;
+      continue;
+    }
+    const hunkStart = idx;
+    const delBuf: string[] = [];
+    const insBuf: string[] = [];
+    while (idx < fullOps.length && fullOps[idx]!.op !== "eq") {
+      if (fullOps[idx]!.op === "del") delBuf.push(fullOps[idx]!.text);
+      else insBuf.push(fullOps[idx]!.text);
+      idx += 1;
+    }
+    const hunkEnd = idx;
+    let lead = "";
+    let trail = "";
+    if (contextSegments > 0) {
+      const pre: string[] = [];
+      for (let p = hunkStart - 1; p >= Math.max(0, hunkStart - contextSegments) && fullOps[p]!.op === "eq"; p -= 1) {
+        pre.unshift(safeTailClip(fullOps[p]!.text, 20));
+      }
+      const post: string[] = [];
+      for (let p = hunkEnd; p < Math.min(fullOps.length, hunkEnd + contextSegments) && fullOps[p]!.op === "eq"; p += 1) {
+        post.push(safeClip(fullOps[p]!.text, 20));
+      }
+      lead = pre.length > 0 ? `${pre.join(joiner)}${joiner}` : "";
+      trail = post.length > 0 ? `${joiner}${post.join(joiner)}` : "";
+    }
+    hunks.push({
+      before: `${lead}${delBuf.join(joiner)}${trail}`.trim(),
+      after: `${lead}${insBuf.join(joiner)}${trail}`.trim(),
+    });
+  }
+  return hunks;
+}
+
+function trimLongHunk(before: string, after: string): { before: string; after: string; clipped: boolean } {
+  if (before.length <= CONTENT_DIFF_HUNK_SIDE_LIMIT && after.length <= CONTENT_DIFF_HUNK_SIDE_LIMIT) {
+    return { before, after, clipped: false };
+  }
+  const minLen = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < minLen && before.charCodeAt(prefix) === after.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+  if (
+    prefix > 0 &&
+    ((prefix < before.length && isLowSurrogate(before.charCodeAt(prefix)) && isHighSurrogate(before.charCodeAt(prefix - 1))) ||
+      (prefix < after.length && isLowSurrogate(after.charCodeAt(prefix)) && isHighSurrogate(after.charCodeAt(prefix - 1))))
+  ) {
+    prefix -= 1;
+  }
+  let suffix = 0;
+  const maxSuffix = minLen - prefix;
+  while (suffix < maxSuffix && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) {
+    suffix += 1;
+  }
+  if (
+    suffix > 0 &&
+    ((before.length - suffix > 0 &&
+      isHighSurrogate(before.charCodeAt(before.length - suffix - 1)) &&
+      isLowSurrogate(before.charCodeAt(before.length - suffix))) ||
+      (after.length - suffix > 0 &&
+        isHighSurrogate(after.charCodeAt(after.length - suffix - 1)) &&
+        isLowSurrogate(after.charCodeAt(after.length - suffix))))
+  ) {
+    suffix -= 1;
+  }
+  let clipped = false;
+  const sliceSide = (text: string): string => {
+    const diffEnd = text.length - suffix;
+    const start = Math.max(0, prefix - CONTENT_DIFF_LEAD_CONTEXT);
+    const idealEnd = Math.min(text.length, Math.max(diffEnd + CONTENT_DIFF_LEAD_CONTEXT, prefix + CONTENT_DIFF_LEAD_CONTEXT));
+    if (idealEnd - start <= CONTENT_DIFF_HUNK_SIDE_LIMIT) {
+      const slice = safeSlice(text, start, idealEnd);
+      return `${start > 0 ? "…" : ""}${slice}${idealEnd < text.length ? "…" : ""}`;
+    }
+    clipped = true;
+    const half = Math.floor((CONTENT_DIFF_HUNK_SIDE_LIMIT - 5) / 2);
+    const headStart = Math.max(0, prefix - 20);
+    const headEnd = Math.min(text.length, headStart + half);
+    const tailEnd = Math.min(text.length, diffEnd + 20);
+    const tailStart = Math.max(headEnd, tailEnd - half);
+    const headSlice = safeSlice(text, headStart, headEnd);
+    const tailSlice = safeSlice(text, tailStart, tailEnd);
+    return `${headStart > 0 ? "…" : ""}${headSlice} … ${tailSlice}${tailEnd < text.length ? "…" : ""}`;
+  };
+  return { before: sliceSide(before), after: sliceSide(after), clipped };
+}
+
+function focusedBodyDiff(beforeRaw: string, afterRaw: string, fullDiff = false): { rendered: string; deltaTag: string } | null {
+  if (fullDiff) {
+    if (beforeRaw === afterRaw) return null;
+    const rawDelta = afterRaw.length - beforeRaw.length;
+    const rawDeltaTag = rawDelta === 0 ? "" : rawDelta > 0 ? ` (+${rawDelta} chars)` : ` (${rawDelta} chars)`;
+    return { rendered: `${JSON.stringify(beforeRaw)} → ${JSON.stringify(afterRaw)}`, deltaTag: rawDeltaTag };
+  }
+  const beforeNorm = collapseWs(beforeRaw);
+  const afterNorm = collapseWs(afterRaw);
+  if (beforeNorm === afterNorm) return null;
+  const delta = afterNorm.length - beforeNorm.length;
+  const deltaTag = delta === 0 ? "" : delta > 0 ? ` (+${delta} chars)` : ` (${delta} chars)`;
+
+  if (beforeNorm.length <= CONTENT_DIFF_SHORT_LIMIT && afterNorm.length <= CONTENT_DIFF_SHORT_LIMIT) {
+    return { rendered: `${JSON.stringify(beforeNorm)} → ${JSON.stringify(afterNorm)}`, deltaTag };
+  }
+
+  const { a, b, joiner, wordLevel } = splitDiffSegments(beforeRaw, afterRaw);
+  let rawHunks = diffSegmentHunks(a, b, joiner, wordLevel ? 2 : 0);
+
+  // If a multi-line document has a single huge edited paragraph with multiple sentences,
+  // sub-diff that paragraph by sentences so multiple edits inside one line are surfaced distinctly.
+  if (rawHunks && joiner === "\n") {
+    const expanded: DiffHunk[] = [];
+    let failed = false;
+    for (const h of rawHunks) {
+      if (h.before.length > CONTENT_DIFF_HUNK_SIDE_LIMIT || h.after.length > CONTENT_DIFF_HUNK_SIDE_LIMIT) {
+        const subA = splitSentences(h.before);
+        const subB = splitSentences(h.after);
+        if (subA.length > 1 || subB.length > 1) {
+          const sub = diffSegmentHunks(subA, subB, " ", 0);
+          if (sub) {
+            expanded.push(...sub);
+            continue;
+          }
+          failed = true;
+          break;
+        }
+      }
+      expanded.push(h);
+    }
+    if (!failed) rawHunks = expanded;
+  }
+
+  if (!rawHunks || rawHunks.length === 0) {
+    const trimmed = trimLongHunk(beforeNorm, afterNorm);
+    const suffix = trimmed.clipped || !rawHunks ? " … (edit clipped; pass fullDiff:true to inspect)" : "";
+    return { rendered: `${JSON.stringify(trimmed.before)} → ${JSON.stringify(trimmed.after)}${suffix}`, deltaTag };
+  }
+
+  const emittedParts: string[] = [];
+  let usedChars = 0;
+  let anyClipped = false;
+  for (let i = 0; i < rawHunks.length; i += 1) {
+    const trimmed = trimLongHunk(rawHunks[i]!.before, rawHunks[i]!.after);
+    const part = `${JSON.stringify(trimmed.before)} → ${JSON.stringify(trimmed.after)}`;
+    if (i > 0 && usedChars + part.length + 3 > CONTENT_DIFF_TOTAL_BUDGET) {
+      break;
+    }
+    if (trimmed.clipped) anyClipped = true;
+    emittedParts.push(part);
+    usedChars += part.length + (i > 0 ? 3 : 0);
+  }
+  const omitted = rawHunks.length - emittedParts.length;
+  let rendered = emittedParts.join(" | ");
+  if (omitted > 0) {
+    rendered += ` … (+${omitted} more edit hunk${omitted === 1 ? "" : "s"} omitted; pass fullDiff:true to inspect)`;
+  } else if (anyClipped) {
+    rendered += " … (edit clipped; pass fullDiff:true to inspect)";
+  }
+  return { rendered, deltaTag };
+}
+
+function formatContentDiff(before: JsonValue | null, after: JsonValue | null, fullDiff = false): string | null {
+  if (typeof before === "string" || typeof after === "string") {
+    const bStr = typeof before === "string" ? before : "";
+    const aStr = typeof after === "string" ? after : "";
+    const bodyDiff = focusedBodyDiff(bStr, aStr, fullDiff);
+    if (bodyDiff) {
+      return `body${bodyDiff.deltaTag}: ${bodyDiff.rendered}`;
+    }
+    return bStr !== aStr ? "body: formatting/whitespace only" : null;
+  }
+  const bObj = isPlainObject(before) ? before : null;
+  const aObj = isPlainObject(after) ? after : null;
+  if (
+    (!bObj && !aObj) ||
+    (!("title" in (bObj ?? {})) && !("body" in (bObj ?? {})) && !("title" in (aObj ?? {})) && !("body" in (aObj ?? {})))
+  ) {
+    return null;
+  }
+  const parts: string[] = [];
+  const bTitle = typeof bObj?.title === "string" ? bObj.title : null;
+  const aTitle = typeof aObj?.title === "string" ? aObj.title : null;
+  if (bTitle !== aTitle) {
+    parts.push(`title: ${JSON.stringify(bTitle)} → ${JSON.stringify(aTitle)}`);
+  }
+  const bBody = typeof bObj?.body === "string" ? bObj.body : "";
+  const aBody = typeof aObj?.body === "string" ? aObj.body : "";
+  const bodyDiff = focusedBodyDiff(bBody, aBody, fullDiff);
+  if (bodyDiff) {
+    parts.push(`body${bodyDiff.deltaTag}: ${bodyDiff.rendered}`);
+  } else if (parts.length === 0 && bBody !== aBody) {
+    parts.push("body: formatting/whitespace only");
+  }
+  return parts.length > 0 ? parts.join("\n  ") : null;
+}
+
+function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   const bits = [`[${event.source}:${event.itemId}] ${event.type}: ${event.title}`];
   if (event.course) {
     bits.push(event.course);
@@ -1442,24 +1970,44 @@ function changeLine(event: ChangeEvent, tz: string): string {
   }
   let line = `- ${bits.join(" — ")}`;
   if (event.before !== null || event.after !== null) {
-    line += `\n  before: ${JSON.stringify(event.before)} → after: ${JSON.stringify(event.after)}`;
+    if (event.type === "content.changed") {
+      const diff = formatContentDiff(event.before, event.after, fullDiff);
+      if (diff) {
+        line += `\n  ${diff}`;
+      } else if (fullDiff) {
+        line += `\n  before: ${JSON.stringify(event.before)} → after: ${JSON.stringify(event.after)}`;
+      } else {
+        line += `\n  before: ${safeClip(JSON.stringify(event.before), CONTENT_DIFF_EXCERPT_LIMIT)} → after: ${safeClip(JSON.stringify(event.after), CONTENT_DIFF_EXCERPT_LIMIT)}`;
+      }
+    } else {
+      line += `\n  before: ${JSON.stringify(event.before)} → after: ${JSON.stringify(event.after)}`;
+    }
   }
   return line;
 }
 
-function renderChangesPage(page: ChangesPage, tz: string): string {
+function renderChangesPage(
+  page: ChangesPage,
+  tz: string,
+  options: { course?: string; types?: string[]; since?: string; fullDiff?: boolean } = {},
+): string {
   const lines: string[] = [];
   if (page.events.length === 0) {
     lines.push(`No changes since cursor ${page.nextCursor}.`);
   } else {
     lines.push(`${page.events.length} change${page.events.length === 1 ? "" : "s"} up to cursor ${page.nextCursor}:`);
     for (const event of page.events) {
-      lines.push(changeLine(event, tz));
+      lines.push(changeLine(event, tz, Boolean(options.fullDiff)));
     }
   }
   const next: string[] = [];
   if (page.hasMore) {
-    next.push(`changes_since({cursor:"${page.nextCursor}"})`);
+    const nextArgs = [`cursor:"${page.nextCursor}"`];
+    if (options.course) nextArgs.push(`course:${JSON.stringify(options.course)}`);
+    if (options.types && options.types.length > 0) nextArgs.push(`types:${JSON.stringify(options.types)}`);
+    if (options.since) nextArgs.push(`since:${JSON.stringify(options.since)}`);
+    if (options.fullDiff) nextArgs.push("fullDiff:true");
+    next.push(`changes_since({${nextArgs.join(", ")}})`);
   } else {
     const course = page.events.find((event) => event.course)?.course;
     next.push(course ? `course({code:"${course}"})` : `get_briefs({})`);
@@ -1477,20 +2025,27 @@ function indent(text: string): string {
     .join("\n");
 }
 
-function renderBriefLine(brief: Brief): string {
+function renderBriefLine(brief: Brief, summaryOnly = false): string {
   const status = brief.readAt ? `read ${brief.readAt}` : "unread";
-  return `- [${brief.id}] ${brief.title} (${brief.kind}/${brief.subject}, ${status}, created ${brief.createdAt})\n${indent(brief.body)}`;
+  const header = `- [${brief.id}] ${brief.title} (${brief.kind}/${brief.subject}, ${status}, created ${brief.createdAt})`;
+  return summaryOnly || !brief.body ? header : `${header}\n${indent(brief.body)}`;
 }
 
-function renderBriefList(list: BriefList): string {
+function renderBriefList(list: BriefList, summaryOnly = false): string {
   if (list.briefs.length === 0) {
     return [`No briefs (${list.unread} unread overall).`, nextLine([`run_playbook({name:"triage"})`])].join("\n");
   }
   const lines = [`${list.briefs.length} brief${list.briefs.length === 1 ? "" : "s"} shown (${list.unread} unread overall):`];
   for (const brief of list.briefs) {
-    lines.push(renderBriefLine(brief));
+    lines.push(renderBriefLine(brief, summaryOnly));
   }
-  lines.push(nextLine([`ack_briefs({ids:["${list.briefs[0]!.id}"]})`]));
+  lines.push(
+    nextLine(
+      summaryOnly
+        ? [`get_briefs({unreadOnly:true})`, `ack_briefs({ids:["${list.briefs[0]!.id}"]})`]
+        : [`ack_briefs({ids:["${list.briefs[0]!.id}"]})`],
+    ),
+  );
   return lines.join("\n");
 }
 
@@ -1570,6 +2125,27 @@ function subjectOf(item: ItemSummary): string {
   return `${item.source}:${item.itemId}`;
 }
 
+// Canonicalizes a forum-brief scope without collapsing distinct offering qualifiers:
+// "FIT 2004" / "fit-2004" -> "FIT2004", while "FIT2004 S2 2026" / "FIT2004_S2_2026"
+// stays "FIT2004_S2_2026" so S1 and S2 maintain independent cursors.
+function canonicalForumScope(rawCourse: string | undefined): string {
+  const trimmed = rawCourse?.trim() ?? "";
+  if (!trimmed) return "all";
+  const upper = trimmed.toUpperCase();
+  const baseCode = normalizeCourseCode(upper);
+  if (baseCode) {
+    const compact = upper.replace(/[\s_-]+/g, "");
+    if (compact === baseCode) {
+      return baseCode;
+    }
+    const suffix = upper.replace(/^[A-Z]{2,5}[\s_-]?\d{3,5}[A-Z]?/, "").replace(/^[\s_-]+/, "");
+    if (suffix) {
+      return `${baseCode}_${suffix.replace(/[\s_-]+/g, "_")}`;
+    }
+  }
+  return upper.replace(/[\s_-]+/g, "_");
+}
+
 // The forum-brief's cursor lives in its previous brief body, on a trailing
 // machine line `cursor: <n>` (see playbooks/forum-brief.md step 9) — never a
 // separate table, so a fresh unicorn deploy needs no migration to keep paging.
@@ -1585,6 +2161,32 @@ async function correctionLines(memory: MemoryStore): Promise<string[]> {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => line.replace(/^-\s*/, ""));
+}
+
+const SUBMITTED_OR_COMPLETED_STATES = new Set([
+  "submitted",
+  // CanvasPlugin maps submitted-late assessments (`late: true, missing: false`) to "late",
+  // while unsubmitted overdue assignments emit "missing".
+  "late",
+  "graded",
+  "marked",
+  "complete",
+  "completed",
+  "done",
+  "pending_review",
+  "ready_for_feedback",
+  "demonstrate",
+  "signed_off",
+  "passed",
+  "excused",
+  "exempt",
+  "turned_in",
+  "handed_in",
+]);
+
+function isSubmittedOrCompletedState(state: string | null): boolean {
+  if (!state) return false;
+  return SUBMITTED_OR_COMPLETED_STATES.has(state.trim().toLowerCase().replace(/[\s-]+/g, "_"));
 }
 
 async function playbookData(
@@ -1607,16 +2209,25 @@ async function playbookData(
       return record({ isoWeek, upcoming: items, courses, plan });
     }
     case "decompose-assignment": {
-      const items = (await repo.upcoming({ days: 21, includeOverdue: false, now })).filter((item) => ASSESSMENT_KINDS.has(item.kind));
+      const items = (await repo.upcoming({ days: 21, includeOverdue: false, now })).filter(
+        (item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state),
+      );
       const planned = await repo.plannedSubjects("assignment", items.map(subjectOf));
       const candidates = items.filter((item) => !planned.has(subjectOf(item)));
       return record({ candidates });
     }
     case "forum-brief": {
-      const latest = await briefs.latestByKind("forum-brief");
+      const rawCourse = extra.course?.trim() ?? "";
+      const scope = canonicalForumScope(rawCourse);
+      const latest = await briefs.latestByKind("forum-brief", scope);
       const cursor = parseTrailingCursor(latest?.body) ?? "0";
-      const page = await repo.changesSince({ cursor, limit: 200 });
-      return record({ cursor, events: page.events, nextCursor: page.nextCursor, hasMore: page.hasMore });
+      const page = await repo.changesSince({
+        cursor,
+        limit: 200,
+        types: ["notice.posted", "content.changed"],
+        ...(rawCourse ? { course: scope } : {}),
+      });
+      return record({ scope, cursor, events: page.events, nextCursor: page.nextCursor, hasMore: page.hasMore });
     }
     case "triage": {
       const [items, courses] = await Promise.all([repo.unlabeledItems(100), repo.listKnownCourseCodes()]);
@@ -1633,14 +2244,20 @@ async function playbookData(
         repo.upcoming({ days: 21, includeOverdue: false, now }),
       ]);
       const term = views.find((view) => view.target === "term")?.entries ?? [];
-      const memory = Object.fromEntries(views.map((view) => [view.target, view.entries]));
-      return record({ memory, term, status, upcoming, today: localDateParts(now, timeZone) });
+      return record({ term, status, upcoming, today: localDateParts(now, timeZone) });
     }
     case "catch-up": {
-      const latest = await briefs.latestByKind("catch-up");
+      const latest = extra.since ? null : await briefs.latestByKind("catch-up");
       const cursor = parseTrailingCursor(latest?.body);
-      const page = cursor ? await repo.changesSince({ cursor, limit: 300 }) : await repo.changesSince({ limit: 300 });
-      const sinceIso = extra.since ? new Date(extra.since).toISOString() : cursor ? null : new Date(now.getTime() - 14 * 86_400_000).toISOString();
+      const sinceIso = extra.since
+        ? new Date(extra.since).toISOString()
+        : cursor
+          ? null
+          : new Date(now.getTime() - 14 * 86_400_000).toISOString();
+      const page =
+        cursor && !extra.since
+          ? await repo.changesSince({ cursor, limit: 300 })
+          : await repo.changesSince({ cursor: "0", limit: 300, since: sinceIso! });
       const events = sinceIso ? page.events.filter((event) => event.at >= sinceIso) : page.events;
       const [overdue, upcoming] = await Promise.all([
         repo.upcoming({ days: 1, includeOverdue: true, now }).then((items) => items.filter((item) => item.dueAt !== null && item.dueAt < now.toISOString())),
@@ -1651,7 +2268,7 @@ async function playbookData(
     case "exam-prep": {
       const code = extra.course ?? "";
       const queries = ["exam", "final", "test", "revision", "past paper"];
-      const [course, upcoming, ...termHits] = await Promise.all([
+      const [course, rawUpcoming, ...termHits] = await Promise.all([
         repo.course(code),
         repo.upcoming({ days: 120, course: code, includeOverdue: false, now }),
         ...queries.map((query) =>
@@ -1659,15 +2276,33 @@ async function playbookData(
         ),
       ]);
       const seen = new Set<string>();
-      const examItems: ItemSummary[] = [];
+      const rawExamItems: ItemSummary[] = [];
       for (const hits of termHits) {
         for (const item of hits) {
           const key = subjectOf(item);
           if (seen.has(key)) continue;
           seen.add(key);
-          examItems.push(item);
+          rawExamItems.push(item);
         }
       }
+      const courseSnippetByRef = new Map<string, boolean>();
+      for (const group of course.buckets) {
+        for (const item of group.items) courseSnippetByRef.set(subjectOf(item), Boolean(item.snippet));
+      }
+      for (const item of course.unlabeled) courseSnippetByRef.set(subjectOf(item), Boolean(item.snippet));
+      const examItems = rawExamItems.map((item) => {
+        const ref = subjectOf(item);
+        if (!courseSnippetByRef.has(ref)) return item;
+        return {
+          ref,
+          title: item.title,
+          ...(!courseSnippetByRef.get(ref) && item.snippet ? { snippet: item.snippet } : {}),
+        };
+      });
+      const upcoming = rawUpcoming.map((item) => {
+        const ref = subjectOf(item);
+        return courseSnippetByRef.has(ref) ? { ref, title: item.title, dueAt: item.dueAt } : item;
+      });
       return record({ course, examItems, upcoming });
     }
     case "consolidate": {
@@ -1730,8 +2365,42 @@ async function playbookData(
   }
 }
 
+const REDUNDANT_FALSE_KEYS = new Set(["unlabeled", "staff"]);
+
+function compactPlaybookData(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(compactPlaybookData);
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  // Compact content.changed events inside playbook prefetches using the same
+  // focused diff excerpt so edited specs/threads never dump 2x full bodies.
+  const isContentChange = value.type === "content.changed" && ("before" in value || "after" in value);
+  const diffText = isContentChange
+    ? formatContentDiff((value.before ?? null) as JsonValue | null, (value.after ?? null) as JsonValue | null)
+    : null;
+  const fallbackClip = isContentChange && diffText === null;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (val === null || val === undefined || val === "") continue;
+    if (val === false && REDUNDANT_FALSE_KEYS.has(key)) continue;
+    if (key === "matches" && Array.isArray(val) && val.length === 0) continue;
+    if (diffText !== null && (key === "before" || key === "after")) continue;
+    if (fallbackClip && (key === "before" || key === "after")) {
+      out[key] = typeof val === "string" ? safeClip(val, CONTENT_DIFF_EXCERPT_LIMIT) : safeClip(JSON.stringify(val), CONTENT_DIFF_EXCERPT_LIMIT);
+      continue;
+    }
+    out[key] = compactPlaybookData(val);
+  }
+  if (diffText !== null) {
+    out.diff = diffText;
+  }
+  return out;
+}
+
 function renderPlaybookRun(run: PlaybookRun, playbook: Playbook): string {
-  const lines = [`# Playbook: ${playbook.title}`, playbook.procedure, "## Prefetched data", "```json", JSON.stringify(run.data, null, 2), "```"];
+  const lines = [`# Playbook: ${playbook.title}`, playbook.procedure, "## Prefetched data", "```json", JSON.stringify(compactPlaybookData(run.data)), "```"];
   lines.push(run.corrections.length > 0 ? `## Corrections\n${run.corrections.map((line) => `- ${line}`).join("\n")}` : "No corrections recorded.");
   lines.push(nextLine([`write_brief({kind:"${run.name}", subject:"...", title:"...", body:"...", idempotencyKey:"..."})`, `save_plan({kind:"weekly", subject:"...", content:"..."})`]));
   return lines.join("\n\n");

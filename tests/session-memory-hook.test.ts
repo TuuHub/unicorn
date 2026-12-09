@@ -27,7 +27,7 @@ function reply(res: ServerResponse, result: unknown) {
   res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
 }
 
-const SNAPSHOT = "Session started Wed 2026-12-09 16:27 Australia/Melbourne (UTC+11:00).\n\n# Memory snapshot (as of …)\n\nUSER PROFILE\n- [m_00000001] Second-year IT student";
+const SNAPSHOT = "Now: Wed 2026-12-09 16:27 Australia/Melbourne (UTC+11:00).\n\n# Memory snapshot (as of …)\n\nUSER PROFILE\n- [m_00000001] Second-year IT student";
 
 describe("session-memory SessionStart hook", () => {
   it("asks the door for the snapshot and adds it as context", async () => {

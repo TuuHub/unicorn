@@ -10,7 +10,7 @@ const TIMEOUT_MS = 3000;
 const MAX_TITLES = 5;
 
 async function main() {
-  const result = await callDoorTool("get_briefs", { unreadOnly: true, limit: MAX_TITLES }, TIMEOUT_MS);
+  const result = await callDoorTool("get_briefs", { unreadOnly: true, limit: MAX_TITLES, summaryOnly: true }, TIMEOUT_MS);
   const briefs = result?.structuredContent?.briefs;
   if (!Array.isArray(briefs) || briefs.length === 0) return;
 
