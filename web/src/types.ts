@@ -1,0 +1,325 @@
+export type WidgetSize = "s" | "m" | "l";
+export type WidgetId = "due" | "changes" | "units" | "briefs" | "plan" | "grades" | "agents" | "profile" | "calls";
+
+export interface BoardSlot {
+  id: WidgetId;
+  size: WidgetSize;
+}
+
+export interface SerializedItem {
+  source: string;
+  sourceName: string;
+  sourceId: string;
+  sourceHue: string;
+  itemId: string;
+  kind: string;
+  title: string;
+  url: string | null;
+  href: string | null;
+  external: boolean;
+  course: string | null;
+  bucket: string | null;
+  dueAt: string | null;
+  state: string | null;
+  handedIn: boolean;
+  staff: boolean;
+  snippet: string | null;
+  timestamp: string;
+}
+
+export interface SerializedChange {
+  seq: number;
+  type: string;
+  source: string;
+  sourceName: string;
+  sourceId: string;
+  sourceHue: string;
+  itemId: string;
+  kind: string;
+  title: string;
+  course: string | null;
+  href: string | null;
+  external: boolean;
+  field: string | null;
+  before: unknown;
+  after: unknown;
+  createdAt: string;
+}
+
+export interface SerializedGrade {
+  itemId: string;
+  title: string;
+  url: string | null;
+  course: string | null;
+  updatedAt: string;
+  grade: string | null;
+  range: string | null;
+  status: string | null;
+  feedback: string | null;
+  order: number;
+  percent: number | null;
+  band: { label: string; tier: 1 | 2 | 3 | 4 | 5 } | null;
+}
+
+export interface UnitSourceChip {
+  id: string;
+  name: string;
+  hue: string;
+}
+
+export interface SerializedUnit {
+  code: string;
+  title: string | null;
+  shortName: string;
+  term: string | null;
+  sources: UnitSourceChip[];
+  itemCount: number;
+  changed7d: number;
+  due30d: number;
+  nextDue: SerializedItem | null;
+}
+
+export interface SerializedBrief {
+  id: string;
+  title: string;
+  kind: string;
+  body: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export type PlanBlock =
+  | { type: "heading"; level: number; text: string }
+  | { type: "prose"; markdown: string }
+  | { type: "tasks"; items: Array<{ line: number; checked: boolean; text: string }> };
+
+export interface SerializedPlan {
+  key: string;
+  kind: "weekly" | "assignment";
+  subject: string;
+  title: string;
+  course: string | null;
+  content: string;
+  updatedAt: string;
+  done: number;
+  total: number;
+  blocks: PlanBlock[];
+}
+
+export interface ActivityStats {
+  toolCalls24h: number;
+  errors24h: number;
+  syncs24h: number;
+  topTools7d: Array<{ name: string; calls: number }>;
+  clients7d: Array<{ actor: string; calls: number; lastAt: string }>;
+  daily7d: Array<{ day: string; calls: number; errors: number }>;
+}
+
+export interface SerializedActivity {
+  id: number;
+  at: string;
+  kind: string;
+  name: string;
+  status: string;
+  durationMs: number | null;
+  actor: string | null;
+  actorId: string;
+  actorName: string;
+  sourceName: string | null;
+  sourceHue: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface MemoryItemView {
+  id: string;
+  content: string;
+  text: string;
+  date: string | null;
+  old: boolean;
+  course: string | null;
+  importance: number;
+  expiresAt: string | null;
+  useCount: number;
+  author: string;
+  actor: string | null;
+  stale: { at: string; title: string; type: string } | null;
+}
+
+export interface MemoryStoreView {
+  target: "user" | "notes" | "corrections" | "term";
+  title: string;
+  purpose: string;
+  writable: boolean;
+  updatedAt: string | null;
+  items: MemoryItemView[];
+}
+
+export interface MemoryChangeView {
+  id: number;
+  at: string;
+  actor: string | null;
+  actorId: string;
+  actorName: string;
+  target: string;
+  storeTitle: string;
+  verb: string;
+  added: string[];
+  removed: string[];
+  reason: string | null;
+  canUndo: boolean;
+  undone: boolean;
+}
+
+export interface MemoryState {
+  stores: MemoryStoreView[];
+  changes: MemoryChangeView[];
+  total: number;
+  stale: number;
+}
+
+export interface PlaybookView {
+  id: string;
+  title: string;
+  output: string;
+  ask: string;
+  does: string;
+  arguments: Array<{ name: string; required?: boolean; description?: string }>;
+  schedule: string[];
+  lastRunAt: string | null;
+  runCount: number;
+}
+
+export interface NotificationPrefs {
+  newDeadline: boolean;
+  deadlineMoved: boolean;
+  gradeChanged: boolean;
+  staffPost: boolean;
+  syncProblem: boolean;
+  remindHours: number[];
+  quietStart: number | null;
+  quietEnd: number | null;
+  panelUrl: string | null;
+}
+
+export interface ChannelSummary {
+  id: "webpush" | "ntfy" | "telegram" | "discord" | "email";
+  configured: boolean;
+  hint: string | null;
+  lastError: string | null;
+  lastSentAt: string | null;
+}
+
+export interface NotificationOutboxItem {
+  id: string;
+  channel: string;
+  title: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  sent_at: string | null;
+}
+
+export interface DeploymentInfo {
+  origin: string;
+  database: boolean;
+  bindings: Record<string, boolean>;
+  retentionDays: number;
+  syncEnabled: boolean;
+  emailSignIn: string | null;
+}
+
+export interface PanelBootstrap {
+  meta: {
+    now: string;
+    timezone: string;
+    gradeScale: string;
+    gradeScaleName: string;
+    demo: boolean;
+    hosted: boolean;
+    csrf: string;
+    schedulerRunning: boolean;
+    lastCycle: { at: string | null; byPlugin: Record<string, { lastSyncAt: string | null; lastError: string | null }> };
+    configuredSources: number;
+    itemCounts: Record<string, number>;
+    doorUrl: string;
+    bearerLabel: string;
+    deployment: DeploymentInfo | null;
+    unreadBriefCount: number;
+    overdueCount: number;
+    upcomingCount: number;
+  };
+  overview: {
+    boardLayout: BoardSlot[];
+    widgetsMeta: Record<WidgetId, string>;
+    asks: string[];
+    overdue: SerializedItem[];
+    ahead: SerializedItem[];
+    recentChanges: SerializedChange[];
+    recentActivity: SerializedActivity[];
+  };
+  courses: string[];
+  changes: SerializedChange[];
+  deadlines: SerializedItem[];
+  grades: SerializedGrade[];
+  units: SerializedUnit[];
+  briefs: SerializedBrief[];
+  plans: {
+    currentWeek: string;
+    items: SerializedPlan[];
+  };
+  activity: {
+    stats: ActivityStats;
+    entries: SerializedActivity[];
+  };
+  memory: MemoryState;
+  playbooks: PlaybookView[];
+  notifications: {
+    prefs: NotificationPrefs;
+    channels: ChannelSummary[];
+    vapidPublicKey: string;
+    subscriptions: Array<{ endpoint: string; label: string | null; createdAt: string }>;
+    outbox: NotificationOutboxItem[];
+  };
+}
+
+export interface UnitDetailPayload {
+  ok: boolean;
+  unit: {
+    code: string;
+    title: string | null;
+    shortName: string;
+    term: string | null;
+    sources: UnitSourceChip[];
+  };
+  targets: Array<{ bucket: string; label: string }>;
+  buckets: Array<{
+    bucket: string;
+    label: string;
+    dueAt: string | null;
+    state: string | null;
+    items: SerializedItem[];
+  }>;
+  unlabeled: SerializedItem[];
+  upcoming: SerializedItem[];
+  changes: SerializedChange[];
+}
+
+export interface ConnectPayload {
+  ok: boolean;
+  csrf: string;
+  doorUrl: string;
+  bearerToken: string | null;
+  bearerLabel: string;
+  hosted: boolean;
+  demo: boolean;
+  origin: string;
+  grants: Array<{
+    id: string;
+    clientId: string;
+    createdAt: number | null;
+    expiresAt: number | null;
+    scope: string[];
+    clientName: string | null;
+  }>;
+}

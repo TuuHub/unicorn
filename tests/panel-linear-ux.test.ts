@@ -6,6 +6,7 @@ import { D1DoorRepository } from "../src/mcp/door-repository";
 import { D1MemoryStore } from "../src/memory";
 import { NotificationStore } from "../src/notify/store";
 import { handlePanel, type PanelRuntime } from "../src/panel";
+import { servePanelSpa } from "../src/panel-api";
 import { computeCsrfToken } from "../src/settings";
 import { listChecklistItems } from "../src/widgets/checklist.js";
 import { createTestDb } from "./support/sqlite-d1";
@@ -318,5 +319,74 @@ describe("Linear-grade panel UX & APIs", () => {
         expect(frag.length).toBeLessThan(90_000);
       }
     }
+  });
+
+  it("serves structured Next.js bootstrap JSON, unit/connect APIs, and hydrates SPA HTML via servePanelSpa", async () => {
+    const { runtime } = await createDemoRuntime();
+    const bootRes = await handlePanel(new Request(`${ORIGIN}/panel/api/bootstrap`), runtime);
+    expect(bootRes.status).toBe(200);
+    const boot = (await bootRes.json()) as {
+      meta: { csrf: string; demo: boolean; timezone: string };
+      plans: { currentWeek: string; items: Array<{ key: string; blocks: unknown[] }> };
+      units: Array<{ code: string }>;
+      deadlines: unknown[];
+      changes: unknown[];
+      briefs: unknown[];
+      memory: { stores: unknown[]; changes: unknown[]; total: number };
+      playbooks: unknown[];
+    };
+    expect(boot.meta.demo).toBe(true);
+    expect(boot.meta.csrf).toBeTruthy();
+    expect(boot.units.length).toBeGreaterThanOrEqual(4);
+    expect(boot.plans.items.length).toBeGreaterThanOrEqual(1);
+    expect(boot.deadlines.length).toBeGreaterThanOrEqual(5);
+    expect(boot.memory.total).toBeGreaterThan(0);
+
+    const unitRes = await handlePanel(new Request(`${ORIGIN}/panel/api/unit/FIT2004`), runtime);
+    expect(unitRes.status).toBe(200);
+    const unitJson = (await unitRes.json()) as { ok: boolean; unit: { code: string }; targets: unknown[] };
+    expect(unitJson.ok).toBe(true);
+    expect(unitJson.unit.code).toBe("FIT2004");
+    expect(unitJson.targets.length).toBeGreaterThan(0);
+
+    const connRes = await handlePanel(new Request(`${ORIGIN}/panel/api/connect`), runtime);
+    expect(connRes.status).toBe(200);
+    expect(connRes.headers.get("cache-control")).toBe("no-store");
+
+    // Verify servePanelSpa embeds __unicorn_boot cleanly and redirects legacy /panel/units/:code URLs.
+    const fakeAssets = {
+      async fetch(req: Request) {
+        const p = new URL(req.url).pathname;
+        if (p === "/panel/index.html" || p === "/panel/plans/index.html") {
+          return new Response("<!doctype html><html><head><title>unicorn</title></head><body><div id=\"root\"></div></body></html>", {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          });
+        }
+        if (p === "/panel/plans/index.txt") {
+          return new Response('0:{"c":["","panel","plans",""]}\n', {
+            status: 200,
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    } as unknown as Fetcher;
+
+    const rscRes = await servePanelSpa(fakeAssets, runtime, new URL(`${ORIGIN}/panel/plans/index.txt`));
+    expect(rscRes!.status).toBe(200);
+    expect(rscRes!.headers.get("content-type")).toContain("text/plain");
+    expect(await rscRes!.text()).toContain('"plans"');
+
+    const spaRes = await servePanelSpa(fakeAssets, runtime, new URL(`${ORIGIN}/panel/plans`));
+    expect(spaRes).not.toBeNull();
+    expect(spaRes!.status).toBe(200);
+    const spaHtml = await spaRes!.text();
+    expect(spaHtml).toContain('<script id="__unicorn_boot" type="application/json">');
+    expect(spaHtml).toContain("FIT2004");
+
+    const legacyUnitRes = await servePanelSpa(fakeAssets, runtime, new URL(`${ORIGIN}/panel/units/FIT2004`));
+    expect(legacyUnitRes!.status).toBe(302);
+    expect(legacyUnitRes!.headers.get("location")).toBe(`${ORIGIN}/panel/units/?code=FIT2004`);
   });
 });

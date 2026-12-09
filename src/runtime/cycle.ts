@@ -52,6 +52,8 @@ export interface Env {
   // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
   // (src/demo/seed.ts) once a day so its dates always read as now.
   UNICORN_DEMO?: string;
+  // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
+  ASSETS?: Fetcher;
 }
 
 export interface SourceCycleResult {

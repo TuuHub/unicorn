@@ -18,6 +18,7 @@ import {
 import { clientMark, clientTile, icon } from "./marks";
 import { type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore, MemoryConflictError, type ScoredMemory } from "./memory";
 import type { PanelRuntime } from "./panel";
+import { buildStructuredMemory } from "./panel-api";
 import { emptyAsk, MEMORY_PURPOSE, memoryTitle, PANEL_SCRIPT, PANEL_STYLE, shortAgo } from "./panel-kit";
 import { computeCsrfToken } from "./settings";
 import { escapeHtml, renderPage } from "./ui";
@@ -92,7 +93,24 @@ export async function renderMemorySearchJson(runtime: PanelRuntime, url: URL): P
   }
   const results = await items.search(query, { limit: 12, includeExpired: true });
   return Response.json(
-    { ok: true, query, count: results.length, html: renderSearchResultsCard(results) },
+    {
+      ok: true,
+      query,
+      count: results.length,
+      html: renderSearchResultsCard(results),
+      results: results.map((r) => ({
+        score: r.score,
+        item: {
+          id: r.item.id,
+          store: r.item.store,
+          storeTitle: memoryTitle(r.item.store),
+          content: r.item.content,
+          text: r.item.content.replace(/^- /, ""),
+          course: r.item.course ?? null,
+          importance: r.item.importance,
+        },
+      })),
+    },
     { headers: { "cache-control": "no-store" } },
   );
 }
@@ -357,8 +375,9 @@ async function applyFromPanel(
       const sideHtml = renderChanges(changes, csrf, now);
       const total = views.reduce((sum, view) => sum + view.items.length, 0);
       const stale = views.reduce((sum, view) => sum + view.items.filter((item) => item.stale).length, 0);
+      const memory = buildStructuredMemory(views, changes, now);
       return Response.json(
-        { ok: true, saved: done, message: DONE[done] ?? "Saved.", target, storesHtml, sideHtml, total, stale },
+        { ok: true, saved: done, message: DONE[done] ?? "Saved.", target, storesHtml, sideHtml, total, stale, memory },
         { headers: { "cache-control": "no-store" } },
       );
     }

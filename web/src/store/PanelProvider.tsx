@@ -1,0 +1,669 @@
+"use client";
+
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, SerializedPlan } from "@/types";
+
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+export type ThemeMode = "system" | "light" | "dark";
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone?: "default" | "success" | "error";
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface PendingPlanTick {
+  kind: "weekly" | "assignment";
+  subject: string;
+  line: number;
+  text: string;
+  checked: boolean;
+  prevChecked: boolean;
+}
+
+interface PanelContextValue {
+  data: PanelBootstrap | null;
+  loading: boolean;
+  syncing: boolean;
+  theme: ThemeMode;
+  setTheme: (next: ThemeMode) => void;
+  cmdOpen: boolean;
+  setCmdOpen: (open: boolean) => void;
+  shortcutsOpen: boolean;
+  setShortcutsOpen: (open: boolean) => void;
+  toasts: ToastItem[];
+  pushToast: (message: string, opts?: Omit<ToastItem, "id" | "message">) => void;
+  dismissToast: (id: number) => void;
+  refreshBootstrap: () => Promise<void>;
+  togglePlanTask: (planKey: string, line: number, text: string) => void;
+  markBriefRead: (id: string) => void;
+  markBriefUnread: (id: string) => void;
+  markAllBriefsRead: () => void;
+  saveBoardLayout: (slots: BoardSlot[]) => Promise<void>;
+  resetBoardLayout: () => Promise<void>;
+  mutateMemory: (target: "user" | "notes" | "corrections", formFields: Record<string, string>) => Promise<boolean>;
+  undoMemoryChange: (changeId: number) => Promise<boolean>;
+  saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
+  postNotificationChannel: (fields: Record<string, string>) => Promise<{ ok: boolean; error?: string }>;
+  syncNow: () => Promise<void>;
+}
+
+const PanelContext = createContext<PanelContextValue | null>(null);
+
+function readInitialBoot(): PanelBootstrap | null {
+  if (typeof document === "undefined") return null;
+  const el = document.getElementById("__unicorn_boot");
+  if (!el?.textContent) return null;
+  try {
+    return JSON.parse(el.textContent) as PanelBootstrap;
+  } catch {
+    return null;
+  }
+}
+
+function applyPlanTaskFlip(plan: SerializedPlan, line: number, nextChecked: boolean): SerializedPlan {
+  let done = 0;
+  let total = 0;
+  const blocks = plan.blocks.map((block) => {
+    if (block.type !== "tasks") return block;
+    return {
+      ...block,
+      items: block.items.map((item) => {
+        const checked = item.line === line ? nextChecked : item.checked;
+        total += 1;
+        if (checked) done += 1;
+        return item.line === line ? { ...item, checked } : item;
+      }),
+    };
+  });
+  return { ...plan, blocks, done, total };
+}
+
+function suppressTransitionsBriefly() {
+  if (typeof document === "undefined") return;
+  const style = document.createElement("style");
+  style.textContent = "*,*::before,*::after{transition:none!important}";
+  document.head.appendChild(style);
+  void document.body.offsetHeight;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      style.remove();
+    });
+  });
+}
+
+export function PanelProvider({ children }: { children: React.ReactNode }) {
+  const [data, setData] = useState<PanelBootstrap | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [syncing, setSyncing] = useState(false);
+  const [theme, setThemeState] = useState<ThemeMode>("system");
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const toastSeq = useRef(0);
+  const dataRef = useRef<PanelBootstrap | null>(data);
+  dataRef.current = data;
+
+  // Per-plan coalesced batch toggle queues (0ms UI flip, max 2 RTTs even for 10 rapid clicks!)
+  const pendingBatches = useRef(new Map<string, Map<number, PendingPlanTick>>());
+  const inFlightPlans = useRef(new Set<string>());
+  const planRevs = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (!data) return;
+    for (const p of data.plans.items) {
+      if (!planRevs.current.has(p.key)) planRevs.current.set(p.key, p.updatedAt);
+    }
+  }, [data]);
+
+  // Restore saved theme preference & guard system dark-mode flips
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("unicorn:theme") as ThemeMode | null;
+      if (saved === "light" || saved === "dark" || saved === "system") {
+        setThemeState(saved);
+        if (saved === "system") document.documentElement.removeAttribute("data-theme");
+        else document.documentElement.setAttribute("data-theme", saved);
+      }
+    } catch {}
+    const mql = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onChange = () => suppressTransitionsBriefly();
+    mql?.addEventListener?.("change", onChange);
+    return () => mql?.removeEventListener?.("change", onChange);
+  }, []);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    suppressTransitionsBriefly();
+    setThemeState(next);
+    try {
+      localStorage.setItem("unicorn:theme", next);
+    } catch {}
+    if (next === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", next);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (message: string, opts?: Omit<ToastItem, "id" | "message">) => {
+      const id = ++toastSeq.current;
+      const item: ToastItem = { id, message, ...opts };
+      setToasts((prev) => [...prev.filter((t) => t.tone === "error" || opts?.tone === "error").slice(-2), item]);
+      const ms = opts?.tone === "error" ? 5000 : 3600;
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, ms);
+    },
+    [],
+  );
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const res = await fetch("/panel/api/bootstrap", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) return;
+      const next = (await res.json()) as PanelBootstrap;
+      setData(next);
+      for (const p of next.plans.items) planRevs.current.set(p.key, p.updatedAt);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Hydrate synchronously from Worker-injected __unicorn_boot before first paint (0 hydration mismatch, 0 waterfall)
+  useIsoLayoutEffect(() => {
+    const boot = readInitialBoot();
+    if (boot) {
+      setData(boot);
+      setLoading(false);
+      for (const p of boot.plans.items) planRevs.current.set(p.key, p.updatedAt);
+      return;
+    }
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  const flushPlanBatch = useCallback(
+    async (planKey: string) => {
+      if (inFlightPlans.current.has(planKey)) return;
+      const batch = pendingBatches.current.get(planKey);
+      if (!batch || batch.size === 0) return;
+      const items = [...batch.values()];
+      batch.clear();
+      inFlightPlans.current.add(planKey);
+
+      const first = items[0];
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const rev = planRevs.current.get(planKey) ?? "";
+      const body = new URLSearchParams();
+      body.set("csrf", csrf);
+      body.set("kind", first.kind);
+      body.set("subject", first.subject);
+      if (rev) body.set("expectedUpdatedAt", rev);
+      if (items.length === 1) {
+        body.set("line", String(first.line));
+        body.set("text", first.text);
+        body.set("checked", first.checked ? "1" : "0");
+      } else {
+        body.set("batch", JSON.stringify(items.map((it) => ({ line: it.line, text: it.text, checked: it.checked }))));
+      }
+
+      try {
+        const res = await fetch("/panel/plans/toggle", {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "x-unicorn-ajax": "1",
+            accept: "application/json",
+          },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; updatedAt?: string };
+        if (json.updatedAt) planRevs.current.set(planKey, json.updatedAt);
+        if (!res.ok || !json.ok) throw new Error("plan_toggle_failed");
+        if (json.updatedAt) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  plans: {
+                    ...prev.plans,
+                    items: prev.plans.items.map((p) => (p.key === planKey ? { ...p, updatedAt: json.updatedAt! } : p)),
+                  },
+                }
+              : prev,
+          );
+        }
+      } catch {
+        // Rollback just the failed batch items
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            plans: {
+              ...prev.plans,
+              items: prev.plans.items.map((p) => {
+                if (p.key !== planKey) return p;
+                let rolled = p;
+                for (const it of items) rolled = applyPlanTaskFlip(rolled, it.line, it.prevChecked);
+                return rolled;
+              }),
+            },
+          };
+        });
+        pushToast("Couldn't save plan change. Try again.", { tone: "error" });
+      } finally {
+        inFlightPlans.current.delete(planKey);
+        const queued = pendingBatches.current.get(planKey);
+        if (queued && queued.size > 0) {
+          void flushPlanBatch(planKey);
+        }
+      }
+    },
+    [pushToast],
+  );
+
+  const togglePlanTask = useCallback(
+    (planKey: string, line: number, text: string) => {
+      const cur = dataRef.current;
+      if (!cur) return;
+      const plan = cur.plans.items.find((p) => p.key === planKey);
+      if (!plan) return;
+      let prevChecked = false;
+      for (const b of plan.blocks) {
+        if (b.type === "tasks") {
+          const hit = b.items.find((it) => it.line === line);
+          if (hit) prevChecked = hit.checked;
+        }
+      }
+      const nextChecked = !prevChecked;
+
+      // 0ms optimistic update across BOTH Plans & Overview simultaneously!
+      let becameAllDone = false;
+      let totalCount = 0;
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          plans: {
+            ...prev.plans,
+            items: prev.plans.items.map((p) => {
+              if (p.key !== planKey) return p;
+              const updated = applyPlanTaskFlip(p, line, nextChecked);
+              if (nextChecked && updated.total > 0 && updated.done === updated.total && p.done < p.total) {
+                becameAllDone = true;
+                totalCount = updated.total;
+              }
+              return updated;
+            }),
+          },
+        };
+      });
+      if (becameAllDone) {
+        pushToast(`All ${totalCount} tasks done`, { tone: "success" });
+      }
+
+      let batch = pendingBatches.current.get(planKey);
+      if (!batch) {
+        batch = new Map();
+        pendingBatches.current.set(planKey, batch);
+      }
+      const existing = batch.get(line);
+      batch.set(line, {
+        kind: plan.kind,
+        subject: plan.subject,
+        line,
+        text,
+        checked: nextChecked,
+        prevChecked: existing ? existing.prevChecked : prevChecked,
+      });
+      void flushPlanBatch(planKey);
+    },
+    [flushPlanBatch, pushToast],
+  );
+
+  const markBriefUnread = useCallback(
+    (id: string) => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const prevReadAt = dataRef.current?.briefs.find((b) => b.id === id)?.readAt ?? null;
+      setData((prev) => {
+        if (!prev) return prev;
+        const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: null } : b));
+        return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
+      });
+      pushToast("Marked unread.");
+      const body = new URLSearchParams({ csrf, id });
+      fetch("/panel/briefs/unread", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      }).catch(() => {
+        setData((prev) => {
+          if (!prev) return prev;
+          const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: prevReadAt } : b));
+          return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
+        });
+        pushToast("Couldn't update brief.", { tone: "error" });
+      });
+    },
+    [pushToast],
+  );
+
+  const markBriefRead = useCallback(
+    (id: string) => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const nowIso = new Date().toISOString();
+      setData((prev) => {
+        if (!prev) return prev;
+        const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: nowIso } : b));
+        return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
+      });
+      pushToast("Marked read.", {
+        actionLabel: "Undo",
+        onAction: () => markBriefUnread(id),
+      });
+      const body = new URLSearchParams({ csrf, id });
+      fetch("/panel/briefs/read", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      }).catch(() => {
+        setData((prev) => {
+          if (!prev) return prev;
+          const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: null } : b));
+          return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
+        });
+        pushToast("Couldn't mark brief read.", { tone: "error" });
+      });
+    },
+    [markBriefUnread, pushToast],
+  );
+
+  const markAllBriefsRead = useCallback(() => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    const prevBriefs = dataRef.current?.briefs ?? [];
+    const unreadCount = prevBriefs.filter((b) => !b.readAt).length;
+    if (!unreadCount) return;
+    const nowIso = new Date().toISOString();
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        briefs: prev.briefs.map((b) => (b.readAt ? b : { ...b, readAt: nowIso })),
+        meta: { ...prev.meta, unreadBriefCount: 0 },
+      };
+    });
+    pushToast(`Marked ${unreadCount} read.`);
+    const body = new URLSearchParams({ csrf, all: "1" });
+    fetch("/panel/briefs/read", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+      body: body.toString(),
+    }).catch(() => {
+      setData((prev) => (prev ? { ...prev, briefs: prevBriefs, meta: { ...prev.meta, unreadBriefCount: unreadCount } } : prev));
+      pushToast("Couldn't mark briefs read.", { tone: "error" });
+    });
+  }, [pushToast]);
+
+  const saveBoardLayout = useCallback(
+    async (slots: BoardSlot[]) => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const prevSlots = dataRef.current?.overview.boardLayout ?? [];
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, boardLayout: slots } } : prev));
+      pushToast("Layout saved.");
+      try {
+        const body = new URLSearchParams({ csrf, layout: JSON.stringify(slots) });
+        const res = await fetch("/panel/board", {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean };
+        if (!res.ok || !json.ok) throw new Error("board_failed");
+      } catch {
+        setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, boardLayout: prevSlots } } : prev));
+        pushToast("Couldn't save layout.", { tone: "error" });
+      }
+    },
+    [pushToast],
+  );
+
+  const resetBoardLayout = useCallback(async () => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const body = new URLSearchParams({ csrf, reset: "1" });
+      const res = await fetch("/panel/board", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      });
+      const json = (await res.json()) as { ok?: boolean; layout?: BoardSlot[] };
+      if (!res.ok || !json.ok || !json.layout) throw new Error("reset_failed");
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, boardLayout: json.layout! } } : prev));
+      pushToast("Layout reset to default.");
+    } catch {
+      pushToast("Couldn't reset layout.", { tone: "error" });
+    }
+  }, [pushToast]);
+
+  const mutateMemory = useCallback(
+    async (target: "user" | "notes" | "corrections", fields: Record<string, string>): Promise<boolean> => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const body = new URLSearchParams({ csrf, ...fields });
+      try {
+        const res = await fetch(`/panel/memory/${target}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string; memory?: MemoryState };
+        if (!res.ok || !json.ok) {
+          pushToast(json.error ?? "Memory could not be saved.", { tone: "error" });
+          return false;
+        }
+        if (json.memory) {
+          setData((prev) => (prev ? { ...prev, memory: json.memory! } : prev));
+        }
+        pushToast(json.message ?? "Saved.");
+        return true;
+      } catch {
+        pushToast("Memory could not be saved.", { tone: "error" });
+        return false;
+      }
+    },
+    [pushToast],
+  );
+
+  const undoMemoryChange = useCallback(
+    async (changeId: number): Promise<boolean> => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const body = new URLSearchParams({ csrf, id: String(changeId) });
+      try {
+        const res = await fetch("/panel/memory/undo", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string; memory?: MemoryState };
+        if (!res.ok || !json.ok) {
+          pushToast(json.error ?? "Couldn't undo change.", { tone: "error" });
+          return false;
+        }
+        if (json.memory) {
+          setData((prev) => (prev ? { ...prev, memory: json.memory! } : prev));
+        }
+        pushToast(json.message ?? "Undone.");
+        return true;
+      } catch {
+        pushToast("Couldn't undo change.", { tone: "error" });
+        return false;
+      }
+    },
+    [pushToast],
+  );
+
+  const saveNotificationPrefs = useCallback(
+    async (prefs: NotificationPrefs): Promise<boolean> => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const prevPrefs = dataRef.current?.notifications.prefs;
+      setData((prev) => (prev ? { ...prev, notifications: { ...prev.notifications, prefs } } : prev));
+      const body = new URLSearchParams({ csrf });
+      if (prefs.newDeadline) body.set("newDeadline", "1");
+      if (prefs.deadlineMoved) body.set("deadlineMoved", "1");
+      if (prefs.gradeChanged) body.set("gradeChanged", "1");
+      if (prefs.staffPost) body.set("staffPost", "1");
+      if (prefs.syncProblem) body.set("syncProblem", "1");
+      for (const h of prefs.remindHours) body.append("remindHours", String(h));
+      if (prefs.quietStart !== null && prefs.quietEnd !== null) {
+        body.set("quiet", "1");
+        body.set("quietStart", String(prefs.quietStart));
+        body.set("quietEnd", String(prefs.quietEnd));
+      }
+      try {
+        const res = await fetch("/panel/notifications/prefs", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "Failed");
+        pushToast(json.message ?? "Preferences saved.");
+        return true;
+      } catch (err) {
+        if (prevPrefs) setData((prev) => (prev ? { ...prev, notifications: { ...prev.notifications, prefs: prevPrefs } } : prev));
+        pushToast(err instanceof Error ? err.message : "Could not save preferences.", { tone: "error" });
+        return false;
+      }
+    },
+    [pushToast],
+  );
+
+  const postNotificationChannel = useCallback(
+    async (fields: Record<string, string>): Promise<{ ok: boolean; error?: string }> => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const body = new URLSearchParams({ csrf, ...fields });
+      try {
+        const res = await fetch("/panel/notifications/channel", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+        if (!res.ok || !json.ok) {
+          pushToast(json.error ?? "Could not update channel.", { tone: "error" });
+          return { ok: false, error: json.error };
+        }
+        pushToast(json.message ?? "Saved.");
+        if (fields.action !== "test") void refreshBootstrap();
+        return { ok: true };
+      } catch {
+        pushToast("Could not update channel.", { tone: "error" });
+        return { ok: false, error: "Network error." };
+      }
+    },
+    [pushToast, refreshBootstrap],
+  );
+
+  const syncNow = useCallback(async () => {
+    if (syncing) return;
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    setSyncing(true);
+    try {
+      const body = new URLSearchParams({ csrf });
+      const res = await fetch("/settings/sync-now", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Sync failed.");
+      await refreshBootstrap();
+      pushToast("Synced.", { tone: "success" });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Sync failed.", { tone: "error" });
+    } finally {
+      setSyncing(false);
+    }
+  }, [pushToast, refreshBootstrap, syncing]);
+
+  const value = useMemo<PanelContextValue>(
+    () => ({
+      data,
+      loading,
+      syncing,
+      theme,
+      setTheme,
+      cmdOpen,
+      setCmdOpen,
+      shortcutsOpen,
+      setShortcutsOpen,
+      toasts,
+      pushToast,
+      dismissToast,
+      refreshBootstrap,
+      togglePlanTask,
+      markBriefRead,
+      markBriefUnread,
+      markAllBriefsRead,
+      saveBoardLayout,
+      resetBoardLayout,
+      mutateMemory,
+      undoMemoryChange,
+      saveNotificationPrefs,
+      postNotificationChannel,
+      syncNow,
+    }),
+    [
+      data,
+      loading,
+      syncing,
+      theme,
+      setTheme,
+      cmdOpen,
+      shortcutsOpen,
+      toasts,
+      pushToast,
+      dismissToast,
+      refreshBootstrap,
+      togglePlanTask,
+      markBriefRead,
+      markBriefUnread,
+      markAllBriefsRead,
+      saveBoardLayout,
+      resetBoardLayout,
+      mutateMemory,
+      undoMemoryChange,
+      saveNotificationPrefs,
+      postNotificationChannel,
+      syncNow,
+    ],
+  );
+
+  return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;
+}
+
+export function usePanel() {
+  const ctx = useContext(PanelContext);
+  if (!ctx) throw new Error("usePanel must be used inside PanelProvider");
+  return ctx;
+}

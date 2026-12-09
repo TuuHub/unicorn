@@ -14,6 +14,7 @@ import { actorFromUserAgent, D1ActivityLog } from "./activity";
 import { ACCESS_LOGIN_PATH, loadAccessConfig, type AccessConfig } from "./access";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { handlePanel, type PanelRuntime } from "./panel";
+import { servePanelSpa } from "./panel-api";
 import { parseBoard, type BoardSlot } from "./panel-board";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { D1ManifestStore } from "./plugins/declarative/store";
@@ -282,13 +283,13 @@ export async function buildPanelRuntime(
   }
 
   const loadAll = path === null;
-  const isPreload = path === "/panel/api/preload";
+  const isPreload = path === "/panel/api/preload" || path === "/panel/api/bootstrap";
   const needSources = loadAll || (!demo && (path === "/panel" || isPreload));
-  const needGrants = loadAll || path === "/panel/connect" || (!demo && (path === "/panel" || isPreload));
+  const needGrants = loadAll || path === "/panel/connect" || path === "/panel/api/connect" || (!demo && (path === "/panel" || isPreload));
   const needCycle = loadAll || path === "/panel/deployment" || isPreload;
   const needCounts = loadAll || (!demo && path === "/panel") || path === "/panel/deployment" || isPreload;
   const needScheduler = loadAll || path === "/panel" || path === "/panel/deployment" || isPreload;
-  const needEd = loadAll || (path !== null && path.startsWith("/panel/ed/"));
+  const needEd = loadAll || (path !== null && (path.startsWith("/panel/ed/") || path.startsWith("/panel/api/ed/")));
   const needDeployment = !env.HOSTED && (loadAll || (!demo && path === "/panel") || path === "/panel/deployment" || isPreload);
   const needBoard = loadAll || path === "/panel" || isPreload;
 
@@ -471,6 +472,41 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
     const normalizedPath = url.pathname.replace(/\/+$/, "") || "/panel";
     const waitUntil = typeof context?.waitUntil === "function" ? (promise: Promise<unknown>) => context.waitUntil(promise) : undefined;
     const isFragment = request.headers.get("x-unicorn-fragment") === "1";
+
+    // Fast-path Next.js static-exported RSC segment payloads (.txt) straight from static assets
+    // with zero D1 query so client-side App Router prefetching and tab switching stay instant.
+    if ((request.method === "GET" || request.method === "HEAD") && env.ASSETS && normalizedPath.endsWith(".txt")) {
+      return env.ASSETS.fetch(new Request(url, { method: request.method }));
+    }
+
+    // Answer HEAD probes (used by Next.js App Router <Link> static-route prefetching) in 0ms
+    // without touching D1 so prefetching completes cleanly with zero 405 console errors.
+    if (request.method === "HEAD" && env.ASSETS && !normalizedPath.startsWith("/panel/api/")) {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "private, no-store",
+        },
+      });
+    }
+
+    // When the Next.js + StyleX SPA asset bundle is attached (env.ASSETS), serve the hydrated
+    // Linear-grade React app for every human panel route (while keeping JSON APIs, exports,
+    // ICS feeds, POST endpoints, and ?ssr=1 fallback on the Worker handlers).
+    if (
+      request.method === "GET" &&
+      env.ASSETS &&
+      !isFragment &&
+      url.searchParams.get("ssr") !== "1" &&
+      !normalizedPath.startsWith("/panel/api/") &&
+      normalizedPath !== "/panel/export" &&
+      normalizedPath !== "/panel/due.ics"
+    ) {
+      const runtime = await buildPanelRuntime(env, oauthHelpers, url.origin, "/panel/api/bootstrap", { method: "GET", waitUntil });
+      const spa = await servePanelSpa(env.ASSETS, runtime, url);
+      if (spa) return spa;
+    }
     if (request.method === "GET" && canCacheAcrossRequests(env.DB) && isCacheablePanelRoute(normalizedPath, url)) {
       const tenantCache = getTenantCache(env.DB);
       const panelEpoch = () =>

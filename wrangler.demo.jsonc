@@ -11,6 +11,18 @@
   "observability": {
     "enabled": true
   },
+  "assets": {
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/*",
+      "!/_next/static/*",
+      "!/panel/*.txt",
+      "!/panel/*/*.txt"
+    ]
+  },
   "durable_objects": {
     "bindings": [
       {

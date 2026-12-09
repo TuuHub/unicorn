@@ -66,6 +66,7 @@ import {
 } from "./panel-campus";
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
+import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
@@ -145,6 +146,23 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   }
   const sessionScope = await computeSessionScope(runtime.adminToken);
+  if (path === "/panel/api/bootstrap") {
+    return handlePanelBootstrap(runtime, url);
+  }
+  if (path === "/panel/api/connect") {
+    return handlePanelConnectApi(runtime, url);
+  }
+  if (path === "/panel/api/memory-history") {
+    return handlePanelMemoryHistoryApi(runtime, url.searchParams.get("entry") ?? "");
+  }
+  const unitApiMatch = path.match(/^\/panel\/api\/unit\/([A-Za-z0-9._-]{2,24})$/);
+  if (unitApiMatch) {
+    return handlePanelUnitApi(runtime, decodeURIComponent(unitApiMatch[1]));
+  }
+  const edApiMatch = path.match(/^\/panel\/api\/ed\/(\d{1,12})$/);
+  if (edApiMatch) {
+    return handlePanelEdApi(runtime, Number(edApiMatch[1]));
+  }
   if (path === "/panel/api/preload") {
     return renderPreloadBundle(runtime, url, sessionScope);
   }
