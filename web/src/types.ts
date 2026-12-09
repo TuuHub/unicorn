@@ -22,6 +22,8 @@ export interface SerializedItem {
   dueAt: string | null;
   state: string | null;
   handedIn: boolean;
+  /** Set when the student said so themselves: "done" (handed in elsewhere). */
+  markedBy?: "done" | null;
   staff: boolean;
   snippet: string | null;
   timestamp: string;

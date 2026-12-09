@@ -24,12 +24,13 @@ export function describeChange(ch: SerializedChange, zone: string): React.ReactN
   const before = show(ch.before);
   const after = show(ch.after);
   switch (ch.type) {
-    case "deadline.changed":
-      return before && after ? (
-        <>
-          Due <s style={{ opacity: 0.6 }}>{before}</s> {after}
-        </>
-      ) : after ? `Due ${after}` : "Deadline moved";
+    case "deadline.changed": {
+      // The new date is what matters; the old one stays one hover away.
+      const short = (v: unknown) =>
+        typeof v === "string" && ISO_DATE.test(v) ? formatIn(v, zone, { weekday: "short", day: "numeric", month: "short" }) : null;
+      const to = short(ch.after) ?? short((ch.after as { dueAt?: unknown } | null)?.dueAt);
+      return to ? <span title={before ? `Was ${before}` : undefined}>Moved to {to}</span> : "Deadline moved";
+    }
     case "grade.changed":
       return after ? `Graded ${after}` : "Grade updated";
     case "notice.posted":

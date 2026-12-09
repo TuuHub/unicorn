@@ -81,12 +81,23 @@ const s = stylex.create({
     whiteSpace: "nowrap",
     minWidth: 0,
   },
-  note: {
+  // What happened leads the row in its own column, so the eye can run down it.
+  what: {
+    width: 132,
+    flexShrink: 0,
     fontSize: 12.5,
+    color: colors.fg2,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    fontVariantNumeric: "tabular-nums",
+    display: { default: "block", "@media (max-width: 640px)": "none" },
+  },
+  earlier: {
+    fontSize: 12,
     color: colors.muted,
     whiteSpace: "nowrap",
     flexShrink: 0,
-    fontVariantNumeric: "tabular-nums",
   },
   course: {
     fontSize: 12,
@@ -141,8 +152,20 @@ function ChangesContent() {
   const todayDk = dayKey(data.meta.now, zone);
   const yesterdayDk = dayKey(new Date(Date.parse(data.meta.now) - 86_400_000).toISOString(), zone);
 
+  // One row per item: a thread that was posted and then answered shows once, at its latest change.
+  const seen = new Map<string, number>();
+  const folded: SerializedChange[] = [];
+  for (const ch of [...filtered].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+    const key = `${ch.source}:${ch.itemId}`;
+    if (seen.has(key)) {
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      continue;
+    }
+    seen.set(key, 0);
+    folded.push(ch);
+  }
   const byDay = new Map<string, SerializedChange[]>();
-  for (const ch of filtered) {
+  for (const ch of folded) {
     const dk = dayKey(ch.createdAt, zone);
     byDay.set(dk, [...(byDay.get(dk) ?? []), ch]);
   }
@@ -225,9 +248,14 @@ function ChangesContent() {
                     return (
                       <div key={ch.seq} {...stylex.props(s.row, idx === 0 && s.rowFirst)}>
                         <EventGlyph type={ch.type} size={14} />
+                        <span {...stylex.props(s.what)}>{note ?? "Updated"}</span>
                         <div {...stylex.props(s.body)}>
                           {title}
-                          {note ? <span {...stylex.props(s.note)}>{note}</span> : null}
+                          {seen.get(`${ch.source}:${ch.itemId}`) ? (
+                            <span {...stylex.props(s.earlier)}>
+                              +{seen.get(`${ch.source}:${ch.itemId}`)} earlier
+                            </span>
+                          ) : null}
                         </div>
                         {ch.course ? (
                           <Link href={`/panel/units/?code=${encodeURIComponent(ch.course)}`} {...stylex.props(s.course)}>

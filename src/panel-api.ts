@@ -1,6 +1,7 @@
 // Typed JSON API layer & SPA bootstrap hydration for the React + Vite Linear-grade panel.
 // Reuses every existing domain query & store so zero business logic is duplicated.
 
+import { applyDeadlineMarks, loadDeadlineMarks } from "./deadline-marks";
 import type { ActivityEntry, ActivityStats } from "./activity";
 import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
@@ -222,6 +223,7 @@ function serializeItem(item: ItemSummary) {
     dueAt: item.dueAt ?? null,
     state: item.state ?? null,
     handedIn: isHandedIn(item.state ?? null),
+    markedBy: (item as { markedBy?: string }).markedBy ?? null,
     staff: Boolean(item.staff),
     snippet: item.snippet ?? null,
     timestamp: item.timestamp,
@@ -345,7 +347,9 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   ] = await Promise.all([
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
-    runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []),
+    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db)]).then(
+      ([items, marks]) => applyDeadlineMarks(items, marks),
+    ),
     recentChanges(runtime.db, { limit: 60 }).catch((): ChangeRow[] => []),
     loadGrades(runtime.db).catch((): GradeRow[] => []),
     runtime.briefs.list({ unreadOnly: false, limit: 60 }).catch((): Brief[] => []),

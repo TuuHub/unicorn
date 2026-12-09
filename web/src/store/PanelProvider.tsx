@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedPlan } from "@/types";
+import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -39,8 +39,9 @@ interface PanelContextValue {
   dismissToast: (id: number) => void;
   refreshBootstrap: () => Promise<void>;
   togglePlanTask: (planKey: string, line: number, text: string) => void;
+  markDeadline: (source: string, itemId: string, mark: "done" | "ignored" | "clear") => void;
   setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
-  markBriefRead: (id: string) => void;
+  markBriefRead: (id: string, opts?: { silent?: boolean }) => void;
   markBriefUnread: (id: string) => void;
   markAllBriefsRead: () => void;
   saveBoardLayout: (slots: BoardSlot[]) => Promise<void>;
@@ -421,8 +422,56 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast],
   );
 
+  const markDeadline = useCallback(
+    (source: string, itemId: string, mark: "done" | "ignored" | "clear") => {
+      const cur = dataRef.current;
+      if (!cur) return;
+      const same = (i: SerializedItem) => i.source === source && i.itemId === itemId;
+      const title = cur.deadlines.find(same)?.title ?? "Deadline";
+      if (mark !== "clear") {
+        setData((prev) => {
+          if (!prev) return prev;
+          const deadlines =
+            mark === "ignored"
+              ? prev.deadlines.filter((i) => !same(i))
+              : prev.deadlines.map((i) => (same(i) ? { ...i, handedIn: true, markedBy: "done" as const, state: "done" } : i));
+          const overdue = prev.overview.overdue.filter((i) => !same(i));
+          const ahead = mark === "ignored" ? prev.overview.ahead.filter((i) => !same(i)) : prev.overview.ahead;
+          return {
+            ...prev,
+            deadlines,
+            overview: { ...prev.overview, overdue, ahead },
+            meta: { ...prev.meta, overdueCount: overdue.length },
+          };
+        });
+        pushToast(mark === "done" ? `Marked “${title}” done.` : `Removed “${title}” from your deadlines.`, {
+          actionLabel: "Undo",
+          onAction: () => markDeadline(source, itemId, "clear"),
+        });
+      }
+      const body = new URLSearchParams({ csrf: cur.meta.csrf ?? "", source, itemId, mark });
+      fetch("/panel/deadlines/mark", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body.toString(),
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error("refused");
+          // The server is the one place that knows every list a deadline appears in.
+          void refreshBootstrap();
+        })
+        .catch(() => {
+          void refreshBootstrap();
+          pushToast("Couldn't save that. Try again.", { tone: "error" });
+        });
+    },
+    [pushToast, refreshBootstrap],
+  );
+
   const markBriefRead = useCallback(
-    (id: string) => {
+    (id: string, opts?: { silent?: boolean }) => {
       const csrf = dataRef.current?.meta.csrf ?? "";
       const nowIso = new Date().toISOString();
       setData((prev) => {
@@ -430,10 +479,12 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
         const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: nowIso } : b));
         return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
       });
-      pushToast("Marked read.", {
-        actionLabel: "Undo",
-        onAction: () => markBriefUnread(id),
-      });
+      if (!opts?.silent) {
+        pushToast("Marked read.", {
+          actionLabel: "Undo",
+          onAction: () => markBriefUnread(id),
+        });
+      }
       const body = new URLSearchParams({ csrf, id });
       fetch("/panel/briefs/read", {
         method: "POST",
@@ -686,6 +737,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       togglePlanTask,
+      markDeadline,
       setPlanTaskStatus,
       markBriefRead,
       markBriefUnread,

@@ -1,153 +1,472 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Calendar, CheckCircle2, ListTodo } from "lucide-react";
+import { ArrowLeft, ArrowRight, ListTodo } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
-import { PlanCheckbox } from "@/components/PlanCheckbox";
+import { StatusGlyph, tasksOf, type Task } from "@/components/overview/PlanBoard";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { formatWeekRange, labelForIsoWeek, relativeTime, shiftIsoWeek } from "@/lib/date";
+import { dayKey, formatIn, formatWeekRange, labelForIsoWeek, mondayOfWeek, relativeTime, shiftIsoWeek } from "@/lib/date";
+import { dissolve, settle, wait } from "@/lib/dissolve";
 import { InlineMarkdown, MarkdownText } from "@/lib/markdown";
-import { EASE_OUT } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import type { PlanTaskStatus, SerializedPlan } from "@/types";
 
-const SPLIT_BREAK = "@media (max-width: 1020px)";
+type View = "list" | "week";
+
+const NARROW = "@media (max-width: 760px)";
 
 const s = stylex.create({
-  split: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0, 1.75fr) minmax(240px, 300px)",
-      [SPLIT_BREAK]: "minmax(0, 1fr)",
-    },
-    gap: 16,
-    alignItems: "start",
-  },
-  stage: {
-    minWidth: 0,
-  },
   mutedRange: {
     color: colors.muted,
     fontWeight: 450,
     marginLeft: 6,
   },
-  progressWrap: {
-    width: 112,
-    flexShrink: 0,
+  // Every plan stays one click away above the page instead of in a side rail.
+  plansBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+    marginBottom: 14,
   },
-  groupHeading: {
-    marginTop: 22,
-    marginBottom: 4,
-    paddingBottom: 6,
-    fontSize: 12,
-    fontWeight: 560,
+  planPill: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 7,
+    height: 28,
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.border,
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    color: colors.fg2,
+    fontSize: 12.5,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    transitionProperty: "background-color, border-color",
+    transitionDuration: "120ms",
+  },
+  planPillActive: {
+    backgroundColor: { default: colors.surface, ":hover": colors.surface },
+    borderColor: colors.faint,
+    color: colors.fg,
+  },
+  pillCount: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
     color: colors.muted,
-    letterSpacing: "0.005em",
+    fontVariantNumeric: "tabular-nums",
+  },
+  head: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingLeft: 16,
+    paddingRight: 16,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
   },
-  groupHeadingFirst: {
-    marginTop: 4,
-  },
-  taskList: {
-    listStyle: "none",
-    margin: 0,
-    padding: 0,
-  },
-  taskRow: {
+  headText: { minWidth: 0 },
+  progress: {
     display: "flex",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 10,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 8,
-    paddingRight: 8,
-    marginLeft: -8,
-    marginRight: -8,
-    borderRadius: radii.sm,
-    cursor: "pointer",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.surface2,
-    },
-    transitionProperty: "background-color",
-    transitionDuration: "100ms",
+    flexShrink: 0,
   },
-  taskRowFocused: {
-    backgroundColor: colors.surface2,
-    boxShadow: `inset 2px 0 0 ${colors.fg}`,
+  progressTrack: {
+    width: 112,
+    height: 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.control,
+    overflow: "hidden",
   },
-  taskDivider: {
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+  progressFill: {
+    display: "block",
+    height: "100%",
+    borderRadius: radii.pill,
+    backgroundColor: colors.fg2,
+    transitionProperty: "width, background-color",
+    transitionDuration: "300ms",
+    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
   },
-  taskText: {
-    fontSize: 13.5,
-    lineHeight: "20px",
-    color: colors.fg,
-    flex: 1,
-    minWidth: 0,
-    transitionProperty: "color, opacity",
-    transitionDuration: "140ms",
+  progressDone: { backgroundColor: colors.success },
+  body: {
+    paddingTop: 6,
+    paddingBottom: 14,
+    paddingLeft: 16,
+    paddingRight: 16,
   },
-  taskTextDone: {
+  groupHeading: {
+    marginTop: 20,
+    marginBottom: 2,
+    fontSize: 12,
+    fontWeight: 560,
     color: colors.muted,
-    textDecoration: "line-through",
-    textDecorationColor: colors.faint,
   },
-  railList: {
+  groupHeadingFirst: { marginTop: 8 },
+  taskList: {
     listStyle: "none",
     margin: 0,
     padding: 0,
     display: "flex",
     flexDirection: "column",
-    gap: 2,
   },
-  railItem: {
+  taskRow: {
     display: "flex",
-    alignItems: "center",
-    gap: 8,
-    width: "100%",
+    alignItems: "flex-start",
+    gap: 10,
     paddingTop: 7,
     paddingBottom: 7,
+    paddingLeft: 6,
+    paddingRight: 6,
+    marginLeft: -6,
+    marginRight: -6,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.surface2 },
+    transitionProperty: "background-color",
+    transitionDuration: "100ms",
+  },
+  taskRowFocused: {
+    backgroundColor: colors.surface2,
+  },
+  glyphBtn: {
+    flexShrink: 0,
+    display: "grid",
+    placeItems: "center",
+    width: 22,
+    height: 22,
+    marginTop: -1,
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    cursor: "pointer",
+  },
+  taskText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13.5,
+    lineHeight: "20px",
+    color: colors.fg,
+    overflowWrap: "anywhere",
+  },
+  taskTextDone: {
+    color: colors.muted,
+    textDecorationLine: "line-through",
+    textDecorationColor: colors.faint,
+  },
+  // Said in words, so nobody has to guess what an icon does.
+  rowAction: {
+    flexShrink: 0,
+    height: 22,
     paddingLeft: 8,
     paddingRight: 8,
     borderWidth: 0,
     borderRadius: radii.sm,
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.surface2,
-    },
-    color: colors.fg2,
-    fontSize: 13,
-    textAlign: "left",
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    color: { default: colors.muted, ":hover": colors.fg },
+    fontSize: 12,
     cursor: "pointer",
-    transitionProperty: "background-color, color",
-    transitionDuration: "100ms",
   },
-  railItemActive: {
-    backgroundColor: colors.control,
-    color: colors.fg,
-    fontWeight: 540,
+  doingTag: {
+    marginLeft: 8,
+    fontSize: 11.5,
+    color: colors.warningText,
+    lineHeight: "20px",
   },
-  railRatio: {
-    marginLeft: "auto",
+  weekScroll: {
+    overflowX: "auto",
+  },
+  weekGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(7, minmax(132px, 1fr))",
+    minWidth: { default: 0, [NARROW]: 7 * 140 },
+  },
+  dayCol: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    minWidth: 0,
+    minHeight: 260,
+    paddingTop: 10,
+    paddingBottom: 12,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: colors.separator,
+  },
+  dayColFirst: { borderLeftWidth: 0 },
+  dayColToday: { backgroundColor: colors.surface2 },
+  dayHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 6,
+    paddingLeft: 4,
+    paddingBottom: 4,
     fontSize: 12,
     color: colors.muted,
+  },
+  dayNum: {
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.fg,
     fontVariantNumeric: "tabular-nums",
-    flexShrink: 0,
+  },
+  todayNum: {
+    display: "inline-grid",
+    placeItems: "center",
+    minWidth: 20,
+    height: 20,
+    paddingLeft: 4,
+    paddingRight: 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.fg,
+    color: colors.bg,
+  },
+  cell: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 6,
+    paddingTop: 7,
+    paddingBottom: 7,
+    paddingLeft: 6,
+    paddingRight: 8,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    boxShadow: colors.shadowCard,
+    fontSize: 12.5,
+    lineHeight: "17px",
+  },
+  cellMeta: {
+    display: "block",
+    marginTop: 2,
+    fontFamily: fonts.mono,
+    fontSize: 10.5,
+    color: colors.muted,
+  },
+  anytime: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingLeft: 16,
+    paddingRight: 16,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  emptyDay: {
+    paddingLeft: 4,
+    fontSize: 12,
+    color: colors.faint,
   },
 });
 
+const DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+function statusOf(item: { status?: PlanTaskStatus; checked: boolean }): PlanTaskStatus {
+  return item.status ?? (item.checked ? "done" : "todo");
+}
+
+/** Open work first, finished work sinks to the end of its group. Stable otherwise. */
+function finishedLast<T extends { status?: PlanTaskStatus; checked: boolean }>(items: T[]): T[] {
+  return [...items.filter((i) => statusOf(i) !== "done"), ...items.filter((i) => statusOf(i) === "done")];
+}
+
+/**
+ * Ticking a task: the tick pops, the row folds away, and it settles back in at the end of its
+ * group. Shared by the list and the week table so finishing feels the same in both.
+ */
+function useFinish(plan: SerializedPlan | null, onLanded: (line: number) => void) {
+  const { setPlanTaskStatus } = usePanel();
+  return useCallback(
+    async (line: number, text: string, status: PlanTaskStatus, el: HTMLElement | null, gap: number, setFinishing: (v: boolean) => void) => {
+      if (!plan) return;
+      if (status === "done") {
+        setPlanTaskStatus(plan.key, line, text, "todo");
+        onLanded(line);
+        return;
+      }
+      setFinishing(true);
+      await wait(220);
+      await dissolve(el, gap);
+      setPlanTaskStatus(plan.key, line, text, "done");
+      onLanded(line);
+    },
+    [plan, setPlanTaskStatus, onLanded],
+  );
+}
+
+function ListRow({
+  plan,
+  item,
+  focused,
+  landed,
+  onLanded,
+}: {
+  plan: SerializedPlan;
+  item: { line: number; text: string; checked: boolean; status?: PlanTaskStatus };
+  focused: boolean;
+  landed: boolean;
+  onLanded: (line: number) => void;
+}) {
+  const { setPlanTaskStatus } = usePanel();
+  const el = useRef<HTMLLIElement | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const status = statusOf(item);
+  const shown: PlanTaskStatus = finishing ? "done" : status;
+  const finish = useFinish(plan, onLanded);
+
+  useEffect(() => {
+    setFinishing(false);
+    if (landed) settle(el.current);
+  }, [landed, status]);
+
+  return (
+    <li ref={el} data-task-line={item.line} data-task-card="" {...stylex.props(s.taskRow, focused && s.taskRowFocused)}>
+      <button
+        type="button"
+        onClick={() => void finish(item.line, item.text, status, el.current, 0, setFinishing)}
+        aria-label={status === "done" ? "Mark not done" : "Mark done"}
+        title={status === "done" ? "Mark not done" : "Mark done"}
+        {...stylex.props(s.glyphBtn)}
+      >
+        <StatusGlyph status={shown} pop={finishing} />
+      </button>
+      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)}>
+        <InlineMarkdown text={item.text} />
+        {status === "doing" ? <span {...stylex.props(s.doingTag)}>In progress</span> : null}
+      </span>
+      {status !== "done" ? (
+        <button
+          type="button"
+          data-reveal=""
+          onClick={() => setPlanTaskStatus(plan.key, item.line, item.text, status === "doing" ? "todo" : "doing")}
+          {...stylex.props(s.rowAction)}
+        >
+          {status === "doing" ? "Stop" : "Start"}
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
+function ListView({ plan, focusLine }: { plan: SerializedPlan; focusLine: number | null }) {
+  const [landed, setLanded] = useState<number | null>(null);
+  return (
+    <div {...stylex.props(s.body)}>
+      {plan.blocks.map((block, bIdx) => {
+        if (block.type === "heading") {
+          return (
+            <h3 key={bIdx} {...stylex.props(s.groupHeading, bIdx === 0 && s.groupHeadingFirst)}>
+              {block.text}
+            </h3>
+          );
+        }
+        if (block.type === "prose") return <MarkdownText key={bIdx} markdown={block.markdown} />;
+        return (
+          <ul key={bIdx} {...stylex.props(s.taskList)} data-tasks>
+            {finishedLast(block.items).map((item) => (
+              <ListRow key={item.line} plan={plan} item={item} focused={item.line === focusLine} landed={landed === item.line} onLanded={setLanded} />
+            ))}
+          </ul>
+        );
+      })}
+    </div>
+  );
+}
+
+function WeekCell({ plan, task, landed, onLanded }: { plan: SerializedPlan; task: Task; landed: boolean; onLanded: (line: number) => void }) {
+  const el = useRef<HTMLDivElement | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const shown: PlanTaskStatus = finishing ? "done" : task.status;
+  const finish = useFinish(plan, onLanded);
+  useEffect(() => {
+    setFinishing(false);
+    if (landed) settle(el.current);
+  }, [landed, task.status]);
+  return (
+    <div ref={el} {...stylex.props(s.cell)}>
+      <button
+        type="button"
+        onClick={() => void finish(task.line, task.text, task.status, el.current, 6, setFinishing)}
+        aria-label={task.status === "done" ? `Mark "${task.label}" not done` : `Mark "${task.label}" done`}
+        {...stylex.props(s.glyphBtn)}
+      >
+        <StatusGlyph status={shown} pop={finishing} />
+      </button>
+      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)} style={{ fontSize: 12.5, lineHeight: "17px" }}>
+        {task.label}
+        {task.course ? <span {...stylex.props(s.cellMeta)}>{task.course}</span> : null}
+      </span>
+    </div>
+  );
+}
+
+/** The week as a table of days: what lands when, today marked, unplaced tasks above. */
+function WeekView({ plan, week, todayKey, zone }: { plan: SerializedPlan; week: string; todayKey: string; zone: string }) {
+  const [landed, setLanded] = useState<number | null>(null);
+  const tasks = useMemo(() => tasksOf(plan), [plan]);
+  const monday = mondayOfWeek(week);
+  const days = DAY_NAMES.map((name, i) => {
+    const date = new Date(monday.getTime() + i * 86_400_000 + 12 * 3_600_000).toISOString();
+    return { name, date, key: dayKey(date, zone) };
+  });
+  const dayIndex = (t: Task) => (t.day ? DAY_NAMES.indexOf(t.day.trim().slice(0, 3).toLowerCase()) : -1);
+  const unplaced = tasks.filter((t) => dayIndex(t) < 0);
+  return (
+    <>
+      {unplaced.length ? (
+        <div {...stylex.props(s.anytime)}>
+          <span>Any day</span>
+          {finishedLast(unplaced.map((t) => ({ ...t, checked: t.status === "done" }))).map((t) => (
+            <WeekCell key={t.id} plan={plan} task={t} landed={landed === t.line} onLanded={setLanded} />
+          ))}
+        </div>
+      ) : null}
+      <div {...stylex.props(s.weekScroll)}>
+        <div {...stylex.props(s.weekGrid)} role="table" aria-label="Plan by day">
+          {days.map((d, i) => {
+            const today = d.key === todayKey;
+            const cells = finishedLast(tasks.filter((t) => dayIndex(t) === i).map((t) => ({ ...t, checked: t.status === "done" })));
+            return (
+              <div key={d.name} role="cell" {...stylex.props(s.dayCol, i === 0 && s.dayColFirst, today && s.dayColToday)}>
+                <div {...stylex.props(s.dayHead)}>
+                  <span>{formatIn(d.date, zone, { weekday: "short" })}</span>
+                  <span {...stylex.props(s.dayNum, today && s.todayNum)}>{formatIn(d.date, zone, { day: "numeric" })}</span>
+                </div>
+                {cells.length === 0 ? <span {...stylex.props(s.emptyDay)}>—</span> : null}
+                {cells.map((t) => (
+                  <WeekCell key={t.id} plan={plan} task={t} landed={landed === t.line} onLanded={setLanded} />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
 function PlansContent() {
   const searchParams = useSearchParams();
-  const { data, togglePlanTask, cmdOpen, shortcutsOpen } = usePanel();
+  const { data, setPlanTaskStatus, cmdOpen, shortcutsOpen } = usePanel();
 
   const currentWeek = data?.plans.currentWeek ?? "2026-W50";
   const initialAssignment = searchParams.get("assignment");
@@ -155,44 +474,40 @@ function PlansContent() {
 
   const [mode, setMode] = useState<"weekly" | "assignment">(initialAssignment ? "assignment" : "weekly");
   const [subject, setSubject] = useState<string>(initialAssignment ?? initialWeek ?? currentWeek);
-  const [direction, setDirection] = useState<number>(0);
+  const [view, setView] = useState<View>("list");
+  useEffect(() => {
+    if (window.localStorage.getItem("unicorn.plans.view") === "week") setView("week");
+  }, []);
   const [focusIdx, setFocusIdx] = useState<number>(-1);
 
-  // Keep local state in sync when jumped to from Command Palette or URL params
   useEffect(() => {
     if (initialAssignment) {
       setMode("assignment");
       setSubject(initialAssignment);
-      setDirection(0);
-      setFocusIdx(-1);
     } else if (initialWeek) {
       setMode("weekly");
       setSubject(initialWeek);
-      setDirection(0);
-      setFocusIdx(-1);
     } else if (data?.plans.currentWeek) {
       setMode("weekly");
       setSubject(data.plans.currentWeek);
-      setDirection(0);
     }
+    setFocusIdx(-1);
   }, [initialAssignment, initialWeek, data?.plans.currentWeek]);
 
   const plans = data?.plans.items ?? [];
   const activeKey = `${mode}:${subject}`;
   const selectedPlan = useMemo(() => plans.find((p) => p.key === activeKey) ?? null, [plans, activeKey]);
 
+  // Focus order follows what is on screen: open tasks first, finished last, group by group.
   const flatTasks = useMemo(() => {
     if (!selectedPlan) return [];
-    const out: Array<{ line: number; text: string; checked: boolean }> = [];
-    for (const b of selectedPlan.blocks) {
-      if (b.type === "tasks") out.push(...b.items);
-    }
+    const out: Array<{ line: number; text: string; checked: boolean; status?: PlanTaskStatus }> = [];
+    for (const b of selectedPlan.blocks) if (b.type === "tasks") out.push(...finishedLast(b.items));
     return out;
   }, [selectedPlan]);
 
   const switchTo = useCallback(
-    (nextMode: "weekly" | "assignment", nextSubject: string, dir = 0) => {
-      setDirection(dir);
+    (nextMode: "weekly" | "assignment", nextSubject: string) => {
       setMode(nextMode);
       setSubject(nextSubject);
       setFocusIdx(-1);
@@ -207,41 +522,45 @@ function PlansContent() {
     [currentWeek],
   );
 
-  // Linear keyboard controls: [ / ] weeks, T this week, J / K focus task, X / Space toggle task
+  const chooseView = (next: View) => {
+    setView(next);
+    window.localStorage.setItem("unicorn.plans.view", next);
+  };
+
+  // [ / ] weeks, T this week, J / K move focus, X or Space ticks the focused task.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (cmdOpen || shortcutsOpen || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = document.activeElement;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el as HTMLElement).isContentEditable)) return;
-
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.tagName === "BUTTON" || (el as HTMLElement).isContentEditable)) return;
+      const k = e.key.toLowerCase();
       if (e.key === "[" && mode === "weekly") {
         e.preventDefault();
-        switchTo("weekly", shiftIsoWeek(subject, -1), -1);
+        switchTo("weekly", shiftIsoWeek(subject, -1));
       } else if (e.key === "]" && mode === "weekly") {
         e.preventDefault();
-        switchTo("weekly", shiftIsoWeek(subject, 1), 1);
-      } else if (e.key.toLowerCase() === "t") {
+        switchTo("weekly", shiftIsoWeek(subject, 1));
+      } else if (k === "t") {
         e.preventDefault();
-        switchTo("weekly", currentWeek, 0);
-      } else if (flatTasks.length > 0 && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k")) {
+        switchTo("weekly", currentWeek);
+      } else if (flatTasks.length > 0 && (k === "j" || k === "k")) {
         e.preventDefault();
-        const delta = e.key.toLowerCase() === "j" ? 1 : -1;
+        const delta = k === "j" ? 1 : -1;
         setFocusIdx((cur) => (cur < 0 ? (delta > 0 ? 0 : flatTasks.length - 1) : (cur + delta + flatTasks.length) % flatTasks.length));
-      } else if (flatTasks.length > 0 && focusIdx >= 0 && focusIdx < flatTasks.length && (e.key.toLowerCase() === "x" || e.key === " ")) {
+      } else if (selectedPlan && focusIdx >= 0 && focusIdx < flatTasks.length && (k === "x" || e.key === " ")) {
         e.preventDefault();
         const t = flatTasks[focusIdx];
-        if (selectedPlan && t) togglePlanTask(selectedPlan.key, t.line, t.text);
+        setPlanTaskStatus(selectedPlan.key, t.line, t.text, statusOf(t) === "done" ? "todo" : "done");
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cmdOpen, currentWeek, flatTasks, focusIdx, mode, selectedPlan, shortcutsOpen, subject, switchTo, togglePlanTask]);
+  }, [cmdOpen, currentWeek, flatTasks, focusIdx, mode, selectedPlan, shortcutsOpen, subject, switchTo, setPlanTaskStatus]);
 
   if (!data) return null;
   const nowMs = Date.parse(data.meta.now);
-
-  const prevWeek = mode === "weekly" ? shiftIsoWeek(subject, -1) : currentWeek;
-  const nextWeek = mode === "weekly" ? shiftIsoWeek(subject, 1) : currentWeek;
+  const zone = data.meta.timezone;
+  const todayKey = dayKey(data.meta.now, zone);
 
   const heading =
     mode === "assignment" ? (
@@ -253,205 +572,116 @@ function PlansContent() {
       </>
     );
 
-  const actions =
-    mode === "assignment" ? (
-      <button type="button" onClick={() => switchTo("weekly", currentWeek, 0)} {...stylex.props(ui.btn, ui.btnSecondary)}>
-        <Calendar size={14} strokeWidth={1.7} />
-        <span>This week</span>
-      </button>
-    ) : (
-      <>
+  const showWeekView = mode === "weekly" && view === "week";
+
+  const actions = (
+    <>
+      {mode === "weekly" ? (
+        <SegmentedControl<View>
+          ariaLabel="Show plan as"
+          layoutKey="plan-view"
+          value={view}
+          onChange={chooseView}
+          options={[
+            { value: "list", label: "List" },
+            { value: "week", label: "By day" },
+          ]}
+        />
+      ) : null}
+      {mode === "weekly" ? (
+        <>
+          <button type="button" onClick={() => switchTo("weekly", shiftIsoWeek(subject, -1))} aria-label="Previous week" title="Previous week ([)" {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}>
+            <ArrowLeft size={14} strokeWidth={1.8} />
+          </button>
+          <button type="button" onClick={() => switchTo("weekly", shiftIsoWeek(subject, 1))} aria-label="Next week" title="Next week (])" {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}>
+            <ArrowRight size={14} strokeWidth={1.8} />
+          </button>
+        </>
+      ) : null}
+    </>
+  );
+
+  const assignmentPlans = plans.filter((p) => p.kind === "assignment");
+  const pct = selectedPlan && selectedPlan.total > 0 ? (selectedPlan.done / selectedPlan.total) * 100 : 0;
+  const complete = Boolean(selectedPlan && selectedPlan.total > 0 && selectedPlan.done === selectedPlan.total);
+  const focusLine = focusIdx >= 0 ? (flatTasks[focusIdx]?.line ?? null) : null;
+
+  return (
+    <PageFrame title={heading} actions={actions} wide>
+      <nav aria-label="Plans" {...stylex.props(s.plansBar)}>
         <button
           type="button"
-          onClick={() => switchTo("weekly", prevWeek, -1)}
-          aria-label="Previous week"
-          title="Previous week ([)"
-          data-plan-dir="-1"
-          {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
-        >
-          <ArrowLeft size={14} strokeWidth={1.8} />
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTo("weekly", currentWeek, 0)}
-          title="This week (T)"
-          data-plan-this-week
-          {...stylex.props(ui.btn, ui.btnSecondary)}
+          onClick={() => switchTo("weekly", currentWeek)}
+          aria-current={mode === "weekly" && subject === currentWeek ? "page" : undefined}
+          {...stylex.props(s.planPill, mode === "weekly" && subject === currentWeek && s.planPillActive)}
         >
           This week
         </button>
-        <button
-          type="button"
-          onClick={() => switchTo("weekly", nextWeek, 1)}
-          aria-label="Next week"
-          title="Next week (])"
-          data-plan-dir="1"
-          {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
-        >
-          <ArrowRight size={14} strokeWidth={1.8} />
-        </button>
-      </>
-    );
-
-  const complete = Boolean(selectedPlan && selectedPlan.total > 0 && selectedPlan.done === selectedPlan.total);
-  const pct = selectedPlan && selectedPlan.total > 0 ? (selectedPlan.done / selectedPlan.total) * 100 : 0;
-
-  let runningTaskIdx = 0;
-
-  return (
-    <PageFrame
-      title={heading}
-      actions={actions}
-      wide
-    >
-      <div {...stylex.props(s.split)}>
-        <div {...stylex.props(s.stage)} data-plan-stage>
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.section
-              key={activeKey}
-              initial={direction === 0 ? { opacity: 0, y: 4 } : { opacity: 0, x: direction > 0 ? 14 : -14 }}
-              animate={{ opacity: 1, x: 0, y: 0 }}
-              exit={direction === 0 ? { opacity: 0 } : { opacity: 0, x: direction > 0 ? -12 : 12 }}
-              transition={{ duration: 0.14, ease: EASE_OUT }}
-              {...stylex.props(ui.card)}
-              data-plan-card
+        {mode === "weekly" && subject !== currentWeek ? (
+          <button type="button" aria-current="page" {...stylex.props(s.planPill, s.planPillActive)}>
+            {formatWeekRange(subject)}
+          </button>
+        ) : null}
+        {assignmentPlans.map((p) => {
+          const active = p.key === activeKey;
+          return (
+            <button
+              key={p.key}
+              type="button"
+              onClick={() => switchTo("assignment", p.subject)}
+              aria-current={active ? "page" : undefined}
+              {...stylex.props(s.planPill, active && s.planPillActive)}
             >
-              {selectedPlan ? (
-                <>
-                  <div {...stylex.props(ui.cardHeadRow)}>
-                    <div>
-                      <h2 {...stylex.props(ui.cardTitle, ui.tabular)} data-plan-progress>
-                        {selectedPlan.total > 0 ? `${selectedPlan.done} of ${selectedPlan.total} done` : "Plan"}
-                      </h2>
-                      <p {...stylex.props(ui.cardSub)}>
-                        Updated {relativeTime(selectedPlan.updatedAt, nowMs)}. Ticking saves straight to the plan your agents read.
-                      </p>
-                    </div>
-                    {selectedPlan.total > 0 ? (
-                      <div
-                        {...stylex.props(ui.progressTrack, s.progressWrap)}
-                        role="progressbar"
-                        aria-valuemin={0}
-                        aria-valuemax={selectedPlan.total}
-                        aria-valuenow={selectedPlan.done}
-                      >
-                        <motion.span
-                          animate={{ width: `${pct}%` }}
-                          transition={{ duration: 0.28, ease: EASE_OUT }}
-                          {...stylex.props(ui.progressFill, complete && ui.progressFillDone)}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                  <div {...stylex.props(ui.cardBody)}>
-                    {selectedPlan.blocks.map((block, bIdx) => {
-                      if (block.type === "heading") {
-                        return (
-                          <h3 key={bIdx} {...stylex.props(s.groupHeading, bIdx === 0 && s.groupHeadingFirst)}>
-                            {block.text}
-                          </h3>
-                        );
-                      }
-                      if (block.type === "prose") {
-                        return <MarkdownText key={bIdx} markdown={block.markdown} />;
-                      }
-                      return (
-                        <ul key={bIdx} {...stylex.props(s.taskList)} data-tasks>
-                          {block.items.map((item, iIdx) => {
-                            const myIdx = runningTaskIdx++;
-                            const focused = myIdx === focusIdx;
-                            return (
-                              <li
-                                key={item.line}
-                                data-done={item.checked ? "1" : undefined}
-                                data-task-line={item.line}
-                                onClick={() => togglePlanTask(selectedPlan.key, item.line, item.text)}
-                                {...stylex.props(s.taskRow, iIdx > 0 && s.taskDivider, focused && s.taskRowFocused)}
-                              >
-                                <PlanCheckbox
-                                  checked={item.checked}
-                                  label={item.text}
-                                  onToggle={() => togglePlanTask(selectedPlan.key, item.line, item.text)}
-                                />
-                                <span {...stylex.props(s.taskText, item.checked && s.taskTextDone)}>
-                                  <InlineMarkdown text={item.text} />
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <div {...stylex.props(ui.cardBody, ui.empty)}>
-                  <ListTodo size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-                  <p style={{ margin: 0 }}>
-                    {mode === "assignment" ? "This plan no longer exists." : "No plan for this week yet."}
-                  </p>
-                  {mode === "weekly" ? (
-                    <AskChip
-                      align="center"
-                      line={subject === currentWeek ? "Plan my week." : `Plan the week of ${formatWeekRange(subject)}.`}
-                    />
-                  ) : null}
-                </div>
-              )}
-            </motion.section>
-          </AnimatePresence>
-        </div>
+              {p.title}
+              {p.total > 0 ? (
+                <span {...stylex.props(s.pillCount)}>
+                  {p.done}/{p.total}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
 
-        <aside {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardHeadRow)}>
-            <h2 {...stylex.props(ui.cardTitle)}>All plans</h2>
-            <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
-              {plans.length}
-            </span>
-          </div>
-          <div {...stylex.props(ui.cardBody)}>
-            {plans.length === 0 ? (
-              <div {...stylex.props(ui.empty)}>No plans yet.</div>
+      <section {...stylex.props(ui.card)} data-plan-card>
+        {selectedPlan ? (
+          <>
+            <div {...stylex.props(s.head)}>
+              <div {...stylex.props(s.headText)}>
+                <h2 {...stylex.props(ui.cardTitle, ui.tabular)} data-plan-progress>
+                  {selectedPlan.total > 0 ? `${selectedPlan.done} of ${selectedPlan.total} done` : "Plan"}
+                </h2>
+                <p {...stylex.props(ui.cardSub)}>Updated {relativeTime(selectedPlan.updatedAt, nowMs)}. Your agents read the same plan.</p>
+              </div>
+              {selectedPlan.total > 0 ? (
+                <div
+                  {...stylex.props(s.progressTrack)}
+                  role="progressbar"
+                  aria-label="Plan progress"
+                  aria-valuemin={0}
+                  aria-valuemax={selectedPlan.total}
+                  aria-valuenow={selectedPlan.done}
+                >
+                  <span {...stylex.props(s.progressFill, complete && s.progressDone)} style={{ width: `${pct}%` }} />
+                </div>
+              ) : null}
+            </div>
+            {showWeekView ? (
+              <WeekView plan={selectedPlan} week={subject} todayKey={todayKey} zone={zone} />
             ) : (
-              <ul {...stylex.props(s.railList)}>
-                {plans.map((p) => {
-                  const isWeekly = p.kind === "weekly";
-                  const active = p.key === activeKey;
-                  const doneAll = p.total > 0 && p.done === p.total;
-                  const label = isWeekly
-                    ? `${labelForIsoWeek(p.subject, currentWeek)} · ${formatWeekRange(p.subject)}`
-                    : p.title;
-                  return (
-                    <li key={p.key}>
-                      <button
-                        type="button"
-                        data-plan-switch={p.key}
-                        onClick={() => switchTo(p.kind, p.subject, 0)}
-                        {...stylex.props(s.railItem, active && s.railItemActive)}
-                      >
-                        {doneAll ? (
-                          <CheckCircle2 size={15} strokeWidth={1.8} {...stylex.props(ui.successText)} style={{ flexShrink: 0 }} />
-                        ) : isWeekly ? (
-                          <Calendar size={15} strokeWidth={1.6} style={{ opacity: 0.65, flexShrink: 0 }} />
-                        ) : (
-                          <ListTodo size={15} strokeWidth={1.6} style={{ opacity: 0.65, flexShrink: 0 }} />
-                        )}
-                        {p.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{p.course}</span> : null}
-                        <span {...stylex.props(ui.truncate)}>{label}</span>
-                        {p.total > 0 ? (
-                          <span {...stylex.props(s.railRatio)}>
-                            {p.done}/{p.total}
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <ListView plan={selectedPlan} focusLine={focusLine} />
             )}
+          </>
+        ) : (
+          <div {...stylex.props(ui.cardBody, ui.empty)}>
+            <ListTodo size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
+            <p style={{ margin: 0 }}>{mode === "assignment" ? "This plan no longer exists." : "No plan for this week yet."}</p>
+            {mode === "weekly" ? (
+              <AskChip align="center" line={subject === currentWeek ? "Plan my week." : `Plan the week of ${formatWeekRange(subject)}.`} />
+            ) : null}
           </div>
-        </aside>
-      </div>
+        )}
+      </section>
     </PageFrame>
   );
 }

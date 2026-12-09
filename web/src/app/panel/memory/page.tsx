@@ -3,9 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { AlertTriangle, Clock, Pencil, Search, X } from "lucide-react";
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
+import { AlertTriangle, Check, ChevronDown, Clock, History, Pencil, Search, X } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
@@ -13,7 +12,7 @@ import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
-import type { MemoryItemView, MemoryStoreView } from "@/types";
+import type { MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 1080px)";
 
@@ -103,9 +102,7 @@ const s = stylex.create({
     transitionProperty: "background-color",
     transitionDuration: "120ms",
   },
-  entryStale: {
-    boxShadow: `inset 3px 0 0 ${colors.warning}`,
-  },
+  entryStale: {},
   entryText: {
     fontSize: 13.5,
     lineHeight: "20px",
@@ -135,11 +132,13 @@ const s = stylex.create({
   staleNote: {
     display: "flex",
     alignItems: "flex-start",
-    gap: 5,
-    marginTop: 5,
+    gap: 6,
+    marginTop: 6,
     fontSize: 12,
-    color: colors.warningText,
+    lineHeight: "17px",
+    color: colors.muted,
   },
+  staleIcon: { flexShrink: 0, marginTop: 1.5, color: colors.warning },
   editBox: {
     paddingTop: 8,
     paddingBottom: 10,
@@ -186,58 +185,40 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
   },
-  importance: {
+  importanceBtn: {
     display: "inline-flex",
     alignItems: "center",
-    gap: 8,
-    fontSize: 12,
-    color: colors.muted,
+    gap: 6,
+    height: 26,
+    paddingLeft: 8,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    color: colors.fg,
+    fontSize: 12.5,
+    cursor: "pointer",
   },
-  dots: {
+  importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
+  importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
+  importanceHint: { fontSize: 11.5, color: colors.muted },
+  linked: {
+    backgroundColor: colors.surface2,
+  },
+  historyLink: {
     display: "inline-flex",
     alignItems: "center",
-  },
-  dot: {
-    display: "grid",
-    placeItems: "center",
-    width: 18,
-    height: 22,
-    padding: 0,
+    gap: 4,
+    height: 18,
+    paddingLeft: 0,
+    paddingRight: 0,
     borderWidth: 0,
     backgroundColor: "transparent",
+    color: { default: colors.muted, ":hover": colors.fg },
+    fontSize: 11,
     cursor: "pointer",
-    outline: "none",
-    "::after": {
-      content: "''",
-      width: 7,
-      height: 7,
-      borderRadius: radii.pill,
-      backgroundColor: colors.surface3,
-      transitionProperty: "background-color, transform",
-      transitionDuration: "120ms",
-    },
-  },
-  dotOn: {
-    "::after": {
-      content: "''",
-      width: 7,
-      height: 7,
-      borderRadius: radii.pill,
-      backgroundColor: colors.fg2,
-    },
-  },
-  dotFocus: {
-    "::after": {
-      content: "''",
-      width: 7,
-      height: 7,
-      borderRadius: radii.pill,
-      transform: "scale(1.35)",
-    },
-  },
-  importanceWord: {
-    minWidth: 76,
-    color: colors.fg2,
+    textDecorationLine: { default: "none", ":hover": "underline" },
+    textUnderlineOffset: 3,
   },
   deleteBtn: {
     color: { default: colors.muted, ":hover": colors.dangerText },
@@ -265,12 +246,22 @@ const s = stylex.create({
   changeItem: {
     paddingTop: 12,
     paddingBottom: 12,
+    marginLeft: -10,
+    marginRight: -10,
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderRadius: radii.md,
+    transitionProperty: "background-color",
+    transitionDuration: "150ms",
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
     display: "flex",
     flexDirection: "column",
     gap: 6,
+  },
+  changeLit: {
+    backgroundColor: colors.surface2,
   },
   changeFirst: {
     borderTopWidth: 0,
@@ -328,36 +319,61 @@ const IMPORTANCE_LABELS: Record<number, string> = {
   5: "Never forget",
 };
 
-/** Five dots, read left to right: how hard your agent should hold on to this. */
+const IMPORTANCE_HINTS: Record<number, string> = {
+  1: "May be dropped first",
+  2: "Kept, rarely used",
+  3: "Used when relevant",
+  4: "Brought up often",
+  5: "Always in your agent's context",
+};
+
+/** How hard your agent holds on to an entry, said in words with what each level does. */
 function ImportancePicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const shown = hover ?? value;
   return (
-    <div {...stylex.props(s.importance)}>
-      <span id="importance-label">Importance</span>
-      <RadioGroup
-        aria-labelledby="importance-label"
-        value={String(value)}
-        onValueChange={(v) => onChange(Number(v))}
-        {...stylex.props(s.dots)}
-        onMouseLeave={() => setHover(null)}
-      >
-        {[1, 2, 3, 4, 5].map((v) => (
-          <Radio.Root
-            key={v}
-            value={String(v)}
-            aria-label={IMPORTANCE_LABELS[v]}
-            onMouseEnter={() => setHover(v)}
-            className={(state) => stylex.props(s.dot, v <= shown && s.dotOn, state.checked && hover === null && s.dotFocus).className ?? ""}
-          />
+    <Menu>
+      <MenuTrigger {...stylex.props(s.importanceBtn)} aria-label={`Importance: ${IMPORTANCE_LABELS[value]}`}>
+        <span {...stylex.props(ui.muted)}>Importance</span>
+        <span>{IMPORTANCE_LABELS[value]}</span>
+        <ChevronDown size={13} {...stylex.props(ui.muted)} />
+      </MenuTrigger>
+      <MenuPopup align="start" side="top">
+        {[5, 4, 3, 2, 1].map((v) => (
+          <MenuItem key={v} onClick={() => onChange(v)}>
+            <span {...stylex.props(s.importanceCheck)}>{v === value ? <Check size={13} /> : null}</span>
+            <span {...stylex.props(s.importanceOpt)}>
+              <span>{IMPORTANCE_LABELS[v]}</span>
+              <span {...stylex.props(s.importanceHint)}>{IMPORTANCE_HINTS[v]}</span>
+            </span>
+          </MenuItem>
         ))}
-      </RadioGroup>
-      <span {...stylex.props(s.importanceWord)} aria-hidden="true">
-        {IMPORTANCE_LABELS[shown]}
-      </span>
-    </div>
+      </MenuPopup>
+    </Menu>
   );
 }
+
+/** Ties an entry to the change log by its text: added and removed lines carry the entry's words. */
+function memKey(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function changeTouches(ch: MemoryChangeView, key: string): boolean {
+  if (!key) return false;
+  return [...ch.added, ...ch.removed].some((line) => {
+    const k = memKey(line);
+    return k === key || k.includes(key) || key.includes(k);
+  });
+}
+
+
+/** Hovering an entry lights its changes on the right, and the other way round. */
+interface LinkState {
+  key: string | null;
+  from: "entry" | "change" | null;
+  set: (key: string | null, from: "entry" | "change" | null) => void;
+  changes: MemoryChangeView[];
+  reveal: (key: string) => void;
+}
+const LinkContext = React.createContext<LinkState>({ key: null, from: null, set: () => undefined, changes: [], reveal: () => undefined });
 
 const EMPTY_ASKS: Record<string, [string, string]> = {
   user: ["Nothing yet. Your agent writes this as it gets to know you.", "Get to know me."],
@@ -481,6 +497,7 @@ function MemoryEntryRow({
   onClose: () => void;
 }) {
   const { mutateMemory } = usePanel();
+  const link = React.useContext(LinkContext);
   const [draft, setDraft] = useState(item.text);
   const [importance, setImportance] = useState(item.importance);
   const [busy, setBusy] = useState(false);
@@ -562,13 +579,23 @@ function MemoryEntryRow({
     );
   }
 
+  const k = memKey(item.text);
+  const history = link.changes.filter((ch) => changeTouches(ch, k)).length;
+  const lit = link.from === "change" && link.key !== null && (link.key === k || k.includes(link.key) || link.key.includes(k));
   return (
-    <div id={item.id} {...stylex.props(s.entryRow, first && s.entryRowFirst)}>
+    <div
+      id={item.id}
+      onMouseEnter={() => link.set(k, "entry")}
+      onMouseLeave={() => link.set(null, null)}
+      onFocus={() => link.set(k, "entry")}
+      onBlur={() => link.set(null, null)}
+      {...stylex.props(s.entryRow, first && s.entryRowFirst)}
+    >
       <button
         type="button"
         disabled={!writable}
         onClick={writable ? onOpen : undefined}
-        {...stylex.props(s.entryBtn, item.stale && s.entryStale)}
+        {...stylex.props(s.entryBtn, item.stale && s.entryStale, lit && s.linked)}
         style={!writable ? { cursor: "default" } : undefined}
       >
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -584,9 +611,8 @@ function MemoryEntryRow({
               </Link>
             ) : null}
             {item.importance !== 3 ? (
-              <span {...stylex.props(s.chip)} title={`Importance ${item.importance} of 5`}>
-                {"●".repeat(item.importance)}
-                <span style={{ opacity: 0.25 }}>{"●".repeat(5 - item.importance)}</span>
+              <span {...stylex.props(s.chip)} title={IMPORTANCE_HINTS[item.importance]}>
+                {IMPORTANCE_LABELS[item.importance]}
               </span>
             ) : null}
             {item.expiresAt ? (
@@ -596,11 +622,32 @@ function MemoryEntryRow({
               </span>
             ) : null}
             {item.useCount > 0 ? <span {...stylex.props(s.chip)}>Used {item.useCount}×</span> : null}
+            {history > 1 ? (
+              <span
+                role="link"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  link.reveal(k);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    link.reveal(k);
+                  }
+                }}
+                {...stylex.props(s.historyLink)}
+              >
+                <History size={11} />
+                {history} changes
+              </span>
+            ) : null}
             {item.actor ? <span {...stylex.props(s.chip)}>{item.actor}</span> : item.author === "user" ? <span {...stylex.props(s.chip)}>You</span> : null}
           </div>
           {item.stale ? (
             <div {...stylex.props(s.staleNote)}>
-              <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+              <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
               <span>
                 Source changed {shortAgo(item.stale.at, nowMs)}: {item.stale.title} ({item.stale.type.replace(".", " ")}). Still true?
               </span>
@@ -624,6 +671,20 @@ export default function MemoryPage() {
   const [searchQ, setSearchQ] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[] | null>(null);
   const [undoingId, setUndoingId] = useState<number | null>(null);
+  const [linkKey, setLinkKey] = useState<string | null>(null);
+  const [linkFrom, setLinkFrom] = useState<"entry" | "change" | null>(null);
+  const setLink = React.useCallback((key: string | null, from: "entry" | "change" | null) => {
+    setLinkKey(key);
+    setLinkFrom(from);
+  }, []);
+  const reveal = React.useCallback((key: string) => {
+    const changes = data?.memory.changes ?? [];
+    const hit = changes.find((ch) => changeTouches(ch, key));
+    if (!hit) return;
+    document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    setLinkKey(key);
+    setLinkFrom("entry");
+  }, [data?.memory.changes]);
 
   useEffect(() => {
     const q = searchQ.trim();
@@ -716,6 +777,7 @@ export default function MemoryPage() {
         </section>
       ) : null}
 
+      <LinkContext.Provider value={{ key: linkKey, from: linkFrom, set: setLink, changes: memory.changes, reveal }}>
       <div {...stylex.props(s.layout)}>
         <div {...stylex.props(s.stores)}>
           {memory.stores.map((store) => (
@@ -741,7 +803,13 @@ export default function MemoryPage() {
               </p>
             ) : (
               memory.changes.map((ch, idx) => (
-                <div key={ch.id} {...stylex.props(s.changeItem, idx === 0 && s.changeFirst)}>
+                <div
+                  key={ch.id}
+                  id={`mem-change-${ch.id}`}
+                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ""), "change")}
+                  onMouseLeave={() => setLink(null, null)}
+                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey) && s.changeLit)}
+                >
                   <div {...stylex.props(s.changeHead)}>
                     <ClientBadge actorId={ch.actorId} size="sm" />
                     <span style={{ flex: 1, minWidth: 0 }}>
@@ -792,6 +860,7 @@ export default function MemoryPage() {
           </div>
         </aside>
       </div>
+      </LinkContext.Provider>
     </PageFrame>
   );
 }

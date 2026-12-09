@@ -4,7 +4,8 @@ import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { Calendar, ChevronRight, Download } from "lucide-react";
+import { Calendar, Check, ChevronRight, Download, EyeOff, Ellipsis, Undo2 } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
@@ -45,6 +46,35 @@ const s = stylex.create({
     fontVariantNumeric: "tabular-nums",
     color: colors.faint,
     fontWeight: 500,
+  },
+  rowWrap: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    gap: 2,
+  },
+  rowLink: {
+    flex: 1,
+    minWidth: 0,
+  },
+  rowMenu: {
+    flexShrink: 0,
+    display: "grid",
+    placeItems: "center",
+    width: 28,
+    height: 28,
+    marginRight: -8,
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    color: { default: colors.muted, ":hover": colors.fg },
+    cursor: "pointer",
+  },
+  marked: {
+    fontSize: 12,
+    color: colors.muted,
+    flexShrink: 0,
   },
   row: {
     display: "flex",
@@ -144,7 +174,7 @@ const QUIET_STATES = new Set(["new", "open", ""]);
 
 function DeadlinesContent() {
   const params = useSearchParams();
-  const { data } = usePanel();
+  const { data, markDeadline } = usePanel();
   const [days, setDays] = useState<"14" | "30" | "60">(() => {
     const p = params.get("days");
     return p === "14" || p === "60" ? p : "30";
@@ -205,7 +235,11 @@ function DeadlinesContent() {
       <>
         <StatusRing status={st} size={14} />
         <span {...stylex.props(s.title, item.handedIn && s.titleDone)}>{item.title}</span>
-        {!QUIET_STATES.has(state) ? <span {...stylex.props(s.state)}>{item.state}</span> : null}
+        {item.markedBy === "done" ? (
+          <span {...stylex.props(s.marked)}>Done (you said so)</span>
+        ) : !QUIET_STATES.has(state) ? (
+          <span {...stylex.props(s.state)}>{item.state}</span>
+        ) : null}
         <span {...stylex.props(s.course)}>{item.course ?? ""}</span>
         <span {...stylex.props(s.when)}>
           {item.dueAt ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : ""}
@@ -216,23 +250,45 @@ function DeadlinesContent() {
       </>
     );
     const key = `${item.source}:${item.itemId}`;
-    if (href && item.external) {
-      return (
-        <a key={key} href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.row)}>
+    const link =
+      href && item.external ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.row, s.rowLink)}>
           {inner}
         </a>
-      );
-    }
-    if (href) {
-      return (
-        <Link key={key} href={href} {...stylex.props(s.row)}>
+      ) : href ? (
+        <Link href={href} {...stylex.props(s.row, s.rowLink)}>
           {inner}
         </Link>
+      ) : (
+        <div {...stylex.props(s.row, s.rowLink)}>{inner}</div>
       );
-    }
+    // Sources get deadlines wrong: a quiz done on paper never shows as handed in, an attendance
+    // item carries a date it doesn't need. The student gets the last word, and can take it back.
     return (
-      <div key={key} {...stylex.props(s.row)}>
-        {inner}
+      <div key={key} data-task-card="" {...stylex.props(s.rowWrap)}>
+        {link}
+        <Menu>
+          <MenuTrigger aria-label={`Options for "${item.title}"`} title="Already done, or not a real deadline?" data-reveal="" {...stylex.props(s.rowMenu)}>
+            <Ellipsis size={15} />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {item.markedBy === "done" ? (
+              <MenuItem onClick={() => markDeadline(item.source, item.itemId, "clear")}>
+                <Undo2 size={14} />
+                Not done after all
+              </MenuItem>
+            ) : !item.handedIn ? (
+              <MenuItem onClick={() => markDeadline(item.source, item.itemId, "done")}>
+                <Check size={14} />
+                I’ve handed this in
+              </MenuItem>
+            ) : null}
+            <MenuItem onClick={() => markDeadline(item.source, item.itemId, "ignored")}>
+              <EyeOff size={14} />
+              Not a real deadline, hide it
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
       </div>
     );
   };

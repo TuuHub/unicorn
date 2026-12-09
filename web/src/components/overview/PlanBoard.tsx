@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   DndContext,
@@ -8,7 +8,10 @@ import {
   KeyboardSensor,
   PointerSensor,
   TouchSensor,
-  closestCorners,
+  pointerWithin,
+  rectIntersection,
+  type CollisionDetection,
+  type DragOverEvent,
   useDraggable,
   useDroppable,
   useSensor,
@@ -17,16 +20,17 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import * as stylex from "@stylexjs/stylex";
-import { ArrowUpRight, Check, CircleDashed, Ellipsis, GripVertical, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, Check, CircleDashed, Ellipsis, LoaderCircle } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
 import { usePanel } from "@/store/PanelProvider";
+import { dissolve, settle, wait } from "@/lib/dissolve";
 import type { PlanTaskStatus, SerializedPlan } from "@/types";
 
-interface Task {
+export interface Task {
   id: string;
   line: number;
   text: string;
@@ -45,7 +49,7 @@ const COLUMNS: Array<{ status: PlanTaskStatus; title: string; hint: string }> = 
 const COURSE_RE = /^\s*([A-Z]{3,4}\d{4})\b[\s:—-]*/;
 
 /** Flattens a plan into cards, remembering which day heading each task sat under. */
-function tasksOf(plan: SerializedPlan): Task[] {
+export function tasksOf(plan: SerializedPlan): Task[] {
   const tasks: Task[] = [];
   let day: string | null = null;
   for (const block of plan.blocks) {
@@ -69,6 +73,12 @@ function tasksOf(plan: SerializedPlan): Task[] {
 }
 
 const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+const popIn = stylex.keyframes({
+  "0%": { transform: "scale(0.6)" },
+  "60%": { transform: "scale(1.15)" },
+  "100%": { transform: "scale(1)" },
+});
 
 const s = stylex.create({
   board: {
@@ -153,7 +163,7 @@ const s = stylex.create({
     },
     cursor: { default: "grab", ":active": "grabbing" },
     touchAction: "manipulation",
-    transitionProperty: "box-shadow, opacity",
+    transitionProperty: "box-shadow",
     transitionDuration: "150ms",
     transitionTimingFunction: EASE,
     outline: "none",
@@ -161,8 +171,14 @@ const s = stylex.create({
   cardFocus: {
     boxShadow: { ":focus-visible": `0 0 0 2px ${colors.fg}` },
   },
-  cardGhost: {
-    opacity: 0.35,
+  // The slot the card will drop into: same size, no content, so nothing around it moves.
+  cardSlot: {
+    backgroundColor: colors.surface3,
+    boxShadow: "none",
+    visibility: "visible",
+  },
+  hidden: {
+    visibility: "hidden",
   },
   cardLifted: {
     cursor: "grabbing",
@@ -218,6 +234,11 @@ const s = stylex.create({
     marginTop: 3,
     color: colors.faint,
   },
+  pop: {
+    animationName: popIn,
+    animationDuration: "260ms",
+    animationTimingFunction: EASE,
+  },
   glyphDone: {
     display: "grid",
     placeItems: "center",
@@ -252,10 +273,10 @@ const s = stylex.create({
   },
 });
 
-function StatusGlyph({ status }: { status: PlanTaskStatus }) {
+export function StatusGlyph({ status, pop = false }: { status: PlanTaskStatus; pop?: boolean }) {
   if (status === "done") {
     return (
-      <span {...stylex.props(s.glyphDone)}>
+      <span {...stylex.props(s.glyphDone, pop && s.pop)}>
         <Check size={9} strokeWidth={3.25} />
       </span>
     );
@@ -267,37 +288,56 @@ function StatusGlyph({ status }: { status: PlanTaskStatus }) {
 function TaskCard({
   task,
   onMove,
+  landed = false,
   overlay = false,
 }: {
   task: Task;
   onMove: (task: Task, status: PlanTaskStatus) => void;
+  landed?: boolean;
   overlay?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id, data: { task }, disabled: overlay });
-  const next: PlanTaskStatus = task.status === "done" ? "todo" : "done";
+  const el = useRef<HTMLDivElement | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  useEffect(() => {
+    if (landed) settle(el.current);
+  }, [landed]);
+
+  // Finishing from the card: the tick pops, the card folds away, and it reappears under Completed.
+  const toggle = async () => {
+    if (task.status === "done") return onMove(task, "todo");
+    setFinishing(true);
+    await wait(220);
+    await dissolve(el.current, 6);
+    onMove(task, "done");
+  };
+  const shown: PlanTaskStatus = finishing ? "done" : task.status;
   // Clicks on the card's own buttons must not start a drag.
   const stop = { onPointerDown: (e: React.SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: React.SyntheticEvent) => e.stopPropagation() };
   return (
     <div
-      ref={overlay ? undefined : setNodeRef}
+      ref={(node) => {
+        el.current = node;
+        if (!overlay) setNodeRef(node);
+      }}
       data-task-card=""
       {...(overlay ? {} : attributes)}
       {...(overlay ? {} : listeners)}
       aria-roledescription="draggable task"
-      {...stylex.props(s.card, s.cardFocus, isDragging && !overlay && s.cardGhost, overlay && s.cardLifted)}
+      {...stylex.props(s.card, s.cardFocus, isDragging && !overlay && s.cardSlot, overlay && s.cardLifted)}
     >
       <button
         type="button"
         {...stop}
-        onClick={() => onMove(task, next)}
+        onClick={() => void toggle()}
         aria-label={task.status === "done" ? `Mark "${task.label}" not done` : `Mark "${task.label}" done`}
         title={task.status === "done" ? "Mark not done" : "Mark done"}
-        {...stylex.props(s.iconBtn)}
+        {...stylex.props(s.iconBtn, isDragging && !overlay && s.hidden)}
       >
-        <StatusGlyph status={task.status} />
+        <StatusGlyph status={shown} pop={finishing} />
       </button>
-      <div {...stylex.props(s.text)}>
-        <p {...stylex.props(s.label, task.status === "done" && s.labelDone)}>{task.label}</p>
+      <div {...stylex.props(s.text, isDragging && !overlay && s.hidden)}>
+        <p {...stylex.props(s.label, shown === "done" && s.labelDone)}>{task.label}</p>
         {task.course || task.day ? (
           <p {...stylex.props(s.meta)}>
             {task.course ? <span>{task.course}</span> : null}
@@ -306,11 +346,9 @@ function TaskCard({
           </p>
         ) : null}
       </div>
-      {overlay ? (
-        <GripVertical size={14} aria-hidden="true" {...stylex.props(s.grip)} />
-      ) : (
+      {overlay ? null : (
         <Menu>
-          <MenuTrigger {...stop} aria-label={`Move "${task.label}"`} data-reveal="" {...stylex.props(s.iconBtn)}>
+          <MenuTrigger {...stop} aria-label={`Move "${task.label}"`} title="Move to…" data-reveal="" {...stylex.props(s.iconBtn, isDragging && s.hidden)}>
             <Ellipsis size={15} />
           </MenuTrigger>
           <MenuPopup align="end">
@@ -332,12 +370,14 @@ function Column({
   title,
   hint,
   tasks,
+  landed,
   onMove,
 }: {
   status: PlanTaskStatus;
   title: string;
   hint: string;
   tasks: Task[];
+  landed: string | null;
   onMove: (task: Task, status: PlanTaskStatus) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
@@ -348,36 +388,69 @@ function Column({
         <h3 {...stylex.props(s.columnTitle)}>{title}</h3>
         <span {...stylex.props(s.count)}>{tasks.length}</span>
       </header>
-      {tasks.length === 0 ? <p {...stylex.props(s.hint)}>{hint}</p> : tasks.map((task) => <TaskCard key={task.id} task={task} onMove={onMove} />)}
+      {tasks.length === 0 ? (
+        <p {...stylex.props(s.hint)}>{hint}</p>
+      ) : (
+        tasks.map((task) => <TaskCard key={task.id} task={task} onMove={onMove} landed={landed === task.id} />)
+      )}
     </section>
   );
 }
+
+// The pointer decides the column; fall back to overlap for keyboard drags, which have no pointer.
+const collide: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  return hits.length ? hits : rectIntersection(args);
+};
 
 /** This week's plan as three columns: Planned, Achieving, Completed. Drag a card, or use its menu. */
 export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | null; editing?: boolean }) {
   const { setPlanTaskStatus } = usePanel();
   const [active, setActive] = useState<Task | null>(null);
-  const tasks = useMemo(() => (plan ? tasksOf(plan) : []), [plan]);
+  // While dragging, the card already sits in the column under the pointer, so the drop lands
+  // where the slot is and nothing has to fly back across the board.
+  const [preview, setPreview] = useState<PlanTaskStatus | null>(null);
+  const [landed, setLanded] = useState<string | null>(null);
+  const base = useMemo(() => (plan ? tasksOf(plan) : []), [plan]);
+  const tasks = useMemo(
+    () => (active && preview ? base.map((t) => (t.id === active.id ? { ...t, status: preview } : t)) : base),
+    [base, active, preview],
+  );
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
     useSensor(KeyboardSensor),
   );
 
-  const move = (task: Task, status: PlanTaskStatus) => {
-    if (plan && task.status !== status) setPlanTaskStatus(plan.key, task.line, task.text, status);
+  const move = (task: Task, status: PlanTaskStatus, animate = true) => {
+    if (!plan || task.status === status) return;
+    setPlanTaskStatus(plan.key, task.line, task.text, status);
+    if (animate) setLanded(task.id);
   };
 
-  const onDragStart = (event: DragStartEvent) => setActive((event.active.data.current as { task: Task } | undefined)?.task ?? null);
-  const onDragEnd = (event: DragEndEvent) => {
-    setActive(null);
-    const task = (event.active.data.current as { task: Task } | undefined)?.task;
+  const onDragStart = (event: DragStartEvent) => {
+    setLanded(null);
+    setActive((event.active.data.current as { task: Task } | undefined)?.task ?? null);
+  };
+  const onDragOver = (event: DragOverEvent) => {
     const target = event.over?.id as PlanTaskStatus | undefined;
-    if (task && target) move(task, target);
+    if (target) setPreview(target);
+  };
+  const onDragEnd = (event: DragEndEvent) => {
+    // The card's own data follows the preview column, so read the status it had before the drag.
+    const task = base.find((t) => t.id === event.active.id);
+    const target = (event.over?.id as PlanTaskStatus | undefined) ?? preview;
+    if (task && target) move(task, target, false);
+    setActive(null);
+    setPreview(null);
+  };
+  const onDragCancel = () => {
+    setActive(null);
+    setPreview(null);
   };
 
-  const done = tasks.filter((t) => t.status === "done").length;
-  const doing = tasks.filter((t) => t.status === "doing").length;
+  const done = base.filter((t) => t.status === "done").length;
+  const doing = base.filter((t) => t.status === "doing").length;
 
   return (
     <div {...stylex.props(widget.root, editing && widget.dim)}>
@@ -386,7 +459,7 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
           <h2 {...stylex.props(widget.title)}>This week</h2>
           {plan ? (
             <span {...stylex.props(widget.meta)}>
-              <span {...stylex.props(widget.num)}>{done}</span> of <span {...stylex.props(widget.num)}>{tasks.length}</span> done
+              <span {...stylex.props(widget.num)}>{done}</span> of <span {...stylex.props(widget.num)}>{base.length}</span> done
               {doing ? (
                 <>
                   {" · "}
@@ -407,13 +480,20 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
           <AskChip align="center" line="Plan my week." />
         </div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collide}
+          onDragStart={onDragStart}
+          onDragOver={onDragOver}
+          onDragEnd={onDragEnd}
+          onDragCancel={onDragCancel}
+        >
           <div {...stylex.props(s.board)}>
             {COLUMNS.map((c) => (
-              <Column key={c.status} {...c} tasks={tasks.filter((t) => t.status === c.status)} onMove={move} />
+              <Column key={c.status} {...c} tasks={tasks.filter((t) => t.status === c.status)} landed={landed} onMove={move} />
             ))}
           </div>
-          <DragOverlay dropAnimation={{ duration: 180, easing: EASE }}>{active ? <TaskCard task={active} onMove={move} overlay /> : null}</DragOverlay>
+          <DragOverlay dropAnimation={{ duration: 200, easing: EASE }}>{active ? <TaskCard task={active} onMove={move} overlay /> : null}</DragOverlay>
         </DndContext>
       )}
     </div>

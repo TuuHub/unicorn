@@ -11,6 +11,7 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import type { GradeScaleId } from "./grade-scale";
 import { loadGrades, renderGrades, renderGradesWidget, type GradeRow } from "./panel-grades";
 import type { GrantSummary } from "@cloudflare/workers-oauth-provider";
@@ -138,6 +139,7 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/label") return moveItem(runtime, form, url, ajax);
     if (path === "/panel/plans/toggle") return togglePlanItem(runtime, form, url, ajax);
     if (path === "/panel/plans/status") return setPlanItemStatus(runtime, form);
+    if (path === "/panel/deadlines/mark") return handleDeadlineMarkPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
     if (path === "/panel/board") return handleBoardPost(runtime.db, form, url, ajax);
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
     if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url, ajax);
@@ -977,7 +979,9 @@ async function renderPreloadBundle(runtime: PanelRuntime, url: URL, sessionScope
   const [batched, courses, upcoming60, changes61, grades, briefs60, memory, activityEntries, activityStats, memoryChanges, csrf, board] = await Promise.all([
     batchPromise,
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
-    runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []),
+    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db)]).then(
+      ([items, marks]) => applyDeadlineMarks(items, marks),
+    ),
     recentChanges(runtime.db, { limit: 61 }).catch((): ChangeRow[] => []),
     loadGrades(runtime.db).catch((): GradeRow[] => []),
     runtime.briefs.list({ unreadOnly: false, limit: 60 }).catch(() => []),
