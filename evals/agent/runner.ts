@@ -5,13 +5,24 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AgentScenario } from "../cases/agent";
 import { textOf } from "../support/door";
-import { buildWorld, type World } from "../support/world";
+import { buildWorld, type MemorySeed, type World } from "../support/world";
+import {
+  C3_WRAPUP_PROMPT,
+  parseCondition,
+  shouldStripNudge,
+  stripMemoryNudge,
+  transformInstructions,
+  transformTools,
+  type EvalCondition,
+} from "./conditions";
 
 export interface AgentConfig {
   model: string;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   /** Model turns allowed per user turn before the run is cut off. */
   maxSteps: number;
+  /** Ablation condition (C0 default). */
+  condition?: EvalCondition;
 }
 
 export interface ToolCallRecord {
@@ -48,6 +59,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AgentConfig
     model: env.EVAL_MODEL || "claude-opus-5-5",
     effort: (env.EVAL_EFFORT as AgentConfig["effort"]) || "medium",
     maxSteps: Number(env.EVAL_MAX_STEPS || 12),
+    condition: parseCondition(env.EVAL_CONDITION),
   };
 }
 
@@ -76,8 +88,10 @@ export async function runScenario<T>(
   scenario: AgentScenario,
   config: AgentConfig,
   inspect: (world: World, transcript: Transcript) => Promise<T>,
+  options: { memorySeed?: MemorySeed } = {},
 ): Promise<T> {
-  const world = await buildWorld({ profile: scenario.profile ?? "known" });
+  const condition = config.condition ?? "C0";
+  const world = await buildWorld({ profile: scenario.profile ?? "known", memorySeed: options.memorySeed });
   const started = Date.now();
   const transcript: Transcript = {
     scenario: scenario.id,
@@ -90,16 +104,19 @@ export async function runScenario<T>(
   };
 
   try {
-    const tools = toAnthropicTools((await world.client.listTools()).tools);
+    const rawTools = (await world.client.listTools()).tools;
+    const tools = toAnthropicTools(transformTools(rawTools, condition));
+    const systemPrompt = transformInstructions(world.instructions, condition);
+    const effectiveTurns = condition === "C3" ? [...scenario.turns, C3_WRAPUP_PROMPT] : scenario.turns;
     const messages: Anthropic.MessageParam[] = [];
 
-    turns: for (const [turnIndex, userTurn] of scenario.turns.entries()) {
+    turns: for (const [turnIndex, userTurn] of effectiveTurns.entries()) {
       messages.push({ role: "user", content: userTurn });
       for (let step = 0; step < config.maxSteps; step += 1) {
         const response = await client.messages.create({
           model: config.model,
           max_tokens: 16000,
-          system: world.instructions,
+          ...(systemPrompt ? { system: systemPrompt } : {}),
           tools,
           messages,
           output_config: { effort: config.effort },
@@ -133,7 +150,8 @@ export async function runScenario<T>(
           let isError: boolean;
           try {
             const result = await world.client.callTool({ name: use.name, arguments: input });
-            text = textOf(result) || "(no text content)";
+            const rawText = textOf(result) || "(no text content)";
+            text = shouldStripNudge(condition) ? stripMemoryNudge(rawText) : rawText;
             isError = result.isError === true;
           } catch (error) {
             text = `Error: ${error instanceof Error ? error.message : String(error)}`;
