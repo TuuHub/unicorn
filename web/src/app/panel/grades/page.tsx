@@ -77,7 +77,7 @@ export default function GradesPage() {
   return (
     <PageFrame
       title="Grades"
-      subtitle={`Marks from your gradebook (${data.meta.gradeScaleName} scale).`}
+      subtitle={`${data.meta.gradeScaleName} scale`}
       wide
       actions={
         <Link href="/panel/changes/?type=grades" {...stylex.props(ui.btn, ui.btnSecondary)}>

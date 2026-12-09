@@ -72,3 +72,11 @@
 }
 
 @stylex;
+
+/* Regrouping an item is a correction, not a daily action: the control appears on the row the
+   pointer or keyboard is on, and stays put on touch screens where there is no hover. */
+@media (hover: hover) {
+  [data-unit-row] [data-move] { opacity: 0; transition: opacity 120ms ease; }
+  [data-unit-row]:hover [data-move],
+  [data-unit-row]:focus-within [data-move] { opacity: 1; }
+}

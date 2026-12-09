@@ -130,11 +130,6 @@ const s = stylex.create({
     color: colors.muted,
     fontSize: 11,
   },
-  idTag: {
-    fontFamily: fonts.mono,
-    fontSize: 11,
-    color: colors.faint,
-  },
   staleNote: {
     display: "flex",
     alignItems: "flex-start",
@@ -439,7 +434,6 @@ function MemoryEntryRow({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div {...stylex.props(s.entryText)}>{item.text}</div>
           <div {...stylex.props(s.chips)}>
-            <span {...stylex.props(s.idTag)}>{item.id}</span>
             {item.course ? (
               <Link
                 href={`/panel/units/?code=${encodeURIComponent(item.course)}`}
@@ -519,7 +513,7 @@ export default function MemoryPage() {
   return (
     <PageFrame
       title="Memory"
-      subtitle="One fact per entry. Agents read the most relevant ones before answering, keep them current, and you can edit or undo any change."
+      subtitle="What your agents know about you"
       wide
     >
       <div {...stylex.props(s.searchBar)}>
@@ -564,7 +558,6 @@ export default function MemoryPage() {
                         {hit.item.text}
                       </a>
                       <div {...stylex.props(s.chips)}>
-                        <span {...stylex.props(s.idTag)}>{hit.item.id}</span>
                         <span {...stylex.props(s.chip)}>{hit.item.storeTitle}</span>
                         {hit.item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{hit.item.course}</span> : null}
                       </div>

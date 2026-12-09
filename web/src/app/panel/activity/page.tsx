@@ -151,7 +151,7 @@ export default function ActivityPage() {
   const maxTool = Math.max(...topTools.map((t) => t.calls), 1);
 
   return (
-    <PageFrame title="Activity" subtitle="Every MCP tool call, memory edit and background sync, with timing and status." wide>
+    <PageFrame title="Activity" subtitle="Tool calls, memory edits and syncs" wide>
       <div {...stylex.props(s.statsGrid)}>
         <div {...stylex.props(s.stat)}>
           <div {...stylex.props(s.statLabel)}>Agent calls · 24h</div>
@@ -289,7 +289,11 @@ export default function ActivityPage() {
                     )}
                   </td>
                   <td {...stylex.props(s.td)}>
-                    <span {...stylex.props(ui.badge, entry.status === "ok" ? ui.badgeOk : ui.badgeDanger)}>{entry.status}</span>
+                    {entry.status === "ok" ? (
+                      <span {...stylex.props(ui.muted, ui.small)}>ok</span>
+                    ) : (
+                      <span {...stylex.props(ui.badge, ui.badgeDanger)}>{entry.status}</span>
+                    )}
                   </td>
                   <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
                     {entry.durationMs !== null ? `${entry.durationMs}ms` : "—"}

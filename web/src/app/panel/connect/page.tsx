@@ -116,7 +116,7 @@ export default function ConnectPage() {
   return (
     <PageFrame
       title="Connect your AI"
-      subtitle="Point Claude, ChatGPT, Claude Code, Cursor or any MCP client at your unicorn door."
+      subtitle="Use unicorn from Claude, ChatGPT or any MCP client"
       wide={false}
     >
       <section {...stylex.props(ui.card)} style={{ marginBottom: 16 }}>

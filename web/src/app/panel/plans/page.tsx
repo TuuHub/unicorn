@@ -143,24 +143,6 @@ const s = stylex.create({
     fontVariantNumeric: "tabular-nums",
     flexShrink: 0,
   },
-  kbdHint: {
-    display: "flex",
-    alignItems: "center",
-    gap: 12,
-    flexWrap: "wrap",
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
-    fontSize: 12,
-    color: colors.muted,
-  },
-  kbdPair: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-  },
 });
 
 function PlansContent() {
@@ -319,11 +301,6 @@ function PlansContent() {
   return (
     <PageFrame
       title={heading}
-      subtitle={
-        mode === "assignment"
-          ? "Written by your agent. Tick items here or in any app."
-          : "Written by your agent from your deadlines. Tick items here or in any app."
-      }
       actions={actions}
       wide
     >
@@ -405,23 +382,6 @@ function PlansContent() {
                         </ul>
                       );
                     })}
-
-                    <div {...stylex.props(s.kbdHint)}>
-                      <span {...stylex.props(s.kbdPair)}>
-                        <kbd {...stylex.props(ui.kbd)}>J</kbd>
-                        <kbd {...stylex.props(ui.kbd)}>K</kbd> focus
-                      </span>
-                      <span {...stylex.props(s.kbdPair)}>
-                        <kbd {...stylex.props(ui.kbd)}>X</kbd> toggle
-                      </span>
-                      <span {...stylex.props(s.kbdPair)}>
-                        <kbd {...stylex.props(ui.kbd)}>[</kbd>
-                        <kbd {...stylex.props(ui.kbd)}>]</kbd> week
-                      </span>
-                      <span {...stylex.props(s.kbdPair)}>
-                        <kbd {...stylex.props(ui.kbd)}>T</kbd> this week
-                      </span>
-                    </div>
                   </div>
                 </>
               ) : (

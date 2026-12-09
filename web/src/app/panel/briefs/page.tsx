@@ -197,7 +197,7 @@ export default function BriefsPage() {
   return (
     <PageFrame
       title="Briefs"
-      subtitle="What the daily digest and scheduled playbooks filed. An agent reads unread briefs at the start of a session, then marks them read."
+      subtitle="Filed by the daily digest and playbooks"
       wide={false}
     >
       {data.briefs.length === 0 ? (

@@ -7,7 +7,6 @@ import * as stylex from "@stylexjs/stylex";
 import { motion, MotionConfig } from "motion/react";
 import {
   Activity,
-  Bell,
   BookOpen,
   Brain,
   Calendar,
@@ -18,17 +17,13 @@ import {
   LayoutGrid,
   ListTodo,
   LogOut,
-  Monitor,
-  Moon,
   Plug,
   Search,
-  Server,
-  Sliders,
+  Settings,
   Sparkles,
-  Sun,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "@/lib/motion";
-import { usePanel, type ThemeMode } from "@/store/PanelProvider";
+import { usePanel } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
@@ -290,39 +285,6 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.border,
   },
-  themeRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingLeft: 8,
-    paddingRight: 2,
-    paddingBottom: 6,
-    fontSize: 12,
-    color: colors.muted,
-  },
-  themeBtns: {
-    display: "inline-flex",
-    gap: 1,
-    padding: 2,
-    borderRadius: radii.sm,
-    backgroundColor: colors.control,
-  },
-  themeBtn: {
-    display: "grid",
-    placeItems: "center",
-    width: 24,
-    height: 20,
-    borderWidth: 0,
-    borderRadius: radii.xs,
-    backgroundColor: "transparent",
-    color: colors.muted,
-    cursor: "pointer",
-  },
-  themeBtnActive: {
-    backgroundColor: colors.surface,
-    color: colors.fg,
-    boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
-  },
   footLink: {
     display: "flex",
     alignItems: "center",
@@ -337,10 +299,17 @@ const s = stylex.create({
       default: "transparent",
       ":hover": colors.control,
     },
-    color: colors.muted,
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
     fontSize: 12.5,
     cursor: "pointer",
     textAlign: "left",
+  },
+  footLinkActive: {
+    backgroundColor: colors.control,
+    color: colors.fg,
   },
   canvas: {
     minWidth: 0,
@@ -448,13 +417,15 @@ interface NavDef {
 export function Shell({ children, overlays }: { children: React.ReactNode; overlays?: React.ReactNode }) {
   const pathname = usePathname() || "/panel/";
   const normalizedPath = pathname.replace(/\/+$/, "") || "/panel";
-  const { data, theme, setTheme, setCmdOpen } = usePanel();
+  const { data, theme, setCmdOpen } = usePanel();
 
   const themeClass = theme === "dark" ? darkTheme : theme === "light" ? lightTheme : null;
 
+  // Ordered by how often a student opens each page: today's work first, then per-unit detail,
+  // then what agents do. Settings live once, at the bottom, with their own tabs.
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
-      label: "Workspace",
+      label: "",
       links: [
         { href: "/panel/", match: "/panel", label: "Overview", icon: <LayoutGrid size={14} strokeWidth={1.65} /> },
         { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={14} strokeWidth={1.65} /> },
@@ -467,8 +438,13 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           alert: Boolean(data?.meta.overdueCount),
         },
         { href: "/panel/changes/", match: "/panel/changes", label: "Changes", icon: <Sparkles size={14} strokeWidth={1.65} /> },
-        { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={14} strokeWidth={1.65} /> },
+      ],
+    },
+    {
+      label: "Units",
+      links: [
         { href: "/panel/units/", match: "/panel/units", label: "Units", icon: <GraduationCap size={14} strokeWidth={1.65} /> },
+        { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={14} strokeWidth={1.65} /> },
         {
           href: "/panel/briefs/",
           match: "/panel/briefs",
@@ -481,34 +457,21 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     {
       label: "Agents",
       links: [
-        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={14} strokeWidth={1.65} /> },
         { href: "/panel/memory/", match: "/panel/memory", label: "Memory", icon: <Brain size={14} strokeWidth={1.65} /> },
+        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={14} strokeWidth={1.65} /> },
         { href: "/panel/playbooks/", match: "/panel/playbooks", label: "Playbooks", icon: <BookOpen size={14} strokeWidth={1.65} /> },
         { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={14} strokeWidth={1.65} /> },
       ],
     },
-    {
-      label: "Settings",
-      links: [
-        { href: "/panel/settings/", match: "/panel/settings", label: "Sources", icon: <Sliders size={14} strokeWidth={1.65} /> },
-        { href: "/panel/notifications/", match: "/panel/notifications", label: "Notifications", icon: <Bell size={14} strokeWidth={1.65} /> },
-        ...(data?.meta.deployment
-          ? [{ href: "/panel/deployment/", match: "/panel/deployment", label: "Deployment", icon: <Server size={14} strokeWidth={1.65} /> }]
-          : []),
-      ],
-    },
   ];
+
+  const settingsActive = ["/panel/settings", "/panel/notifications", "/panel/deployment"].includes(normalizedPath);
 
   const isActive = (match: string) => {
     if (match === "/panel/units") return normalizedPath === "/panel/units" || normalizedPath.startsWith("/panel/units/");
     return normalizedPath === match;
   };
 
-  const themes: Array<{ mode: ThemeMode; icon: React.ReactNode; label: string }> = [
-    { mode: "system", icon: <Monitor size={11.5} strokeWidth={1.75} />, label: "System" },
-    { mode: "light", icon: <Sun size={11.5} strokeWidth={1.75} />, label: "Light" },
-    { mode: "dark", icon: <Moon size={11.5} strokeWidth={1.75} />, label: "Dark" },
-  ];
 
   return (
     <MotionConfig reducedMotion="user">
@@ -531,7 +494,11 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           <nav {...stylex.props(s.nav)} aria-label="Workspace">
             {groups.map((group, gIdx) => (
               <React.Fragment key={group.label}>
-                <div {...stylex.props(s.navGroup, gIdx === 0 && s.navGroupFirst)}>{group.label}</div>
+                {group.label ? (
+                  <div {...stylex.props(s.navGroup, gIdx === 0 && s.navGroupFirst)}>{group.label}</div>
+                ) : (
+                  <div aria-hidden="true" {...stylex.props(s.navGroupFirst)} />
+                )}
                 {group.links.map((item) => {
                   const active = isActive(item.match);
                   const inner = (
@@ -568,24 +535,10 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           </button>
 
           <div {...stylex.props(s.sideFoot)}>
-            <div {...stylex.props(s.themeRow)}>
-              <span>Theme</span>
-              <div {...stylex.props(s.themeBtns)} role="group" aria-label="Theme">
-                {themes.map((t) => (
-                  <button
-                    key={t.mode}
-                    type="button"
-                    title={t.label}
-                    aria-label={t.label}
-                    aria-pressed={theme === t.mode}
-                    onClick={() => setTheme(t.mode)}
-                    {...stylex.props(s.themeBtn, theme === t.mode && s.themeBtnActive)}
-                  >
-                    {t.icon}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <Link href="/panel/settings/" aria-current={settingsActive ? "page" : undefined} {...stylex.props(s.footLink, settingsActive && s.footLinkActive)}>
+              <Settings size={13} strokeWidth={1.65} />
+              <span>Settings</span>
+            </Link>
             <a href="https://unicorn.tuuhub.com/docs/unicorn" target="_blank" rel="noopener noreferrer" {...stylex.props(s.footLink)}>
               <BookOpen size={13} strokeWidth={1.65} />
               <span style={{ flex: 1 }}>Docs</span>

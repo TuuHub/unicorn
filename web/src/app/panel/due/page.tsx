@@ -4,13 +4,11 @@ import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
-import { Calendar, Clock, Download, Kanban, List } from "lucide-react";
-import { SourceDot } from "@/components/BrandMark";
+import { Calendar, ChevronRight, Download } from "lucide-react";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
+import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
-import { SPRING_SNAPPY } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
@@ -20,123 +18,129 @@ const s = stylex.create({
   toolbar: {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    flexWrap: "wrap",
-    marginBottom: 16,
-  },
-  board: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))",
-    gap: 14,
-    alignItems: "start",
-  },
-  lane: {
-    backgroundColor: colors.surface2,
-    borderRadius: radii.md,
-    paddingTop: 10,
-    paddingBottom: 8,
-    paddingLeft: 8,
-    paddingRight: 8,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-  },
-  laneHead: {
-    display: "flex",
-    alignItems: "center",
-    gap: 7,
-    paddingTop: 2,
-    paddingBottom: 10,
-    paddingLeft: 4,
-    paddingRight: 4,
-    fontSize: 12.5,
-    fontWeight: 560,
-    color: colors.fg,
-  },
-  laneCards: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 6,
-  },
-  taskCard: {
-    display: "block",
-    backgroundColor: colors.surface,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: {
-      default: colors.border,
-      ":hover": colors.faint,
-    },
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 11,
-    paddingRight: 11,
-    transitionProperty: "border-color, transform",
-    transitionDuration: "130ms",
-    transform: {
-      default: "none",
-      ":active": "scale(0.99)",
-    },
-  },
-  taskTop: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
     gap: 8,
+    flexWrap: "wrap",
+    marginBottom: 20,
   },
-  when: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    fontSize: 11.5,
+  group: {
+    marginBottom: 24,
+  },
+  groupHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 8,
+    paddingBottom: 6,
+    marginBottom: 2,
+    fontSize: 12,
+    fontWeight: 560,
     color: colors.muted,
-    whiteSpace: "nowrap",
-    fontVariantNumeric: "tabular-nums",
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
   },
-  whenLate: {
+  groupHeadLate: {
     color: colors.dangerText,
   },
-  taskTitle: {
-    marginTop: 7,
-    marginBottom: 6,
-    fontSize: 13.5,
-    fontWeight: 550,
-    lineHeight: 1.4,
-    color: colors.fg,
+  count: {
+    fontVariantNumeric: "tabular-nums",
+    color: colors.faint,
+    fontWeight: 500,
   },
-  taskMeta: {
+  row: {
     display: "flex",
     alignItems: "center",
-    gap: 6,
+    gap: 10,
+    minHeight: 40,
+    paddingLeft: 8,
+    paddingRight: 8,
+    marginLeft: -8,
+    marginRight: -8,
+    borderRadius: radii.sm,
+    color: colors.fg,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.surface2,
+    },
+    transitionProperty: "background-color",
+    transitionDuration: "120ms",
+  },
+  title: {
+    flex: 1,
+    minWidth: 0,
+    fontWeight: 500,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  titleDone: {
+    color: colors.muted,
+  },
+  course: {
     fontSize: 12,
     color: colors.muted,
-    flexWrap: "wrap",
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+    width: 64,
   },
-  laneEmpty: {
-    paddingTop: 18,
-    paddingBottom: 18,
-    textAlign: "center",
-    fontSize: 12.5,
+  state: {
+    fontSize: 12,
     color: colors.muted,
+    flexShrink: 0,
   },
-  listRow: {
-    display: "flex",
+  rel: {
+    fontSize: 12.5,
+    color: colors.fg2,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+    width: 92,
+    textAlign: "right",
+  },
+  relLate: {
+    color: colors.dangerText,
+  },
+  when: {
+    fontSize: 12,
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+    width: 132,
+    textAlign: "right",
+    display: {
+      default: "block",
+      "@media (max-width: 720px)": "none",
+    },
+  },
+  disclose: {
+    display: "inline-flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+    gap: 6,
+    height: 28,
+    paddingLeft: 0,
+    paddingRight: 0,
+    borderWidth: 0,
+    borderRadius: radii.xs,
+    backgroundColor: "transparent",
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    fontSize: 12,
+    fontWeight: 560,
+    cursor: "pointer",
   },
-  listRowFirst: {
-    borderTopWidth: 0,
-    paddingTop: 2,
+  chevron: {
+    transitionProperty: "transform",
+    transitionDuration: "160ms",
+  },
+  chevronOpen: {
+    transform: "rotate(90deg)",
   },
 });
+
+// States worth a word on the row. "new" (not yet submitted) is the default and says nothing.
+const QUIET_STATES = new Set(["new", "open", ""]);
 
 function DeadlinesContent() {
   const params = useSearchParams();
@@ -146,7 +150,7 @@ function DeadlinesContent() {
     return p === "14" || p === "60" ? p : "30";
   });
   const [course, setCourse] = useState<string>(() => params.get("course") ?? "");
-  const [view, setView] = useState<"board" | "list">("board");
+  const [showPastDone, setShowPastDone] = useState(false);
 
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
   const zone = data?.meta.timezone ?? "Australia/Melbourne";
@@ -162,9 +166,7 @@ function DeadlinesContent() {
     });
   }, [course, data, days, nowMs]);
 
-  const [showPastDone, setShowPastDone] = useState(false);
-
-  const { lanes, pastDone } = useMemo(() => {
+  const { groups, pastDone } = useMemo(() => {
     const overdue: SerializedItem[] = [];
     const thisWeek: SerializedItem[] = [];
     const nextWeek: SerializedItem[] = [];
@@ -180,12 +182,12 @@ function DeadlinesContent() {
       else later.push(item);
     }
     return {
-      lanes: [
-        { id: "overdue", label: "Overdue", hue: "#dc2626", items: overdue, hideEmpty: true },
-        { id: "week", label: "This week", hue: "#ea580c", items: thisWeek, hideEmpty: false },
-        { id: "next", label: "Next week", hue: "#5e6ad2", items: nextWeek, hideEmpty: false },
-        { id: "later", label: "Later", hue: "#9ca3af", items: later, hideEmpty: false },
-      ].filter((l) => !l.hideEmpty || l.items.length > 0),
+      groups: [
+        { id: "overdue", label: "Overdue", items: overdue },
+        { id: "week", label: "Next 7 days", items: thisWeek },
+        { id: "next", label: "The week after", items: nextWeek },
+        { id: "later", label: "Later", items: later },
+      ].filter((g) => g.items.length > 0),
       pastDone: completed,
     };
   }, [filtered, nowMs]);
@@ -194,53 +196,42 @@ function DeadlinesContent() {
 
   const icsHref = `/panel/due.ics${course ? `?course=${encodeURIComponent(course)}` : ""}`;
 
-  const renderCard = (item: SerializedItem, isLate: boolean) => {
+  const renderRow = (item: SerializedItem) => {
     const href = internalHref(item.href);
-    const whenText = item.dueAt
-      ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })
-      : "";
+    const st = dueStatus(item.dueAt, item.handedIn, nowMs);
+    const late = st === "overdue";
+    const state = (item.state ?? "").toLowerCase();
     const inner = (
       <>
-        <div {...stylex.props(s.taskTop)}>
-          {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : <span />}
-          {whenText ? (
-            <span {...stylex.props(s.when, isLate && s.whenLate)}>
-              <Clock size={12} strokeWidth={1.7} />
-              <span>{whenText}</span>
-            </span>
-          ) : null}
-        </div>
-        <div {...stylex.props(s.taskTitle)}>{item.title}</div>
-        <div {...stylex.props(s.taskMeta)}>
-          <SourceDot hue={item.sourceHue} size={6} />
-          <span>{item.sourceName}</span>
-          <span>·</span>
-          <span>{item.dueAt ? relativeTime(item.dueAt, nowMs) : item.kind}</span>
-          {item.state ? (
-            <span {...stylex.props(ui.badge, item.handedIn && ui.badgeOk)} style={{ marginLeft: "auto" }}>
-              {item.state}
-            </span>
-          ) : null}
-        </div>
+        <StatusRing status={st} size={14} />
+        <span {...stylex.props(s.title, item.handedIn && s.titleDone)}>{item.title}</span>
+        {!QUIET_STATES.has(state) ? <span {...stylex.props(s.state)}>{item.state}</span> : null}
+        <span {...stylex.props(s.course)}>{item.course ?? ""}</span>
+        <span {...stylex.props(s.when)}>
+          {item.dueAt ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : ""}
+        </span>
+        <span {...stylex.props(s.rel, late && s.relLate)}>
+          {item.dueAt ? (late ? `${relativeTime(item.dueAt, nowMs).replace(/ ago$/, "")} late` : relativeTime(item.dueAt, nowMs)) : item.kind}
+        </span>
       </>
     );
-
+    const key = `${item.source}:${item.itemId}`;
     if (href && item.external) {
       return (
-        <a key={`${item.source}:${item.itemId}`} href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.taskCard)}>
+        <a key={key} href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.row)}>
           {inner}
         </a>
       );
     }
     if (href) {
       return (
-        <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.taskCard)}>
+        <Link key={key} href={href} {...stylex.props(s.row)}>
           {inner}
         </Link>
       );
     }
     return (
-      <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.taskCard)}>
+      <div key={key} {...stylex.props(s.row)}>
         {inner}
       </div>
     );
@@ -249,147 +240,67 @@ function DeadlinesContent() {
   return (
     <PageFrame
       title="Deadlines"
-      subtitle={`Every dated item from Moodle, Canvas and Ed, in ${zone}. Overdue items stay listed until marked done.`}
-      wide
+      subtitle={`Times in ${zone}`}
+      wide={false}
       actions={
-        <>
-          <SegmentedControl
-            layoutKey="due-view"
-            value={view}
-            onChange={setView}
-            ariaLabel="View mode"
-            options={[
-              { value: "board", label: "Board", icon: <Kanban size={13} /> },
-              { value: "list", label: "List", icon: <List size={13} /> },
-            ]}
-          />
-          <a href={icsHref} {...stylex.props(ui.btn, ui.btnSecondary)}>
-            <Download size={13} strokeWidth={1.75} />
-            <span>Calendar (.ics)</span>
-          </a>
-        </>
+        <a href={icsHref} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+          <Download size={13} strokeWidth={1.75} />
+          <span>Add to calendar</span>
+        </a>
       }
     >
       <div {...stylex.props(s.toolbar)}>
-        <SegmentedControl
-          layoutKey="due-days"
-          value={days}
-          onChange={setDays}
-          ariaLabel="Time horizon"
-          options={[
-            { value: "14", label: "14 days" },
-            { value: "30", label: "30 days" },
-            { value: "60", label: "60 days" },
-          ]}
-        />
         {data.courses.length > 0 ? (
           <SegmentedControl
             layoutKey="due-course"
             value={course}
             onChange={setCourse}
             ariaLabel="Filter by unit"
-            options={[
-              { value: "", label: "All units" },
-              ...data.courses.map((c) => ({ value: c, label: c })),
-            ]}
+            options={[{ value: "", label: "All units" }, ...data.courses.map((c) => ({ value: c, label: c }))]}
           />
         ) : null}
+        <div style={{ marginLeft: "auto" }}>
+          <SegmentedControl
+            layoutKey="due-days"
+            value={days}
+            onChange={setDays}
+            ariaLabel="Time horizon"
+            options={[
+              { value: "14", label: "2 weeks" },
+              { value: "30", label: "30 days" },
+              { value: "60", label: "60 days" },
+            ]}
+          />
+        </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardBody, ui.empty)}>
-            <Calendar size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-            <span>Nothing due in the next {days} days.</span>
-          </div>
-        </section>
-      ) : view === "board" ? (
-        <div {...stylex.props(s.board)} data-due-board>
-          {lanes.map((lane) => (
-            <motion.section key={lane.id} layout transition={SPRING_SNAPPY} {...stylex.props(s.lane)}>
-              <div {...stylex.props(s.laneHead)}>
-                <SourceDot hue={lane.hue} size={7} />
-                <span>{lane.label}</span>
-                <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
-                  {lane.items.length}
-                </span>
-              </div>
-              <div {...stylex.props(s.laneCards)}>
-                {lane.items.length === 0 ? (
-                  <div {...stylex.props(s.laneEmpty)}>Nothing here</div>
-                ) : (
-                  lane.items.map((item) => renderCard(item, lane.id === "overdue"))
-                )}
-              </div>
-            </motion.section>
-          ))}
+      {groups.length === 0 ? (
+        <div {...stylex.props(ui.empty)}>
+          <Calendar size={20} strokeWidth={1.6} style={{ opacity: 0.5 }} />
+          <span>Nothing due in the next {days} days.</span>
         </div>
       ) : (
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardBody)}>
-            {filtered.map((item, idx) => {
-              const isLate = Boolean(item.dueAt && Date.parse(item.dueAt) < nowMs && !item.handedIn);
-              return (
-                <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, flex: 1 }}>
-                    <SourceDot hue={isLate ? "#dc2626" : item.handedIn ? "#16a34a" : item.sourceHue} size={7} />
-                    {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
-                    <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
-                      {item.title}
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                    {item.state ? <span {...stylex.props(ui.badge, item.handedIn && ui.badgeOk)}>{item.state}</span> : null}
-                    <span {...stylex.props(s.when, isLate && s.whenLate)}>
-                      {item.dueAt ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : ""}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <div data-due-list>
+          {groups.map((g) => (
+            <section key={g.id} {...stylex.props(s.group)} aria-labelledby={`due-${g.id}`}>
+              <h2 id={`due-${g.id}`} {...stylex.props(s.groupHead, g.id === "overdue" && s.groupHeadLate)}>
+                <span>{g.label}</span>
+                <span {...stylex.props(s.count)}>{g.items.length}</span>
+              </h2>
+              {g.items.map(renderRow)}
+            </section>
+          ))}
+        </div>
       )}
-      {view === "board" && pastDone.length > 0 ? (
-        <section {...stylex.props(ui.card)} style={{ marginTop: 18 }}>
-          <div
-            {...stylex.props(ui.cardHeadRow)}
-            style={showPastDone ? undefined : { borderBottomColor: "transparent" }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <SourceDot hue="#16a34a" size={6} />
-              <h2 {...stylex.props(ui.cardTitle)}>Submitted earlier</h2>
-              <span {...stylex.props(ui.badge, ui.badgeOk, ui.tabular)}>{pastDone.length}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowPastDone((v) => !v)}
-              {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
-            >
-              {showPastDone ? "Hide" : "Show"}
-            </button>
-          </div>
-          {showPastDone ? (
-            <div {...stylex.props(ui.cardBody)}>
-              {pastDone.map((item, idx) => (
-                <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.listRow, idx === 0 && s.listRowFirst)}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, flex: 1 }}>
-                    <SourceDot hue="#16a34a" size={6} />
-                    {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
-                    <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
-                      {item.title}
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                    {item.state ? <span {...stylex.props(ui.badge, ui.badgeOk)}>{item.state}</span> : null}
-                    <span {...stylex.props(s.when)}>
-                      {item.dueAt ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short" }) : ""}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
+
+      {pastDone.length > 0 ? (
+        <section {...stylex.props(s.group)}>
+          <button type="button" aria-expanded={showPastDone} onClick={() => setShowPastDone((v) => !v)} {...stylex.props(s.disclose)}>
+            <ChevronRight size={13} strokeWidth={1.8} {...stylex.props(s.chevron, showPastDone && s.chevronOpen)} />
+            <span>Submitted earlier</span>
+            <span {...stylex.props(s.count)}>{pastDone.length}</span>
+          </button>
+          {showPastDone ? <div>{pastDone.map(renderRow)}</div> : null}
         </section>
       ) : null}
     </PageFrame>

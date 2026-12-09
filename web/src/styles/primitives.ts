@@ -138,24 +138,16 @@ export const ui = stylex.create({
     color: colors.fg2,
     flexShrink: 0,
   },
-  // Course codes: clean sans-serif tabular identifier (Linear issue-key style, never monospace)
+  // Unit codes are labels, not buttons: plain muted text with tabular figures. A chip on every
+  // row competes with the title it annotates.
   badgeCourse: {
-    backgroundColor: colors.surface2,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    paddingLeft: 6,
-    paddingRight: 6,
-    height: 20,
-    borderRadius: radii.xs,
-    color: {
-      default: colors.fg2,
-      ":hover": colors.fg,
-    },
-    fontSize: 11.5,
+    backgroundColor: "transparent",
+    paddingLeft: 0,
+    paddingRight: 0,
+    color: colors.muted,
+    fontSize: 12,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
-    letterSpacing: "0.01em",
   },
   badgeOk: {
     backgroundColor: colors.successSoft,

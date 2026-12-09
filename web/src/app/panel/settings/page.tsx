@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { SourceDot } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, type TaskStatusKind } from "@/components/StatusIcon";
 import { relativeTime } from "@/lib/date";
@@ -41,13 +42,14 @@ const s = stylex.create({
     paddingLeft: 14,
     paddingRight: 12,
     marginBottom: 16,
-    borderRadius: radii.lg,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.danger,
-    color: colors.dangerText,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface2,
+    color: colors.fg2,
     fontSize: 13,
+  },
+  warnIcon: {
+    color: colors.warning,
+    flexShrink: 0,
   },
   srcGrid: {
     display: "grid",
@@ -431,10 +433,10 @@ let cachedSettings: SettingsApiPayload | null = null;
 
 function SettingsContent() {
   const params = useSearchParams();
-  const { pushToast, refreshBootstrap } = usePanel();
+  const { pushToast, refreshBootstrap, theme, setTheme } = usePanel();
   const [payload, setPayload] = useState<SettingsApiPayload | null>(() => cachedSettings);
   const [loading, setLoading] = useState(() => cachedSettings === null);
-  const [tab, setTab] = useState<"sources" | "preferences">("sources");
+  const tab: "sources" | "preferences" = params.get("tab") === "preferences" ? "preferences" : "sources";
   const [showCatalog, setShowCatalog] = useState<boolean>(() => params.get("add") === "1");
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
@@ -601,29 +603,16 @@ function SettingsContent() {
 
   const nowMs = payload ? Date.parse(payload.now) : Date.now();
   const lastCycleText = payload?.lastCycle.at ? `Synced ${relativeTime(payload.lastCycle.at, nowMs)}` : "Not synced yet";
-  const headerSub = payload
-    ? payload.schedulerRunning
-      ? `Hourly sync active · ${lastCycleText}`
-      : "Hourly sync stopped"
-    : "Sources and workspace preferences";
+  // The banner below already says when hourly sync is off; the header only reports freshness.
+  const headerSub = payload?.schedulerRunning ? lastCycleText : undefined;
 
   return (
     <PageFrame
-      title="Sources & Settings"
+      title="Settings"
       subtitle={headerSub}
-      wide
+      wide={false}
       actions={
         <>
-          <SegmentedControl
-            layoutKey="settings-tab"
-            value={tab}
-            onChange={setTab}
-            ariaLabel="Settings section"
-            options={[
-              { value: "sources", label: "Sources", count: shownSources.length + (payload?.plugins.length ?? 0) },
-              { value: "preferences", label: "Preferences" },
-            ]}
-          />
           <button type="button" onClick={handleSyncNow} disabled={syncing || !payload} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
             <RefreshCw size={12.5} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
             <span>{syncing ? "Syncing…" : "Sync now"}</span>
@@ -642,16 +631,17 @@ function SettingsContent() {
         </>
       }
     >
+      <SettingsTabs active={tab} />
       {loading || !payload ? (
         <div {...stylex.props(ui.empty)}>Loading sources…</div>
       ) : (
         <>
-          {!payload.schedulerRunning ? (
-            <div {...stylex.props(s.alertBanner)} role="alert">
+          {tab === "sources" && !payload.schedulerRunning ? (
+            <div {...stylex.props(s.alertBanner)} role="status">
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <AlertCircle size={15} />
+                <AlertCircle size={15} {...stylex.props(s.warnIcon)} />
                 <span>
-                  <strong>Hourly sync is stopped.</strong> {lastCycleText}.
+                  <strong>Hourly sync is off.</strong> {lastCycleText}.
                 </span>
               </div>
               <button
@@ -1074,6 +1064,31 @@ function SettingsContent() {
           ) : (
             /* Linear-style Preferences Tab */
             <div {...stylex.props(s.prefsWrap)} data-settings-prefs>
+              <section {...stylex.props(s.prefSection)}>
+                <div {...stylex.props(s.prefSecHead)}>
+                  <h2 {...stylex.props(ui.cardTitle)}>Appearance</h2>
+                </div>
+                <div {...stylex.props(s.prefRow, s.prefRowFirst)}>
+                  <div {...stylex.props(s.prefText)}>
+                    <div {...stylex.props(s.prefLabel)}>Theme</div>
+                    <p {...stylex.props(s.hint)}>Saved in this browser.</p>
+                  </div>
+                  <div {...stylex.props(s.prefControl)}>
+                    <SegmentedControl
+                      layoutKey="pref-theme"
+                      value={theme}
+                      onChange={setTheme}
+                      ariaLabel="Theme"
+                      options={[
+                        { value: "system", label: "System" },
+                        { value: "light", label: "Light" },
+                        { value: "dark", label: "Dark" },
+                      ]}
+                    />
+                  </div>
+                </div>
+              </section>
+
               <section {...stylex.props(s.prefSection)}>
                 <div {...stylex.props(s.prefSecHead)}>
                   <h2 {...stylex.props(ui.cardTitle)}>Regional & Grading</h2>

@@ -7,6 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import { ArrowLeft, ArrowRight, Calendar, GraduationCap, Search, Sparkles } from "lucide-react";
 import { SourceDot } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
+import { describeChange } from "@/lib/changes";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -227,9 +228,8 @@ function UnitDetailView({ code }: { code: string }) {
   const renderItemRow = (item: SerializedItem, idx: number) => {
     const href = internalHref(item.href);
     return (
-      <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.itemRow, idx === 0 && s.itemRowFirst)}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
-          <SourceDot hue={item.sourceHue} size={6} />
+      <div key={`${item.source}:${item.itemId}`} data-unit-row {...stylex.props(s.itemRow, idx === 0 && s.itemRowFirst)}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0, flex: 1 }}>
           {href && item.external ? (
             <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.truncate)} style={{ fontWeight: 480 }}>
               {item.title}
@@ -241,8 +241,12 @@ function UnitDetailView({ code }: { code: string }) {
           ) : (
             <span {...stylex.props(ui.truncate)}>{item.title}</span>
           )}
+          <span {...stylex.props(ui.muted, ui.small)} style={{ whiteSpace: "nowrap" }}>
+            {item.sourceName} {item.kind}
+          </span>
         </div>
         <select
+          data-move
           aria-label={`Group for ${item.title}`}
           value={item.bucket ?? ""}
           onChange={(e) => void moveItem(item, e.target.value)}
@@ -271,7 +275,7 @@ function UnitDetailView({ code }: { code: string }) {
           {detail.unit.shortName ? <span style={{ opacity: 0.55, fontWeight: 500 }}>{detail.unit.shortName}</span> : null}
         </>
       }
-      subtitle={`${detail.unit.term ? `${detail.unit.term} · ` : ""}Grouped by assignment, the way your agent sees it.`}
+      subtitle={detail.unit.term || undefined}
       wide
       actions={
         <Link href="/panel/units/" {...stylex.props(ui.btn, ui.btnSecondary)}>
@@ -309,7 +313,7 @@ function UnitDetailView({ code }: { code: string }) {
                   ) : null}
                 </div>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                  {bucket.state ? <span {...stylex.props(ui.badge, /submit|done|complete|graded/i.test(bucket.state) && ui.badgeOk)}>{bucket.state}</span> : null}
+                  {bucket.state && bucket.state.toLowerCase() !== "new" ? <span {...stylex.props(ui.badge, /submit|done|complete|graded/i.test(bucket.state) && ui.badgeOk)}>{bucket.state}</span> : null}
                   <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
                     {bucket.items.length}
                   </span>
@@ -377,7 +381,9 @@ function UnitDetailView({ code }: { code: string }) {
                 detail.changes.slice(0, 8).map((ch, idx) => (
                   <div key={ch.seq} {...stylex.props(s.itemRow, idx === 0 && s.itemRowFirst)}>
                     <span {...stylex.props(ui.truncate)}>{ch.title}</span>
-                    <span {...stylex.props(ui.badge)}>{ch.type.replace(".", " ")}</span>
+                    <span {...stylex.props(ui.muted, ui.small)} style={{ whiteSpace: "nowrap" }}>
+                      {describeChange(ch, zone)}
+                    </span>
                   </div>
                 ))
               )}
@@ -407,7 +413,7 @@ function UnitsContent() {
   return (
     <PageFrame
       title="Units"
-      subtitle={`${term ? `${term}. ` : ""}Each unit joined across Moodle, Canvas and Ed. Open one to see it grouped by assignment.`}
+      subtitle={term || undefined}
       wide
       actions={
         <div style={{ position: "relative", width: 220 }}>

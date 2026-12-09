@@ -75,7 +75,7 @@ export default function PlaybooksPage() {
   return (
     <PageFrame
       title="Playbooks"
-      subtitle="Step-by-step procedures your agent follows. Say the line, launch in Claude or ChatGPT, or pick the prompt from your client."
+      subtitle="Procedures your agent follows"
       wide
     >
       <section {...stylex.props(ui.card)}>

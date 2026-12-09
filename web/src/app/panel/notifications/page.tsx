@@ -5,6 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { motion } from "motion/react";
 import { Bell, Send } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
 import { SPRING_SNAPPY } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
@@ -211,11 +212,11 @@ export default function NotificationsPage() {
   const quietEnabled = prefs.quietStart !== null && prefs.quietEnd !== null;
 
   return (
-    <PageFrame
-      title="Notifications"
-      subtitle="Turn on at least one channel and unicorn will tell you when deadlines appear or move, grades come out, or staff post."
-      wide
-    >
+    <PageFrame title="Settings" wide={false}>
+      <SettingsTabs active="notifications" />
+      <p {...stylex.props(ui.cardSub)} style={{ margin: "-8px 0 20px" }}>
+        unicorn tells you when deadlines appear or move, grades come out, or staff post. Turn on at least one channel.
+      </p>
       <div {...stylex.props(s.grid)}>
         <div {...stylex.props(s.col)}>
           <section {...stylex.props(ui.card)}>

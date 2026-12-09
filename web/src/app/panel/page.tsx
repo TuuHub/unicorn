@@ -23,7 +23,7 @@ import { ClientBadge } from "@/components/BrandMark";
 import { PlanCheckbox } from "@/components/PlanCheckbox";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { EventGlyph, StatusRing, type TaskStatusKind } from "@/components/StatusIcon";
+import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { EASE_OUT, SPRING_GENTLE } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
@@ -122,34 +122,6 @@ const s = stylex.create({
   wBodyDim: {
     opacity: 0.45,
     pointerEvents: "none",
-  },
-  wFoot: {
-    marginTop: "auto",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 16,
-    paddingRight: 14,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
-    backgroundColor: colors.bg,
-  },
-  wFootLink: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    fontSize: 12,
-    fontWeight: 500,
-    color: {
-      default: colors.muted,
-      ":hover": colors.fg,
-    },
-    transitionProperty: "color",
-    transitionDuration: "110ms",
   },
 
   // Widget 1: Interactive 7-day calendar strip
@@ -312,13 +284,6 @@ const s = stylex.create({
     gap: 8,
     marginBottom: 8,
   },
-  cyclePct: {
-    fontSize: 18,
-    fontWeight: 600,
-    letterSpacing: "-0.02em",
-    color: colors.fg,
-    fontVariantNumeric: "tabular-nums",
-  },
   segBar: {
     display: "grid",
     gap: 3,
@@ -363,25 +328,19 @@ const s = stylex.create({
       default: "repeat(2, minmax(0, 1fr))",
       [MOBILE]: "minmax(0, 1fr)",
     },
-    gap: 10,
-    padding: 12,
+    gap: 2,
+    padding: 6,
   },
   courseCard: {
     display: "flex",
     flexDirection: "column",
-    padding: 12,
+    padding: 10,
     borderRadius: radii.md,
     backgroundColor: {
-      default: colors.bg,
+      default: "transparent",
       ":hover": colors.surface2,
     },
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: {
-      default: colors.border,
-      ":hover": colors.faint,
-    },
-    transitionProperty: "background-color, border-color",
+    transitionProperty: "background-color",
     transitionDuration: "110ms",
     minWidth: 0,
   },
@@ -415,11 +374,7 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   courseFoot: {
-    marginTop: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+    marginTop: 8,
     display: "flex",
     alignItems: "center",
     gap: 7,
@@ -504,24 +459,10 @@ const s = stylex.create({
     animationTimingFunction: "linear",
     animationIterationCount: "infinite",
   },
-  kbdGroup: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 3,
-  },
 });
 
 const ALL_WIDGET_IDS: WidgetId[] = ["due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
 const SIZES: WidgetSize[] = ["s", "m", "l"];
-
-function dueStatus(dueAt: string | null, handedIn: boolean, nowMs: number): TaskStatusKind {
-  if (handedIn) return "done";
-  if (!dueAt) return "upcoming";
-  const diffMs = Date.parse(dueAt) - nowMs;
-  if (diffMs < 0) return "overdue";
-  if (diffMs <= 48 * 3_600_000) return "soon";
-  return "upcoming";
-}
 
 function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, todayKey: string, tomorrowKey: string): string {
   if (!dueAt) return "";
@@ -740,7 +681,6 @@ export default function OverviewPage() {
             <div {...stylex.props(s.wHead)}>
               <div {...stylex.props(s.wTitleRow)}>
                 <h2 {...stylex.props(s.wTitle)}>This week</h2>
-                {thisWeekPlan ? <span {...stylex.props(s.wMeta)}>{thisWeekPlan.subject}</span> : null}
               </div>
               <Link href="/panel/plans/" {...stylex.props(ui.moreLink)}>
                 <span>Plans</span>
@@ -758,7 +698,6 @@ export default function OverviewPage() {
                 <>
                   <div {...stylex.props(s.cycleHead)}>
                     <div {...stylex.props(s.cycleMetaRow)}>
-                      <span {...stylex.props(s.cyclePct)}>{pct}%</span>
                       <span {...stylex.props(s.wMeta)}>
                         {done} of {total} done
                       </span>
@@ -804,17 +743,6 @@ export default function OverviewPage() {
                   </ul>
                 </>
               )}
-
-              <div {...stylex.props(s.wFoot)}>
-                <Link href="/panel/plans/" {...stylex.props(s.wFootLink)}>
-                  <span>Open full plan</span>
-                  <ArrowUpRight size={12} />
-                </Link>
-                <span {...stylex.props(s.kbdGroup)}>
-                  <kbd {...stylex.props(ui.kbd)}>G</kbd>
-                  <kbd {...stylex.props(ui.kbd)}>P</kbd>
-                </span>
-              </div>
             </div>
           </>
         );
@@ -959,17 +887,6 @@ export default function OverviewPage() {
                   ))}
                 </ul>
               )}
-
-              <div {...stylex.props(s.wFoot)}>
-                <Link href={inboxTab === "updates" ? "/panel/changes/" : "/panel/briefs/"} {...stylex.props(s.wFootLink)}>
-                  <span>{inboxTab === "updates" ? "All changes" : "All briefs"}</span>
-                  <ArrowUpRight size={12} />
-                </Link>
-                <span {...stylex.props(s.kbdGroup)}>
-                  <kbd {...stylex.props(ui.kbd)}>G</kbd>
-                  <kbd {...stylex.props(ui.kbd)}>{inboxTab === "updates" ? "C" : "B"}</kbd>
-                </span>
-              </div>
             </div>
           </>
         );
@@ -1138,12 +1055,14 @@ export default function OverviewPage() {
             type="button"
             data-board-edit
             onClick={editing ? cancelEdit : startEdit}
-            {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+            aria-label={editing ? "Done customizing" : "Customize overview"}
+            title={editing ? "Done" : "Customize overview"}
+            {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, !editing && ui.btnIcon)}
           >
             <SlidersHorizontal size={12.5} strokeWidth={1.7} />
-            <span>{editing ? "Done" : "Customize"}</span>
+            {editing ? <span>Done</span> : null}
           </button>
-          <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+          <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
             <RefreshCw size={12.5} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
             <span>{syncing ? "Syncing…" : "Sync"}</span>
           </button>

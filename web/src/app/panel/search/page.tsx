@@ -108,7 +108,7 @@ function SearchContent() {
   }, [query]);
 
   return (
-    <PageFrame title="Search" subtitle="Full-text search across posts, assignments, announcements and emails." wide={false}>
+    <PageFrame title="Search" wide={false}>
       <div {...stylex.props(s.bar)}>
         <Search size={16} style={{ opacity: 0.55 }} />
         <input

@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { Search, Sparkles } from "lucide-react";
-import { SourceDot } from "@/components/BrandMark";
+import { EventGlyph } from "@/components/StatusIcon";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
+import { describeChange } from "@/lib/changes";
 import { dayKey, formatIn, internalHref } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -41,38 +42,60 @@ const s = stylex.create({
     height: 30,
   },
   dayHeading: {
-    marginTop: 18,
-    marginBottom: 8,
+    marginTop: 24,
+    marginBottom: 2,
+    paddingBottom: 6,
     fontSize: 12,
-    fontWeight: 600,
+    fontWeight: 560,
     color: colors.muted,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
   },
   dayHeadingFirst: {
     marginTop: 0,
   },
   row: {
     display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 12,
-    paddingTop: 11,
-    paddingBottom: 11,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+    alignItems: "center",
+    gap: 10,
+    minHeight: 40,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   rowFirst: {
     borderTopWidth: 0,
-    paddingTop: 2,
   },
-  meta: {
+  body: {
     display: "flex",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-    marginTop: 4,
+    alignItems: "baseline",
+    gap: 10,
+    minWidth: 0,
+    flex: 1,
+  },
+  title: {
+    fontWeight: 500,
+    color: colors.fg,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+  },
+  note: {
     fontSize: 12.5,
     color: colors.muted,
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+    fontVariantNumeric: "tabular-nums",
+  },
+  course: {
+    fontSize: 12,
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
   },
   time: {
     fontSize: 12,
@@ -91,25 +114,6 @@ const TYPE_MAP: Record<Exclude<FilterType, "">, string[]> = {
   notices: ["notice.posted"],
   new: ["item.added"],
 };
-
-function describeDelta(ch: SerializedChange): React.ReactNode {
-  if (ch.before == null && ch.after == null) return null;
-  const fmt = (v: unknown) => {
-    if (v == null) return "none";
-    if (typeof v === "string") return v;
-    if (typeof v === "number") return String(v);
-    if (typeof v === "object") {
-      const obj = v as Record<string, unknown>;
-      return String(obj.grade ?? obj.dueAt ?? obj.state ?? JSON.stringify(v));
-    }
-    return String(v);
-  };
-  return (
-    <span>
-      <s style={{ opacity: 0.6 }}>{fmt(ch.before)}</s> → <strong>{fmt(ch.after)}</strong>
-    </span>
-  );
-}
 
 function ChangesContent() {
   const params = useSearchParams();
@@ -145,7 +149,7 @@ function ChangesContent() {
   const dayGroups = [...byDay.entries()];
 
   return (
-    <PageFrame title="Changes" subtitle="Every new post, moved deadline, grade release and edit across your connected sources." wide>
+    <PageFrame title="Changes" subtitle="New posts, moved deadlines and grades from your units." wide={false}>
       <div {...stylex.props(s.toolbar)}>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <SegmentedControl
@@ -192,8 +196,8 @@ function ChangesContent() {
           </div>
         </section>
       ) : (
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardBody)}>
+        <section>
+          <div>
             {dayGroups.map(([dk, items], gi) => {
               const heading =
                 dk === todayDk
@@ -206,53 +210,30 @@ function ChangesContent() {
                   <h3 {...stylex.props(s.dayHeading, gi === 0 && s.dayHeadingFirst)}>{heading}</h3>
                   {items.map((ch, idx) => {
                     const href = internalHref(ch.href);
-                    const tone =
-                      ch.type === "deadline.changed"
-                        ? ui.badgeWarn
-                        : ch.type === "grade.changed"
-                          ? ui.badgeOk
-                          : ch.type === "notice.posted"
-                            ? ui.badgeOpal
-                            : ch.type === "item.archived"
-                              ? ui.badgeDanger
-                              : undefined;
-                    const label = ch.type.replace(".", " ");
-                    const delta = describeDelta(ch);
+                    const note = describeChange(ch, zone);
+                    const title = href && ch.external ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.title)}>
+                        {ch.title}
+                      </a>
+                    ) : href ? (
+                      <Link href={href} {...stylex.props(s.title)}>
+                        {ch.title}
+                      </Link>
+                    ) : (
+                      <span {...stylex.props(s.title)}>{ch.title}</span>
+                    );
                     return (
                       <div key={ch.seq} {...stylex.props(s.row, idx === 0 && s.rowFirst)}>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            {ch.course ? (
-                              <Link href={`/panel/units/?code=${encodeURIComponent(ch.course)}`} {...stylex.props(ui.badge, ui.badgeCourse)}>
-                                {ch.course}
-                              </Link>
-                            ) : null}
-                            {href && ch.external ? (
-                              <a href={href} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500 }}>
-                                {ch.title}
-                              </a>
-                            ) : href ? (
-                              <Link href={href} style={{ fontWeight: 500 }}>
-                                {ch.title}
-                              </Link>
-                            ) : (
-                              <span style={{ fontWeight: 500 }}>{ch.title}</span>
-                            )}
-                          </div>
-                          <div {...stylex.props(s.meta)}>
-                            <span {...stylex.props(ui.badge, tone)}>{label}</span>
-                            <SourceDot hue={ch.sourceHue} size={6} />
-                            <span>{ch.sourceName}</span>
-                            <span>·</span>
-                            <span>{ch.kind}</span>
-                            {delta ? (
-                              <>
-                                <span>·</span>
-                                {delta}
-                              </>
-                            ) : null}
-                          </div>
+                        <EventGlyph type={ch.type} size={14} />
+                        <div {...stylex.props(s.body)}>
+                          {title}
+                          {note ? <span {...stylex.props(s.note)}>{note}</span> : null}
                         </div>
+                        {ch.course ? (
+                          <Link href={`/panel/units/?code=${encodeURIComponent(ch.course)}`} {...stylex.props(s.course)}>
+                            {ch.course}
+                          </Link>
+                        ) : null}
                         <span {...stylex.props(s.time)}>
                           {formatIn(ch.createdAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}
                         </span>

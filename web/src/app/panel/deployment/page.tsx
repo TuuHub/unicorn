@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Download, RefreshCw } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -90,7 +91,8 @@ export default function DeploymentPage() {
 
   if (!info) {
     return (
-      <PageFrame title="Deployment" subtitle="Deployment settings are available on self-hosted Workers." wide={false}>
+      <PageFrame title="Settings" wide={false}>
+        <SettingsTabs active="deployment" />
         <section {...stylex.props(ui.card)}>
           <div {...stylex.props(ui.cardBody, ui.empty)}>Managed by your hosted provider.</div>
         </section>
@@ -112,7 +114,8 @@ export default function DeploymentPage() {
   };
 
   return (
-    <PageFrame title="Deployment" subtitle="Health, bindings, endpoints and data export for your Cloudflare Worker." wide>
+    <PageFrame title="Settings" wide={false}>
+      <SettingsTabs active="deployment" />
       <section {...stylex.props(ui.card)}>
         <div {...stylex.props(ui.cardHeadRow)}>
           <div>

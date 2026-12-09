@@ -9,6 +9,16 @@ export type EventGlyphKind = "deadline.changed" | "grade.changed" | "notice.post
  * Linear-inspired crisp 14px vector status rings — gives every row unmistakable structure
  * without noisy colored dots or pill badges.
  */
+/** Overdue, due within 48 hours, later, or handed in. */
+export function dueStatus(dueAt: string | null, handedIn: boolean, nowMs: number): TaskStatusKind {
+  if (handedIn) return "done";
+  if (!dueAt) return "upcoming";
+  const diffMs = Date.parse(dueAt) - nowMs;
+  if (diffMs < 0) return "overdue";
+  if (diffMs <= 48 * 3_600_000) return "soon";
+  return "upcoming";
+}
+
 export function StatusRing({ status, size = 14 }: { status: TaskStatusKind; size?: number }) {
   if (status === "overdue") {
     return (
