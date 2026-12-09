@@ -143,7 +143,13 @@ export const DOOR_CASES: DoorCase[] = [
     tool: "get_memory",
     args: {},
     expect: { text: [/Bachelor of Computer Science/, /COMP1511 weekly quizzes/, /FIT2004/] },
-    knownGap: "get_memory's text has no trailing Next: line (ADR-0041 says every tool's does).",
+  },
+  {
+    id: "memory-search-finds-profile",
+    question: "When do I work part-time?",
+    tool: "memory_search",
+    args: { query: "part-time Wednesdays" },
+    expect: { text: [/Wednesdays and Saturdays/] },
   },
   {
     id: "weekly-plan-prefetches-deadlines",

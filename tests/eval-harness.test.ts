@@ -102,4 +102,37 @@ describe("agent eval harness", () => {
     expect(markdown).toContain("**50%** of runs passed (baseline 100%)");
     expect(markdown).toContain("| whats-changed | change | 50% ⬇ | 100% |");
   });
+
+  it("supports multi-session time jumps with fresh snapshots and memoryless ablation", async () => {
+    const crossSession: AgentScenario = {
+      id: "cross-session-test",
+      category: "memory",
+      turns: [],
+      sessions: [
+        { turns: ["Save that FIT2086 meets Fridays."] },
+        { advanceDays: 7, turns: ["When does FIT2086 meet?"] },
+      ],
+      checks: { calls: ["memory"], says: [/Fridays/] },
+    };
+    const { client, requests } = scripted([
+      [toolUse("s1", "memory", { target: "notes", operations: [{ action: "add", content: "FIT2086 meets Fridays" }] })],
+      [text("Saved.")],
+      [text("FIT2086 meets Fridays.")],
+    ]);
+    const res = await runScenario(client, crossSession, CONFIG, async (world, transcript) => ({
+      transcript,
+      grade: await grade(client, "claude-opus-5-5", crossSession, transcript, world),
+    }));
+    expect(res.grade.pass).toBe(true);
+    // Session 2 starts with a brand-new 1-message array AND sees the note saved in Session 1 in its snapshot!
+    const session2Req = requests[2] as { messages: unknown[]; system: string };
+    expect(session2Req.messages).toHaveLength(1);
+    expect(session2Req.system).toContain("FIT2086 meets Fridays");
+    expect(session2Req.system).toContain("2026-03-20");
+
+    // Ablation mode ("without-memory") omits the known profile and corrections.
+    const { client: c2, requests: req2 } = scripted([[text("Done.")]]);
+    await runScenario(c2, { id: "abl", category: "memory", turns: ["Hi"] }, { ...CONFIG, ablation: "without-memory" }, async (_w, t) => t);
+    expect((req2[0] as { system: string }).system).not.toContain("Bachelor of Computer Science");
+  });
 });
