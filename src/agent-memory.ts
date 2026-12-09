@@ -294,7 +294,7 @@ export async function writeMemory(
 /** The frozen snapshot the door puts in its MCP `instructions` at session start. */
 export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date(), rejections: Rejection[] = []): string {
   const blocks = views.map((view) => {
-    const header = `${view.title} — ${view.purpose} [${view.chars}/${view.limit} chars]`;
+    const header = `${view.title} [${view.chars}/${view.limit} chars]`;
     if (view.entries.length === 0) {
       return `${header}\n(empty)`;
     }
@@ -306,7 +306,7 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
   return [...blocks, ...(undone ? [undone] : [])].join("\n\n");
 }
 
-/** One-line nudge appended to door tool results, so memory upkeep is never more than a glance away. */
+/** One-line nudge appended to door tool results only when memory needs action. */
 export function memoryNudge(views: MemoryView[], now: Date = new Date()): string {
   const user = views.find((view) => view.target === "user");
   const notes = views.find((view) => view.target === "notes");
@@ -321,7 +321,7 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
   if (stale.length > 0) {
     return `Memory: ${stale.length} NOTES entr${stale.length === 1 ? "y is" : "ies are"} over ${STALE_DAYS} days old. When the conversation touches them, check they still hold, then patch or remove.`;
   }
-  return 'Memory: if this turn taught you something durable (a preference, a follow-up, a decision), save it now with memory({target:"user"|"notes", ...}).';
+  return "";
 }
 
 // A NOTES entry that starts with a date ("2026-11-06: asked for an extension") is a follow-up;

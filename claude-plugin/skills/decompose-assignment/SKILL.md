@@ -15,13 +15,19 @@ stated weekend-work preference overrides the default in step 6.
    - If the `assignment` argument was given, treat it as the one candidate. If it already looks like
      `source:itemId`, use it directly. Otherwise call `search_items({ query: assignment, kind:
      "assessment" })` and take the best match.
-   - Otherwise call `upcoming({ days: 21 })` and keep every item with a `dueAt` whose `state` is not a
-     submitted or completed state.
+   - Else if `run_playbook` already provided prefetched `candidates` (unplanned, unsubmitted assessments due
+     within 21 days), use them directly instead of re-calling `upcoming` or scanning every non-chosen candidate
+     with `get_plan` upfront — still verify each chosen candidate with `get_plan` in step 3 right before
+     calling `save_plan` so a human-authored plan saved in the meantime is never overwritten.
+   - Otherwise (running standalone) call `upcoming({ days: 21 })` and keep every item with a `dueAt` whose
+     `state` is not a submitted or completed state.
 2. For each candidate, form its plan subject as exactly `"<source>:<itemId>"` (for example
    `campus-moodle:assessment:123`). This must match character-for-character what `save_plan` and
    `get_plan` use for the same item, or the plan will silently duplicate instead of updating.
-3. Call `get_plan({ kind: "assignment", subject })`. If a plan already exists (`plan` is not null), skip
-   this candidate — it already has a plan; never overwrite one a human or an earlier run wrote.
+3. For each chosen candidate (including one from `run_playbook`'s prefetched `candidates`), call
+   `get_plan({ kind: "assignment", subject })` right before calling `save_plan`. If a plan already exists
+   (`plan` is not null), skip this candidate — it already has a plan; never overwrite one a human or an
+   earlier run wrote.
 4. For each remaining candidate, call `course({ code })` for its course. Read the matching bucket
    (`course/<CODE>/<assignment-slug>`) for the assessment's own item (the spec or body) and every item
    alongside it (staff answers on its thread). If a source MCP for that course is mounted, you may read
@@ -33,8 +39,11 @@ stated weekend-work preference overrides the default in step 6.
    test cases, implement core logic, write the report section, submit and confirm receipt). Give each
    task an estimated hour count that sums to a realistic total for the assessment's weight. Spread the
    tasks across the days remaining until `dueAt`, lighter on weekends unless a correction says otherwise.
-7. Save with `save_plan({ kind: "assignment", subject, content: "<the day-by-day task list as markdown,
-   GitHub task syntax for each task>" })`.
+7. Only after confirming `get_plan` returned `null` for the chosen candidate, save with `save_plan({ kind:
+   "assignment", subject, content: "<the day-by-day task list as markdown, GitHub task syntax for each
+   task>", ifAbsent: true })`. Passing `ifAbsent: true` performs an atomic create-only insert so a
+   human-authored plan saved between step 3 and step 7 is never overwritten; if `save_plan` reports
+   `created: false`, skip step 8 for this candidate.
 8. Write `write_brief({ kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
    body: "<the same task list>", idempotencyKey: subject })`.
 9. If there are no candidates at all (nothing due within 21 days lacks a plan, or the named `assignment`

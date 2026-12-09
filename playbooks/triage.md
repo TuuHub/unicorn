@@ -16,10 +16,12 @@ them if available, but this procedure must complete on door tools alone.
 The five buckets, exactly these: `course/<CODE>/<assignment-slug>`, `course/<CODE>/general`,
 `life/events`, `life/admin`, `life/other`.
 
-1. Call `life()`. Its `unlabeled` list is your first candidate pool — non-course items nobody has
-   labelled yet.
-2. For every course you know about (from a `course({ code })` call earlier this session, or from the
-   `course` field on any candidate item), call `course({ code })` and take its `unlabeled` list too.
+1. If `run_playbook` already provided prefetched `items` (unlabelled candidates) and `courses`, use them
+   directly instead of re-calling `life()` or every `course({ code })`. Only call `course({ code })` if a
+   candidate clearly belongs to an assignment and you need to confirm that course's existing assignment
+   slug.
+2. When running standalone without prefetched data: call `life()` for non-course unlabelled candidates,
+   and `course({ code })` for each known course to collect its `unlabeled` list.
 3. Never touch an item whose `labeledBy` is already `"client"` — that was a deliberate human or agent
    decision; leave it alone even if you would have chosen differently. Only items with `unlabeled: true`
    and `bucket: null` are candidates.
