@@ -280,6 +280,8 @@ export interface PanelBootstrap {
   memory: MemoryState;
   // Habits unicorn or an agent noticed in what the student does, waiting for a yes or no.
   suggestions?: SerializedSuggestion[];
+  /** Upcoming deadlines hidden by habits the student kept (ADR-0058). */
+  hiddenByHabits?: number;
   playbooks: PlaybookView[];
   notifications: {
     prefs: NotificationPrefs;

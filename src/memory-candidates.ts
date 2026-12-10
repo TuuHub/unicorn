@@ -11,7 +11,7 @@
 // writes it through writeMemory so it has an id, history and undo. A deadline rule only acts while
 // that memory entry is live, so deleting the entry in the panel turns the rule off as well.
 
-import { MEMORY_TARGETS, type MemoryTarget, trackMemoryWrite, writeMemory } from "./agent-memory";
+import { MEMORY_TARGETS, MemoryOperationError, type MemoryTarget, trackMemoryWrite, writeMemory } from "./agent-memory";
 import type { ActivityLog } from "./activity";
 import type { MemoryStore } from "./memory";
 
@@ -138,9 +138,20 @@ export async function listCandidates(db: D1Database, status?: CandidateStatus): 
 export async function loadDeadlineRules(db: D1Database): Promise<Array<{ kind: "deadline.hide" | "deadline.done"; rule: DeadlineRule }>> {
   try {
     const { results } = await db
+      // A rule acts while its entry is live, or while the entry that superseded or absorbed it
+      // is: rewording a habit in memory must not quietly switch the habit off.
       .prepare(
-        `SELECT c.kind, c.rule_json FROM memory_candidates c JOIN memory_items m ON m.id = c.memory_id
-         WHERE c.status = 'accepted' AND c.kind IN ('deadline.hide', 'deadline.done') AND m.deleted_at IS NULL`,
+        `WITH RECURSIVE chain(cid, mid, hops) AS (
+           SELECT c.id, c.memory_id, 0 FROM memory_candidates c
+            WHERE c.status = 'accepted' AND c.kind IN ('deadline.hide', 'deadline.done') AND c.memory_id IS NOT NULL
+           UNION ALL
+           SELECT chain.cid, m.superseded_by, chain.hops + 1 FROM chain JOIN memory_items m ON m.id = chain.mid
+            WHERE m.deleted_at IS NOT NULL AND m.superseded_by IS NOT NULL AND chain.hops < 10
+         )
+         SELECT DISTINCT c.id, c.kind, c.rule_json FROM chain
+           JOIN memory_items m ON m.id = chain.mid
+           JOIN memory_candidates c ON c.id = chain.cid
+          WHERE m.deleted_at IS NULL`,
       )
       .all<{ kind: "deadline.hide" | "deadline.done"; rule_json: string | null }>();
     return results.flatMap((row) => {
@@ -181,6 +192,18 @@ export async function proposeCandidate(db: D1Database, input: ProposeInput, now:
     const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(existing.id).first<CandidateRow>();
     return { status: "updated", candidate: row ? toCandidate(row) : null };
   }
+  if (input.kind === "agent") {
+    // A sentence the student turned down stays turned down when an agent rewords it. Compare
+    // against recent refusals in the same store by word overlap, not by exact text.
+    const since = new Date(now.getTime() - REJECT_MEMORY_DAYS * 86_400_000).toISOString();
+    const { results } = await db
+      .prepare("SELECT * FROM memory_candidates WHERE kind = 'agent' AND target = ? AND status = 'rejected' AND decided_at >= ?")
+      .bind(input.target, since)
+      .all<CandidateRow>();
+    const words = wordSet(input.content);
+    const refused = results.find((row) => jaccard(words, wordSet(row.content)) >= REJECT_SIMILARITY);
+    if (refused) return { status: "decided", candidate: toCandidate(refused) };
+  }
   const id = newId();
   await db
     .prepare(
@@ -191,6 +214,28 @@ export async function proposeCandidate(db: D1Database, input: ProposeInput, now:
     .run();
   const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
   return { status: "added", candidate: row ? toCandidate(row) : null };
+}
+
+/** How long, and how close, a rewording of a refused suggestion is still treated as refused. */
+export const REJECT_MEMORY_DAYS = 90;
+export const REJECT_SIMILARITY = 0.6;
+
+/** Lower-case words, plus bigrams of Chinese, Japanese and Korean runs, which have no spaces. */
+export function wordSet(text: string): Set<string> {
+  const lower = text.toLowerCase();
+  const out = new Set<string>(lower.match(/[a-z0-9]+/g) ?? []);
+  for (const run of lower.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g) ?? []) {
+    if (run.length === 1) out.add(run);
+    for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
+  }
+  return out;
+}
+
+export function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let both = 0;
+  for (const w of a) if (b.has(w)) both++;
+  return both / (a.size + b.size - both);
 }
 
 /** A stable key for an agent's free-text proposal, so the same sentence is not offered twice. */
@@ -378,7 +423,7 @@ export async function detectHabits(db: D1Database, now: Date, timeZone: string):
 
 export class CandidateError extends Error {
   constructor(
-    readonly code: "not_found" | "decided",
+    readonly code: "not_found" | "decided" | "full",
     message: string,
   ) {
     super(message);
@@ -397,8 +442,15 @@ export async function decideCandidate(
   const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
   if (!row) throw new CandidateError("not_found", "That suggestion is gone.");
   if (row.status !== "pending") throw new CandidateError("decided", "That suggestion was already answered.");
-  const candidate = toCandidate(row);
   const at = now.toISOString();
+  // Claim the row before writing anything, so a double click or two open tabs answer it once.
+  const claim = await db
+    .prepare("UPDATE memory_candidates SET decided_at = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND decided_at IS NULL")
+    .bind(at, at, id)
+    .run();
+  if ((claim.meta?.changes ?? 0) !== 1) throw new CandidateError("decided", "That suggestion was already answered.");
+  const release = () => db.prepare("UPDATE memory_candidates SET decided_at = NULL WHERE id = ? AND status = 'pending'").bind(id).run();
+  const candidate = toCandidate(row);
   if (decision === "reject") {
     await db.prepare("UPDATE memory_candidates SET status = 'rejected', decided_at = ?, updated_at = ? WHERE id = ?").bind(at, at, id).run();
     await activity?.record({ kind: "action", name: "suggestion.reject", status: "ok", via: "panel", detail: { id, kind: candidate.kind, content: candidate.content } }).catch(() => undefined);
@@ -413,10 +465,25 @@ export async function decideCandidate(
     via: "suggestion",
     reason: `You accepted a habit noticed from ${candidate.count} of your actions`,
   };
-  const result = await trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
-    writeMemory(memory, target, [{ action: "add", content, ...(candidate.evidences.length ? { evidences: candidate.evidences } : {}) }], { now, writer }),
-  );
-  const memoryId = result.touched[result.touched.length - 1] ?? null;
+  let memoryId: string | null;
+  try {
+    const result = await trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
+      writeMemory(memory, target, [{ action: "add", content, ...(candidate.evidences.length ? { evidences: candidate.evidences } : {}) }], { now, writer }),
+    );
+    memoryId = result.touched[result.touched.length - 1] ?? null;
+  } catch (error) {
+    // Already remembered: keep the suggestion and point it at the entry that says it, so a rule
+    // backed by that entry works. A full store is the student's call, so say what to do.
+    const existing = error instanceof MemoryOperationError && error.code === "duplicate" ? /\b(m_[0-9a-f]{8})\b/.exec(error.message)?.[1] ?? null : undefined;
+    if (existing === undefined) {
+      await release();
+      if (error instanceof MemoryOperationError && error.code === "over_limit") {
+        throw new CandidateError("full", `${MEMORY_TARGETS[target].title === "USER PROFILE" ? "Your profile" : "That part of memory"} is full. Remove an entry you no longer need, then keep this again.`);
+      }
+      throw error;
+    }
+    memoryId = existing;
+  }
   await db
     .prepare("UPDATE memory_candidates SET status = 'accepted', content = ?, memory_id = ?, decided_at = ?, updated_at = ? WHERE id = ?")
     .bind(content, memoryId, at, at, id)
@@ -436,7 +503,7 @@ export async function handleCandidatePost(db: D1Database, memory: MemoryStore, a
     const candidate = await decideCandidate(db, memory, activity, id, decision, now, typeof content === "string" ? content.slice(0, 1000) : undefined);
     return Response.json({ ok: true, candidate }, { headers });
   } catch (error) {
-    if (error instanceof CandidateError) return Response.json({ ok: false, reason: error.code, error: error.message }, { status: error.code === "not_found" ? 404 : 409, headers });
+    if (error instanceof CandidateError) return Response.json({ ok: false, reason: error.code, error: error.message }, { status: error.code === "not_found" ? 404 : error.code === "full" ? 422 : 409, headers });
     return Response.json({ ok: false, reason: "failed", error: error instanceof Error ? error.message : String(error) }, { status: 500, headers });
   }
 }

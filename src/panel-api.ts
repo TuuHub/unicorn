@@ -1,7 +1,7 @@
 // Typed JSON API layer & SPA bootstrap hydration for the React + Vite Linear-grade panel.
 // Reuses every existing domain query & store so zero business logic is duplicated.
 
-import { applyDeadlineMarks, loadDeadlineMarks } from "./deadline-marks";
+import { applyDeadlineMarks, loadDeadlineMarks, markKey } from "./deadline-marks";
 import { listCandidates, loadDeadlineRules } from "./memory-candidates";
 import type { ActivityEntry, ActivityStats } from "./activity";
 import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, readAllMemory, staleEntries } from "./agent-memory";
@@ -325,6 +325,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const in30 = new Date(now.getTime() + 30 * 86_400_000).toISOString();
   const notifications = new NotificationStore(runtime.db, runtime.adminToken, runtime.now);
 
+  let hiddenByHabits = 0;
   const [
     csrf,
     courses,
@@ -352,7 +353,12 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
     Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db), loadDeadlineRules(runtime.db)]).then(
-      ([items, marks, rules]) => applyDeadlineMarks(items, marks, rules, now),
+      ([items, marks, rules]) => {
+        const shown = applyDeadlineMarks(items, marks, rules, now);
+        // How many the student's own habits hid, so the Deadlines page can say so.
+        hiddenByHabits = items.length - shown.length - items.filter((it) => marks[markKey(it.source, it.itemId)]?.mark === "ignored").length;
+        return shown;
+      },
     ),
     recentChanges(runtime.db, { limit: 60 }).catch((): ChangeRow[] => []),
     loadGrades(runtime.db).catch((): GradeRow[] => []),
@@ -536,6 +542,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       entries: activityEntries.map(serializeActivity),
     },
     memory,
+    hiddenByHabits,
     suggestions: suggestions.map((c) => ({ id: c.id, kind: c.kind, target: c.target, content: c.content, count: c.count, evidences: c.evidences, rule: c.rule, proposedBy: c.proposedBy, createdAt: c.createdAt, updatedAt: c.updatedAt })),
     playbooks,
     notifications: {

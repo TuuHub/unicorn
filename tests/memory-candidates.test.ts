@@ -159,6 +159,58 @@ describe("agent proposals", () => {
   });
 });
 
+describe("answering a suggestion safely", () => {
+  it("answers once when the student double-clicks Keep it", async () => {
+    const db = openDb();
+    const activity = new D1ActivityLog(db, () => NOW);
+    const id = ((await (await hideThree(db, activity)).json()) as { suggestions: Array<{ id: string }> }).suggestions[0]!.id;
+    const memory = new D1MemoryStore(db, () => NOW);
+    const [a, b] = await Promise.all([
+      handleCandidatePost(db, memory, activity, form({ id, decision: "accept" }), NOW),
+      handleCandidatePost(db, memory, activity, form({ id, decision: "accept" }), NOW),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect((await memory.items("corrections")).filter((i) => i.content.includes("attendance"))).toHaveLength(1);
+  });
+
+  it("links to the entry that already says it instead of failing", async () => {
+    const db = openDb();
+    const activity = new D1ActivityLog(db, () => NOW);
+    const memory = new D1MemoryStore(db, () => NOW);
+    await proposeCandidate(db, { ruleKey: "agent:x", kind: "agent", target: "user", content: "Works best in the mornings", count: 1, proposedBy: "Claude" }, NOW);
+    const [pending] = await listCandidates(db, "pending");
+    const { writeMemory } = await import("../src/agent-memory");
+    await writeMemory(memory, "user", [{ action: "add", content: "Works best in the mornings" }], { now: NOW });
+    const res = await handleCandidatePost(db, memory, activity, form({ id: pending!.id, decision: "accept" }), NOW);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { candidate: { memoryId: string | null } }).candidate.memoryId).toMatch(/^m_[0-9a-f]{8}$/);
+  });
+
+  it("keeps a habit acting after its memory entry is reworded", async () => {
+    const db = openDb();
+    const activity = new D1ActivityLog(db, () => NOW);
+    const memory = new D1MemoryStore(db, () => NOW);
+    const id = ((await (await hideThree(db, activity)).json()) as { suggestions: Array<{ id: string }> }).suggestions[0]!.id;
+    await handleCandidatePost(db, memory, activity, form({ id, decision: "accept" }), NOW);
+    const entry = (await memory.items("corrections")).find((i) => i.content.includes("attendance"))!;
+    const { writeMemory } = await import("../src/agent-memory");
+    await writeMemory(memory, "corrections", [{ action: "supersede", id: entry.id, content: "Skip FIT2004 weekly attendance check-ins in deadlines" }], { now: NOW });
+    expect(await loadDeadlineRules(db)).toHaveLength(1);
+  });
+
+  it("does not bring back a refused suggestion when an agent rewords it", async () => {
+    const db = openDb();
+    const activity = new D1ActivityLog(db, () => NOW);
+    const memory = new D1MemoryStore(db, () => NOW);
+    const first = await proposeCandidate(db, { ruleKey: "agent:1", kind: "agent", target: "user", content: "Prefers studying late at night after work", count: 1, proposedBy: "Claude" }, NOW);
+    await handleCandidatePost(db, memory, activity, form({ id: first.candidate!.id, decision: "reject" }), NOW);
+    const reworded = await proposeCandidate(db, { ruleKey: "agent:2", kind: "agent", target: "user", content: "Prefers studying late at night, after work", count: 1, proposedBy: "Codex" }, NOW);
+    expect(reworded.status).toBe("decided");
+    const different = await proposeCandidate(db, { ruleKey: "agent:3", kind: "agent", target: "user", content: "Keeps lecture notes in Notion", count: 1, proposedBy: "Codex" }, NOW);
+    expect(different.status).toBe("added");
+  });
+});
+
 describe("door: memory({propose:true}) and learn-habits", () => {
   it("sends an agent's habit to the inbox, not memory, and the playbook lists actions and suggestions", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");

@@ -485,15 +485,19 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
           headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
           body: new URLSearchParams({ csrf: cur.meta.csrf ?? "", id, decision }).toString(),
         });
-        if (!res.ok) throw new Error("refused");
+        if (!res.ok) {
+          // The server says why in words (a full profile, already answered); show that, not a shrug.
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error ?? "Couldn't save that. Try again.");
+        }
         if (decision === "accept") {
           pushToast(suggestion?.kind.startsWith("deadline.") ? "Saved. Deadlines like these follow it from now on." : "Saved to memory.");
         }
         void refreshBootstrap();
         return true;
-      } catch {
+      } catch (error) {
         void refreshBootstrap();
-        pushToast("Couldn't save that. Try again.", { tone: "error" });
+        pushToast(error instanceof Error && error.message !== "Failed to fetch" ? error.message : "Couldn't save that. Check your connection and try again.", { tone: "error" });
         return false;
       }
     },

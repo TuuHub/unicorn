@@ -347,6 +347,19 @@ function DeadlinesContent() {
         hint={null}
       />
 
+      {(data.hiddenByHabits ?? 0) > 0 ? (
+        // Hidden is not gone: say how many a kept habit hides, and where to change it.
+        <p {...stylex.props(ui.muted, ui.small)} style={{ display: "flex", alignItems: "center", gap: 6, margin: "0 0 4px" }}>
+          <EyeOff size={12.5} strokeWidth={1.7} />
+          <span>
+            {data.hiddenByHabits} hidden by a habit you kept.{" "}
+            <Link href="/panel/memory/" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>
+              Change it in Memory
+            </Link>
+          </span>
+        </p>
+      ) : null}
+
       {groups.length === 0 ? (
         <div {...stylex.props(ui.empty)}>
           <Calendar size={20} strokeWidth={1.6} style={{ opacity: 0.5 }} />
