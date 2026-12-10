@@ -180,7 +180,8 @@ export type PlaybookName =
   | "onboard"
   | "catch-up"
   | "exam-prep"
-  | "consolidate";
+  | "consolidate"
+  | "learn-habits";
 
 export const PLAYBOOK_NAMES: readonly PlaybookName[] = [
   "weekly-plan",
@@ -191,6 +192,7 @@ export const PLAYBOOK_NAMES: readonly PlaybookName[] = [
   "catch-up",
   "exam-prep",
   "consolidate",
+  "learn-habits",
 ];
 
 export interface PlaybookRun {

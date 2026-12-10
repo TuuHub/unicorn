@@ -18,8 +18,8 @@ the PR that changes that design, with the change recorded in the subsystem's ADR
 
 | Version          | Now   | Bump when                                                                 |
 | ---------------- | ----- | ------------------------------------------------------------------------- |
-| `MEMORY_VERSION` | `5.0` | Major: the memory data model or the agent contract changes. Minor: behaviour within it (retrieval, ranking, staleness, fixes that change results). |
-| `SCHEMA_VERSION` | `21`  | A migration is added. It is the newest file number in `migrations/`; `tests/version.test.ts` fails until it matches. |
+| `MEMORY_VERSION` | `5.1` | Major: the memory data model or the agent contract changes. Minor: behaviour within it (retrieval, ranking, staleness, fixes that change results). |
+| `SCHEMA_VERSION` | `22`  | A migration is added. It is the newest file number in `migrations/`; `tests/version.test.ts` fails until it matches. |
 
 Add another (for example the Door's tool contract) only when people need to tell two designs of it
 apart on a running Worker.

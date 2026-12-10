@@ -11,11 +11,13 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
+import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
 import type { GradeScaleId } from "./grade-scale";
 import { loadGrades, renderGrades, renderGradesWidget, type GradeRow } from "./panel-grades";
 import type { GrantSummary } from "@cloudflare/workers-oauth-provider";
 import type { ActivityEntry, ActivityKind, ActivityLog } from "./activity";
-import { type MemoryTarget, readAllMemory } from "./agent-memory";
+import { MEMORY_ACTIVITY_NAMES, type MemoryTarget, readAllMemory } from "./agent-memory";
 import type { BriefStore } from "./briefs";
 import type { MemoryStore } from "./memory";
 import type { ItemSummary } from "./mcp/door-contracts";
@@ -43,10 +45,13 @@ import {
 } from "./panel-kit";
 import {
   CAMPUS_STYLE,
+  type ChangeRow,
   isoWeek,
   markBriefsRead,
   markBriefsUnread,
   moveItem,
+  type PlanRow,
+  PLANS_JOIN_SQL,
   recentChanges,
   renderChangeDays,
   renderBriefs,
@@ -56,16 +61,20 @@ import {
   renderEdThread,
   renderPlans,
   renderSearch,
+  renderSearchJson,
   renderUnit,
   renderUnits,
+  setPlanItemStatus,
   togglePlanItem,
 } from "./panel-campus";
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
-import { renderMemoryPage, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
+import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
+import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
-import { BOARD_SCRIPT, BOARD_STYLE, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
+import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
+import { PLAYBOOKS } from "./playbooks";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
-import { computeSessionScope, escapeHtml, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
+import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
 
 export { relative } from "./panel-kit";
 
@@ -94,35 +103,48 @@ export interface PanelRuntime {
   deployment?: DeploymentInfo;
   // Reads one Ed thread live with the stored Ed token; unset when Ed isn't connected.
   edThread?: (threadId: number) => Promise<EdThreadView>;
+  // Preloaded overview board slots from a batched settings read (avoids a second D1 RTT).
+  preloadedBoard?: import("./panel-board").BoardSlot[];
+  // Schedules non-critical background writes (e.g. activity audit rows) off the hot HTTP response path.
+  waitUntil?: (promise: Promise<unknown>) => void;
   now?: () => Date;
 }
 
 
+
+function wantsJson(request: Request): boolean {
+  return request.headers.get("x-unicorn-ajax") === "1" || (request.headers.get("accept") ?? "").includes("application/json");
+}
 
 export async function handlePanel(request: Request, runtime: PanelRuntime): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/panel";
 
   if (request.method === "POST") {
+    const ajax = wantsJson(request);
     if (request.headers.get("origin") !== url.origin) {
-      return new Response("Invalid request origin.", { status: 403 });
+      return ajax ? Response.json({ ok: false, error: "Invalid request origin." }, { status: 403 }) : new Response("Invalid request origin.", { status: 403 });
     }
     const form = await request.formData();
     if (String(form.get("csrf") ?? "") !== (await computeCsrfToken(runtime.adminToken))) {
-      return new Response("Invalid form token. Reload the page and try again.", { status: 403 });
+      const msg = "Invalid form token. Reload the page and try again.";
+      return ajax ? Response.json({ ok: false, error: msg }, { status: 403 }) : new Response(msg, { status: 403 });
     }
-    if (path === "/panel/memory/undo") return undoMemoryChange(runtime, form, url);
+    if (path === "/panel/memory/undo") return undoMemoryChange(runtime, form, url, ajax);
     const memoryMatch = path.match(/^\/panel\/memory\/(user|notes|corrections)$/);
     if (memoryMatch) {
-      return saveMemoryEntry(runtime, memoryMatch[1] as MemoryTarget, form, url);
+      return saveMemoryEntry(runtime, memoryMatch[1] as MemoryTarget, form, url, ajax);
     }
-    if (path === "/panel/briefs/read") return markBriefsRead(runtime, form, url);
-    if (path === "/panel/briefs/unread") return markBriefsUnread(runtime, form, url);
-    if (path === "/panel/label") return moveItem(runtime, form, url);
-    if (path === "/panel/plans/toggle") return togglePlanItem(runtime, form, url);
-    if (path === "/panel/board") return handleBoardPost(runtime.db, form, url);
+    if (path === "/panel/briefs/read") return markBriefsRead(runtime, form, url, ajax);
+    if (path === "/panel/briefs/unread") return markBriefsUnread(runtime, form, url, ajax);
+    if (path === "/panel/label") return moveItem(runtime, form, url, ajax);
+    if (path === "/panel/plans/toggle") return togglePlanItem(runtime, form, url, ajax);
+    if (path === "/panel/plans/status") return setPlanItemStatus(runtime, form);
+    if (path === "/panel/deadlines/mark") return handleDeadlineMarkPost(runtime.db, form, runtime.now ? runtime.now() : new Date(), runtime.activity);
+    if (path === "/panel/memory/suggestion") return handleCandidatePost(runtime.db, runtime.memory, runtime.activity, form, runtime.now ? runtime.now() : new Date());
+    if (path === "/panel/board") return handleBoardPost(runtime.db, form, url, ajax);
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
-    if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url);
+    if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url, ajax);
     return new Response("Not found.", { status: 404 });
   }
 
@@ -130,6 +152,32 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   }
   const sessionScope = await computeSessionScope(runtime.adminToken);
+  if (path === "/panel/api/bootstrap") {
+    return handlePanelBootstrap(runtime, url);
+  }
+  if (path === "/panel/api/connect") {
+    return handlePanelConnectApi(runtime, url);
+  }
+  if (path === "/panel/api/memory-history") {
+    return handlePanelMemoryHistoryApi(runtime, url.searchParams.get("entry") ?? "");
+  }
+  const unitApiMatch = path.match(/^\/panel\/api\/unit\/([A-Za-z0-9._-]{2,24})$/);
+  if (unitApiMatch) {
+    return handlePanelUnitApi(runtime, decodeURIComponent(unitApiMatch[1]));
+  }
+  const edApiMatch = path.match(/^\/panel\/api\/ed\/(\d{1,12})$/);
+  if (edApiMatch) {
+    return handlePanelEdApi(runtime, Number(edApiMatch[1]));
+  }
+  if (path === "/panel/api/preload") {
+    return renderPreloadBundle(runtime, url, sessionScope);
+  }
+  if (path === "/panel/api/search") {
+    return renderSearchJson(runtime, url);
+  }
+  if (path === "/panel/api/memory-search") {
+    return renderMemorySearchJson(runtime, url);
+  }
   const respond = (html: string) => panelHtmlResponse(request, html, 200, { sessionScope });
   switch (path) {
     case "/panel":
@@ -185,32 +233,51 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
 // One sentence on top says the most urgent thing (overdue work, else the next deadline). Below
 // it, the board (panel-board.ts): widgets the student arranges, sizes and hides themselves.
 
-async function renderOverview(runtime: PanelRuntime): Promise<string> {
+interface OverviewPreload {
+  courses?: TermCourse[];
+  upcoming?: ItemSummary[];
+  unreadBriefs?: Awaited<ReturnType<PanelRuntime["briefs"]["list"]>>;
+  unreadCount?: number;
+  stats?: Awaited<ReturnType<ActivityLog["stats"]>>;
+  recent?: ActivityEntry[];
+  memory?: Awaited<ReturnType<typeof readAllMemory>>;
+  csrf?: string;
+  changes?: ChangeRow[];
+  grades?: GradeRow[];
+  plan?: { content: string; updated_at: string } | null;
+  board?: BoardSlot[];
+}
+
+async function renderOverview(runtime: PanelRuntime, preloaded?: OverviewPreload): Promise<string> {
   const now = runtime.now ? runtime.now() : new Date();
   const zone = safeZone(runtime.timezone);
   const week = isoWeek(now.toISOString(), zone);
   const [courses, upcoming, unreadBriefs, unreadCount, stats, recent, memory, csrf, changes, grades, plan, board] = await Promise.all([
-    loadTermCourses(runtime.db).catch((): TermCourse[] => []),
-    runtime.repo.upcoming({ days: 14, includeOverdue: true, now }).catch((): ItemSummary[] => []),
-    runtime.briefs.list({ unreadOnly: true, limit: 5 }).catch(() => []),
-    runtime.briefs.countUnread
-      ? runtime.briefs.countUnread().catch(() => 0)
-      : runtime.briefs
-          .list({ unreadOnly: true, limit: 1000 })
-          .then((list) => list.length)
-          .catch(() => 0),
-    runtime.activity.stats(now),
-    runtime.activity.list({ limit: 8 }),
-    readAllMemory(runtime.memory),
-    computeCsrfToken(runtime.adminToken),
-    recentChanges(runtime.db, { limit: 8 }).catch(() => []),
-    loadGrades(runtime.db).catch((): GradeRow[] => []),
-    runtime.db
-      .prepare("SELECT content, updated_at FROM plans WHERE kind = 'weekly' AND subject = ?")
-      .bind(week)
-      .first<{ content: string; updated_at: string }>()
-      .catch(() => null),
-    loadBoard(runtime.db),
+    preloaded?.courses ? Promise.resolve(preloaded.courses) : loadTermCourses(runtime.db).catch((): TermCourse[] => []),
+    preloaded?.upcoming ? Promise.resolve(preloaded.upcoming) : runtime.repo.upcoming({ days: 14, includeOverdue: true, now }).catch((): ItemSummary[] => []),
+    preloaded?.unreadBriefs ? Promise.resolve(preloaded.unreadBriefs) : runtime.briefs.list({ unreadOnly: true, limit: 5 }).catch(() => []),
+    preloaded?.unreadCount !== undefined
+      ? Promise.resolve(preloaded.unreadCount)
+      : runtime.briefs.countUnread
+        ? runtime.briefs.countUnread().catch(() => 0)
+        : runtime.briefs
+            .list({ unreadOnly: true, limit: 1000 })
+            .then((list) => list.length)
+            .catch(() => 0),
+    preloaded?.stats ? Promise.resolve(preloaded.stats) : runtime.activity.stats(now),
+    preloaded?.recent ? Promise.resolve(preloaded.recent) : runtime.activity.list({ limit: 8 }),
+    preloaded?.memory ? Promise.resolve(preloaded.memory) : readAllMemory(runtime.memory),
+    preloaded?.csrf ? Promise.resolve(preloaded.csrf) : computeCsrfToken(runtime.adminToken),
+    preloaded?.changes ? Promise.resolve(preloaded.changes) : recentChanges(runtime.db, { limit: 8 }).catch(() => []),
+    preloaded?.grades ? Promise.resolve(preloaded.grades) : loadGrades(runtime.db).catch((): GradeRow[] => []),
+    preloaded && "plan" in preloaded
+      ? Promise.resolve(preloaded.plan ?? null)
+      : runtime.db
+          .prepare("SELECT content, updated_at FROM plans WHERE kind = 'weekly' AND subject = ?")
+          .bind(week)
+          .first<{ content: string; updated_at: string }>()
+          .catch(() => null),
+    preloaded?.board ? Promise.resolve(preloaded.board) : runtime.preloadedBoard ? Promise.resolve(runtime.preloadedBoard) : loadBoard(runtime.db),
   ]);
   const totalItems = Object.values(runtime.itemCounts).reduce((sum, count) => sum + count, 0);
   const user = memory.find((view) => view.target === "user")!;
@@ -239,7 +306,7 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
             .join("")}</ul>`
         : empty("check", "You're caught up."),
     },
-    plan: { title: WIDGETS.plan, more: { href: "/panel/plans", label: "Plans" }, body: renderPlanSummary(plan, now) },
+    plan: { title: WIDGETS.plan, more: { href: "/panel/plans", label: "Plans" }, body: renderPlanSummary(plan, week, csrf, now) },
     grades: {
       title: WIDGETS.grades,
       more: { href: "/panel/grades", label: "All grades" },
@@ -328,6 +395,7 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
     body: `${setup}${asks}${renderBoard(board, content, csrf)}${PANEL_STYLE}${CAMPUS_STYLE}${BOARD_STYLE}${OVERVIEW_STYLE}${PANEL_SCRIPT}${BOARD_SCRIPT}`,
     wide: true,
     actions,
+    preloadEnabled: !runtime.hosted,
   });
 }
 
@@ -450,14 +518,28 @@ function renderUnitRows(courses: TermCourse[], ahead: ItemSummary[], now: Date):
     .join("")}</ul>`;
 }
 
-function renderPlanSummary(plan: { content: string; updated_at: string } | null, now: Date): string {
+function renderPlanSummary(plan: { content: string; updated_at: string } | null, week: string, csrf: string, now: Date): string {
   if (!plan) return emptyAsk("plan", "No plan for this week.", "Plan my week.");
   const items = listChecklistItems(plan.content);
   const { done, total } = checklistProgress(plan.content);
   const open = items.filter((item) => !item.checked).slice(0, 5);
-  return `<div class="plan-sum">
-      <div class="plan-meter"><strong class="tabular">${done}/${total}</strong><span class="progress" aria-hidden="true"><span style="width:${total ? (done / total) * 100 : 0}%"></span></span></div>
-      ${open.length ? `<ul class="list plan-open">${open.map((item) => `<li><span class="tick-dot" aria-hidden="true"></span><span class="grow truncate">${escapeHtml(item.text.replace(/[*_`]/g, ""))}</span></li>`).join("")}</ul>` : `<p class="muted small">All done. Updated ${escapeHtml(relative(plan.updated_at, now))}.</p>`}
+  return `<div class="plan-sum" data-overview-plan data-plan-key="weekly:${escapeHtml(week)}" data-total="${total}" data-done="${done}">
+      <div class="plan-meter"><strong class="tabular" data-plan-meter-ratio>${done}/${total}</strong><span class="progress" aria-hidden="true"><span style="width:${total ? (done / total) * 100 : 0}%"></span></span></div>
+      ${
+        open.length
+          ? `<ul class="list plan-open tasks">${open
+              .map(
+                (item) =>
+                  `<li data-task-line="${item.line}"><form method="post" action="/panel/plans/toggle" class="overview-task">
+                    <input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="kind" value="weekly"><input type="hidden" name="subject" value="${escapeHtml(week)}">
+                    <input type="hidden" name="line" value="${item.line}"><input type="hidden" name="text" value="${escapeHtml(item.text)}"><input type="hidden" name="checked" value="1"><input type="hidden" name="expectedUpdatedAt" value="${escapeHtml(plan.updated_at)}"><input type="hidden" name="back" value="/panel">
+                    <button type="submit" class="tick tick-sm" aria-pressed="false" aria-label="Tick: ${escapeHtml(item.text)}">${icon("check")}</button>
+                    <span class="task-text grow truncate">${escapeHtml(item.text.replace(/[*_`]/g, ""))}</span>
+                  </form></li>`,
+              )
+              .join("")}</ul>`
+          : `<p class="muted small">All done. Updated ${escapeHtml(relative(plan.updated_at, now))}.</p>`
+      }
     </div>`;
 }
 
@@ -473,49 +555,7 @@ function renderAgentSummary(stats: Awaited<ReturnType<ActivityLog["stats"]>>, no
     ${clients ? `<ul class="list clients-sm">${clients}</ul>` : ""}`;
 }
 
-const OVERVIEW_STYLE = `<style>
-.asks{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 24px}
-.asks-label{margin-right:4px;color:var(--muted);font-size:13px}
-.asks-more{margin-left:4px;color:var(--muted);font-size:13px;text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
-.asks-more:hover{color:var(--fg)}
-@media (max-width:640px){.asks-label{flex-basis:100%}}
-.page-head h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.02em}
-.page-head .sub{margin-top:6px}
-.sync-stopped{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;color:var(--fg);font-size:14px;font-weight:500}
-.demo-pill{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:999px;background:var(--surface-2);color:var(--muted);font-size:12.5px;font-weight:500;align-self:center}
-.sync-stopped:hover{background:var(--default)}
-.sync-stopped .dot{width:7px;height:7px;border-radius:50%;background:var(--danger)}
-@media (max-width:640px){.sync-stopped{flex-basis:100%;padding:0;height:28px}}
-.h-overdue{text-decoration:underline;text-decoration-color:var(--danger);text-decoration-thickness:2px;text-underline-offset:6px}
-.due-row .urgency{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
-.agenda li.soon .urgency{background:var(--warning)}
-.agenda li.late .urgency{background:var(--danger)}
-.agenda li.late .end{color:var(--danger-text)}
-.agenda li.handed-in .urgency{background:var(--success)}
-.agenda li.handed-in .truncate{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--faint)}
-.day.late .day-label{background:var(--danger-soft)}
-.day.late .dow,.day.late .dom{color:var(--danger-text)}
-.now-line{display:flex;align-items:center;gap:10px;margin:2px 0 10px;font-size:11.5px;font-weight:600;color:var(--fg)}
-.now-line::after{content:"";flex:1;height:1px;background:var(--fg)}
-.day.late+.now-line{margin-top:10px}
-.unit-rows>li{padding:10px 0}
-.unit-line{display:flex;align-items:center;gap:12px;min-width:0}
-.unit-line .badge.course{min-width:72px;justify-content:center}
-.unit-text{display:flex;flex-direction:column;min-width:0}
-.unit-next{font-size:12.5px;color:var(--muted)}
-.unit-line:hover .unit-text>.truncate:first-child{text-decoration:underline;text-underline-offset:3px}
-.plan-meter{display:flex;align-items:center;gap:12px;margin-bottom:8px}
-.plan-meter strong{font-size:20px;font-weight:600;letter-spacing:-.02em}
-.plan-meter .progress{flex:1}
-.plan-open>li{padding:8px 0;gap:10px}
-.tick-dot{width:14px;height:14px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--faint);flex:none}
-.agent-line{margin:0 0 10px;color:var(--muted)}
-.agent-line strong{color:var(--fg);font-size:20px;font-weight:600;margin-right:4px}
-.widget .chart{min-height:120px}
-.clients-sm>li{padding:8px 0}
-.clients-sm .client-row{display:flex;align-items:center;gap:10px;min-width:0}
-.clients-sm .end{color:var(--muted);font-size:12.5px}
-</style>`;
+const OVERVIEW_STYLE = "";
 
 // Neutral on purpose: more or fewer agent calls is neither good nor bad. Failures have their own chip.
 function trendChip(current: number, previous: number): string {
@@ -631,7 +671,11 @@ const KIND_FILTERS: Array<{ kind: ActivityKind | null; label: string; icon: Para
   { kind: "memory", label: "Memory", icon: "memory" },
 ];
 
-async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> {
+async function renderActivity(
+  runtime: PanelRuntime,
+  url: URL,
+  preloaded?: { entries?: ActivityEntry[]; stats?: Awaited<ReturnType<ActivityLog["stats"]>> },
+): Promise<string> {
   const now = runtime.now ? runtime.now() : new Date();
   const kindParam = url.searchParams.get("kind");
   const kind = (["tool", "sync", "memory", "system"] as const).find((value) => value === kindParam);
@@ -639,8 +683,10 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
   const beforeParam = Number(url.searchParams.get("before"));
   const before = Number.isFinite(beforeParam) && beforeParam > 0 ? beforeParam : undefined;
   const [entries, stats] = await Promise.all([
-    runtime.activity.list({ kind, status: errorsOnly ? "error" : undefined, before, limit: 50 }),
-    runtime.activity.stats(now),
+    preloaded?.entries && !kind && !errorsOnly && !before
+      ? Promise.resolve(preloaded.entries)
+      : runtime.activity.list({ kind, status: errorsOnly ? "error" : undefined, before, limit: 50 }),
+    preloaded?.stats ? Promise.resolve(preloaded.stats) : runtime.activity.stats(now),
   ]);
 
   const query = (next: Record<string, string | undefined>) => {
@@ -653,9 +699,9 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
     return `/panel/activity${text ? `?${text}` : ""}`;
   };
   const filters = KIND_FILTERS.map(
-    (filter) => `<a href="${query({ kind: filter.kind ?? undefined, before: undefined })}" aria-current="${(filter.kind ?? undefined) === kind}">${icon(filter.icon)}${filter.label}</a>`,
+    (filter) => `<a href="${query({ kind: filter.kind ?? undefined, before: undefined })}" data-filter-kind="${filter.kind ?? ""}" aria-current="${(filter.kind ?? undefined) === kind}">${icon(filter.icon)}${filter.label}</a>`,
   ).join("");
-  const errorsToggle = `<div class="filters"><a href="${query({ status: errorsOnly ? undefined : "error", before: undefined })}" aria-current="${errorsOnly}">${icon("alert")}Errors only</a></div>`;
+  const errorsToggle = `<div class="filters"><a href="${query({ status: errorsOnly ? undefined : "error", before: undefined })}" data-filter-errors="${errorsOnly ? "1" : "0"}" aria-current="${errorsOnly}">${icon("alert")}Errors only</a></div>`;
   const older = entries.length === 50 ? `<div class="pager"><a class="button secondary" href="${query({ before: String(entries.at(-1)!.id) })}">Older${icon("arrow")}</a></div>` : "";
   const weekCalls = stats.daily7d.reduce((sum, day) => sum + day.calls, 0);
   const week = weekCalls
@@ -679,8 +725,9 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
   const body = `
     ${statStrip}
     ${week}
-    <div class="toolbar"><div class="filters">${filters}</div>${errorsToggle}${actFilter}</div>
+    <div class="toolbar" data-client-filter="activity" data-filter-complete="${!kind && !errorsOnly && !before && entries.length < 50 ? "1" : "0"}" data-active-kind="${escapeHtml(kind ?? "")}" data-active-errors="${errorsOnly ? "1" : "0"}"><div class="filters" data-filter-group="kind">${filters}</div>${errorsToggle}${actFilter}</div>
     ${entries.length ? renderActivityTable(entries, now) : `<section class="card">${empty("activity", "Nothing matches.")}</section>`}
+    <section class="card filter-empty" hidden>${empty("activity", "Nothing matches.")}</section>
     ${older}
     ${PANEL_STYLE}
     ${PANEL_SCRIPT}`;
@@ -691,6 +738,7 @@ async function renderActivity(runtime: PanelRuntime, url: URL): Promise<string> 
     subtitle: "Every agent call and source sync from the last 30 days, with arguments, timing and errors. Long text is stored as its length; credentials are never logged.",
     body,
     wide: true,
+    preloadEnabled: !runtime.hosted,
   });
 }
 
@@ -725,7 +773,7 @@ function renderActivityTable(entries: ActivityEntry[], now: Date): string {
           ? `<span class="who">${clientTile("scheduler", "md")}<span class="who-name">${entry.via === "manual" || entry.via === "sync-now" ? "Sync now" : "Hourly sync"}</span></span>`
           : `<span class="who">${clientTile(entryActor(entry), "md")}<span class="who-name">${escapeHtml(clientName(entryActor(entry)))}</span></span>`;
       const summary = summarize(entry);
-      return `<tr>
+      return `<tr data-act-kind="${escapeHtml(entry.kind)}" data-act-status="${escapeHtml(entry.status)}">
         <td class="when" title="${escapeHtml(entry.at)}">${escapeHtml(shortAgo(entry.at, now))}</td>
         <td>${who}</td>
         <td>${what}</td>
@@ -893,4 +941,149 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
     wide: true,
     connectSelf: false,
   });
+}
+
+// --- preload bundle (Linear-style 0ms tab switching + Command Palette index) -------------------
+
+async function renderPreloadBundle(runtime: PanelRuntime, url: URL, sessionScope: string): Promise<Response> {
+  const now = runtime.now ? runtime.now() : new Date();
+  const zone = safeZone(runtime.timezone);
+  const week = isoWeek(now.toISOString(), zone);
+  const weekAgoIso = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+
+  // Batch all flat D1 reads into a single roundtrip while running repo/store helpers in parallel.
+  const batchPromise = (async () => {
+    const stmts = [
+      runtime.db.prepare(PLANS_JOIN_SQL),
+      runtime.db.prepare("SELECT course AS key, COUNT(*) AS n FROM items WHERE archived_at IS NULL AND course IS NOT NULL GROUP BY course"),
+      runtime.db
+        .prepare("SELECT i.course AS key, COUNT(*) AS n FROM changes c JOIN items i ON i.source = c.source AND i.item_id = c.item_id WHERE c.created_at >= ? AND i.course IS NOT NULL GROUP BY i.course")
+        .bind(weekAgoIso),
+      runtime.db.prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind"),
+    ];
+    try {
+      const results = typeof runtime.db.batch === "function" ? await runtime.db.batch(stmts) : await Promise.all(stmts.map((s) => s.all()));
+      const plans = (results[0]?.results ?? []) as PlanRow[];
+      const unitItems = new Map(((results[1]?.results ?? []) as Array<{ key: string; n: number }>).map((r) => [String(r.key).toUpperCase(), Number(r.n)]));
+      const unitChanges = new Map(((results[2]?.results ?? []) as Array<{ key: string; n: number }>).map((r) => [String(r.key).toUpperCase(), Number(r.n)]));
+      const playbookRuns = new Map(((results[3]?.results ?? []) as Array<{ kind: string; last: string; n: number }>).map((r) => [r.kind, r]));
+      return { plans, unitItems, unitChanges, playbookRuns };
+    } catch {
+      return {
+        plans: [] as PlanRow[],
+        unitItems: new Map<string, number>(),
+        unitChanges: new Map<string, number>(),
+        playbookRuns: new Map<string, { kind: string; last: string; n: number }>(),
+      };
+    }
+  })();
+
+  const [batched, courses, upcoming60, changes61, grades, briefs60, memory, activityEntries, activityStats, memoryChanges, csrf, board] = await Promise.all([
+    batchPromise,
+    loadTermCourses(runtime.db).catch((): TermCourse[] => []),
+    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db), loadDeadlineRules(runtime.db)]).then(
+      ([items, marks, rules]) => applyDeadlineMarks(items, marks, rules, now),
+    ),
+    recentChanges(runtime.db, { limit: 61 }).catch((): ChangeRow[] => []),
+    loadGrades(runtime.db).catch((): GradeRow[] => []),
+    runtime.briefs.list({ unreadOnly: false, limit: 60 }).catch(() => []),
+    readAllMemory(runtime.memory),
+    runtime.activity.list({ limit: 50 }).catch(() => []),
+    runtime.activity.stats(now),
+    runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }).catch(() => []),
+    computeCsrfToken(runtime.adminToken),
+    runtime.preloadedBoard ? Promise.resolve(runtime.preloadedBoard) : loadBoard(runtime.db),
+  ]);
+
+  const cutoff14 = now.getTime() + 14 * 86_400_000;
+  const cutoff30 = now.getTime() + 30 * 86_400_000;
+  const upcoming14 = upcoming60.filter((item) => !item.dueAt || Date.parse(item.dueAt) <= cutoff14);
+  const upcoming30Future = upcoming60.filter((item) => !item.dueAt || (Date.parse(item.dueAt) >= now.getTime() && Date.parse(item.dueAt) <= cutoff30));
+  const unreadBriefs = briefs60.filter((brief) => !brief.readAt);
+  const currentPlan = batched.plans.find((plan) => plan.kind === "weekly" && plan.subject === week) ?? null;
+
+  const baseUrl = (pathname: string) => new URL(pathname, url.origin);
+  const [overviewHtml, changesHtml, dueHtml, gradesHtml, unitsHtml, briefsHtml, plansHtml, activityHtml, memoryHtml, playbooksHtml, notifRes, deployHtml] =
+    await Promise.all([
+      renderOverview(runtime, {
+        courses,
+        upcoming: upcoming14,
+        unreadBriefs: unreadBriefs.slice(0, 5),
+        unreadCount: unreadBriefs.length,
+        stats: activityStats,
+        recent: activityEntries.slice(0, 8),
+        memory,
+        csrf,
+        changes: changes61.slice(0, 8),
+        grades,
+        plan: currentPlan ? { content: currentPlan.content, updated_at: currentPlan.updated_at } : null,
+        board,
+      }),
+      renderChanges(runtime, baseUrl("/panel/changes"), { rows: changes61, courses }),
+      renderDeadlines(runtime, baseUrl("/panel/due"), { allItems: upcoming60, courses }),
+      renderGrades(runtime, { rows: grades }),
+      renderUnits(runtime, { courses, items: batched.unitItems, changes: batched.unitChanges, upcoming: upcoming30Future }),
+      renderBriefs(runtime, baseUrl("/panel/briefs"), { briefs: briefs60, csrf }),
+      renderPlans(runtime, baseUrl("/panel/plans"), { plans: batched.plans, csrf }),
+      renderActivity(runtime, baseUrl("/panel/activity"), { entries: activityEntries, stats: activityStats }),
+      renderMemoryPage(runtime, baseUrl("/panel/memory"), { views: memory, changes: memoryChanges, csrf }),
+      renderPlaybooks(runtime, { runs: batched.playbookRuns }),
+      renderNotificationsPage(runtime, baseUrl("/panel/notifications"), undefined, sessionScope, { readOnly: true, csrf }).catch(() => null),
+      runtime.deployment ? renderDeployment(runtime, baseUrl("/panel/deployment")) : Promise.resolve(null),
+    ]);
+
+  const notifHtml = notifRes ? await notifRes.text() : null;
+
+  const fragments: Record<string, ReturnType<typeof extractPanelFragment>> = {
+    "/panel": extractPanelFragment(overviewHtml, sessionScope),
+    "/panel/changes": extractPanelFragment(changesHtml, sessionScope),
+    "/panel/due": extractPanelFragment(dueHtml, sessionScope),
+    "/panel/grades": extractPanelFragment(gradesHtml, sessionScope),
+    "/panel/units": extractPanelFragment(unitsHtml, sessionScope),
+    "/panel/briefs": extractPanelFragment(briefsHtml, sessionScope),
+    "/panel/plans": extractPanelFragment(plansHtml, sessionScope),
+    "/panel/activity": extractPanelFragment(activityHtml, sessionScope),
+    "/panel/memory": extractPanelFragment(memoryHtml, sessionScope),
+    "/panel/playbooks": extractPanelFragment(playbooksHtml, sessionScope),
+  };
+  if (notifHtml) fragments["/panel/notifications"] = extractPanelFragment(notifHtml, sessionScope);
+  if (deployHtml) fragments["/panel/deployment"] = extractPanelFragment(deployHtml, sessionScope);
+
+  const palette = {
+    units: courses.map((c) => ({ code: c.code, title: c.title ?? "", href: `/panel/units/${encodeURIComponent(c.code)}` })),
+    plans: batched.plans.slice(0, 12).map((p) => {
+      const prog = checklistProgress(p.content);
+      return {
+        label: p.kind === "weekly" ? (p.subject === week ? `This week (${p.subject})` : p.subject) : p.item_title ?? p.subject,
+        course: p.item_course ?? "",
+        href: p.kind === "weekly" ? `/panel/plans?week=${p.subject}` : `/panel/plans?assignment=${encodeURIComponent(p.subject)}`,
+        ratio: prog.total ? `${prog.done}/${prog.total}` : "",
+      };
+    }),
+    deadlines: upcoming60
+      .filter((item) => item.dueAt && !isHandedIn(item.state))
+      .slice(0, 12)
+      .map((item) => {
+        const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
+        return {
+          title: item.title,
+          course: item.course ?? "",
+          due: relative(item.dueAt!, now),
+          href: thread ? `/panel/ed/${thread[1]}` : item.url ?? "/panel/due",
+          external: !thread && Boolean(item.url),
+        };
+      }),
+    briefs: unreadBriefs.slice(0, 6).map((b) => ({ title: b.title, kind: b.kind, href: "/panel/briefs" })),
+    playbooks: PLAYBOOKS.map((pb) => ({ id: pb.id, title: pb.title, href: "/panel/playbooks" })),
+  };
+
+  return Response.json(
+    { sessionScope, generatedAt: now.toISOString(), fragments, palette },
+    {
+      headers: {
+        "cache-control": "no-store",
+        "x-unicorn-session-scope": sessionScope,
+      },
+    },
+  );
 }

@@ -156,7 +156,7 @@ describe("unicorn door MCP server", () => {
     expect(resources.map((resource) => resource.uri).sort()).toEqual(Object.values(WIDGET_URIS).sort());
   });
 
-  it("lists the eight playbooks as prompts, with their door-contracts arguments", async () => {
+  it("lists the nine playbooks as prompts, with their door-contracts arguments", async () => {
     const client = await connectClient(fakeDeps());
 
     const { prompts } = await client.listPrompts();
@@ -167,6 +167,7 @@ describe("unicorn door MCP server", () => {
       "decompose-assignment",
       "exam-prep",
       "forum-brief",
+      "learn-habits",
       "onboard",
       "triage",
       "weekly-plan",

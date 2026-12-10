@@ -47,7 +47,7 @@ function renderInline(escapedText) {
 }
 
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const TASK_RE = /^[-*]\s+\[( |x|X)\]\s+(.*)$/;
+const TASK_RE = /^[-*]\s+\[( |x|X|\/)\]\s+(.*)$/;
 const BULLET_RE = /^[-*]\s+(.*)$/;
 const ORDERED_RE = /^\d+\.\s+(.*)$/;
 

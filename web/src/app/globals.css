@@ -1,0 +1,95 @@
+/* Ink on white: one neutral ramp with no hue, and colour only where it reports a state. Geist
+   carries the interface at three weights (400 text, 500 emphasis, 600 titles) with tight
+   tracking on anything large; Paper Mono carries codes. The palette lives in
+   styles/tokens.stylex.ts. */
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    height: 100%;
+    color-scheme: light dark;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100%;
+    font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+@stylex;
+
+/* Regrouping an item is a correction, not a daily action: the control appears on the row the
+   pointer or keyboard is on, and stays put on touch screens where there is no hover. */
+@media (hover: hover) {
+  [data-task-card] [data-reveal] { opacity: 0; }
+  /* On Deadlines the row menu is how a student says "done" or "not a deadline", so it stays in
+     view, quiet until the row has the pointer. */
+  [data-task-card] [data-reveal="dim"] { opacity: 0.5; }
+  [data-task-card]:hover [data-reveal],
+  [data-task-card]:focus-within [data-reveal],
+  [data-task-card] [data-reveal][data-popup-open] { opacity: 1; }
+}
+
+/* The unit row's chevron follows its panel; Base UI marks the open trigger. */
+[data-panel-open] > [data-chevron] { transform: rotate(180deg); }

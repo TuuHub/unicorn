@@ -15,6 +15,7 @@ import { D1SettingsRepository, type AppSettings } from "../settings";
 import { getAccessToken } from "../oauth";
 import { MoodleProbeError } from "../moodle-probe";
 import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
+import { detectHabits } from "../memory-candidates";
 import { D1MemoryStore } from "../memory";
 import { checkMemoryMaintenance } from "../memory-maintenance";
 import { refreshTermMemory } from "../term";
@@ -26,6 +27,8 @@ import { runNotifications, type NotifyOutcome } from "../notify/run";
 // channels are configured in the panel and stored in D1, so they need nothing here.
 export interface Env {
   ADMIN_TOKEN: string;
+  // Cloudflare's version metadata binding: which deployment is running (src/build-info.ts).
+  CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
   DB: D1Database;
   ED_API_TOKEN?: string;
   MCP_TOKEN: string;
@@ -53,6 +56,8 @@ export interface Env {
   // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
   // (src/demo/seed.ts) once a day so its dates always read as now.
   UNICORN_DEMO?: string;
+  // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
+  ASSETS?: Fetcher;
 }
 
 export interface SourceCycleResult {
@@ -142,7 +147,7 @@ export class Scheduler {
 // -> retention -> record last_cycle. No triage, no playbooks — those moved out of the Worker.
 export async function runCycle(env: Env, forceSync: boolean, now: () => Date = () => new Date()): Promise<CycleResult> {
   if (env.UNICORN_DEMO === "1") {
-    return runDemoCycle(env, forceSync, now);
+    return runDemoCycle(env, now);
   }
   const [settings, previousCycle] = await Promise.all([
     new D1SettingsRepository(env.DB).get(),
@@ -241,22 +246,27 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   });
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
+  // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
+  await detectHabits(env.DB, now(), settings.timezone);
 
   const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived, ...(notify ? { notify } : {}) };
   await recordCycle(env.DB, cycle);
   return cycle;
 }
 
-// The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old
-// (or on "Sync now") and records a cycle that looks like a healthy sync of Moodle and Ed.
-async function runDemoCycle(env: Env, forceSync: boolean, now: () => Date): Promise<CycleResult> {
+// The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old,
+// never more than once a day, and records a cycle that looks like a healthy sync of Moodle and Ed.
+async function runDemoCycle(env: Env, now: () => Date): Promise<CycleResult> {
   const seed = async (at: Date): Promise<DemoSeedResult> => {
     const stub = env.SCHEDULER.get(env.SCHEDULER.idFromName("demo-seed"));
     const response = await stub.fetch(new Request(`https://scheduler/demo-seed?at=${encodeURIComponent(at.toISOString())}`, { method: "POST" }));
     if (!response.ok) throw new Error(`demo seed failed: ${response.status}`);
     return (await response.json()) as DemoSeedResult;
   };
-  const seeded = forceSync ? await seed(now()) : await reseedDemoIfStale(env.DB, now(), seed);
+  // One reseed rewrites about 4,800 D1 rows (indexes included), so it runs once a day at most,
+  // never on demand: Sync now on the demo only refreshes the cycle stamp. A free account has
+  // 100,000 row writes a day across all its databases.
+  const seeded = await reseedDemoIfStale(env.DB, now(), seed);
   const at = now().toISOString();
   const sources: SourceCycleResult[] = ["campus-moodle", "campus-ed"].map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
   const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };

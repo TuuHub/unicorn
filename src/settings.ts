@@ -2,7 +2,7 @@ import { BAND_STYLE, GRADE_SCALES, isGradeScale, type GradeScaleId } from "./gra
 import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "./db-cache";
 import { renderConnectedApps } from "./oauth-server";
 import { D1OAuthTokenStore } from "./oauth";
-import { icon, sourceTile } from "./marks";
+import { icon, sourceMark, sourceTile } from "./marks";
 import type { LoginBrowser } from "./moodle-browser";
 import { cancelMoodleSignIn, checkMoodleSignIn, startMoodleSignIn, type MoodleSignIn, type SignInState } from "./moodle-sign-in";
 import { moodleUsesOkta, oktaStatus, renewMoodleSession, type OktaStatus } from "./moodle-okta";
@@ -166,6 +166,10 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
   const url = new URL(request.url);
   const path = url.pathname;
 
+  if (request.method === "GET" && path === "/settings/api") {
+    return Response.json(await buildSettingsApiPayload(runtime), { headers: { "cache-control": "no-store" } });
+  }
+
   if (request.method === "GET" && path === "/settings") {
     const settings = await runtime.repository.get();
     return htmlResponse(await renderSettingsPage(settings, runtime, url, { saved: url.searchParams.has("saved") }));
@@ -186,18 +190,22 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
 
   const form = await request.formData();
   if (!(await csrfOk(request, form, runtime, url))) {
-    return new Response("Invalid request.", { status: 403 });
+    return wantsJsonResponse(request)
+      ? Response.json({ ok: false, error: "Invalid request." }, { status: 403, headers: { "cache-control": "no-store" } })
+      : new Response("Invalid request.", { status: 403 });
   }
 
-  if (path === "/settings") return handleMaintenancePost(form, runtime, url);
-  if (path === "/settings/timezone") return handleTimezonePost(form, runtime, url);
-  if (path === "/settings/grade-scale") return handleGradeScalePost(form, runtime, url);
-  if (path === "/settings/gmail-scope") return handleGmailScopePost(form, runtime, url);
-  if (path === "/settings/sync-now") return handleSyncNowPost(runtime, url);
-  if (path === "/settings/start-scheduler") return handleStartSchedulerPost(runtime, url);
+  const jsonMode = wantsJsonResponse(request);
+
+  if (path === "/settings") return handleMaintenancePost(form, runtime, url, jsonMode);
+  if (path === "/settings/timezone") return handleTimezonePost(form, runtime, url, jsonMode);
+  if (path === "/settings/grade-scale") return handleGradeScalePost(form, runtime, url, jsonMode);
+  if (path === "/settings/gmail-scope") return handleGmailScopePost(form, runtime, url, jsonMode);
+  if (path === "/settings/sync-now") return handleSyncNowPost(request, runtime, url);
+  if (path === "/settings/start-scheduler") return handleStartSchedulerPost(request, runtime, url);
   if (path === "/settings/sources/moodle/sign-in") return handleMoodleSignInPost(form, runtime, url);
   if (path === "/settings/sources/moodle/sign-in/cancel") return handleMoodleSignInCancel(runtime, url);
-  if (path === "/settings/sources/moodle/okta") return handleMoodleOktaPost(form, runtime, url);
+  if (path === "/settings/sources/moodle/okta") return handleMoodleOktaPost(form, runtime, url, jsonMode);
 
   const sourceMatch = /^\/settings\/sources\/([a-z]+)(\/test|\/disconnect|\/enabled|\/add)?$/.exec(path);
   if (sourceMatch) {
@@ -206,28 +214,34 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
       return json404();
     }
     const id = rawId as SourceId;
-    if (action === "/test") return handleSourceTestPost(runtime, url, id);
-    if (action === "/disconnect") return handleSourceRemovePost(runtime, url, id);
-    if (action === "/enabled") return handleSourceEnabledPost(form, runtime, url, id);
-    if (action === "/add") return handleSourceAddPost(runtime, url, id);
-    return handleSourceSavePost(form, runtime, url, id);
+    if (action === "/test") return handleSourceTestPost(runtime, url, id, jsonMode);
+    if (action === "/disconnect") return handleSourceRemovePost(runtime, url, id, jsonMode);
+    if (action === "/enabled") return handleSourceEnabledPost(form, runtime, url, id, jsonMode);
+    if (action === "/add") return handleSourceAddPost(runtime, url, id, jsonMode);
+    return handleSourceSavePost(form, runtime, url, id, jsonMode);
   }
 
   const pluginMatch = /^\/settings\/plugins(?:\/([a-z0-9-]+)(\/enabled|\/remove)?)?$/.exec(path);
   if (pluginMatch && runtime.db) {
     const [, id, action] = pluginMatch;
     const store = new D1ManifestStore(runtime.db);
-    if (!id) return handlePluginSavePost(form, runtime, url, store, null);
+    if (!id) return handlePluginSavePost(form, runtime, url, store, null, jsonMode);
     if (RESERVED_PLUGIN_IDS.has(id)) return json404();
     if (action === "/enabled") {
       await store.setEnabled(id, form.get("enabled") === "1");
+      if (jsonMode) {
+        return Response.json({ ok: true, message: "Saved.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+      }
       return redirectToSettings(url, `saved=1#plugin-${id}`);
     }
     if (action === "/remove") {
       await store.delete(id);
+      if (jsonMode) {
+        return Response.json({ ok: true, message: `Removed ${id}.`, payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+      }
       return redirectToSettings(url, `removed=${encodeURIComponent(id)}#sources`);
     }
-    return handlePluginSavePost(form, runtime, url, store, id);
+    return handlePluginSavePost(form, runtime, url, store, id, jsonMode);
   }
 
   return json404();
@@ -266,55 +280,89 @@ async function csrfOk(request: Request, form: FormData, runtime: SettingsRuntime
 
 // --- POST handlers ---------------------------------------------------------------
 
-async function handleMaintenancePost(form: FormData, runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleMaintenancePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
   const retentionDays = Number(form.get("retentionDays"));
   if (!Number.isInteger(retentionDays) || retentionDays < 7 || retentionDays > 3650) {
-    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: "Retention must be between 7 and 3650 days." }), 400);
+    const err = "Retention must be between 7 and 3650 days.";
+    if (jsonMode) return Response.json({ ok: false, error: err }, { status: 400, headers: { "cache-control": "no-store" } });
+    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: err }), 400);
   }
   await runtime.repository.save({ ...current, retentionDays, syncEnabled: form.get("syncEnabled") === "on" });
+  if (jsonMode) {
+    return Response.json({ ok: true, message: "Sync and storage saved.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+  }
   return redirectToSettings(url, "saved=1");
 }
 
-async function handleTimezonePost(form: FormData, runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleTimezonePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
   const timezone = String(form.get("timezone") ?? "").trim();
   if (!isValidTimeZone(timezone)) {
-    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: "Timezone must be a valid IANA name, e.g. Australia/Melbourne." }), 400);
+    const err = "Timezone must be a valid IANA name, e.g. Australia/Melbourne.";
+    if (jsonMode) return Response.json({ ok: false, error: err }, { status: 400, headers: { "cache-control": "no-store" } });
+    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: err }), 400);
   }
   await runtime.repository.save({ ...current, timezone });
+  if (jsonMode) {
+    return Response.json({ ok: true, message: "Timezone saved.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+  }
   return redirectToSettings(url, "saved=1");
 }
 
-async function handleGradeScalePost(form: FormData, runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleGradeScalePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
   const gradeScale = form.get("gradeScale");
   if (!isGradeScale(gradeScale)) {
-    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: "Pick one of the grade scales." }), 400);
+    const err = "Pick one of the grade scales.";
+    if (jsonMode) return Response.json({ ok: false, error: err }, { status: 400, headers: { "cache-control": "no-store" } });
+    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: err }), 400);
   }
   await runtime.repository.save({ ...current, gradeScale });
+  if (jsonMode) {
+    return Response.json({ ok: true, message: "Grade scale saved.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+  }
   return redirectToSettings(url, "saved=1");
 }
 
-async function handleGmailScopePost(form: FormData, runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleGmailScopePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
   const gmailDomains = parseLines(String(form.get("gmailDomains") ?? ""));
   const gmailAllowlist = parseLines(String(form.get("gmailAllowlist") ?? ""));
   await runtime.repository.save({ ...current, gmailDomains, gmailAllowlist });
+  if (jsonMode) {
+    return Response.json({ ok: true, message: "Gmail scope saved.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+  }
   return redirectToSettings(url, "saved=1");
 }
 
-async function handleSyncNowPost(runtime: SettingsRuntime, url: URL): Promise<Response> {
+function wantsJsonResponse(request: Request): boolean {
+  return request.headers.get("x-unicorn-ajax") === "1" || (request.headers.get("accept") ?? "").includes("application/json");
+}
+
+async function handleSyncNowPost(request: Request, runtime: SettingsRuntime, url: URL): Promise<Response> {
   const result = await runtime.runSync?.();
+  if (wantsJsonResponse(request)) {
+    return Response.json(
+      result?.ok === false ? { ok: false, error: result.error ?? "sync_failed" } : { ok: true },
+      { status: result?.ok === false ? 502 : 200, headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, result?.ok === false ? `syncError=${encodeURIComponent(result.error ?? "sync_failed")}` : "synced=1");
 }
 
-async function handleStartSchedulerPost(runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleStartSchedulerPost(request: Request, runtime: SettingsRuntime, url: URL): Promise<Response> {
   const result = await runtime.startScheduler?.();
+  if (wantsJsonResponse(request)) {
+    return Response.json(
+      result?.ok === false ? { ok: false, error: result.error ?? "start_failed" } : { ok: true },
+      { status: result?.ok === false ? 502 : 200, headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, result?.ok === false ? `schedulerError=${encodeURIComponent(result.error ?? "start_failed")}` : "schedulerStarted=1");
 }
 
-async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, url: URL, id: SourceId): Promise<Response> {
+async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
   const preset = presetFor(id);
   const lookup = await runtime.credentials.get(id);
   const base = lookup.status === "ok" ? lookup.fields : {};
@@ -335,33 +383,44 @@ async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, ur
   if (id === "ed" && merged.token && merged.token !== base.token) {
     const region = await detectEdRegion(merged.token, runtime.fetch ?? fetch);
     if (!region) {
+      const err = "Ed did not accept that token in AU, US or EU. Copy it again from Ed's API tokens page.";
+      if (jsonMode) return Response.json({ ok: false, error: err }, { status: 400, headers: { "cache-control": "no-store" } });
       const settings = await runtime.repository.get();
-      return htmlResponse(
-        await renderSettingsPage(settings, runtime, url, { error: "Ed did not accept that token in AU, US or EU. Copy it again from Ed's API tokens page." }),
-        400,
-      );
+      return htmlResponse(await renderSettingsPage(settings, runtime, url, { error: err }), 400);
     }
     merged.region = region;
   }
   await runtime.credentials.save(id, merged);
+  if (jsonMode) {
+    return Response.json({ ok: true, message: `${preset.label} saved.`, payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+  }
   return redirectToSettings(url, `saved=1#source-${id}`);
 }
 
-async function handleSourceTestPost(runtime: SettingsRuntime, url: URL, id: SourceId): Promise<Response> {
+async function handleSourceTestPost(runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
   const result = await testSource(id, runtime.sourceEnv, runtime.credentials);
-  const settings = await runtime.repository.get();
   const text = result.ok
     ? `Works. It returned ${result.count} item${result.count === 1 ? "" : "s"} just now.`
     : `Didn't work: ${describeSourceError(id, result.error)}`;
+  if (jsonMode) {
+    return Response.json(
+      { ok: result.ok, cardResult: { id, ok: result.ok, text }, ...(result.ok ? {} : { error: text }) },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  }
+  const settings = await runtime.repository.get();
   return htmlResponse(await renderSettingsPage(settings, runtime, url, { cardResult: { id, ok: result.ok, text } }));
 }
 
 // Saves the Okta login on the Moodle credential and signs in once, so a wrong password shows
 // here, on the card, instead of at the next hourly sync.
-async function handleMoodleOktaPost(form: FormData, runtime: SettingsRuntime, url: URL): Promise<Response> {
+async function handleMoodleOktaPost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const baseUrl = await moodleBaseUrl(runtime, String(form.get("baseUrl") ?? ""));
   const settings = await runtime.repository.get();
-  const fail = async (text: string) => htmlResponse(await renderSettingsPage(settings, runtime, url, { cardResult: { id: "moodle", ok: false, text } }), 400);
+  const fail = async (text: string) =>
+    jsonMode
+      ? Response.json({ ok: false, error: text, cardResult: { id: "moodle", ok: false, text } }, { status: 400, headers: { "cache-control": "no-store" } })
+      : htmlResponse(await renderSettingsPage(settings, runtime, url, { cardResult: { id: "moodle", ok: false, text } }), 400);
   if (!baseUrl) return fail("Enter your Moodle address, starting with https://.");
   const lookup = await runtime.credentials.get("moodle");
   const stored = lookup.status === "ok" ? lookup.fields : {};
@@ -385,14 +444,17 @@ async function handleMoodleOktaPost(form: FormData, runtime: SettingsRuntime, ur
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
-  return htmlResponse(
-    await renderSettingsPage(settings, runtime, url, {
-      cardResult: { id: "moodle", ok: true, text: "Signed in through Okta. When Moodle's session runs out, unicorn signs in again by itself." },
-    }),
-  );
+  const okText = "Signed in through Okta. When Moodle's session runs out, unicorn signs in again by itself.";
+  if (jsonMode) {
+    return Response.json(
+      { ok: true, message: "Signed in through Okta.", cardResult: { id: "moodle", ok: true, text: okText }, payload: await buildSettingsApiPayload(runtime) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
+  return htmlResponse(await renderSettingsPage(settings, runtime, url, { cardResult: { id: "moodle", ok: true, text: okText } }));
 }
 
-async function handleSourceRemovePost(runtime: SettingsRuntime, url: URL, id: SourceId): Promise<Response> {
+async function handleSourceRemovePost(runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
   if (id === "gmail" && runtime.db) {
     await new D1OAuthTokenStore(runtime.db).delete("gmail");
     await new D1ManifestStore(runtime.db).delete("gmail");
@@ -404,33 +466,55 @@ async function handleSourceRemovePost(runtime: SettingsRuntime, url: URL, id: So
     disabledSources: settings.disabledSources.filter((entry) => entry !== id),
     addedSources: settings.addedSources.filter((entry) => entry !== id),
   });
+  if (jsonMode) {
+    return Response.json(
+      { ok: true, message: `Removed ${presetFor(id).label}.`, payload: await buildSettingsApiPayload(runtime) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, `disconnected=${id}#sources`);
 }
 
-async function handleSourceAddPost(runtime: SettingsRuntime, url: URL, id: SourceId): Promise<Response> {
+async function handleSourceAddPost(runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
   const settings = await runtime.repository.get();
   if (!settings.addedSources.includes(id)) {
     await runtime.repository.save({ ...settings, addedSources: [...settings.addedSources, id] });
   }
+  if (jsonMode) {
+    return Response.json(
+      { ok: true, message: `Added ${presetFor(id).label}.`, payload: await buildSettingsApiPayload(runtime) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, `added=${id}#source-${id}`);
 }
 
-async function handleSourceEnabledPost(form: FormData, runtime: SettingsRuntime, url: URL, id: SourceId): Promise<Response> {
+async function handleSourceEnabledPost(form: FormData, runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
   const enabled = form.get("enabled") === "1";
   // Gmail is a manifest, so its switch is the manifest's own enabled flag.
   if (id === "gmail") {
     if (runtime.db) await new D1ManifestStore(runtime.db).setEnabled("gmail", enabled);
+    if (jsonMode) {
+      return Response.json({ ok: true, message: enabled ? "Gmail resumed." : "Gmail paused.", payload: await buildSettingsApiPayload(runtime) }, { headers: { "cache-control": "no-store" } });
+    }
     return redirectToSettings(url, "saved=1#source-gmail");
   }
   const settings = await runtime.repository.get();
   const others = settings.disabledSources.filter((entry) => entry !== id);
   await runtime.repository.save({ ...settings, disabledSources: enabled ? others : [...others, id] });
+  if (jsonMode) {
+    return Response.json(
+      { ok: true, message: `${presetFor(id).label} ${enabled ? "resumed" : "paused"}.`, payload: await buildSettingsApiPayload(runtime) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
   return redirectToSettings(url, `saved=1#source-${id}`);
 }
 
-async function handlePluginSavePost(form: FormData, runtime: SettingsRuntime, url: URL, store: D1ManifestStore, editing: string | null): Promise<Response> {
+async function handlePluginSavePost(form: FormData, runtime: SettingsRuntime, url: URL, store: D1ManifestStore, editing: string | null, jsonMode = false): Promise<Response> {
   const draft = String(form.get("manifest") ?? "").trim();
   const fail = async (error: string) => {
+    if (jsonMode) return Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
     const settings = await runtime.repository.get();
     const flags = { manifestDraft: { id: editing, text: draft, error } };
     return htmlResponse(editing ? await renderSettingsPage(settings, runtime, url, flags) : await renderCatalogPage(settings, runtime, flags), 400);
@@ -454,6 +538,12 @@ async function handlePluginSavePost(form: FormData, runtime: SettingsRuntime, ur
   try {
     const current = editing ? (await store.list()).find((stored) => stored.id === editing) : undefined;
     const saved = await store.upsert(value, current?.enabled ?? true);
+    if (jsonMode) {
+      return Response.json(
+        { ok: true, message: `Saved ${saved.name}.`, id: saved.id, payload: await buildSettingsApiPayload(runtime) },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
     return redirectToSettings(url, `saved=1#plugin-${saved.id}`);
   } catch (error) {
     return fail(manifestError(error));
@@ -592,7 +682,7 @@ function parseLines(value: string): string[] {
   return [...new Set(value.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0))];
 }
 
-function parseSettings(value: unknown): AppSettings {
+export function parseSettings(value: unknown): AppSettings {
   const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const retentionDays = Number(record.retentionDays);
   const timezone = typeof record.timezone === "string" ? record.timezone : "";
@@ -1504,4 +1594,159 @@ const PAGE_SCRIPT = `
         } catch (_) {}
       })();
     </script>`;
+
+export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
+  const now = runtime.now?.() ?? new Date();
+  const hosted = Boolean((runtime.sourceEnv as { HOSTED?: string }).HOSTED);
+  const demo = Boolean((runtime.sourceEnv as { UNICORN_DEMO?: string }).UNICORN_DEMO === "1");
+  const [settings, csrf, manifests] = await Promise.all([
+    runtime.repository.get(),
+    computeCsrfToken(runtime.adminToken),
+    runtime.db ? new D1ManifestStore(runtime.db).list() : Promise.resolve([] as StoredPluginManifest[]),
+  ]);
+  const statuses = await buildSourceStatuses(
+    runtime.sourceEnv,
+    runtime.credentials,
+    runtime.lastCycle.byPlugin,
+    runtime.itemCounts,
+    runtime.connections.google === true,
+  );
+  const shownIds = new Set(shownSources(statuses, settings, runtime).map((s) => s.id));
+  const context: PageContext = { settings, runtime, csrf, now, hosted, manifests };
+
+  const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
+  const sources = await Promise.all(
+    order.map(async (id) => {
+      const status = statuses.find((s) => s.id === id)!;
+      const preset = presetFor(id);
+      const lookup = await runtime.credentials.get(id);
+      const prefill = nonSecretPrefill(id, runtime.sourceEnv, lookup);
+      const stored = lookup.status !== "none";
+      const mark = sourceMark(id);
+      const enabled =
+        id === "gmail"
+          ? manifests.find((m) => m.id === "gmail")?.enabled ?? true
+          : !settings.disabledSources.includes(id);
+
+      let okta: OktaStatus | null = null;
+      let usesOkta = false;
+      if (id === "moodle") {
+        okta = await oktaStatus(runtime.sourceEnv, lookup.status === "ok" ? lookup.fields : undefined);
+        usesOkta = okta.state !== "off" || (await moodleOktaHint(context, prefill.baseUrl ?? ""));
+      }
+
+      const gmailConnected = runtime.connections.gmailConnected === true;
+      const googleConfigured = runtime.connections.google === true;
+      const state =
+        id === "gmail"
+          ? !googleConfigured
+            ? { tone: "idle" as const, text: "Not set up" }
+            : !gmailConnected
+              ? { tone: "idle" as const, text: "Not connected" }
+              : !enabled
+                ? { tone: "idle" as const, text: "Paused" }
+                : syncState(status, now)
+          : builtInState(status, enabled, now);
+
+      const finalState =
+        id === "moodle" && okta?.state === "blocked"
+          ? { tone: "bad" as const, text: "Okta sign-in stopped" }
+          : id === "moodle" && okta?.state === "waiting" && state.tone !== "bad"
+            ? { tone: "warn" as const, text: `Okta failed ${okta.failures}× · retrying` }
+            : state;
+
+      return {
+        id,
+        label: preset.label,
+        hue: mark?.hue ?? "#6b7280",
+        description: CATALOG_COPY[id],
+        shown: shownIds.has(id),
+        configured: id === "gmail" ? gmailConnected : status.configured,
+        enabled,
+        stored,
+        needsReentry: status.needsReentry,
+        state: finalState,
+        items: status.items,
+        lastSyncAt: status.lastSyncAt,
+        lastError: status.lastError,
+        errorText: status.needsReentry
+          ? "Saved credential no longer decrypts (ADMIN_TOKEN may have rotated). Paste it again."
+          : enabled && status.lastError
+            ? id === "gmail"
+              ? status.lastError
+              : describeSourceError(id, status.lastError)
+            : null,
+        instructions: hosted && preset.hostedInstructions ? preset.hostedInstructions : preset.instructions,
+        instructionsUrl: preset.instructionsUrl,
+        fields: preset.fields,
+        prefill,
+        okta,
+        usesOkta,
+      };
+    }),
+  );
+
+  const plugins = manifests
+    .filter((stored) => !RESERVED_PLUGIN_IDS.has(stored.id))
+    .map((stored) => {
+      const cycle = runtime.lastCycle.byPlugin[stored.id];
+      const items = runtime.itemCounts[stored.id] ?? 0;
+      const lastSyncAt = cycle?.lastSyncAt ?? null;
+      const lastError = cycle?.lastError ?? null;
+      const state = !stored.enabled ? { tone: "idle" as const, text: "Paused" } : syncState({ lastSyncAt, lastError, items }, now);
+      const manifest = stored.manifest;
+      const summary =
+        "transport" in manifest
+          ? `Calls ${manifest.transport.tool} on ${hostOf(manifest.transport.url)}.`
+          : `${manifest.format === "rss" ? "Reads the feed" : "Reads JSON"} from ${hostOf(manifest.url)}.`;
+      return {
+        id: stored.id,
+        name: stored.name,
+        enabled: stored.enabled,
+        summary,
+        manifestJson: JSON.stringify(stored.manifest, null, 2),
+        items,
+        lastSyncAt,
+        lastError: stored.enabled ? lastError : null,
+        state,
+      };
+    });
+
+  return {
+    csrf,
+    now: now.toISOString(),
+    hosted,
+    demo,
+    schedulerRunning: runtime.status.schedulerRunning,
+    lastCycle: runtime.lastCycle,
+    googleConfigured: runtime.connections.google === true,
+    gmailConnected: runtime.connections.gmailConnected === true,
+    hasRemoteBrowser: Boolean(runtime.browser && runtime.db),
+    canAddPlugins: Boolean(runtime.db),
+    settings: {
+      timezone: settings.timezone,
+      gradeScale: settings.gradeScale,
+      syncEnabled: settings.syncEnabled,
+      retentionDays: settings.retentionDays,
+      gmailDomains: settings.gmailDomains,
+      gmailAllowlist: settings.gmailAllowlist,
+    },
+    commonTimezones: [...COMMON_TIMEZONES],
+    gradeScales: (Object.keys(GRADE_SCALES) as GradeScaleId[]).map((id) => ({
+      id,
+      name: GRADE_SCALES[id].name,
+      bands: GRADE_SCALES[id].bands,
+    })),
+    sources,
+    plugins,
+    grants: (runtime.oauth?.grants ?? []).map((g) => ({
+      id: g.id,
+      clientId: g.clientId,
+      clientName: (g.metadata as { clientName?: string } | undefined)?.clientName ?? null,
+      scope: g.scope ?? [],
+      createdAt: g.createdAt ?? null,
+    })),
+  };
+}
+
 
