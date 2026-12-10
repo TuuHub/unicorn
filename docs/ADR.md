@@ -1278,3 +1278,25 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 - The demo seeds three hidden attendance check-ins and an agent-proposed habit, so the inbox has something to show.
 - The counting rules are deliberately few and conservative; new ones belong here only when they are cheap, local and explainable in one sentence with a count.
 - Hosted mode needs `memory_candidates` in its PostgreSQL schema when ADR-0056's query layer lands.
+
+---
+
+## ADR-0059 — Versions: one product version, internal versions for subsystems
+
+**Status:** Accepted (2026-12-10).
+
+**Context.** `package.json` said `0.0.0`, so the only way to tell two deployments apart was a commit SHA, and the sign-in page footer could show nothing better. The CLI is about to be published as `@tuuhub/unicorn`. Separate versions for the Worker, the panel and the CLI were considered and rejected: the npm package carries the Worker source that `unicorn setup` deploys, and the panel is built into that Worker, so they always ship together and three numbers would only add bookkeeping. What does move on its own is the design of some subsystems, memory above all. Its generations were named inconsistently: ADR-0057's title says "Memory v3", migration 0020 says v4, `src/memory.ts` says v5, and the review fixes were called 5.1.
+
+**Decision.**
+
+1. **One product version**, `package.json` `"version"`, semver, starting at `0.1.0`. npm publishes it, the `v<version>` tag names it, and the Worker, the Node server and the panel report it (imported from `package.json` at build time in `src/version.ts`).
+2. **Internal versions** in `src/version.ts` for subsystems whose design changes on its own schedule. They are never published or tagged, and move in the PR that changes the design. Two exist:
+   - `MEMORY_VERSION`, major.minor. Major when the memory data model or the agent contract changes, minor for behaviour within it. The lineage, so the old names have one meaning: 1 = the agent notes before ADR-0047; 2 = ADR-0047 bounded stores and soul; 3 = ADR-0057 atomic entries and scored retrieval (migration 0019); 4 = bi-temporal, multi-evidence entries with search tags (0020); 5 = search scored in the Worker with the cross-lingual bridge (0021, ADR-0057 amended); 5.1 = the review fixes (ADR-0057 amendment 11) and habit candidates (ADR-0058, migration 0022). The current design is `5.1`.
+   - `SCHEMA_VERSION`, the newest migration number. A test keeps it equal to `migrations/`.
+3. **One place to read them.** `GET /health` returns `version`, `memory`, `schema` and, when the Worker has a `version_metadata` binding, `build` (the Cloudflare deployment id). The sign-in footer shows `v<version>` with the build on hover. When the CLI ships, `unicorn status` will compare the deployed Worker with the version the installed CLI would deploy and say to run `unicorn setup` when the Worker or its schema is older.
+4. **Releases**: bump with `npm version`, write `.github/release-notes/<version>.md`, merge, then dispatch the Tag release workflow, which tags `v<version>` and starts the release (npm + GitHub release). That workflow arrives with the CLI; procedure in `docs/RELEASING.md`.
+
+**Consequences.**
+- A bug report can name a version instead of a SHA, and the CLI will be able to tell a student their Worker is out of date.
+- A PR that changes memory behaviour has to decide whether it bumps `MEMORY_VERSION`; release notes name any internal version that moved.
+- `/health` now discloses the version. It carries no personal data, and the code is open source, so the version only says which public code runs; the sign-in page already exposed the build.
