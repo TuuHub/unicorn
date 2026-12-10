@@ -2,10 +2,12 @@
 //
 // FRAG is the landing page's fragment shader verbatim (unicorn-site
 // src/components/hero/horn-frag.ts): a raymarched spiral horn shaded as a thin film, so its
-// colour slides as it turns. The driver is a dependency-free copy of the hero's (horn-canvas.tsx
-// and lib/gl.ts): the pointer leans it, a drag spins it with momentum, a click sends a wave of
-// colour up it. It pauses offscreen, drops resolution when frames run long, and stands still
-// under reduced motion. Inline script only, so the pages' CSP needs nothing new.
+// colour slides as it turns. The driver renders it small and offscreen, then sets it in type: each
+// character cell takes a glyph by brightness (RAMP) and the horn's own colour, washed toward
+// white. On load the glyphs flicker in before they settle; a few dim points breathe in the dark.
+// As on the hero, the pointer leans it, a drag spins it with momentum and a click sends a wave of
+// colour up it. It pauses offscreen and stands still under reduced motion. Inline script only, so
+// the pages' CSP needs nothing new.
 //
 // Until the first frame lands, and wherever WebGL2 is missing, HORN_FALLBACK stands in: the
 // horn mark drawn large in a spectrum stroke.
@@ -222,9 +224,13 @@ void main() {
 
 export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(function () {
   var panel = document.querySelector("[data-horn]");
-  var canvas = panel && panel.querySelector("canvas");
-  if (!canvas) return;
-  var gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "high-performance" });
+  var view = panel && panel.querySelector("canvas");
+  var ctx = view && view.getContext("2d");
+  if (!ctx) return;
+  // The shader draws into a small offscreen canvas, one texel per half character; the page only
+  // ever shows the characters.
+  var glc = document.createElement("canvas");
+  var gl = glc.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
   if (!gl) return;
   function compile(type, text) {
     var s = gl.createShader(type);
@@ -251,39 +257,111 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
   function u(n) { if (!(n in cache)) cache[n] = gl.getUniformLocation(prog, n); return cache[n]; }
 
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var scale = 0.9, maxDpr = 1.5;
+  // Dark to bright. A space is the night itself.
+  var RAMP = " .\`-:;=+*ox%#&@";
+  var NOISE = "01/\\\\<>|*+=-:";
+  var FONT = 'ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace';
+  var SS = 2; // texels per character, each way
   function spring(x) { return { x: x, v: 0, t: x, step: function (dt) {
     var a = -100 * (this.x - this.t) - 18 * this.v; this.v += a * dt; this.x += this.v * dt;
     var m = Math.abs(this.v) > 1e-4 || Math.abs(this.x - this.t) > 1e-4; if (!m) this.x = this.t; return m; } }; }
   var tiltX = spring(0), tiltY = spring(0);
-  var spin = 0.6, spinV = 0, pulse = -1, time = 0, drag = null, first = true;
+  var spin = 0.6, spinV = 0, pulse = -1, time = 0, drag = null, first = true, reveal = reduced ? 1 : 0;
+  var dpr = 1, fs = 12, lh = 14, cw = 7, cols = 1, rows = 1, gw = 1, gh = 1, px = new Uint8Array(4), seed = [];
 
+  function hash(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); }
   function layout() {
-    var dpr = Math.min(window.devicePixelRatio || 1, maxDpr) * scale;
-    var w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
-    var aspect = w / h;
-    gl.uniform2f(u("uRes"), w, h);
-    // the horn stands in the free space above the copy, sized to it (screen units: height = 1)
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var W = view.clientWidth || 1, H = view.clientHeight || 1;
+    view.width = Math.round(W * dpr); view.height = Math.round(H * dpr);
+    // about a hundred columns across the figure, never smaller than 8px type
+    fs = Math.max(8, Math.min(12, W / 64));
+    lh = Math.round(fs * 1.18);
+    ctx.font = fs + "px " + FONT;
+    cw = ctx.measureText("M").width || fs * 0.6;
+    cols = Math.ceil(W / cw); rows = Math.ceil(H / lh);
+    // texels are square; a character cell is not, so the texture is taller than the grid
+    gw = cols * SS; gh = Math.round(rows * (lh / cw) * SS);
+    glc.width = gw; glc.height = gh; gl.viewport(0, 0, gw, gh);
+    px = new Uint8Array(gw * gh * 4);
+    seed = new Float32Array(cols * rows);
+    for (var i = 0; i < seed.length; i++) seed[i] = hash(i + 1);
+    gl.uniform2f(u("uRes"), gw, gh);
     var foot = panel.querySelector(".door-foot");
-    var H = canvas.clientHeight || 1;
     var free = Math.max(0.3, (H - (foot ? foot.offsetHeight : 0)) / H);
+    var aspect = W / H;
     gl.uniform2f(u("uCenter"), 0.035 * Math.min(1, aspect), 0.5 - free / 2);
     gl.uniform1f(u("uZoom"), Math.min(1.25, free * 1.15, aspect * 1.5));
   }
-  gl.uniform3f(u("uPaper"), 0.008, 0.008, 0.012);
+  gl.uniform3f(u("uPaper"), 0.0, 0.0, 0.0);
   gl.uniform1f(u("uLine"), 0);
   layout();
 
-  var raf = 0, last = 0, avg = 1 / 60, since = 0, onScreen = true;
+  function paint() {
+    gl.readPixels(0, 0, gw, gh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    var W = view.width, H = view.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = fs + "px " + FONT;
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#fff";
+    var tick = Math.floor(time * 18), stars = [];
+    for (var r = 0; r < rows; r++) {
+      var line = "";
+      var y0 = gh - 1 - Math.floor((r * lh / cw) * SS);
+      for (var c = 0; c < cols; c++) {
+        var sum = 0;
+        for (var j = 0; j < SS; j++) {
+          var yy = Math.max(0, Math.min(gh - 1, y0 - j));
+          for (var k = 0; k < SS; k++) {
+            var o = (yy * gw + c * SS + k) * 4;
+            sum += 0.2126 * px[o] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2];
+          }
+        }
+        var lum = Math.min(1, Math.pow(sum / (SS * SS * 255), 0.6) * 1.3);
+        var s = seed[r * cols + c];
+        var ch;
+        if (lum < 0.2) {
+          ch = " ";
+          if (s < 0.012) stars.push(c, r, s);
+        } else if (s > reveal) {
+          // still arriving: a flicker of glyphs where the horn will be
+          ch = NOISE.charAt(Math.floor(hash(s * 97 + tick) * NOISE.length));
+        } else {
+          ch = RAMP.charAt(Math.min(RAMP.length - 1, 1 + Math.floor((lum - 0.2) / 0.8 * (RAMP.length - 1))));
+        }
+        line += ch;
+      }
+      ctx.fillText(line, 0, r * lh);
+    }
+    // the characters take the horn's own colour, washed toward white so it stays quiet
+    ctx.globalCompositeOperation = "source-atop";
+    ctx.globalAlpha = 0.85;
+    ctx.imageSmoothingEnabled = true;
+    // the shaded body is dark; lift it so the glyphs keep their colour (ignored where unsupported)
+    ctx.filter = "brightness(2.1) saturate(1.3)";
+    ctx.drawImage(glc, 0, 0, gw, gh, 0, 0, cols * cw, gh / SS * cw);
+    ctx.filter = "none";
+    ctx.globalCompositeOperation = "source-over";
+    // a few dim points in the dark, breathing slowly
+    for (var i = 0; i < stars.length; i += 3) {
+      var a = 0.08 + 0.22 * (0.5 + 0.5 * Math.sin(time * (0.6 + stars[i + 2] * 30) + stars[i + 2] * 400));
+      ctx.globalAlpha = a;
+      ctx.fillText(stars[i + 2] < 0.004 ? "+" : ".", stars[i] * cw, stars[i + 1] * lh);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  var raf = 0, last = 0;
   function frame(now) {
     raf = 0;
     var dt = last ? Math.min((now - last) / 1000, 1 / 20) : 1 / 60;
     last = now;
-    // drop resolution when frames run long, never below 0.45
-    avg += (dt - avg) * 0.05; since += dt;
-    if (since > 1 && avg > 1 / 42 && scale > 0.45) { scale = Math.max(0.45, scale * 0.8); since = 0; avg = 1 / 60; layout(); }
     if (!reduced) time += dt;
+    if (reveal < 1) reveal = Math.min(1, reveal + dt / 1.6);
     var moving = tiltX.step(dt); moving = tiltY.step(dt) || moving;
     if (!drag) { spinV *= Math.exp(-dt * 2.2); if (Math.abs(spinV) < 1e-3) spinV = 0; }
     spin += (reduced ? 0 : 0.32 * dt) + spinV * dt;
@@ -293,14 +371,16 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     gl.uniform2f(u("uTilt"), tiltX.x, tiltY.x);
     gl.uniform1f(u("uPulse"), pulse);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    paint();
     if (first) { first = false; panel.classList.add("is-live"); }
-    if (!reduced || moving || spinV !== 0 || pulse >= 0) schedule();
+    if (!reduced || moving || spinV !== 0 || pulse >= 0 || reveal < 1) schedule();
   }
   function schedule() { if (!raf && onScreen && !document.hidden) raf = requestAnimationFrame(frame); }
   function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; }
-  new IntersectionObserver(function (e) { onScreen = e[0].isIntersecting; if (onScreen) schedule(); else stop(); }).observe(canvas);
+  var onScreen = true;
+  new IntersectionObserver(function (e) { onScreen = e[0].isIntersecting; if (onScreen) schedule(); else stop(); }).observe(view);
   document.addEventListener("visibilitychange", function () { if (document.hidden) stop(); else schedule(); });
-  new ResizeObserver(function () { layout(); schedule(); }).observe(canvas);
+  new ResizeObserver(function () { layout(); schedule(); }).observe(view);
 
   window.addEventListener("pointermove", function (e) {
     var r = panel.getBoundingClientRect();
@@ -320,7 +400,26 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
   });
   window.addEventListener("pointerup", function () { drag = null; });
   window.addEventListener("pointercancel", function () { drag = null; });
-  canvas.addEventListener("webglcontextlost", function (e) { e.preventDefault(); panel.classList.remove("is-live"); });
+  // The headline decodes from the same glyphs once, left to right, then holds still.
+  var h1 = document.querySelector(".door-form h1");
+  if (h1 && !reduced) {
+    var text = h1.textContent || "", shown = h1.cloneNode(true);
+    h1.setAttribute("aria-label", text);
+    var span = document.createElement("span");
+    span.setAttribute("aria-hidden", "true");
+    h1.textContent = ""; h1.appendChild(span);
+    var t0 = performance.now(), dur = 900;
+    (function decode(now) {
+      var p = Math.min(1, (now - t0) / dur), out = "";
+      for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        out += ch === " " || i / text.length < p * 1.15 - 0.15 ? ch : NOISE.charAt(Math.floor(Math.random() * NOISE.length));
+      }
+      span.textContent = out;
+      if (p < 1) requestAnimationFrame(decode); else { h1.removeAttribute("aria-label"); h1.replaceChildren.apply(h1, Array.prototype.slice.call(shown.childNodes)); }
+    })(t0);
+  }
+  glc.addEventListener("webglcontextlost", function (e) { e.preventDefault(); panel.classList.remove("is-live"); });
   schedule();
 })();</script>`;
 

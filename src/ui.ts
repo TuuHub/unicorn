@@ -223,11 +223,13 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 --paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
 @media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
 .door-night{position:relative;overflow:hidden;margin:12px;border-radius:22px;background:#030304;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;min-height:calc(100vh - 24px);min-height:calc(100dvh - 24px);isolation:isolate;box-shadow:0 1px 2px rgb(0 0 0/.06),0 18px 40px -18px rgb(0 0 0/.35)}
-.door-night canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 1.4s cubic-bezier(.32,.72,0,1);cursor:grab;touch-action:pan-y;z-index:-2}
+.door-night canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s ease-out;cursor:grab;touch-action:pan-y;z-index:-2}
 .door-night canvas:active{cursor:grabbing}
 .door-night.is-live canvas{opacity:1}
 .horn-fallback{position:absolute;inset:0 0 60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;z-index:-1;pointer-events:none}
 .door-night.is-live .horn-fallback{opacity:0}
+.door-hint{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:12px;margin:0;padding:20px 24px;font:11px/1.4 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:rgb(255 255 255/.38);pointer-events:none;opacity:0;transition:opacity .9s ease-out .6s}
+.door-night.is-live .door-hint{opacity:1}
 .horn-mark{width:min(52%,300px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
@@ -520,6 +522,7 @@ export function renderPage(options: PageOptions): string {
     <section class="door-night" data-horn aria-label="About unicorn">
       <canvas aria-hidden="true"></canvas>
       <div class="horn-fallback">${HORN_FALLBACK}</div>
+      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>drag to spin · click for a wave</span></p>
       <div class="door-foot">
         <span>${options.actions ?? ""}</span>
         <span class="door-links"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a></span>

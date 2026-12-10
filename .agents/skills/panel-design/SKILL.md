@@ -127,7 +127,7 @@ Geist at three weights only: 400 for text, 500 for emphasis and controls, 600 fo
 
 ### Sign-in
 
-The sign-in page (`layout: "door"` in `src/ui.ts`) hangs the horn in a black, rounded figure beside a plain form with a large tight headline. The artwork is the only colour on the page.
+The sign-in page (`layout: "door"` in `src/ui.ts`) hangs the horn in a black, rounded figure beside a plain form with a large tight headline ("Sign in to Unicorn"; the product name is capitalised in prose, the wordmark stays lowercase). The horn is set in ASCII (`src/horn.ts`): the shader renders offscreen, each character cell takes a glyph by brightness and the horn's colour washed toward white, glyphs flicker in on load and the headline decodes from the same glyphs once. A mono line at the top of the figure names the gestures (drag to spin, click for a wave). The artwork is the only colour on the page; reduced motion gets one still frame.
 
 ## Built on the memory design (ADR-0057, ADR-0058)
 
