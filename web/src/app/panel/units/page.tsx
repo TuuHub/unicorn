@@ -59,6 +59,13 @@ const s = stylex.create({
     borderBottomColor: colors.separator,
     verticalAlign: "middle",
   },
+  // A phone keeps the two columns a student reads; counts and sources are on the unit's page.
+  wideOnly: {
+    display: {
+      default: "table-cell",
+      "@media (max-width: 680px)": "none",
+    },
+  },
   unitLink: {
     display: "flex",
     flexDirection: "column",
@@ -185,9 +192,9 @@ function UnitsContent() {
               <tr>
                 <th {...stylex.props(s.th)}>Unit</th>
                 <th {...stylex.props(s.th)}>Next deadline</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Due in 30 days</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>New this week</th>
-                <th {...stylex.props(s.th)}>From</th>
+                <th {...stylex.props(s.th, s.wideOnly)} style={{ textAlign: "right" }}>Due in 30 days</th>
+                <th {...stylex.props(s.th, s.wideOnly)} style={{ textAlign: "right" }}>New this week</th>
+                <th {...stylex.props(s.th, s.wideOnly)}>From</th>
               </tr>
             </thead>
             <tbody>
@@ -217,13 +224,13 @@ function UnitsContent() {
                         <span {...stylex.props(ui.muted, ui.small)}>Nothing due</span>
                       )}
                     </td>
-                    <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
+                    <td {...stylex.props(s.td, ui.muted, ui.tabular, s.wideOnly)} style={{ textAlign: "right" }}>
                       {u.due30d}
                     </td>
-                    <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }} title={`${u.itemCount} items in this unit`}>
+                    <td {...stylex.props(s.td, ui.muted, ui.tabular, s.wideOnly)} style={{ textAlign: "right" }} title={`${u.itemCount} items in this unit`}>
                       {u.changed7d}
                     </td>
-                    <td {...stylex.props(s.td, ui.muted, ui.small)}>
+                    <td {...stylex.props(s.td, ui.muted, ui.small, s.wideOnly)}>
                       <span style={{ display: "inline-flex", gap: 10, flexWrap: "wrap" }}>
                         {u.sources.map((src) => (
                           <span key={src.id} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>

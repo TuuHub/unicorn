@@ -164,7 +164,7 @@ const s = stylex.create({
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.surface2,
   },
   configToggle: {
     display: "inline-flex",
@@ -244,7 +244,7 @@ const s = stylex.create({
     display: "block",
   },
   switchThumbOn: {
-    backgroundColor: "#ffffff",
+    backgroundColor: colors.accentFg,
   },
 
   // Catalog panel (+ Add source)
@@ -265,7 +265,7 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.surface2,
   },
   catalogRow: {
     display: "flex",
@@ -305,7 +305,7 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.surface2,
   },
   prefRow: {
     display: "flex",

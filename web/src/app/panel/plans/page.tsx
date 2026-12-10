@@ -233,7 +233,7 @@ const s = stylex.create({
     paddingRight: 4,
     borderRadius: radii.pill,
     backgroundColor: colors.fg,
-    color: colors.bg,
+    color: colors.accentFg,
   },
   cell: {
     display: "flex",

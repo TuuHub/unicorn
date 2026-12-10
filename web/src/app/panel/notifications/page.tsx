@@ -63,8 +63,8 @@ const s = stylex.create({
     transitionDuration: "140ms",
   },
   switchTrackOn: {
-    backgroundColor: colors.fg,
-    borderColor: colors.fg,
+    backgroundColor: colors.brand,
+    borderColor: colors.brand,
   },
   switchThumb: {
     position: "absolute",
@@ -77,7 +77,7 @@ const s = stylex.create({
     display: "block",
   },
   switchThumbOn: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.accentFg,
   },
   chips: {
     display: "flex",

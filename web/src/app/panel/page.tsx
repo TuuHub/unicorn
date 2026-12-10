@@ -282,7 +282,7 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.surface2,
   },
   cycleMetaRow: {
     display: "flex",
@@ -519,6 +519,24 @@ const s = stylex.create({
     fontWeight: 600,
     cursor: "grabbing",
   },
+  subLink: {
+    color: "inherit",
+    textDecorationLine: "underline",
+    textDecorationColor: colors.border,
+    textUnderlineOffset: 3,
+    textDecorationThickness: 1,
+    transitionProperty: "color, text-decoration-color",
+    transitionDuration: "120ms",
+    ":hover": {
+      color: colors.fg,
+      textDecorationColor: colors.fg,
+    },
+  },
+  subLinkDanger: {
+    color: colors.dangerText,
+    fontWeight: 550,
+    textDecorationColor: colors.dangerSoft,
+  },
   spin: {
     animationName: "spin",
     animationDuration: "800ms",
@@ -657,12 +675,30 @@ export default function OverviewPage() {
     };
   });
 
-  const subtitleSummary =
-    overdue.length > 0
-      ? `${overdue.length} overdue · ${ahead.length} due in 14 days`
-      : ahead.length > 0
-        ? `${ahead.length} due in 14 days`
-        : "All clear";
+  // The page's one-line answer to "anything I should worry about?". The overdue count is the
+  // way to the overdue items, so it is a link.
+  const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
+  const subtitleSummary = (
+    <>
+      {today}
+      {" · "}
+      {overdue.length > 0 ? (
+        <>
+          <Link href="/panel/due/" {...stylex.props(s.subLink, s.subLinkDanger)}>
+            {overdue.length} overdue
+          </Link>
+          {" · "}
+        </>
+      ) : null}
+      {ahead.length > 0 ? (
+        <Link href="/panel/due/" {...stylex.props(s.subLink)}>
+          {ahead.length} due in the next 14 days
+        </Link>
+      ) : overdue.length === 0 ? (
+        "nothing due in the next 14 days"
+      ) : null}
+    </>
+  );
 
   const onDragStart = (e: DragStartEvent) => setDragId(e.active.id as WidgetId);
   const onDragEnd = (e: DragEndEvent) => {
@@ -731,7 +767,7 @@ export default function OverviewPage() {
             <div {...stylex.props(w.head)}>
               <div {...stylex.props(w.titleRow)}>
                 <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.due}</h2>
-                <span {...stylex.props(w.meta)}>{allDue.length}</span>
+                <span {...stylex.props(w.meta)}>{selectedDay ? `${visibleItems.length} on this day` : `${allDue.length} in 14 days`}</span>
               </div>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 {selectedDay ? (

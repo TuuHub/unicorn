@@ -45,6 +45,11 @@ const s = stylex.create({
       default: "232px minmax(0, 1fr)",
       [MOBILE]: "minmax(0, 1fr)",
     },
+    // On a phone the bar is its own row and must not share a short page's spare height.
+    gridTemplateRows: {
+      default: "none",
+      [MOBILE]: "auto minmax(0, 1fr)",
+    },
     minHeight: "100dvh",
     backgroundColor: colors.bg,
     color: colors.fg,
