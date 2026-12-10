@@ -1,14 +1,14 @@
 // Typed JSON API layer & SPA bootstrap hydration for the React + Vite Linear-grade panel.
 // Reuses every existing domain query & store so zero business logic is duplicated.
 
-import { applyDeadlineMarks, loadDeadlineMarks, markKey } from "./deadline-marks";
+import { loadDeadlineMarks, partitionDeadlines } from "./deadline-marks";
 import { listCandidates, loadDeadlineRules } from "./memory-candidates";
 import type { ActivityEntry, ActivityStats } from "./activity";
-import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, rankNotes, readAllMemory, staleEntries } from "./agent-memory";
+import { entryDate, MEMORY_ACTIVITY_NAMES, metaLines, MEMORY_TARGETS, type MemoryTarget, type MemoryView, rankNotes, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
 import { bandFor, GRADE_SCALES, percentOf } from "./grade-scale";
 import type { ItemSummary } from "./mcp/door-contracts";
-import type { MemoryHistoryEntry, MemoryItem, MemoryItemStore } from "./memory";
+import { isExpired, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore } from "./memory";
 import { clientMark, sourceMark } from "./marks";
 import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "./notify/store";
 import type { ChannelId } from "./notify/channels";
@@ -51,6 +51,11 @@ export interface StructuredMemoryItem {
   author: MemoryItem["author"];
   actor: string | null;
   stale: MemoryItem["stale"];
+  /** Past its end date: kept here for the student, no longer shown to agents. */
+  expired: boolean;
+  /** Synced items this entry rests on, as "source:item_id". */
+  evidences: string[];
+  tags: string[];
   /** In the snapshot an agent reads when a session starts; otherwise found only by memory_search. */
   inSnapshot: boolean;
 }
@@ -75,6 +80,10 @@ export interface StructuredMemoryChange {
   verb: string;
   added: string[];
   removed: string[];
+  /** Entries this change touched, so the page links a change to its entry without matching text. */
+  ids: string[];
+  /** Changes that left the words alone: "importance 3 to 5", "confirmed as still true". */
+  meta: Array<{ id: string; entry: string; what: string }>;
   reason: string | null;
   canUndo: boolean;
   undone: boolean;
@@ -89,7 +98,7 @@ export interface StructuredMemoryState {
   atStart: number;
 }
 
-export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntry[], now: Date, focus: string[] = []): StructuredMemoryState {
+export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntry[], now: Date, focus: string[] = [], timeZone?: string): StructuredMemoryState {
   const ordered = [...views].sort((a, b) => Number(!WRITABLE_MEMORY.has(a.target)) - Number(!WRITABLE_MEMORY.has(b.target)));
   const stores: StructuredMemoryStore[] = ordered.map((view) => {
     const writable = WRITABLE_MEMORY.has(view.target);
@@ -118,6 +127,9 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           author: item.author,
           actor: item.actor ?? null,
           stale: item.stale ?? null,
+          expired: isExpired(item, now, timeZone),
+          evidences: item.evidences ?? (item.evidence ? [item.evidence] : []),
+          tags: item.tags ?? [],
           inSnapshot: shownIds ? shownIds.has(item.id) : true,
         };
       }),
@@ -125,7 +137,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
   });
 
   const asLines = (val: unknown): string[] => (Array.isArray(val) ? val.filter((v): v is string => typeof v === "string") : []);
-  const relevant = changes.filter((change) => MEMORY_TARGETS[change.name as MemoryTarget] && (asLines(change.detail.added).length || asLines(change.detail.removed).length));
+  const relevant = changes.filter((change) => MEMORY_TARGETS[change.name as MemoryTarget] && (asLines(change.detail.added).length || asLines(change.detail.removed).length || metaLines(change.detail.meta).length));
   const undoneSet = new Set(relevant.map((c) => c.detail.undo).filter((id): id is number => typeof id === "number"));
   const strip = (entry: string) => entry.replace(CORRECTION_PREFIX, "");
 
@@ -136,6 +148,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
     const mark = clientMark(actor);
     const actorName = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
     const storeTitle = memoryTitle(change.name);
+    const meta = metaLines(change.detail.meta);
     const verb =
       typeof change.detail.undo === "number"
         ? `undid a change to ${storeTitle}`
@@ -143,7 +156,9 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           ? `edited ${storeTitle}`
           : added.length
             ? `added to ${storeTitle}`
-            : `removed from ${storeTitle}`;
+            : removed.length
+              ? `removed from ${storeTitle}`
+              : `changed a setting in ${storeTitle}`;
     const undone = undoneSet.has(change.id);
     return {
       id: change.id,
@@ -156,6 +171,8 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
       verb,
       added,
       removed,
+      ids: [...new Set([...asLines(change.detail.ids), ...asLines(change.detail.removedIds), ...meta.map((m) => m.id)])],
+      meta: meta.map((m) => ({ ...m, entry: strip(m.entry) })),
       reason: typeof change.detail.reason === "string" ? change.detail.reason : null,
       canUndo: WRITABLE_MEMORY.has(change.name) && !undone,
       undone,
@@ -333,7 +350,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const in30 = new Date(now.getTime() + 30 * 86_400_000).toISOString();
   const notifications = new NotificationStore(runtime.db, runtime.adminToken, runtime.now);
 
-  let hiddenByHabits = 0;
+  // Deadlines the student hid, or a kept habit hides: listed so hidden is never gone for good.
+  let hiddenDeadlines: Array<ItemSummary & { hiddenBy: "you" | "habit" }> = [];
   const [
     csrf,
     courses,
@@ -362,9 +380,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
     Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db), loadDeadlineRules(runtime.db)]).then(
       ([items, marks, rules]) => {
-        const shown = applyDeadlineMarks(items, marks, rules, now);
-        // How many the student's own habits hid, so the Deadlines page can say so.
-        hiddenByHabits = items.length - shown.length - items.filter((it) => marks[markKey(it.source, it.itemId)]?.mark === "ignored").length;
+        const { shown, hidden } = partitionDeadlines(items, marks, rules, now);
+        hiddenDeadlines = hidden;
         return shown;
       },
     ),
@@ -375,7 +392,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     runtime.activity.stats(now),
     runtime.activity.list({ limit: 80 }),
     readAllMemory(runtime.memory),
-    runtime.activity.list({ kind: "memory", limit: 60 }),
+    runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }),
     runtime.preloadedBoard ? Promise.resolve(runtime.preloadedBoard) : loadBoard(runtime.db),
     runtime.db
       .prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind")
@@ -497,7 +514,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
 
   const in7 = now.getTime() + 7 * 86_400_000;
   const focus = [...new Set(upcoming60.filter((i) => i.dueAt && Date.parse(i.dueAt) >= now.getTime() && Date.parse(i.dueAt) <= in7).map((i) => i.course).filter((c): c is string => Boolean(c)))];
-  const memory = buildStructuredMemory(memoryViews, memoryChanges, now, focus);
+  const memory = buildStructuredMemory(memoryViews, memoryChanges, now, focus, zone);
   const unreadBriefCount = briefs.filter((b) => !b.readAt).length;
   const serializedGrades = grades.map((g) => serializeGrade(g, runtime.gradeScale));
 
@@ -552,7 +569,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       entries: activityEntries.map(serializeActivity),
     },
     memory,
-    hiddenByHabits,
+    hiddenDeadlines: hiddenDeadlines.map((item) => ({ ...serializeItem(item), hiddenBy: item.hiddenBy })),
     suggestions: suggestions.map((c) => ({ id: c.id, kind: c.kind, target: c.target, content: c.content, count: c.count, evidences: c.evidences, rule: c.rule, proposedBy: c.proposedBy, createdAt: c.createdAt, updatedAt: c.updatedAt })),
     playbooks,
     notifications: {

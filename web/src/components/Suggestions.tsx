@@ -19,8 +19,8 @@ const WHERE: Record<SerializedSuggestion["target"], string> = {
 };
 
 function effect(s: SerializedSuggestion): string | null {
-  if (s.kind === "deadline.hide") return "Keeping it also hides future ones like these.";
-  if (s.kind === "deadline.done") return "Keeping it also counts future ones as done once their date passes.";
+  if (s.kind === "deadline.hide") return "If you keep it, future ones like these are hidden from Deadlines, your agent and reminders. They stay listed under Hidden.";
+  if (s.kind === "deadline.done") return "If you keep it, future ones like these count as done once their date passes.";
   return null;
 }
 
@@ -52,9 +52,10 @@ function Row({ suggestion }: { suggestion: SerializedSuggestion }) {
       <Repeat2 size={14} strokeWidth={1.75} aria-hidden {...stylex.props(s.glyph)} />
       <div {...stylex.props(s.body)}>
         <p {...stylex.props(s.text)}>{suggestion.content}</p>
+        {/* What keeping it does to the deadline list is the decision, so it reads as text, not small print. */}
+        {note ? <p {...stylex.props(s.note)}>{note}</p> : null}
         <p {...stylex.props(s.meta)}>
           {source(suggestion)} · goes to {WHERE[suggestion.target]}
-          {note ? <span {...stylex.props(s.note)}> · {note}</span> : null}
         </p>
       </div>
       <div {...stylex.props(s.actions)}>
@@ -166,7 +167,11 @@ const s = stylex.create({
     color: colors.muted,
   },
   note: {
-    color: colors.faint,
+    margin: 0,
+    marginTop: 2,
+    fontSize: 12.5,
+    lineHeight: 1.5,
+    color: colors.fg2,
   },
   actions: {
     display: "flex",

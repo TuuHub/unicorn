@@ -300,6 +300,42 @@ const s = stylex.create({
     resize: "none",
     fieldSizing: "content",
   },
+  field: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    fontSize: 12.5,
+  },
+  fieldInput: {
+    height: 26,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: radii.xs,
+    backgroundColor: colors.control,
+    color: colors.fg,
+    fontSize: 12.5,
+    fontVariantNumeric: "tabular-nums",
+  },
+  pastList: {
+    listStyle: "none",
+    margin: 0,
+    paddingTop: 6,
+    paddingBottom: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    fontSize: 12,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  pastWas: {
+    display: "block",
+    color: colors.fg2,
+  },
   editBar: {
     display: "flex",
     alignItems: "center",
@@ -448,18 +484,20 @@ const IMPORTANCE_LABELS: Record<number, string> = {
 };
 
 const IMPORTANCE_HINTS: Record<number, string> = {
-  1: "May be dropped first",
-  2: "Kept, rarely used",
-  3: "Used when relevant",
-  4: "Brought up often",
-  5: "Always in your agent's context",
+  1: "First to go when memory is tidied",
+  2: "Mostly found by search",
+  3: "At session start when there is room",
+  4: "Usually at session start",
+  5: "First in line at session start",
 };
+// You and Rules are short and always sent whole, so importance only orders them.
+const ALWAYS_HINT = "Always in your agent's context. Importance only decides the order.";
 
 /** How hard your agent holds on to an entry, said in words with what each level does. */
-function ImportancePicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function ImportancePicker({ value, onChange, always = false }: { value: number; onChange: (v: number) => void; always?: boolean }) {
   return (
     <Menu>
-      <MenuTrigger {...stylex.props(s.importanceBtn)} aria-label={`Importance: ${IMPORTANCE_LABELS[value]}`}>
+      <MenuTrigger {...stylex.props(s.importanceBtn)} aria-label={`Importance: ${IMPORTANCE_LABELS[value]}`} title={always ? ALWAYS_HINT : undefined}>
         <span {...stylex.props(ui.muted)}>Importance</span>
         <span>{IMPORTANCE_LABELS[value]}</span>
         <ChevronDown size={13} {...stylex.props(ui.muted)} />
@@ -470,7 +508,7 @@ function ImportancePicker({ value, onChange }: { value: number; onChange: (v: nu
             <span {...stylex.props(s.importanceCheck)}>{v === value ? <Check size={13} /> : null}</span>
             <span {...stylex.props(s.importanceOpt)}>
               <span>{IMPORTANCE_LABELS[v]}</span>
-              <span {...stylex.props(s.importanceHint)}>{IMPORTANCE_HINTS[v]}</span>
+              {always ? null : <span {...stylex.props(s.importanceHint)}>{IMPORTANCE_HINTS[v]}</span>}
             </span>
           </MenuItem>
         ))}
@@ -484,7 +522,9 @@ function memKey(text: string): string {
   return text.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
-function changeTouches(ch: MemoryChangeView, key: string): boolean {
+function changeTouches(ch: MemoryChangeView, key: string, id?: string | null): boolean {
+  // Newer changes carry the ids they touched; text matching is only for rows logged before that.
+  if (id && ch.ids?.length) return ch.ids.includes(id);
   if (!key) return false;
   return [...ch.added, ...ch.removed].some((line) => {
     const k = memKey(line);
@@ -496,12 +536,13 @@ function changeTouches(ch: MemoryChangeView, key: string): boolean {
 /** Hovering an entry lights its changes on the right, and the other way round. */
 interface LinkState {
   key: string | null;
+  ids: string[];
   from: "entry" | "change" | null;
-  set: (key: string | null, from: "entry" | "change" | null) => void;
+  set: (key: string | null, from: "entry" | "change" | null, ids?: string[]) => void;
   changes: MemoryChangeView[];
-  reveal: (key: string) => void;
+  reveal: (key: string, id: string) => void;
 }
-const LinkContext = React.createContext<LinkState>({ key: null, from: null, set: () => undefined, changes: [], reveal: () => undefined });
+const LinkContext = React.createContext<LinkState>({ key: null, ids: [], from: null, set: () => undefined, changes: [], reveal: () => undefined });
 
 // Memory is atomic: one fact per entry. The panel files entries by what a student would look
 // for, not by store: You (the profile), Rules (standing instructions), Units (everything tied to
@@ -556,6 +597,13 @@ function MemoryTopics({
     const saved = window.localStorage.getItem("unicorn.memory.view");
     if (saved === "all" || TOPICS.some((t) => t.id === saved)) setTopic(saved as "all" | TopicId);
   }, []);
+
+  // A search hit or a "to check" jump can name an entry the current topic filters away.
+  useEffect(() => {
+    if (!editingId) return;
+    if (!document.getElementById(editingId)) setTopic("all");
+    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  }, [editingId]);
 
   const byTarget = new Map(stores.map((store) => [store.target, store]));
   const items = (t: Topic) => byTarget.get(t)?.items ?? [];
@@ -754,15 +802,31 @@ function MemoryEntryRow({
   const link = React.useContext(LinkContext);
   const [draft, setDraft] = useState(item.text);
   const [importance, setImportance] = useState(item.importance);
+  const [unit, setUnit] = useState(item.course ?? "");
+  const [ends, setEnds] = useState(item.expiresAt ?? "");
   const [busy, setBusy] = useState(false);
+  const [past, setPast] = useState<HistoryRow[] | null>(null);
   // Deleting takes a second click on the same button, so a stray click never loses a memory.
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
     setDraft(item.text);
     setImportance(item.importance);
+    setUnit(item.course ?? "");
+    setEnds(item.expiresAt ?? "");
     setArmed(false);
-  }, [item.text, item.importance, isEditing]);
+    setPast(null);
+  }, [item.text, item.importance, item.course, item.expiresAt, isEditing]);
+
+  const unitChanged = unit.trim().toUpperCase() !== (item.course ?? "").toUpperCase();
+  const endsChanged = ends !== (item.expiresAt ?? "");
+  const loadPast = () => {
+    if (past) return setPast(null);
+    fetch(`/panel/api/memory-history?entry=${encodeURIComponent(item.id)}`, { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then((json: { ok?: boolean; history?: HistoryRow[] }) => setPast(json.ok ? (json.history ?? []) : []))
+      .catch(() => setPast([]));
+  };
 
   const submitOp = async (op: "edit" | "remove" | "confirm") => {
     if (target === "term") return;
@@ -773,6 +837,9 @@ function MemoryEntryRow({
       old: item.content,
       content: draft.trim(),
       importance: String(importance),
+      // Only what the student changed is sent, so an untouched field is never rewritten.
+      ...(op === "edit" && unitChanged ? { course: unit.trim().toUpperCase() } : {}),
+      ...(op === "edit" && endsChanged ? { expires: ends } : {}),
     });
     setBusy(false);
     if (ok) onClose();
@@ -799,7 +866,21 @@ function MemoryEntryRow({
             {...stylex.props(s.editText)}
           />
           <div {...stylex.props(s.editBar)}>
-            <ImportancePicker value={importance} onChange={setImportance} />
+            <ImportancePicker value={importance} onChange={setImportance} always={target !== "notes"} />
+            {target === "notes" ? (
+              <label {...stylex.props(s.field)}>
+                <span {...stylex.props(ui.muted)}>Unit</span>
+                <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="None" maxLength={10} size={8} aria-label="Unit code, empty for none" {...stylex.props(s.fieldInput)} />
+              </label>
+            ) : null}
+            <label {...stylex.props(s.field)} title="After this day your agent stops seeing the entry. Leave empty to keep it.">
+              <span {...stylex.props(ui.muted)}>Ends</span>
+              <input type="date" value={ends} onChange={(e) => setEnds(e.target.value)} aria-label="Last day this holds, empty to keep it" {...stylex.props(s.fieldInput)} />
+            </label>
+            <button type="button" aria-expanded={past !== null} onClick={loadPast} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              <History size={12} />
+              History
+            </button>
             <span style={{ flex: 1 }} />
             <button
               type="button"
@@ -820,7 +901,7 @@ function MemoryEntryRow({
             </button>
             <button
               type="button"
-              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && importance === item.importance)}
+              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && importance === item.importance && !unitChanged && !endsChanged)}
               onClick={() => void submitOp("edit")}
               title="Save (⌘ Enter)"
               {...stylex.props(ui.btn, ui.btnSm)}
@@ -828,14 +909,27 @@ function MemoryEntryRow({
               {busy ? "Saving…" : "Save"}
             </button>
           </div>
+          {past !== null ? (
+            <ol {...stylex.props(s.pastList)}>
+              {past.length === 0 ? <li>No earlier versions.</li> : null}
+              {past.map((row) => (
+                <li key={row.seq}>
+                  <span {...stylex.props(ui.muted)}>
+                    {shortAgo(row.at, nowMs)} ago · {row.actor ?? (row.author === "user" ? "You" : row.author)} {PAST_VERB[row.op] ?? row.op}
+                  </span>
+                  {row.before?.content && row.before.content !== row.after?.content ? <span {...stylex.props(s.pastWas)}>Was: {row.before.content}</span> : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
         </div>
       </div>
     );
   }
 
   const k = memKey(item.text);
-  const history = link.changes.filter((ch) => changeTouches(ch, k)).length;
-  const lit = link.from === "change" && link.key !== null && (link.key === k || k.includes(link.key) || link.key.includes(k));
+  const history = link.changes.filter((ch) => changeTouches(ch, k, item.id)).length;
+  const lit = link.from === "change" && (link.ids.length ? link.ids.includes(item.id) : link.key !== null && link.key !== "" && (link.key === k || k.includes(link.key) || link.key.includes(k)));
   // One quiet line of facts. Who wrote it lives in Changes and the entry's history, not here.
   const parts: React.ReactNode[] = [];
   if (showTopic) parts.push(<span key="t">{TOPIC_LABEL[target]}</span>);
@@ -853,8 +947,21 @@ function MemoryEntryRow({
       </span>,
     );
   }
-  if (item.expiresAt) parts.push(<span key="e">Until {dayMonth(item.expiresAt)}</span>);
-  if (item.inSnapshot === false) {
+  if (item.expiresAt && item.expired) {
+    parts.push(
+      <span key="e" title="Its end date has passed. It stays here until you delete it or change the date." {...stylex.props(s.metaStrong)}>
+        Ended {dayMonth(item.expiresAt)}, agents no longer see it
+      </span>,
+    );
+  } else if (item.expiresAt) parts.push(<span key="e">Until {dayMonth(item.expiresAt)}</span>);
+  if (item.evidences?.length) {
+    parts.push(
+      <span key="src" title={`If one of these changes, this entry is flagged to check:\n${item.evidences.join("\n")}`}>
+        Based on {item.evidences.length} synced item{item.evidences.length === 1 ? "" : "s"}
+      </span>,
+    );
+  }
+  if (item.inSnapshot === false && !item.expired) {
     parts.push(
       <span key="s" title="Too many notes to show every agent at the start of a session. Agents find this one when they search memory.">
         Found by search
@@ -870,13 +977,13 @@ function MemoryEntryRow({
         tabIndex={0}
         onClick={(e) => {
           e.stopPropagation();
-          link.reveal(k);
+          link.reveal(k, item.id);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.stopPropagation();
             e.preventDefault();
-            link.reveal(k);
+            link.reveal(k, item.id);
           }
         }}
         {...stylex.props(s.historyLink)}
@@ -890,9 +997,9 @@ function MemoryEntryRow({
   return (
     <div
       id={item.id}
-      onMouseEnter={() => link.set(k, "entry")}
+      onMouseEnter={() => link.set(k, "entry", [item.id])}
       onMouseLeave={() => link.set(null, null)}
-      onFocus={() => link.set(k, "entry")}
+      onFocus={() => link.set(k, "entry", [item.id])}
       onBlur={() => link.set(null, null)}
       data-stale={item.stale ? "1" : undefined}
       {...stylex.props(s.entryRow, first && s.entryRowFirst)}
@@ -934,6 +1041,24 @@ function MemoryEntryRow({
   );
 }
 
+interface HistoryRow {
+  seq: number;
+  op: string;
+  at: string;
+  author: string;
+  actor: string | null;
+  before: { content?: string } | null;
+  after: { content?: string } | null;
+}
+
+const PAST_VERB: Record<string, string> = {
+  add: "added it",
+  edit: "edited it",
+  delete: "deleted it",
+  restore: "brought it back",
+  supersede: "replaced it",
+};
+
 const STALE_WHAT: Record<string, string> = {
   "deadline.changed": "The deadline moved",
   "grade.changed": "A grade changed",
@@ -956,17 +1081,22 @@ export default function MemoryPage() {
   const [showAllChanges, setShowAllChanges] = useState(false);
   const [linkKey, setLinkKey] = useState<string | null>(null);
   const [linkFrom, setLinkFrom] = useState<"entry" | "change" | null>(null);
-  const setLink = React.useCallback((key: string | null, from: "entry" | "change" | null) => {
+  const [linkIds, setLinkIds] = useState<string[]>([]);
+  const setLink = React.useCallback((key: string | null, from: "entry" | "change" | null, ids: string[] = []) => {
     setLinkKey(key);
     setLinkFrom(from);
+    setLinkIds(ids);
   }, []);
-  const reveal = React.useCallback((key: string) => {
+  const reveal = React.useCallback((key: string, id: string) => {
     const changes = data?.memory.changes ?? [];
-    const hit = changes.find((ch) => changeTouches(ch, key));
+    const hit = changes.find((ch) => changeTouches(ch, key, id));
     if (!hit) return;
-    document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // An older change may be folded away; open the list before scrolling to it.
+    setShowAllChanges(true);
+    requestAnimationFrame(() => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     setLinkKey(key);
     setLinkFrom("entry");
+    setLinkIds([id]);
   }, [data?.memory.changes]);
 
   useEffect(() => {
@@ -1061,7 +1191,15 @@ export default function MemoryPage() {
                 return (
                   <div key={hit.item.id} {...stylex.props(s.resultRow, idx === 0 && s.resultFirst)} data-mem-result>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <a href={`#${hit.item.id}`} onClick={() => setEditingId(hit.item.id)} style={{ fontWeight: 500 }}>
+                      <a
+                        href={`#${hit.item.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setSearchQ("");
+                          setEditingId(hit.item.id);
+                        }}
+                        style={{ fontWeight: 500 }}
+                      >
                         {hit.item.text}
                       </a>
                       <div {...stylex.props(s.chips)}>
@@ -1083,7 +1221,7 @@ export default function MemoryPage() {
         </section>
       ) : null}
 
-      <LinkContext.Provider value={{ key: linkKey, from: linkFrom, set: setLink, changes: memory.changes, reveal }}>
+      <LinkContext.Provider value={{ key: linkKey, ids: linkIds, from: linkFrom, set: setLink, changes: memory.changes, reveal }}>
       <div {...stylex.props(s.layout)}>
         <div {...stylex.props(s.stores)}>
           <MemoryTopics stores={memory.stores} nowMs={nowMs} editingId={editingId} setEditingId={setEditingId} />
@@ -1104,9 +1242,9 @@ export default function MemoryPage() {
                 <div
                   key={ch.id}
                   id={`mem-change-${ch.id}`}
-                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ""), "change")}
+                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ch.meta?.[0]?.entry ?? ""), "change", ch.ids ?? [])}
                   onMouseLeave={() => setLink(null, null)}
-                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey) && s.changeLit)}
+                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey, linkIds[0]) && s.changeLit)}
                 >
                   <div {...stylex.props(s.changeHead)}>
                     <ClientBadge actorId={ch.actorId} name={ch.actorName} size="sm" />
@@ -1125,6 +1263,11 @@ export default function MemoryPage() {
                     ))}
                     {ch.added.map((line, i) => (
                       <li key={`a-${i}`}>+ {line}</li>
+                    ))}
+                    {(ch.meta ?? []).map((m, i) => (
+                      <li key={`m-${i}`}>
+                        {m.entry} <span {...stylex.props(ui.muted)}>({m.what})</span>
+                      </li>
                     ))}
                   </ul>
                   {ch.reason ? (

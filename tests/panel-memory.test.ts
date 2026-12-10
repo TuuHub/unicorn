@@ -42,7 +42,7 @@ describe("memory page", () => {
 
     const log = await activity.list({ kind: "memory" });
     expect(log.map((entry) => entry.detail)).toEqual([
-      { added: [], removed: ["Studies with Alex on Wednesdays"] },
+      { added: [], removed: ["Studies with Alex on Wednesdays"], removedIds: [expect.stringMatching(/^m_/)] },
       { added: ["Studies with Alex on Wednesdays"], removed: ["Studies with Alex on Tuesdays"], ids: [expect.stringMatching(/^m_/)] },
       { added: ["Studies with Alex on Tuesdays"], removed: [], ids: [expect.stringMatching(/^m_/)] },
     ]);

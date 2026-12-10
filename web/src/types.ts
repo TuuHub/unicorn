@@ -148,6 +148,11 @@ export interface MemoryItemView {
   author: string;
   actor: string | null;
   stale: { at: string; title: string; type: string } | null;
+  /** Past its end date: still listed here, no longer shown to agents. */
+  expired?: boolean;
+  /** Synced items the entry rests on, as "source:item_id". */
+  evidences?: string[];
+  tags?: string[];
   /** In the snapshot agents read when a session starts; false means only memory search finds it. */
   inSnapshot?: boolean;
 }
@@ -172,6 +177,10 @@ export interface MemoryChangeView {
   verb: string;
   added: string[];
   removed: string[];
+  /** Ids of the entries this change touched. */
+  ids?: string[];
+  /** Changes that left the words alone, such as importance or an end date. */
+  meta?: Array<{ id: string; entry: string; what: string }>;
   reason: string | null;
   canUndo: boolean;
   undone: boolean;
@@ -284,8 +293,8 @@ export interface PanelBootstrap {
   memory: MemoryState;
   // Habits unicorn or an agent noticed in what the student does, waiting for a yes or no.
   suggestions?: SerializedSuggestion[];
-  /** Upcoming deadlines hidden by habits the student kept (ADR-0058). */
-  hiddenByHabits?: number;
+  /** Deadlines the student hid ("you"), or a habit they kept hides ("habit", ADR-0058). */
+  hiddenDeadlines?: Array<SerializedItem & { hiddenBy: "you" | "habit" }>;
   playbooks: PlaybookView[];
   notifications: {
     prefs: NotificationPrefs;

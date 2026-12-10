@@ -31,7 +31,9 @@ describe("recordCorrection", () => {
 
     await expect(recordCorrection(store, "new rule", NOW)).resolves.toBe("saved");
 
-    const finalContent = (store.save as ReturnType<typeof vi.fn>).mock.calls[1][1] as string;
+    // The displaced rule is written to NOTES before CORRECTIONS is saved without it.
+    const saves = (store.save as ReturnType<typeof vi.fn>).mock.calls.filter(([domain]) => domain === CORRECTIONS_DOMAIN);
+    const finalContent = saves[saves.length - 1]![1] as string;
     expect(finalContent).not.toContain("old rule 0");
     expect(finalContent).toContain("new rule");
   });

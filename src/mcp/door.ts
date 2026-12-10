@@ -27,7 +27,7 @@ import { canCacheAcrossRequests, getTenantCache } from "../db-cache";
 import { localDateParts } from "../digest";
 import { ASSESSMENT_KINDS, normalizeCourseCode } from "../kernel/courses";
 import type { JsonValue } from "../kernel/types";
-import { clusterSimilarItems, courseParts, isExpired, matchesCourse, type MemoryItem, type MemoryItemStore, type MemoryStore } from "../memory";
+import { clusterSimilarItems, courseParts, isExpired, localDay, matchesCourse, type MemoryItem, type MemoryItemStore, type MemoryStore } from "../memory";
 import { PLAYBOOKS, type Playbook, type PlaybookArgument } from "../playbooks";
 import { toJson } from "../plugins/source-values";
 import type { SettingsRepository } from "../settings";
@@ -56,6 +56,7 @@ import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
   findRejectedAdd,
   MEMORY_TARGETS,
+  screenEntry,
   type MemoryFeedback,
   type MemoryOperation,
   MemoryOperationError,
@@ -74,6 +75,7 @@ import {
 } from "../agent-memory";
 import type { ActivityLog, CallerInfo } from "../activity";
 import { agentRuleKey, listCandidates, proposeCandidate } from "../memory-candidates";
+import { studentDeadlines } from "../deadline-marks";
 import { SOUL } from "../soul.generated";
 import { PLAYBOOK_NAMES } from "./door-contracts";
 
@@ -474,9 +476,18 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     async execute({ days, course, includeOverdue, limit }, { deps, now, getMemoryViews }) {
       const currentNow = now();
       const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow };
-      const [items, tz, memoryViews] = await Promise.all([deps.repo.upcoming(query), timezoneOf(deps), getMemoryViews()]);
-      const list: ItemList = { query: null, items };
+      const [synced, tz, memoryViews] = await Promise.all([deps.repo.upcoming(query), timezoneOf(deps), getMemoryViews()]);
+      // The student's own word in the panel (hidden, done, a habit they kept) applies here as it
+      // does there, so an agent never lists a deadline the student has said is not one.
+      const view = deps.db ? await studentDeadlines(deps.db, synced, currentNow).catch(() => null) : null;
+      const items = view ? view.shown : synced;
+      const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
+      if (view?.hidden.length) {
+        const byHabit = view.hidden.filter((item) => item.hiddenBy === "habit").length;
+        const how = byHabit === view.hidden.length ? "by a habit they kept" : byHabit === 0 ? "by the user in the panel" : `by the user in the panel (${byHabit} through a habit they kept)`;
+        text = insertBeforeNext(text, `\n${view.hidden.length} more left out: marked "not a real deadline" ${how}. Do not remind about them; the user can bring them back on the panel's Deadlines page.`);
+      }
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
       const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), courses, currentNow, { onlyCriticalOrStale: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
@@ -538,7 +549,9 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       if (rejected) return rejected;
       try {
         const moved: string[] = [];
-        const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now(), { onMoved: (rules) => moved.push(...rules) }));
+        // The rule is dated with the student's own calendar day, not UTC's.
+        const today = localDay(now(), await timezoneOf(deps));
+        const result = await trackMemoryWrite(deps.memory, deps.activity, "corrections", who, () => recordCorrection(deps.memory, text, now(), { today, onMoved: (rules) => moved.push(...rules) }));
         invalidateMemoryViews();
         return toolResult({ result, ...(moved.length ? { movedToNotes: moved } : {}) }, renderRememberResult(result, text, moved));
       } catch (error) {
@@ -625,7 +638,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         const [views, feedback, focus, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), focusCourses(deps.repo, currentNow), timezoneOf(deps)]);
         return toolResult({ memory: views, undoneByUser: feedback.rejections }, [`Now: ${formatLocalNow(currentNow, tz)}.`, memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus, lastMemoryEdit(views, feedback.lastPanelEditAt))].join("\n\n"));
       }
-      const [allViews, live] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity)]);
+      const [allViews, live, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), timezoneOf(deps)]);
       const courseUpper = course?.trim().toUpperCase() || null;
       const views = allViews
         .filter((view) => !target || view.target === target)
@@ -635,7 +648,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
             filtered = filtered.filter((item) => matchesCourse(item, courseUpper));
           }
           if (staleOnly) filtered = filtered.filter((item) => item.stale !== null);
-          if (expiredOnly) filtered = filtered.filter((item) => isExpired(item, currentNow));
+          if (expiredOnly) filtered = filtered.filter((item) => isExpired(item, currentNow, tz));
           return { ...view, items: filtered, entries: filtered.map((item) => item.content) };
         });
       const undone = renderRejections(live.rejections);
@@ -643,7 +656,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         ? views
             .map((view) => {
               const staleCount = view.items.filter((i) => i.stale).length;
-              const expCount = view.items.filter((i) => isExpired(i, currentNow)).length;
+              const expCount = view.items.filter((i) => isExpired(i, currentNow, tz)).length;
               return `- **${view.title}**: ${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${staleCount ? `, ${staleCount} MAY BE STALE` : ""}${expCount ? `, ${expCount} expired` : ""}`;
             })
             .join("\n")
@@ -704,6 +717,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const rejected = rejectedAddError(feedback, target, operations);
       if (rejected) return rejected;
       if (propose) return proposeToInbox(deps, target, operations, who, now());
+      const today = localDay(now(), await timezoneOf(deps));
       try {
         const writer = { author: "agent" as const, actor: who.actor, via: who.via, reason: reason ?? null };
         const { view, applied, touched, touchedItems = [], similar = [] } = await trackMemoryWrite(
@@ -711,7 +725,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
           deps.activity,
           target,
           who,
-          () => writeMemory(deps.memory, target, operations, { now: now(), writer }),
+          () => writeMemory(deps.memory, target, operations, { now: now(), writer, today }),
           reason ? { reason } : {},
           { selfDiffing: true },
         );
@@ -765,8 +779,9 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         .describe("When true, restrict results strictly to `course` (or pass a unit code string directly to filter to that unit)."),
       target: z.enum(["user", "notes", "term", "corrections"]).optional(),
       limit: z.number().int().positive().max(30).optional().default(8),
+      passive: z.boolean().optional().default(false).describe("Set by hooks that search on their own, without the agent asking: the lookup does not count as a use of the entry, and its words are not kept in the activity log."),
     },
-    async execute({ query, queries, course, courseFilter, target, limit }, { deps }) {
+    async execute({ query, queries, course, courseFilter, target, limit, passive }, { deps }) {
       const store = deps.memory as Partial<MemoryItemStore>;
       if (typeof store.search !== "function") {
         return errorResult("memory_search_unavailable", "This deployment's memory store cannot search.", "Call get_memory instead.");
@@ -776,13 +791,15 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       if (!query && !queries?.length && !effectiveCourse) {
         return errorResult("memory_search_empty", "Give a query, a course, or both.", "Call get_memory to read everything.");
       }
-      const results = await store.search(query, { course: effectiveCourse ?? null, courseFilter: strictCourse, store: target, limit, ...(queries?.length ? { queries } : {}) });
+      const timeZone = await timezoneOf(deps).catch(() => undefined);
+      const results = await store.search(query, { course: effectiveCourse ?? null, courseFilter: strictCourse, store: target, limit, ...(timeZone ? { timeZone } : {}), ...(queries?.length ? { queries } : {}) });
       // Selective rehearsal: reinforce only high-confidence top hits (>=0.65 relevance, max 2) to prevent Hebbian runaway.
       const toTouch = results
         .filter((result) => result.relevance >= 0.65)
         .slice(0, 2)
         .map((result) => result.item.id);
-      if (toTouch.length > 0) {
+      // A hook's own lookup is not the agent using an entry, so it must not refresh recency.
+      if (toTouch.length > 0 && !passive) {
         await store.touch?.(toTouch).catch(() => undefined);
       }
       const next = results.length
@@ -1003,6 +1020,13 @@ function makeDoorContext(deps: DoorDeps): DoorExecutionContext {
   return { deps, now, who, getMemoryViews, invalidateMemoryViews, getFeedback, getNudge };
 }
 
+// A passive memory_search is a hook forwarding part of what the user typed to their coding agent,
+// about anything. That text is none of the log's business; keep only that the lookup happened.
+function loggableArgs(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (toolName !== "memory_search" || args.passive !== true) return args;
+  return { passive: true, ...(typeof args.course === "string" ? { course: args.course } : {}) };
+}
+
 async function runInstrumentedTool(
   toolName: string,
   args: Record<string, unknown>,
@@ -1030,7 +1054,7 @@ async function runInstrumentedTool(
         durationMs: Date.now() - started,
         actor: deps.caller?.actor ?? null,
         via: deps.caller?.via ?? null,
-        detail: { args, results: countResults(typed?.structuredContent), userAgent: deps.caller?.userAgent ?? undefined },
+        detail: { args: loggableArgs(toolName, args), results: countResults(typed?.structuredContent), userAgent: deps.caller?.userAgent ?? undefined },
       })
       .catch(() => undefined);
     if (deps.waitUntil) {
@@ -2220,11 +2244,25 @@ async function proposeToInbox(
   if (operations.some((op) => op.action !== "add" || !op.content?.trim())) {
     return errorResult("memory_invalid", "propose:true takes add operations with content only.", 'memory({target:"user", propose:true, operations:[{action:"add", content:"...", evidences:["source:item_id"]}]})');
   }
+  // Checked now, with the agent still in the conversation, so the student is never shown a
+  // suggestion that would fail when they accept it.
+  for (const op of operations) {
+    const content = op.content!.trim();
+    try {
+      screenEntry(content);
+    } catch (error) {
+      return errorResult("memory_blocked", error instanceof Error ? error.message : "That text cannot be saved to memory.", "Reword the habit as a plain statement about the user.");
+    }
+    const refs = [...(op.evidences ?? []), ...(op.evidence ? [op.evidence] : [])].map((ref) => ref.trim().replace(/^\[|\]$/g, ""));
+    if (refs.some((ref) => !/^[a-z0-9][a-z0-9-]*:\S+$/.test(ref))) {
+      return errorResult("memory_invalid", "evidences must be item references like campus-moodle:assessment:123, as tools print them in brackets.", "Drop the evidence, or pass refs copied from a tool result.");
+    }
+  }
   const lines: string[] = [];
   const outcomes: Array<{ content: string; status: string; id: string | null }> = [];
   for (const op of operations) {
     const content = op.content!.trim();
-    const evidences = [...(op.evidences ?? []), ...(op.evidence ? [op.evidence] : [])].slice(0, 8);
+    const evidences = [...(op.evidences ?? []), ...(op.evidence ? [op.evidence] : [])].map((ref) => ref.trim().replace(/^\[|\]$/g, "")).slice(0, 8);
     const result = await proposeCandidate(
       deps.db,
       { ruleKey: await agentRuleKey(target, content), kind: "agent", target, content, evidences, count: Math.max(1, evidences.length), proposedBy: who.actor ?? "agent" },
@@ -2430,7 +2468,7 @@ async function playbookData(
           totalEditable: editable.length,
           entriesIncluded: entriesPayload.length,
           staleCount: items.filter((item) => item.stale).length,
-          expiredCount: editable.filter((item) => isExpired(item, now)).length,
+          expiredCount: editable.filter((item) => isExpired(item, now, timeZone)).length,
           clusterCount: clusterGroups.length,
           endedUnitCount: endedUnits.length,
           unusedLowImportanceCount: unusedLowImportanceAll.length,
@@ -2438,7 +2476,7 @@ async function playbookData(
         entries: entriesPayload,
         term,
         stale: items.filter((item) => item.stale).map((item) => ({ ...compact(item), changed: item.stale })),
-        expired: editable.filter((item) => isExpired(item, now)).slice(0, 25).map(compact),
+        expired: editable.filter((item) => isExpired(item, now, timeZone)).slice(0, 25).map(compact),
         clusters: clusterGroups.map((group) => group.map((item) => item.id)),
         clusterDetails: clusterGroups.map((group) => group.map((item) => ({ id: item.id, store: item.store, content: item.content }))),
         endedUnits: endedUnits.slice(0, 25),

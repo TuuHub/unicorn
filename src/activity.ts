@@ -45,6 +45,8 @@ export interface ActivityEntry {
 
 export interface ActivityQuery {
   kind?: ActivityKind;
+  /** Only rows with one of these names. Plan ticks and unit syncs share kind "memory" with memory edits. */
+  names?: string[];
   status?: "ok" | "error";
   before?: number;
   limit?: number;
@@ -183,6 +185,10 @@ export class D1ActivityLog implements ActivityLog {
     if (query.kind) {
       conditions.push("kind = ?");
       values.push(query.kind);
+    }
+    if (query.names?.length) {
+      conditions.push(`name IN (${query.names.map(() => "?").join(", ")})`);
+      values.push(...query.names);
     }
     if (query.status) {
       conditions.push("status = ?");
