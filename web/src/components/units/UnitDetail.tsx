@@ -165,6 +165,8 @@ const s = stylex.create({
     borderTopColor: colors.separator,
   },
   sideFirst: { borderTopWidth: 0, paddingTop: 2 },
+  // Rows share the heading's leading edge.
+  sideBody: { paddingLeft: 16, paddingRight: 14 },
   sideSub: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums" },
   avg: { display: "flex", alignItems: "baseline", gap: 8, paddingBottom: 10 },
   avgNum: { fontFamily: fonts.mono, fontSize: 22, fontWeight: 500, letterSpacing: "-0.02em", color: colors.fg },
@@ -446,7 +448,7 @@ export function UnitDetail({ code }: { code: string }) {
                 Grades <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(ui.cardBody)}>
+            <div {...stylex.props(ui.cardBody, s.sideBody)}>
               {marked.length === 0 ? (
                 <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: 13 }}>
                   No marks released yet.
@@ -475,7 +477,7 @@ export function UnitDetail({ code }: { code: string }) {
                 All <ArrowRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(ui.cardBody)}>
+            <div {...stylex.props(ui.cardBody, s.sideBody)}>
               {detail.changes.length === 0 ? (
                 <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: 13 }}>
                   No changes yet.

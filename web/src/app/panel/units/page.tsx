@@ -4,7 +4,7 @@ import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { GraduationCap, Search } from "lucide-react";
+import { ChevronRight, GraduationCap, Search } from "lucide-react";
 import { SourceDot } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
 import { UnitDetail } from "@/components/units/UnitDetail";
@@ -58,6 +58,13 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
     verticalAlign: "middle",
+  },
+  // The chevron is the signifier that a row opens the unit.
+  open: {
+    width: 24,
+    paddingLeft: 0,
+    color: colors.faint,
+    textAlign: "right",
   },
   // A phone keeps the two columns a student reads; counts and sources are on the unit's page.
   wideOnly: {
@@ -195,6 +202,7 @@ function UnitsContent() {
                 <th {...stylex.props(s.th, s.wideOnly)} style={{ textAlign: "right" }}>Due in 30 days</th>
                 <th {...stylex.props(s.th, s.wideOnly)} style={{ textAlign: "right" }}>New this week</th>
                 <th {...stylex.props(s.th, s.wideOnly)}>From</th>
+                <th {...stylex.props(s.th)} aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -239,6 +247,9 @@ function UnitsContent() {
                           </span>
                         ))}
                       </span>
+                    </td>
+                    <td {...stylex.props(s.td, s.open)} aria-hidden>
+                      <ChevronRight size={15} strokeWidth={1.7} style={{ display: "block", marginLeft: "auto" }} />
                     </td>
                   </tr>
                 );

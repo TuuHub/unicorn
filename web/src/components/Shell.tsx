@@ -356,7 +356,7 @@ const s = stylex.create({
 
   mainInner: {
     width: "100%",
-    maxWidth: 1040,
+    maxWidth: 1280,
     marginLeft: "auto",
     marginRight: "auto",
     paddingTop: {
@@ -376,8 +376,14 @@ const s = stylex.create({
       [MOBILE]: 12,
     },
   },
-  mainWide: {
-    maxWidth: 1280,
+  // A reading-width page keeps the same leading edge as a wide one, so the title does not
+  // jump sideways when the student moves between pages.
+  column: {
+    width: "100%",
+    maxWidth: 984,
+  },
+  columnWide: {
+    maxWidth: "none",
   },
 
   // The page header sits straight on the page: a large, tight title, one line saying what the
@@ -684,7 +690,8 @@ export function PageFrame({
   children: React.ReactNode;
 }) {
   return (
-    <div {...stylex.props(s.mainInner, wide && s.mainWide)}>
+    <div {...stylex.props(s.mainInner)}>
+     <div {...stylex.props(s.column, wide && s.columnWide)}>
       <header {...stylex.props(s.pageHead)}>
         <div {...stylex.props(s.pageHeadText)}>
           <h1 {...stylex.props(s.topTitle)}>{title}</h1>
@@ -695,6 +702,7 @@ export function PageFrame({
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }} {...stylex.props(!bare && s.sheet)}>
         {children}
       </motion.div>
+     </div>
     </div>
   );
 }

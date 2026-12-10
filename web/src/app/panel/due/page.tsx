@@ -277,7 +277,7 @@ function DeadlinesContent() {
       <div key={key} data-task-card="" {...stylex.props(s.rowWrap)}>
         {link}
         <Menu>
-          <MenuTrigger aria-label={`Options for "${item.title}"`} title="Already done, or not a real deadline?" data-reveal="" {...stylex.props(s.rowMenu)}>
+          <MenuTrigger aria-label={`Options for "${item.title}"`} title="Already done, or not a real deadline?" data-reveal="dim" {...stylex.props(s.rowMenu)}>
             <Ellipsis size={15} />
           </MenuTrigger>
           <MenuPopup align="end">

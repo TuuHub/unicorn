@@ -222,14 +222,14 @@ export default function ActivityPage() {
           "Nothing failed."
         )}{" "}
         {clients7d.length > 0 ? (
-          <>
+          <span style={{ display: "inline-block" }}>
             This week: <span {...stylex.props(s.strong)}>{clients7d.map((c) => c.actor).join(", ")}</span>
             <span {...stylex.props(s.clients)} aria-hidden>
               {clients7d.map((c) => (
                 <ClientBadge key={c.actor} actorId={idByName.get(c.actor.toLowerCase()) ?? c.actor} name={c.actor} size="sm" />
               ))}
             </span>
-          </>
+          </span>
         ) : (
           "No agent has connected this week."
         )}

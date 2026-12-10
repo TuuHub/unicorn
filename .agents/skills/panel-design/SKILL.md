@@ -47,6 +47,7 @@ Anything clickable looks clickable before hover.
 - Every icon has a name: `aria-label` plus a `<title>` tooltip on SVGs (`StatusRing`, `EventGlyph`), `title` on icon-only buttons.
 - A whole-row click target also exposes a real link or button inside it, so the keyboard reaches it (`<tr onClick>` alone fails).
 - A copy-prompt chip says where the prompt goes ("Ask your agent this in Claude or ChatGPT, or copy it").
+- A row that opens something ends in a chevron (Units). A row whose menu is the page's main action keeps the menu in view, dimmed until the row has the pointer (`data-reveal="dim"` on Deadlines); hover-only (`data-reveal=""`) is for rare corrections.
 
 ### 3. Recognition rather than recall
 
@@ -109,6 +110,10 @@ A panel is the page colour lifted by `colors.shadowPane`; it has no border of it
 ### Shape
 
 Radii are concentric: frame and panel `radii.xl` (18), inset `radii.lg` (12, the frame minus its 6px gap), controls `radii.md` (10: buttons, fields, nav items, segmented groups), segments and small buttons `radii.sm` (8), chips inside controls `radii.xs` (6).
+
+### Page width
+
+Every page starts at the same leading edge. `PageFrame` centres one 1280px column; a reading-width page (`wide={false}`) is a 984px column inside it, aligned to the start, so the title does not move sideways between pages.
 
 ### Type
 

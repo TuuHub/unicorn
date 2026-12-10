@@ -83,6 +83,9 @@
    pointer or keyboard is on, and stays put on touch screens where there is no hover. */
 @media (hover: hover) {
   [data-task-card] [data-reveal] { opacity: 0; }
+  /* On Deadlines the row menu is how a student says "done" or "not a deadline", so it stays in
+     view, quiet until the row has the pointer. */
+  [data-task-card] [data-reveal="dim"] { opacity: 0.5; }
   [data-task-card]:hover [data-reveal],
   [data-task-card]:focus-within [data-reveal],
   [data-task-card] [data-reveal][data-popup-open] { opacity: 1; }
