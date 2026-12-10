@@ -148,7 +148,7 @@ Instead, unicorn keeps **four bounded Hermes-style markdown stores** totaling un
 | Store | Character cap | Writer | Role |
 | --- | --- | --- | --- |
 | `user` | 1,400 | Agent (`memory`) or student (`/panel/memory`) | Who the student is, schedule constraints, formatting preferences |
-| `notes` | 2,200 | Agent (`memory`) or student (`/panel/memory`) | Working follow-ups and context; dated entries older than 21 days flag as stale |
+| `notes` | 200 entries; snapshot up to 6,000 tokens | Agent (`memory`) or student (`/panel/memory`) | Working follow-ups and context; dated entries older than 21 days flag as stale |
 | `term` | 1,000 | Kernel only | Active current-term Units derived from `course-identity` facets |
 | `corrections` | 1,400 | Agent (`remember` / `memory`) or student (`/panel/memory`) | Verbatim rules ("Unit A quizzes are a hurdle, not a mark") |
 

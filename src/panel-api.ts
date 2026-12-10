@@ -4,7 +4,7 @@
 import { applyDeadlineMarks, loadDeadlineMarks, markKey } from "./deadline-marks";
 import { listCandidates, loadDeadlineRules } from "./memory-candidates";
 import type { ActivityEntry, ActivityStats } from "./activity";
-import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, readAllMemory, staleEntries } from "./agent-memory";
+import { entryDate, MEMORY_TARGETS, type MemoryTarget, type MemoryView, rankNotes, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
 import { bandFor, GRADE_SCALES, percentOf } from "./grade-scale";
 import type { ItemSummary } from "./mcp/door-contracts";
@@ -51,6 +51,8 @@ export interface StructuredMemoryItem {
   author: MemoryItem["author"];
   actor: string | null;
   stale: MemoryItem["stale"];
+  /** In the snapshot an agent reads when a session starts; otherwise found only by memory_search. */
+  inSnapshot: boolean;
 }
 
 export interface StructuredMemoryStore {
@@ -83,13 +85,17 @@ export interface StructuredMemoryState {
   changes: StructuredMemoryChange[];
   total: number;
   stale: number;
+  /** Entries every new agent session starts with, out of `total`. */
+  atStart: number;
 }
 
-export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntry[], now: Date): StructuredMemoryState {
+export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntry[], now: Date, focus: string[] = []): StructuredMemoryState {
   const ordered = [...views].sort((a, b) => Number(!WRITABLE_MEMORY.has(a.target)) - Number(!WRITABLE_MEMORY.has(b.target)));
   const stores: StructuredMemoryStore[] = ordered.map((view) => {
     const writable = WRITABLE_MEMORY.has(view.target);
     const oldSet = new Set(staleEntries(view, now));
+    // The same ranking the door uses for the session snapshot, so the panel says what agents see.
+    const shownIds = view.target === "notes" ? new Set(rankNotes(view.items, now, MEMORY_TARGETS.notes.snapshotTokens ?? 6000, { focus }).shown.map((i) => i.id)) : null;
     return {
       target: view.target,
       title: memoryTitle(view.title),
@@ -112,6 +118,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           author: item.author,
           actor: item.actor ?? null,
           stale: item.stale ?? null,
+          inSnapshot: shownIds ? shownIds.has(item.id) : true,
         };
       }),
     };
@@ -160,6 +167,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
     changes: mappedChanges,
     total: views.reduce((sum, v) => sum + v.items.length, 0),
     stale: views.reduce((sum, v) => sum + v.items.filter((i) => i.stale).length, 0),
+    atStart: stores.reduce((sum, st) => sum + st.items.filter((i) => i.inSnapshot).length, 0),
   };
 }
 
@@ -487,7 +495,9 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     ]),
   ].sort();
 
-  const memory = buildStructuredMemory(memoryViews, memoryChanges, now);
+  const in7 = now.getTime() + 7 * 86_400_000;
+  const focus = [...new Set(upcoming60.filter((i) => i.dueAt && Date.parse(i.dueAt) >= now.getTime() && Date.parse(i.dueAt) <= in7).map((i) => i.course).filter((c): c is string => Boolean(c)))];
+  const memory = buildStructuredMemory(memoryViews, memoryChanges, now, focus);
   const unreadBriefCount = briefs.filter((b) => !b.readAt).length;
   const serializedGrades = grades.map((g) => serializeGrade(g, runtime.gradeScale));
 
