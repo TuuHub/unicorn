@@ -145,7 +145,7 @@ export class Scheduler {
 // -> retention -> record last_cycle. No triage, no playbooks — those moved out of the Worker.
 export async function runCycle(env: Env, forceSync: boolean, now: () => Date = () => new Date()): Promise<CycleResult> {
   if (env.UNICORN_DEMO === "1") {
-    return runDemoCycle(env, forceSync, now);
+    return runDemoCycle(env, now);
   }
   const [settings, previousCycle] = await Promise.all([
     new D1SettingsRepository(env.DB).get(),
@@ -252,16 +252,19 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   return cycle;
 }
 
-// The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old
-// (or on "Sync now") and records a cycle that looks like a healthy sync of Moodle and Ed.
-async function runDemoCycle(env: Env, forceSync: boolean, now: () => Date): Promise<CycleResult> {
+// The demo deployment has no sources: a cycle refreshes the seeded semester when it is a day old,
+// never more than once a day, and records a cycle that looks like a healthy sync of Moodle and Ed.
+async function runDemoCycle(env: Env, now: () => Date): Promise<CycleResult> {
   const seed = async (at: Date): Promise<DemoSeedResult> => {
     const stub = env.SCHEDULER.get(env.SCHEDULER.idFromName("demo-seed"));
     const response = await stub.fetch(new Request(`https://scheduler/demo-seed?at=${encodeURIComponent(at.toISOString())}`, { method: "POST" }));
     if (!response.ok) throw new Error(`demo seed failed: ${response.status}`);
     return (await response.json()) as DemoSeedResult;
   };
-  const seeded = forceSync ? await seed(now()) : await reseedDemoIfStale(env.DB, now(), seed);
+  // One reseed rewrites about 4,800 D1 rows (indexes included), so it runs once a day at most,
+  // never on demand: Sync now on the demo only refreshes the cycle stamp. A free account has
+  // 100,000 row writes a day across all its databases.
+  const seeded = await reseedDemoIfStale(env.DB, now(), seed);
   const at = now().toISOString();
   const sources: SourceCycleResult[] = ["campus-moodle", "campus-ed"].map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
   const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };
