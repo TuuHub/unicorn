@@ -1,23 +1,10 @@
 name: Tag release
 
-# Tags one release scope from Actions, so a release never needs a tag pushed from a laptop.
-# unicorn has three scopes, each with its own version and tag (docs/RELEASING.md):
-#   cli    package.json        cli-vX.Y.Z     → release.yml publishes @tuuhub/unicorn to npm
-#   worker src/version.ts      worker-vX.Y.Z  → a GitHub release (everyone deploys their own Worker)
-#   panel  web/package.json    panel-vX.Y.Z   → a GitHub release (the panel ships inside the Worker)
-# A tag pushed with GITHUB_TOKEN starts no workflow, so for cli this job starts release.yml on
-# the new tag itself; there github.ref_name is the tag, as on a tag push.
+# Creates the release tag from Actions, so a release never needs a tag pushed from a laptop.
+# A tag pushed with GITHUB_TOKEN starts no workflow, so this job then starts the release
+# workflow on the new tag itself; there github.ref_name is the tag, as on a tag push.
 on:
   workflow_dispatch:
-    inputs:
-      scope:
-        description: "What to release"
-        required: true
-        type: choice
-        options:
-          - cli
-          - worker
-          - panel
 
 permissions:
   contents: write
@@ -26,8 +13,6 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-latest
-    env:
-      SCOPE: ${{ inputs.scope }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,57 +20,25 @@ jobs:
       - name: Tag the commit that set this version
         id: tag
         run: |
-          file="$(node scripts/release.mjs file "$SCOPE")"
-          version="$(node scripts/release.mjs get "$SCOPE")"
-          tag="${SCOPE}-v${version}"
+          file=package.json
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          pattern="\"version\": \"${version}\""
           if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
-            echo "::error::${tag} already exists. Bump ${file} first (npm run release -- ${SCOPE} patch)."
+            echo "::error::${tag} already exists; re-run the release workflow on it instead."
             exit 1
           fi
           # The commit that set this version, not whatever the branch has moved on to since.
-          escaped="${version//./\\.}"
-          commit="$(git log -1 --format=%H -G"(\"version\": \"|WORKER_VERSION = \")${escaped}\"" -- "${file}")"
-          # The previous tag of this scope, so generated notes cover this scope's range only.
-          previous="$(git tag --list "${SCOPE}-v*" --sort=-v:refname | head -1)"
+          commit="$(git log -1 --format=%H -G"${pattern}" -- "${file}")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "${tag}" -m "${tag}" "${commit:-$GITHUB_SHA}"
           git push origin "${tag}"
-          {
-            echo "tag=${tag}"
-            echo "version=${version}"
-            echo "previous=${previous}"
-          } >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Tagged ${commit:-$GITHUB_SHA} as ${tag}."
-
-      - name: Start the npm release on the tag
-        if: inputs.scope == 'cli'
+      - name: Start the release on the tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
-        run: gh workflow run release.yml --ref "$TAG" -f tag="$TAG"
-
-      - name: GitHub release
-        if: inputs.scope != 'cli'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
-          VERSION: ${{ steps.tag.outputs.version }}
-          PREVIOUS: ${{ steps.tag.outputs.previous }}
         run: |
-          case "$SCOPE" in
-            worker) title="Worker ${VERSION}" ;;
-            panel) title="Panel ${VERSION}" ;;
-          esac
-          args=(--title "$title" --verify-tag)
-          [[ "$VERSION" == *-* ]] && args+=(--prerelease)
-          notes=".github/release-notes/${SCOPE}/${VERSION}.md"
-          if [ -f "$notes" ]; then
-            args+=(--notes-file "$notes")
-          else
-            args+=(--generate-notes)
-            [ -n "$PREVIOUS" ] && args+=(--notes-start-tag "$PREVIOUS")
-          fi
-          # Only the newest CLI release is "Latest": that is what people install.
-          args+=(--latest=false)
-          gh release create "$TAG" "${args[@]}"
+          gh workflow run release.yml --ref "$TAG" -f tag="$TAG"

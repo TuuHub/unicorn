@@ -135,7 +135,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return renderLanding({ ...instanceInfo(), signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode) });
     }
     if (request.method === "GET" && path === "/health") {
-      return Response.json({ status: "ready", version: versionInfo(), mode: "hosted", accounts: control.count() });
+      return Response.json({ status: "ready", ...versionInfo(), mode: "hosted", accounts: control.count() });
     }
     if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
       return serviceWorkerResponse(request);

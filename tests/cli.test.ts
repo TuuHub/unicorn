@@ -20,7 +20,7 @@ import { deriveUnits, dueTable, ontrackDue, unitCode } from "../src/cli/units";
 import { settingChange } from "../src/cli/worker-commands";
 import { registerSettingsTools } from "../src/mcp/admin-settings";
 import { DEFAULT_SETTINGS, isValidTimeZone, type AppSettings } from "../src/settings";
-import { SCHEMA_VERSION, WORKER_VERSION } from "../src/version";
+import { MEMORY_VERSION, SCHEMA_VERSION, VERSION } from "../src/version";
 
 function sink() {
   let text = "";
@@ -340,15 +340,15 @@ describe("your unicorn", () => {
       const cli = io(["status"], { fetch: fetchImpl });
       cli.io.env = { ...cli.io.env, ...WORKER_ENV };
       expect(await runCli(cli.io)).toBe(0);
-      return JSON.parse(cli.out.text()).worker as { scheduler: string; version: { deployed: unknown; next?: string } };
+      return JSON.parse(cli.out.text()).worker as { scheduler: string; versions: unknown; next?: string };
     };
-    const current = await run({ status: "ready", version: { worker: WORKER_VERSION, schema: SCHEMA_VERSION } });
+    const current = await run({ status: "ready", version: VERSION, memory: MEMORY_VERSION, schema: SCHEMA_VERSION, build: "b1" });
     expect(current.scheduler).toBe("running");
-    expect(current.version.deployed).toEqual({ worker: WORKER_VERSION, schema: SCHEMA_VERSION });
-    expect(current.version.next).toBeUndefined();
-    expect((await run({ status: "ready", version: { worker: "0.0.1", schema: SCHEMA_VERSION } })).version.next).toMatch(/unicorn setup/);
-    expect((await run({ status: "ready", version: { worker: WORKER_VERSION, schema: SCHEMA_VERSION - 1 } })).version.next).toMatch(/unicorn setup/);
-    expect((await run({ status: "ready" })).version).toMatchObject({ deployed: null, next: expect.stringMatching(/unicorn setup/) });
+    expect(current.versions).toEqual({ version: VERSION, memory: MEMORY_VERSION, schema: SCHEMA_VERSION, build: "b1" });
+    expect(current.next).toBeUndefined();
+    expect((await run({ status: "ready", version: "0.0.1", schema: SCHEMA_VERSION })).next).toMatch(/unicorn setup/);
+    expect((await run({ status: "ready", version: VERSION, schema: SCHEMA_VERSION - 1 })).next).toMatch(/unicorn setup/);
+    expect(await run({ status: "ready" })).toMatchObject({ versions: null, next: expect.stringMatching(/unicorn setup/) });
   });
 
   it("pauses and resumes a source, and refuses one it does not know", async () => {

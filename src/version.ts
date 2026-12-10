@@ -1,23 +1,41 @@
-// The Worker's own version, one of unicorn's three release scopes (docs/RELEASING.md):
-//   cli    → package.json "version"      (npm @tuuhub/unicorn, tag cli-vX.Y.Z)
-//   worker → WORKER_VERSION below        (the Cloudflare Worker and Node server, tag worker-vX.Y.Z)
-//   panel  → web/package.json "version"  (the Next.js panel, tag panel-vX.Y.Z)
-// Bump it with `npm run release -- worker <patch|minor|major|x.y.z>`, not by hand.
+// unicorn's versions (ADR-0059, docs/RELEASING.md).
+//
+// One product version, the "version" in package.json. It is what npm publishes as
+// @tuuhub/unicorn, what the v* tag names, and what the Worker, the Node server and the panel
+// report, because they all ship from that one package: `unicorn setup` deploys the Worker
+// source the installed CLI carries.
+//
+// Below it, internal versions for subsystems whose design changes on its own schedule. They are
+// never published or tagged; they say which design a running Worker has, and they move in the PR
+// that changes that design.
 
-export const WORKER_VERSION = "0.1.0";
+import pkg from "../package.json" with { type: "json" };
 
-// The D1 schema this Worker expects: the number of the newest file in migrations/. A test
-// keeps it in step, so adding a migration means bumping it here too. A Worker and a database
-// whose numbers differ need `wrangler d1 migrations apply` (or `unicorn setup`) before they agree.
+export const VERSION: string = pkg.version;
+
+/** The memory design (ADR-0047, ADR-0057 and its amendments): major when the data model or the
+ * agent contract changes, minor for behaviour within it. History in ADR-0059. */
+export const MEMORY_VERSION = "5.0";
+
+/** The D1 schema: the number of the newest file in migrations/. tests/version.test.ts keeps it in
+ * step, so a PR that adds a migration bumps it. A Worker newer than its database needs
+ * `wrangler d1 migrations apply` (or `unicorn setup`). */
 export const SCHEMA_VERSION = 21;
 
-/** What /health reports under `version`. `build` is the Cloudflare deployment id when the
- * Worker has a version_metadata binding, so two deploys of one version can still be told apart. */
-export function versionInfo(build?: { id?: string } | null): { worker: string; schema: number; build?: string } {
-  return { worker: WORKER_VERSION, schema: SCHEMA_VERSION, ...(build?.id ? { build: build.id } : {}) };
+export interface VersionInfo {
+  version: string;
+  memory: string;
+  schema: number;
+  /** The Cloudflare deployment id, when the Worker has a version_metadata binding. */
+  build?: string;
 }
 
-/** -1, 0 or 1 for plain x.y.z versions (a pre-release suffix sorts before its release). */
+/** What /health reports, so the panel, the sign-in page and `unicorn status` read one shape. */
+export function versionInfo(build?: { id?: string } | null): VersionInfo {
+  return { version: VERSION, memory: MEMORY_VERSION, schema: SCHEMA_VERSION, ...(build?.id ? { build: build.id } : {}) };
+}
+
+/** -1, 0 or 1 for x.y.z versions (a pre-release suffix sorts before its release). */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
     const [core = "", pre] = v.replace(/^v/, "").split("-", 2);
