@@ -20,6 +20,7 @@ import { deriveUnits, dueTable, ontrackDue, unitCode } from "../src/cli/units";
 import { settingChange } from "../src/cli/worker-commands";
 import { registerSettingsTools } from "../src/mcp/admin-settings";
 import { DEFAULT_SETTINGS, isValidTimeZone, type AppSettings } from "../src/settings";
+import { SCHEMA_VERSION, WORKER_VERSION } from "../src/version";
 
 function sink() {
   let text = "";
@@ -321,6 +322,33 @@ describe("your unicorn", () => {
     bad.io.env = { ...bad.io.env, ...WORKER_ENV };
     expect(await runCli(bad.io)).toBe(5);
     expect(state.settings.timezone).toBe("Australia/Melbourne");
+  });
+
+  it("says when the deployed Worker is older than the one this package would deploy", async () => {
+    const status = () => {
+      const server = new McpServer({ name: "test", version: "1" });
+      server.registerTool("status", {}, async () => ({ content: [{ type: "text" as const, text: "ok" }], structuredContent: { scheduler: "running" } }));
+      return server;
+    };
+    const run = async (health: unknown) => {
+      const mcp = workerFetch(status);
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        if (request.method === "GET" && new URL(request.url).pathname === "/health") return Response.json(health);
+        return mcp(input, init);
+      }) as typeof fetch;
+      const cli = io(["status"], { fetch: fetchImpl });
+      cli.io.env = { ...cli.io.env, ...WORKER_ENV };
+      expect(await runCli(cli.io)).toBe(0);
+      return JSON.parse(cli.out.text()).worker as { scheduler: string; version: { deployed: unknown; next?: string } };
+    };
+    const current = await run({ status: "ready", version: { worker: WORKER_VERSION, schema: SCHEMA_VERSION } });
+    expect(current.scheduler).toBe("running");
+    expect(current.version.deployed).toEqual({ worker: WORKER_VERSION, schema: SCHEMA_VERSION });
+    expect(current.version.next).toBeUndefined();
+    expect((await run({ status: "ready", version: { worker: "0.0.1", schema: SCHEMA_VERSION } })).version.next).toMatch(/unicorn setup/);
+    expect((await run({ status: "ready", version: { worker: WORKER_VERSION, schema: SCHEMA_VERSION - 1 } })).version.next).toMatch(/unicorn setup/);
+    expect((await run({ status: "ready" })).version).toMatchObject({ deployed: null, next: expect.stringMatching(/unicorn setup/) });
   });
 
   it("pauses and resumes a source, and refuses one it does not know", async () => {

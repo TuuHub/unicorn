@@ -1,15 +1,16 @@
 name: Release
 
-# Publishes @tuuhub/unicorn to npm from a v* tag. `Tag release` (workflow_dispatch) creates the
-# tag from Actions and starts this workflow on it, so a release never needs a laptop.
+# Publishes the cli scope, @tuuhub/unicorn, to npm from a cli-v* tag. `Tag release`
+# (workflow_dispatch, scope=cli) creates the tag from Actions and starts this workflow on it, so
+# a release never needs a laptop. The worker and panel scopes are released by tag-release.yml.
 on:
   push:
     tags:
-      - "v*"
+      - "cli-v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish, for example v0.1.0"
+        description: "Release tag to publish, for example cli-v0.1.0"
         required: true
         type: string
 
@@ -45,7 +46,7 @@ jobs:
           node - <<'JS'
           const pkg = require("./package.json");
           if (pkg.name !== "@tuuhub/unicorn") throw new Error(`Refusing to release ${pkg.name}`);
-          if (process.env.RELEASE_TAG !== `v${pkg.version}`) throw new Error(`Tag ${process.env.RELEASE_TAG} does not match v${pkg.version}`);
+          if (process.env.RELEASE_TAG !== `cli-v${pkg.version}`) throw new Error(`Tag ${process.env.RELEASE_TAG} does not match cli-v${pkg.version}`);
           JS
 
       - name: Typecheck and test
@@ -92,13 +93,15 @@ jobs:
       - name: Resolve release notes
         id: notes
         run: |
-          file=".github/release-notes/${RELEASE_TAG#v}.md"
+          echo "version=${RELEASE_TAG#cli-v}" >> "$GITHUB_OUTPUT"
+          file=".github/release-notes/cli/${RELEASE_TAG#cli-v}.md"
           if [ -f "$file" ]; then echo "file=$file" >> "$GITHUB_OUTPUT"; fi
 
       - name: GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          name: CLI ${{ steps.notes.outputs.version }}
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           body_path: ${{ steps.notes.outputs.file }}
           generate_release_notes: ${{ steps.notes.outputs.file == '' }}

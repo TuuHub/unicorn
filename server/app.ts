@@ -22,6 +22,7 @@ import { configureChrome, escapeHtml } from "../src/ui";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "../src/panel-notifications";
 import { renderAccountPage, renderAuthForm, renderLanding } from "./pages";
 import type { TenantManager } from "./tenants";
+import { versionInfo } from "../src/version";
 
 export interface HostedConfig {
   publicUrl: string; // e.g. https://unicorn.example.com — every URL the server emits starts here
@@ -134,7 +135,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return renderLanding({ ...instanceInfo(), signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode) });
     }
     if (request.method === "GET" && path === "/health") {
-      return Response.json({ status: "ready", mode: "hosted", accounts: control.count() });
+      return Response.json({ status: "ready", version: versionInfo(), mode: "hosted", accounts: control.count() });
     }
     if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
       return serviceWorkerResponse(request);

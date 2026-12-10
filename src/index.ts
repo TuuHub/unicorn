@@ -23,6 +23,7 @@ import { constantTimeEqual, D1SettingsRepository, handleSettings, isValidTimeZon
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, PLUGIN_ID, resolveEdCredentials, SOURCE_PRESETS } from "./sources";
 import { etagMatches } from "./ui";
+import { versionInfo } from "./version";
 
 export { Scheduler };
 
@@ -428,6 +429,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
     return json(
       {
         status: database ? "ready" : "degraded",
+        version: versionInfo((env as { CF_VERSION_METADATA?: { id?: string } }).CF_VERSION_METADATA),
         database,
         scheduler: status.schedulerRunning ? "running" : "stopped",
         mcp: { door: "/mcp", admin: "/mcp/admin" },

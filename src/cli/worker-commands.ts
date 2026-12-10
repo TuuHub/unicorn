@@ -10,7 +10,8 @@ import { resolveLocalPath } from "./moodle-files";
 import type { Runtime } from "./runtime";
 import { runSetup } from "./setup";
 import { configured, SOURCE_IDS } from "./sources";
-import { workerTarget } from "./worker";
+import { workerHttp, workerTarget } from "./worker";
+import { compareVersions, SCHEMA_VERSION, WORKER_VERSION } from "../version";
 
 // Your unicorn: the Worker that syncs on a schedule and keeps what agents remember. Its kernel
 // Operations need D1, so they run there and the CLI calls them (ADR-0054 item 3). Reads and the
@@ -22,6 +23,20 @@ function positiveInt(raw: string, flag: string): number {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) throw new CliError("usage", `${flag} must be a positive whole number.`);
   return value;
+}
+
+/** The deployed Worker's version from its public /health, set against the Worker this package
+ * would deploy. A Worker older than that is told to run `unicorn setup`; one from before
+ * versions existed reports none. */
+async function workerVersion(target: Parameters<typeof workerHttp>[0], fetchImpl?: typeof fetch): Promise<Record<string, unknown>> {
+  const bundled = { worker: WORKER_VERSION, schema: SCHEMA_VERSION };
+  const deployed = await workerHttp(target, "/health", {}, fetchImpl).then(
+    ({ body }) => (body as { version?: { worker?: string; schema?: number; build?: string } } | null)?.version,
+    () => undefined,
+  );
+  if (!deployed?.worker) return { deployed: null, bundled, next: "Your Worker predates versioned releases. Upgrade it with `unicorn setup`." };
+  const behind = compareVersions(deployed.worker, WORKER_VERSION) < 0 || (deployed.schema ?? 0) < SCHEMA_VERSION;
+  return { deployed, bundled, ...(behind ? { next: `Worker ${WORKER_VERSION} is available. Upgrade with \`unicorn setup\`.` } : {}) };
 }
 
 const MEMORY_ID = /^m_[0-9a-f]{8}$/;
@@ -55,8 +70,11 @@ export function registerWorker(program: Command, rt: Runtime): void {
           await rt.emit(command, { machine, worker: { linked: false, next: "Run `unicorn auth login worker`, or `unicorn setup` to deploy one." } });
           return;
         }
-        const status = await rt.worker((session) => session.call("status", {})).then((result) => result.structured, (error: unknown) => ({ error: (error as Error).message }));
-        await rt.emit(command, { machine, worker: { url: linked.url, admin: Boolean(linked.adminToken), ...(status as object) } });
+        const [status, version] = await Promise.all([
+          rt.worker((session) => session.call("status", {})).then((result) => result.structured, (error: unknown) => ({ error: (error as Error).message })),
+          workerVersion(linked, rt.io.fetch),
+        ]);
+        await rt.emit(command, { machine, worker: { url: linked.url, admin: Boolean(linked.adminToken), version, ...(status as object) } });
       }),
     WORKER,
   );
