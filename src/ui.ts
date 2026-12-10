@@ -265,8 +265,8 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .door-form{position:relative;z-index:1;grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;padding:24px clamp(20px,4vw,64px);color:var(--fg)}
 .door-form>.inner{position:relative;width:100%;max-width:400px;padding:32px;border-radius:18px;background:var(--surface);box-shadow:var(--card-shadow)}
 .door-form>.inner::before{content:"";position:absolute;inset:-1px;padding:1.5px;border-radius:19px;pointer-events:none;background:radial-gradient(280px circle at var(--lit-x,0px) var(--lit-y,50%),var(--lit-c,#ff7a70),transparent 72%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:var(--lit,0);transition:opacity .3s ease-out}
-.door-form h1{font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
-.door-form .sub{margin:8px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
+.door-form h1{margin-bottom:24px;font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
+.door-form .sub{margin:-16px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
 .door-form label.field{font-size:13px;font-weight:500;margin-bottom:7px}
 .door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:40px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
 .door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
@@ -570,7 +570,7 @@ export function renderPage(options: PageOptions): string {
     </section>
     <main class="door-form"><div class="inner">
       <h1>${options.heading}</h1>
-      <p class="sub">${options.subtitle ?? ""}</p>
+      ${options.subtitle ? `<p class="sub">${options.subtitle}</p>` : ""}
       ${options.body}
     </div></main>
     <footer class="door-foot">

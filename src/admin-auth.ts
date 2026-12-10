@@ -113,9 +113,8 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
     <form class="auth-form" method="post" action="/login">
       <input type="hidden" name="next" value="${escapeHtml(next)}">
       <input type="text" name="username" value="unicorn" autocomplete="username" hidden>
-      <label class="field" for="password">Admin token</label>
+      <label class="field" for="password">Token</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required${access ? "" : " autofocus"}>
-      <p class="hint">The <code>ADMIN_TOKEN</code> secret you set when you deployed this Worker.</p>
       <button type="submit" class="lg auth-submit${access ? " secondary" : ""}">Sign in${access ? "" : icon("arrow")}</button>
     </form>
     <style>
@@ -130,7 +129,6 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
       title: "Unicorn — sign in",
       active: "",
       heading: "Sign in to Unicorn",
-      subtitle: "Deadlines across your units, every call your agents made, and what they remember about you.",
       body,
       layout: "door",
       actions: "Self-hosted",
