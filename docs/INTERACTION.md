@@ -31,14 +31,16 @@ Students think in Units (`UNIT`). Layer 1 routes each verb to whichever source o
 | `unicorn find "QUERY" [UNIT]` | Local / Cloud | Search slides, tasks, threads, and indexed items across sources |
 | `unicorn grades [UNIT]` | Local | Gradebooks and marks across enrolled sources |
 | `unicorn news [UNIT]` | Local | Announcements and recent staff posts across LMS and Ed |
-| `unicorn submit "UNIT TASK" FILE... [--final]` | Local only | Preview (`--dry-run` default) then upload local files to the owning source; `--final` submits for grading and cannot be undone |
-| `unicorn download "UNIT TASK" --to DIR` | Local only | Fetch slides, attachments, or task sheets to a local directory |
+| `unicorn submit UNIT TASK FILE... [--final]` | Local only | Show the plan, ask, then upload local files to the owning source; `--dry-run` stops after the plan, `--yes` skips the question, `--final` submits for grading and cannot be undone |
+| `unicorn download UNIT [ITEM] [--to DIR]` | Local only | Fetch slides, attachments, or task sheets to a local directory; never replaces a file without `--force` |
+| `unicorn reply UNIT#N` / `unicorn reply UNIT TASK` / `unicorn ask UNIT "TITLE"` | Local only | Reply to an Ed thread or an OnTrack task's comments, or start an Ed thread, through the same plan-and-confirm gate |
 | `unicorn changes [--since WHEN]` | Cloud (`/mcp`) | Chronological typed change feed (`deadline.changed`, `grade.changed`, `notice.posted`) |
 | `unicorn briefs` / `unicorn plan` / `unicorn memory` | Cloud (`/mcp`) | Read or acknowledge briefs, inspect shared plans, view or update bounded memory |
-| `unicorn auth` | Local only | Sign in on this machine (browser cookies, Okta, Ed token). The cloud signs in on its own (Worker Okta sign-in, remote browser, or a token pasted into `/settings`) |
+| `unicorn auth login\|status\|logout [SOURCE]` | Local only | Sign in on this machine (browser cookies, Okta, Ed token). The cloud signs in on its own (Worker Okta sign-in, remote browser, or a token pasted into `/settings`) |
+| `unicorn status` / `sync` / `settings` / `sources` / `open` | Cloud (`/mcp`, `/mcp/admin`) | Health of this machine and the Worker, sync now or schedule on/off, read and change settings, pause or resume a source, open the panel |
 | `unicorn setup` | Local -> Cloud | Deploy or upgrade the personal Cloudflare Worker straight from the npm package |
 
-If `"UNIT TASK"` exists in both Moodle and OnTrack, Layer 1 refuses to guess and returns `candidates` naming each source so the caller can narrow by source namespace or ID.
+If `UNIT TASK` exists in both Moodle and OnTrack, Layer 1 refuses to guess and returns `candidates` naming each source so the caller can narrow by source namespace or ID.
 
 ### Layer 2: Auto-generated per-source namespaces
 

@@ -97,7 +97,7 @@ export interface SettingsRuntime {
 
 const DEFAULT_TIMEZONE = "Australia/Melbourne";
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   retentionDays: 180,
   syncEnabled: true,
   timezone: DEFAULT_TIMEZONE,
@@ -618,7 +618,7 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
-function isValidTimeZone(timezone: string): boolean {
+export function isValidTimeZone(timezone: string): boolean {
   if (!timezone) {
     return false;
   }

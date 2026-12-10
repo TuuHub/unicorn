@@ -5,7 +5,7 @@ import { CliError } from "@bunizao/cli-kit/errors";
 import { operationsFor, type Catalog, type Operation } from "@bunizao/cli-kit/operations";
 import { ED_REGIONS, EdClient, edCatalog, isEdRegion } from "edstem-cli/core";
 import { createMoodleClientCore, createMoodleGateway, moodleCatalog } from "moodle-cli/core";
-import { HttpClient, OnTrackClient, OnTrackService, createClock, ontrackCatalog } from "ontrack/core";
+import { ontrackCatalog } from "ontrack/core";
 
 import { readText, yamlScalar, type Env, type UnicornConfig } from "./config";
 
@@ -31,15 +31,16 @@ export interface SourceHost {
   config: UnicornConfig;
   home?: string;
   fetch?: typeof fetch;
-  /** A person is at a terminal, so a Moodle sign-in may open a browser. */
-  interactive?: boolean;
+  cwd?: string;
+  /** Progress in plain words (a session renewing, a file uploading), for stderr. */
+  say?: (message: string) => void;
 }
 
 /** Where each source's credentials come from, without contacting it. */
 export interface SourceSetup {
   moodle: { baseUrl?: string };
   ed: { token?: string; apiBaseUrl: string; region: string; from?: string };
-  ontrack: { baseUrl?: string; username?: string; token?: string; from?: string };
+  ontrack: { baseUrl?: string; from?: string };
 }
 
 export async function resolveSetup(host: SourceHost): Promise<SourceSetup> {
@@ -60,14 +61,14 @@ export async function resolveSetup(host: SourceHost): Promise<SourceSetup> {
     if (sibling) [edToken, edFrom] = [sibling, "edstem-cli"];
   }
 
+  // Only the site address is resolved here. The session comes from `ontrack/sign-in` when a
+  // command needs it: environment credentials, ontrack's encrypted cache, or the browser.
   const ontrackYaml = await readText(env.ONTRACK_CONFIG?.trim() || join(configRoot, "ontrack-cli", "config.yaml"));
-  const fromYaml = (key: string) => (ontrackYaml ? yamlScalar(ontrackYaml, key) : undefined);
-  const ontrack: SourceSetup["ontrack"] = { baseUrl: env.ONTRACK_BASE_URL?.trim() || config.ontrack?.baseUrl || fromYaml("base_url") };
-  const envUser = env.ONTRACK_USERNAME?.trim();
-  const envToken = (env.ONTRACK_TOKEN ?? env.ONTRACK_AUTH_TOKEN)?.trim();
-  if (envUser && envToken) Object.assign(ontrack, { username: envUser, token: envToken, from: "environment" });
-  else if (config.ontrack?.username && config.ontrack.token) Object.assign(ontrack, { username: config.ontrack.username, token: config.ontrack.token, from: "unicorn" });
-  else if (fromYaml("username") && fromYaml("auth_token")) Object.assign(ontrack, { username: fromYaml("username"), token: fromYaml("auth_token"), from: "ontrack" });
+  const ontrack: SourceSetup["ontrack"] = {};
+  if (env.ONTRACK_BASE_URL?.trim()) Object.assign(ontrack, { baseUrl: env.ONTRACK_BASE_URL.trim(), from: "ONTRACK_BASE_URL" });
+  else if (config.ontrack?.baseUrl) Object.assign(ontrack, { baseUrl: config.ontrack.baseUrl, from: "unicorn" });
+  else if (ontrackYaml && yamlScalar(ontrackYaml, "base_url")) Object.assign(ontrack, { baseUrl: yamlScalar(ontrackYaml, "base_url"), from: "ontrack" });
+  if (ontrack.baseUrl) ontrack.baseUrl = ontrack.baseUrl.replace(/\/+$/, "");
 
   return {
     moodle: moodleBase ? { baseUrl: moodleBase.replace(/\/+$/, "") } : {},
@@ -80,13 +81,13 @@ export async function resolveSetup(host: SourceHost): Promise<SourceSetup> {
 export function configured(setup: SourceSetup, source: SourceId): boolean {
   if (source === "moodle") return Boolean(setup.moodle.baseUrl);
   if (source === "ed") return Boolean(setup.ed.token);
-  return Boolean(setup.ontrack.baseUrl && setup.ontrack.username && setup.ontrack.token);
+  return Boolean(setup.ontrack.baseUrl);
 }
 
-const SIGN_IN_HINT: Record<SourceId, string> = {
-  moodle: "Run `unicorn auth moodle --url https://your.moodle.site`.",
-  ed: "Run `unicorn auth ed` with an API token from Ed's settings.",
-  ontrack: "Run `unicorn auth ontrack --url https://your.ontrack.site`.",
+export const SIGN_IN_HINT: Record<SourceId, string> = {
+  moodle: "Run `unicorn auth login moodle`.",
+  ed: "Run `unicorn auth login ed` with an API token from Ed's settings.",
+  ontrack: "Run `unicorn auth login ontrack`.",
 };
 
 /** The signed-in context an Operation from this source runs on. */
@@ -102,14 +103,34 @@ export async function sourceContext(source: SourceId, setup: SourceSetup, host: 
     } catch (error) {
       throw new CliError("auth", `Moodle sign-in failed: ${(error as Error).message}`, SIGN_IN_HINT.moodle);
     }
-    return createMoodleGateway(createMoodleClientCore(baseUrl, { cookie: session.cookie, sesskey: session.sesskey, userid: session.userid, fetchImpl }));
+    const client = createMoodleClientCore(baseUrl, { cookie: session.cookie, sesskey: session.sesskey, userid: session.userid, fetchImpl });
+    // The core client uploads bytes. A CLI host reads them from disk, which is what gives the
+    // gateway its `submitAssignment` and makes the catalog's `submit` available here.
+    const { localSubmission } = await import("./moodle-files");
+    const port = Object.assign(client, {
+      submitAssignmentFiles: async (request: Parameters<typeof localSubmission>[0]) => client.submitAssignment(await localSubmission(request, host.cwd)),
+    });
+    return createMoodleGateway(port, host.say ? { onSubmitProgress: host.say } : {});
   }
   if (source === "ed") {
     return new EdClient({ token: setup.ed.token!, apiBaseUrl: setup.ed.apiBaseUrl, fetch: fetchImpl });
   }
-  const { baseUrl, username, token } = setup.ontrack as Required<SourceSetup["ontrack"]>;
-  const http = new HttpClient({ baseUrl, credentials: { username, accessToken: token }, fetch: fetchImpl });
-  return new OnTrackService({ current: { baseUrl, username } }, new OnTrackClient(http), createClock());
+  const { openService } = await import("ontrack/sign-in");
+  try {
+    const { service } = await openService({
+      baseUrl: setup.ontrack.baseUrl!,
+      env: host.env,
+      ...(host.home ? { homeDir: host.home } : {}),
+      ...(host.cwd ? { cwd: host.cwd } : {}),
+      ...(host.fetch ? { fetch: host.fetch } : {}),
+      ...(host.say ? { say: host.say } : {}),
+    });
+    return service;
+  } catch (error) {
+    const category = (error as { category?: string }).category;
+    if (category === "auth" || category === "config") throw new CliError("auth", `OnTrack sign-in failed: ${(error as Error).message}`, SIGN_IN_HINT.ontrack);
+    throw error;
+  }
 }
 
 export function label(source: SourceId): string {

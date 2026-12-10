@@ -6,10 +6,20 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { readConfig } from "../src/cli/config";
-import { buildProgram, rewriteUnitShortcut, runCli, saveFileResult, tableShape, toCliError, type CliIo } from "../src/cli/program";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+
+import { AmbiguousError } from "../src/cli/errors";
+import { saveFile } from "../src/cli/files";
+import { buildProgram, pageShape, rewriteUnitShortcut, runCli, saveFileResult, toCliError, type CliIo } from "../src/cli/program";
 import { databaseId, stageWorker } from "../src/cli/setup";
 import { CATALOGS, SOURCE_IDS, sourceOperations } from "../src/cli/sources";
-import { deriveUnits, ontrackDue, unitCode } from "../src/cli/units";
+import { splitTarget, threadNumber } from "../src/cli/study";
+import { deriveUnits, dueTable, ontrackDue, unitCode } from "../src/cli/units";
+import { settingChange } from "../src/cli/worker-commands";
+import { registerSettingsTools } from "../src/mcp/admin-settings";
+import { DEFAULT_SETTINGS, isValidTimeZone, type AppSettings } from "../src/settings";
 
 function sink() {
   let text = "";
@@ -32,6 +42,10 @@ function edFetch(log: string[] = []) {
     const url = new URL(String(input));
     log.push(`${init?.method ?? "GET"} ${url.pathname}`);
     if (url.pathname === "/api/user") return new Response(JSON.stringify(ED_USER), { status: 200 });
+    if (url.pathname === "/api/courses/38322/threads/42" || (url.pathname === "/api/threads/9001" && (init?.method ?? "GET") === "GET")) {
+      return new Response(JSON.stringify({ thread: { id: 9001, number: 42, course_id: 38322, type: "question", title: "Is the exam closed book?", document: "Asking.", user_id: 2, created_at: "2026-12-01T00:00:00Z", answers: [], comments: [] }, users: [] }), { status: 200 });
+    }
+    if (init?.method === "POST" && url.pathname === "/api/threads/9001/comments") return new Response(JSON.stringify({ comment: { id: 77, type: "answer" } }), { status: 200 });
     return new Response(null, { status: 404 });
   }) as unknown as typeof fetch;
 }
@@ -132,30 +146,46 @@ describe("unicorn CLI", () => {
     const piped = io(["ed", "reply-thread", "123", "--body", "hi"], { fetch: edFetch(log) });
     piped.io.env = { ...piped.io.env, EDSTEM_TOKEN: "tok" };
     expect(await runCli(piped.io)).toBe(2);
-    expect(piped.err.text()).toMatch(/--yes/);
+    expect(piped.err.text()).toMatch(/--dry-run .* --yes/);
 
     const dry = io(["--dry-run", "ed", "reply-thread", "123", "--body", "hi"], { fetch: edFetch(log) });
     dry.io.env = { ...dry.io.env, EDSTEM_TOKEN: "tok" };
     expect(await runCli(dry.io)).toBe(0);
+    expect(JSON.parse(dry.out.text())).toMatchObject({ dry_run: true, would: { target: "123", details: ["body: hi"] } });
     expect(log.filter((line) => line.startsWith("POST"))).toEqual([]);
+  });
+
+  it("replies to an Ed thread by its number in the unit, after showing where it will go", async () => {
+    const log: string[] = [];
+    const dry = io(["reply", "FIT2094#42", "-m", "Yes, closed book.", "--dry-run"], { fetch: edFetch(log) });
+    dry.io.env = { ...dry.io.env, EDSTEM_TOKEN: "tok" };
+    expect([await runCli(dry.io), dry.err.text(), log]).toEqual([0, "", log]);
+    expect(JSON.parse(dry.out.text())).toMatchObject({ dry_run: true, would: { action: "Reply on Ed", target: "FIT2094 #42 Is the exam closed book?", irreversible: true } });
+    expect(log.filter((line) => line.startsWith("POST"))).toEqual([]);
+
+    const sent = io(["reply", "FIT2094#42", "-m", "Yes, closed book.", "--yes"], { fetch: edFetch(log) });
+    sent.io.env = { ...sent.io.env, EDSTEM_TOKEN: "tok" };
+    expect([await runCli(sent.io), sent.err.text()]).toEqual([0, ""]);
+    expect(log.filter((line) => line.startsWith("POST"))).toEqual(["POST /api/threads/9001/comments"]);
+    expect(JSON.parse(sent.out.text())).toMatchObject({ source: "ed", unit: "FIT2094", number: 42 });
   });
 
   it("exits 3 with a sign-in hint when nothing is set up", async () => {
     const { io: cli, err } = io(["due"]);
     expect(await runCli(cli)).toBe(3);
-    expect(err.text()).toContain("unicorn auth");
+    expect(err.text()).toContain("unicorn auth login");
   });
 
   it("exits 3 for Worker commands until a Worker is linked", async () => {
     const { io: cli, err } = io(["changes"]);
     expect(await runCli(cli)).toBe(3);
-    expect(err.text()).toContain("unicorn auth cloud");
+    expect(err.text()).toContain("unicorn auth login worker");
   });
 
   it("saves an Ed token only after Ed accepts it, in a file only its owner reads", async () => {
     const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
     (stdin as unknown as PassThrough).end("new-token\n");
-    const { io: cli, home } = io(["auth", "ed", "--token-stdin"], { fetch: edFetch(), stdin });
+    const { io: cli, home } = io(["auth", "login", "ed", "--token-stdin"], { fetch: edFetch(), stdin });
     expect(await runCli(cli)).toBe(0);
     const path = join(home, ".config", "unicorn", "config.json");
     expect(await readConfig(path)).toEqual({ ed: { token: "new-token", region: "au" } });
@@ -167,7 +197,8 @@ describe("unicorn CLI", () => {
     const commands = io(["commands"]);
     expect(await runCli(commands.io)).toBe(0);
     const tree = JSON.parse(commands.out.text());
-    expect(tree.commands.find((command: { name: string }) => command.name === "changes").locality).toBe("cloud");
+    expect(tree.commands.find((command: { name: string }) => command.name === "changes").locality).toBe("worker");
+    for (const verb of ["submit", "reply", "ask"]) expect(tree.commands.find((command: { name: string }) => command.name === verb).mutating).toBe(true);
     expect(tree.commands.find((command: { name: string }) => command.name === "moodle").commands.find((command: { name: string }) => command.name === "submit").mutating).toBe(true);
 
     const skill = io(["skills", "generate"]);
@@ -175,6 +206,8 @@ describe("unicorn CLI", () => {
     for (const source of SOURCE_IDS) {
       for (const operation of sourceOperations(source)) expect(skill.out.text()).toContain(`unicorn ${source} ${operation.name.replaceAll("_", "-")}`);
     }
+    expect(skill.out.text()).toContain("unicorn auth login SOURCE");
+    expect(skill.out.text()).not.toMatch(/auth cloud|unicorn auth (moodle|ed|ontrack)\b/);
   });
 
   it("never prints a token in an error", async () => {
@@ -191,9 +224,135 @@ describe("unicorn CLI", () => {
     expect(toCliError(Object.assign(new Error("gone"), { code: "not_found" })).code).toBe("not_found");
   });
 
-  it("tables the one list in a result", () => {
-    expect(tableShape({ units: [{ a: 1 }], errors: [] })).toEqual({ units: [{ a: 1 }], errors: [] });
-    expect(tableShape({ due: [{ a: 1 }], total: 1 })).toEqual([{ a: 1 }]);
+  it("lays a result out as the tables a person reads", () => {
+    expect(pageShape({ due: [{ a: 1 }], total: 1 })).toEqual({ sections: [{ title: "", value: [{ a: 1 }] }], errors: [] });
+    const page = pageShape({ due: [{ a: 1 }], units: [{ b: 2 }], errors: [{ source: "moodle", error: "signed out" }] });
+    expect(page.sections.map((section) => section.title)).toEqual(["Due", "Units"]);
+    expect(page.errors).toEqual([{ source: "moodle", error: "signed out" }]);
+  });
+
+  it("prints the candidates and exits 2 when a reference is ambiguous", async () => {
+    const ambiguous = Object.assign(new Error('"a2" matches 2 activities.'), { name: "ReferenceError", code: "ambiguous", candidates: [{ id: 1, name: "Assignment 2", type: "assign" }, { id: 2, name: "A2 rubric", type: "resource" }] });
+    const failure = toCliError(ambiguous);
+    expect(failure).toBeInstanceOf(AmbiguousError);
+    expect((failure as AmbiguousError).candidates).toEqual([
+      { source: "moodle", id: 1, name: "Assignment 2", detail: "assign" },
+      { source: "moodle", id: 2, name: "A2 rubric", detail: "resource" },
+    ]);
+    expect(failure.code).toBe("usage");
+  });
+
+  it("points a sibling CLI's hint at the unicorn command", () => {
+    const failure = toCliError(Object.assign(new Error("Signed out."), { category: "auth", hint: "Run `ontrack auth login` again." }));
+    expect(failure.code).toBe("auth");
+    expect(failure.hint).toBe("Run `unicorn auth login ontrack` again.");
+  });
+
+  it("reads targets the way people type them", () => {
+    expect(splitTarget("FIT2094#42", undefined)).toEqual({ unitRef: "FIT2094", item: "#42" });
+    expect(splitTarget("FIT2094", "1.1P")).toEqual({ unitRef: "FIT2094", item: "1.1P" });
+    expect(threadNumber("#42")).toBe(42);
+    expect(threadNumber("1.1P")).toBeUndefined();
+  });
+
+  it("shows deadlines to a person as days from now", () => {
+    const rows = dueTable([{ due: "2026-12-11T06:00:00.000Z", unit: "FIT2094", name: "A2", source: "moodle" }], new Date("2026-12-10T06:00:00Z"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ in: "1d", unit: "FIT2094", name: "A2", source: "moodle" });
+  });
+});
+
+function workerFetch(build: (path: string) => McpServer, seen: string[] = []) {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    seen.push(`${request.method} ${url.pathname} ${request.headers.get("authorization") ?? ""}`);
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true, sessionIdGenerator: undefined });
+    await build(url.pathname).connect(transport);
+    return transport.handleRequest(request);
+  }) as typeof fetch;
+}
+
+const WORKER_ENV = { UNICORN_URL: "https://unicorn.example.workers.dev", UNICORN_TOKEN: "door-token", UNICORN_ADMIN_TOKEN: "admin-token" };
+
+function settingsWorker(state: { settings: AppSettings }) {
+  return () => {
+    const server = new McpServer({ name: "test", version: "1" });
+    registerSettingsTools(server, {
+      settings: { get: async () => state.settings, save: async (next) => void (state.settings = next) },
+      isValidTimeZone,
+      listSources: async (settings) =>
+        (["moodle", "edstem"] as const).map((id) => ({ id, label: id, configured: id === "moodle", enabled: !settings.disabledSources.some((entry) => entry === id), lastSyncAt: null, lastError: null })),
+    });
+    return server;
+  };
+}
+
+describe("your unicorn", () => {
+  it("saves a memory through the Door with the store, unit and importance the flags name", async () => {
+    const calls: unknown[] = [];
+    const seen: string[] = [];
+    const door = () => {
+      const server = new McpServer({ name: "test", version: "1" });
+      server.registerTool("memory", { inputSchema: { target: z.string(), operations: z.array(z.record(z.string(), z.unknown())), reason: z.string().optional() } }, async (args) => {
+        calls.push(args);
+        return { content: [{ type: "text" as const, text: "Saved m_1a2b3c4d." }] };
+      });
+      return server;
+    };
+    const { io: cli } = io(["memory", "add", "FIT2094 exam is closed book", "--unit", "fit2094", "--importance", "5"], { fetch: workerFetch(door, seen) });
+    cli.env = { ...cli.env, ...WORKER_ENV };
+    expect(await runCli(cli)).toBe(0);
+    expect(calls).toEqual([{ target: "notes", operations: [{ action: "add", content: "FIT2094 exam is closed book", course: "FIT2094", importance: 5 }], reason: "added from the unicorn CLI" }]);
+    expect(new Set(seen.map((line) => line.split(" ").slice(1).join(" ")))).toEqual(new Set(["/mcp Bearer door-token"]));
+  });
+
+  it("reads and changes settings on the operator surface with the admin token", async () => {
+    const state = { settings: { ...DEFAULT_SETTINGS } };
+    const seen: string[] = [];
+    const set = io(["settings", "set", "timezone", "Australia/Melbourne"], { fetch: workerFetch(settingsWorker(state), seen) });
+    set.io.env = { ...set.io.env, ...WORKER_ENV };
+    expect(await runCli(set.io)).toBe(0);
+    expect(state.settings.timezone).toBe("Australia/Melbourne");
+    expect(new Set(seen.map((line) => line.split(" ").slice(1).join(" ")))).toEqual(new Set(["/mcp/admin Bearer admin-token"]));
+
+    const bad = io(["settings", "set", "timezone", "Mars/Olympus"], { fetch: workerFetch(settingsWorker(state)) });
+    bad.io.env = { ...bad.io.env, ...WORKER_ENV };
+    expect(await runCli(bad.io)).toBe(5);
+    expect(state.settings.timezone).toBe("Australia/Melbourne");
+  });
+
+  it("pauses and resumes a source, and refuses one it does not know", async () => {
+    const state = { settings: { ...DEFAULT_SETTINGS } };
+    const run = async (...argv: string[]) => {
+      const cli = io(argv, { fetch: workerFetch(settingsWorker(state)) });
+      cli.io.env = { ...cli.io.env, ...WORKER_ENV };
+      return { code: await runCli(cli.io), out: cli.out.text(), err: cli.err.text() };
+    };
+    expect((await run("sources", "disable", "edstem")).code).toBe(0);
+    expect(state.settings.disabledSources).toEqual(["edstem"]);
+    const listed = await run("sources");
+    expect(JSON.parse(listed.out).sources.map((source: { id: string; enabled: boolean }) => [source.id, source.enabled])).toEqual([["moodle", true], ["edstem", false]]);
+    expect((await run("sources", "enable", "edstem")).code).toBe(0);
+    expect(state.settings.disabledSources).toEqual([]);
+    const unknown = await run("sources", "disable", "nope");
+    expect(unknown.code).toBe(5);
+    expect(unknown.err).toContain("moodle, edstem");
+  });
+
+  it("asks for the admin token before changing the Worker", async () => {
+    const { io: cli, err } = io(["sync"]);
+    cli.env = { ...cli.env, UNICORN_URL: WORKER_ENV.UNICORN_URL, UNICORN_TOKEN: "door-token" };
+    expect(await runCli(cli)).toBe(3);
+    expect(err.text()).toContain("unicorn auth login worker --admin");
+  });
+
+  it("checks a setting before it leaves this machine", () => {
+    expect(settingChange("retention-days", "365")).toEqual({ retentionDays: 365 });
+    expect(settingChange("sync", "off")).toEqual({ syncEnabled: false });
+    expect(() => settingChange("retention-days", "3")).toThrow(/7 to 3650/);
+    expect(() => settingChange("colour", "red")).toThrow(/Unknown setting/);
   });
 });
 
@@ -206,6 +365,15 @@ describe("file results", () => {
     const slide = await saveFileResult({ name: "../../week 1.txt", blob: Buffer.from("hi").toString("base64"), bytes: 2, mimeType: "text/plain" }, dir);
     expect(slide!.saved).toBe(join(dir, "week 1.txt"));
     expect(await saveFileResult({ units: [] }, dir)).toBeUndefined();
+  });
+
+  it("keeps a file that is already there unless told to replace it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "unicorn-files-"));
+    await saveFile({ name: "a.txt", bytes: Buffer.from("one") }, dir);
+    await expect(saveFile({ name: "a.txt", bytes: Buffer.from("two") }, dir)).rejects.toThrow(/already exists/);
+    expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("one");
+    await saveFile({ name: "a.txt", bytes: Buffer.from("two") }, dir, { force: true });
+    expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("two");
   });
 });
 

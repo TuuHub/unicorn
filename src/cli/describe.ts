@@ -13,7 +13,7 @@ export interface CommandNode {
   arguments?: { name: string; required: boolean; variadic: boolean; description?: string }[];
   options?: { flags: string; description?: string; required?: true; choices?: readonly string[] }[];
   mutating?: true;
-  locality?: "local" | "cloud" | "local+cloud";
+  locality?: "local" | "worker" | "local+worker";
   commands?: CommandNode[];
 }
 
@@ -25,7 +25,9 @@ export interface ProgramNode {
   commands: CommandNode[];
 }
 
-const CLOUD = new Set(["changes", "briefs", "memory", "cloud"]);
+/** Commands that run on the student's Worker; the rest run on this machine. */
+const WORKER = new Set(["sync", "changes", "briefs", "memory", "plan", "settings", "sources", "open", "worker"]);
+const BOTH = new Set(["status", "setup"]);
 
 export function describeProgram(program: Command): ProgramNode {
   return {
@@ -56,7 +58,7 @@ function describe(command: Command, top: boolean): CommandNode {
     }));
   if (options.length) node.options = options;
   if (isMutating(command)) node.mutating = true;
-  if (top) node.locality = CLOUD.has(command.name()) ? "cloud" : command.name() === "setup" ? "local+cloud" : "local";
+  if (top) node.locality = WORKER.has(command.name()) ? "worker" : BOTH.has(command.name()) ? "local+worker" : "local";
   const children = command.commands.filter((child) => child.name() !== "help").map((child) => describe(child, false));
   if (children.length) node.commands = children;
   return node;
@@ -67,14 +69,16 @@ export function renderUnicornSkill(program: ProgramNode): string {
   const lines = [
     "---",
     "name: unicorn",
-    "description: Reads and acts on a university student's Moodle, Ed Discussion and OnTrack from one CLI, and reads the memory and change feed in their unicorn Worker. Use when the user asks what is due, about a unit (e.g. FIT2094), grades, announcements, forum threads, OnTrack tasks, what changed, or to submit or download coursework.",
+    "description: Reads and acts on a university student's Moodle, Ed Discussion and OnTrack from one CLI, and manages the memory, change feed and sync of their unicorn Worker. Use when the user asks what is due, about a unit (e.g. FIT2094), grades, announcements, forum threads, OnTrack tasks, what changed, to submit or download coursework, to reply on a forum, or to remember something.",
     "---",
     "",
     "# unicorn",
     "",
-    `\`unicorn\` ${program.version} runs every Moodle, Ed and OnTrack Operation on this machine, and reaches the student's Worker for memory and history. Output is JSON when piped, so read it directly.`,
+    `\`unicorn\` ${program.version} runs every Moodle, Ed and OnTrack Operation on this machine, and reaches the student's Worker for memory, history and sync. Output is JSON when piped, so read it directly.`,
     "",
     "## What people say, what to run",
+    "",
+    "Name the unit by its code; unicorn finds which source holds the thing.",
     "",
     "| They say | Run |",
     "| --- | --- |",
@@ -83,14 +87,24 @@ export function renderUnicornSkill(program: ProgramNode): string {
     "| tell me about FIT2094 | `unicorn FIT2094` |",
     "| my marks / grades | `unicorn grades [UNIT]` |",
     "| announcements / news | `unicorn news [UNIT]` |",
+    "| what's on the forum | `unicorn threads [UNIT]` |",
     "| find the week 5 slides / the thread about X | `unicorn find \"QUERY\" [UNIT]` |",
+    "| read thread 42 / task 1.1P / that activity | `unicorn read UNIT#42`, `unicorn read UNIT 1.1P` |",
+    "| hand in my report | `unicorn submit UNIT TASK FILE... --dry-run`, then `--yes` |",
+    "| get the task sheet / the slides | `unicorn download UNIT [ITEM] --to DIR` |",
+    "| reply to that thread / tell my tutor | `unicorn reply UNIT#42 -m \"TEXT\"`, `unicorn reply UNIT TASK -m \"TEXT\"` |",
+    "| ask on the forum | `unicorn ask UNIT \"TITLE\" -m \"TEXT\"` |",
     "| what changed since Monday | `unicorn changes --since YYYY-MM-DD` |",
-    "| what do you remember about me | `unicorn memory` |",
+    "| what do you remember about me | `unicorn memory`, `unicorn memory search \"QUERY\"` |",
+    "| remember that ... | `unicorn memory add \"FACT\" [--unit UNIT]` |",
+    "| that's wrong, forget it | `unicorn memory forget ID` |",
     "| digests / summaries | `unicorn briefs` |",
+    "| refresh / sync now | `unicorn sync` |",
+    "| is everything working | `unicorn status` |",
     "",
     "## Every source Operation",
     "",
-    "Each source's full catalog is mounted under its namespace. Arguments and flags come from the Operation's input schema; `unicorn <source> <command> --help` shows them.",
+    "Each source's full catalog is mounted under its namespace. Arguments and flags come from the Operation's input schema; `unicorn SOURCE COMMAND --help` shows them.",
     "",
   ];
   for (const source of SOURCE_IDS) {
@@ -104,20 +118,19 @@ export function renderUnicornSkill(program: ProgramNode): string {
   lines.push(
     "## Rules",
     "",
-    "- A command marked as writing changes something other people can see. Run it with `--dry-run` first, show the user the plan, and only add `--yes` after they agree.",
-    "- When a result has `ambiguous: true`, show the `candidates` and ask which one; never pick for the user.",
+    "- A command marked as writing changes something other people can see. Run it with `--dry-run` first, show the user the plan, and only add `--yes` after they agree. Without `--yes` a write from a pipe exits 2 and changes nothing.",
+    "- When a result has `ambiguous: true` (exit 2), show the `candidates` and ask which one; never pick for the user.",
     "- A result with `errors` still holds the sources that answered; tell the user which source failed.",
-    "- Exit code 3 means a source needs signing in: tell the user to run `unicorn auth <source>`; never ask for their password.",
-    "- `changes`, `briefs` and `memory` need a linked Worker (`unicorn auth cloud`).",
+    "- Exit code 3 means a source needs signing in: tell the user to run `unicorn auth login SOURCE`; never ask for their password.",
+    "- `status`, `sync`, `changes`, `briefs`, `memory`, `plan`, `settings` and `sources` need a linked Worker (`unicorn auth login worker`). Sync, settings and sources also need its admin token (`unicorn auth login worker --admin`).",
+    "- Downloads never replace a file unless `--force` is given.",
     "",
     "## Setup",
     "",
     "```sh",
     "npm install -g @tuuhub/unicorn",
-    "unicorn auth moodle --url https://your.moodle.site",
-    "unicorn auth ed",
-    "unicorn auth ontrack --url https://your.ontrack.site",
-    "unicorn auth status",
+    "unicorn auth login   # pick Moodle, Ed, OnTrack or your Worker",
+    "unicorn auth status --check",
     "```",
     "",
     "`unicorn commands` prints the full command tree as JSON.",
