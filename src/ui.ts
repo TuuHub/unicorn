@@ -214,31 +214,30 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
 .bare>.brand{margin:0 0 24px -8px}
 .bare .sub{margin-bottom:24px}
-/* The door: the horn hangs in a black figure, like a picture in a frame, and the form sits beside
-   it on the plain page. Ink on white (or white on near-black), no tinted backgrounds; the only
-   colour on the page is the artwork. */
+/* The door: the horn is set in ASCII on the page itself, with ASCII rain falling across the whole
+   page (src/horn.ts draws both on one fixed canvas). The form sits on the plain page; the rain
+   gives way around it. Ink on white (or white on near-black); the only colour is the horn. */
 .door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh;background:var(--bg);
 --bg:#fff;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.12);--separator:rgb(0 0 0/.07);
 --accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);
 --paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
 @media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
-.door-night{position:relative;overflow:hidden;margin:12px;border-radius:22px;background:#030304;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;min-height:calc(100vh - 24px);min-height:calc(100dvh - 24px);isolation:isolate;box-shadow:0 1px 2px rgb(0 0 0/.06),0 18px 40px -18px rgb(0 0 0/.35)}
-.door-night canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s ease-out;cursor:grab;touch-action:pan-y;z-index:-2}
-.door-night canvas:active{cursor:grabbing}
-.door-night.is-live canvas{opacity:1}
-.horn-fallback{position:absolute;inset:0 0 60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;z-index:-1;pointer-events:none}
-.door-night.is-live .horn-fallback{opacity:0}
-.door-hint{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:12px;margin:0;padding:20px 24px;font:11px/1.4 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:rgb(255 255 255/.38);pointer-events:none;opacity:0;transition:opacity .9s ease-out .6s}
-.door-night.is-live .door-hint{opacity:1}
+.door-rain{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity .6s ease-out}
+.door.is-live .door-rain{opacity:1}
+.door-art{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;min-height:100vh;min-height:100dvh;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.door-art:active{cursor:grabbing}
+.horn-fallback{position:absolute;inset:60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
+.door.is-live .horn-fallback{opacity:0}
 .horn-mark{width:min(52%,300px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:18px 24px 20px;color:rgb(255 255 255/.5);font-size:13px}
-.door-foot a{color:rgb(255 255 255/.7);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
-.door-foot a:hover{color:#fff}
+.door-hint{display:flex;justify-content:space-between;gap:12px;margin:0;padding:24px 28px;font:11px/1.4 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:var(--faint);pointer-events:none}
+.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:20px 28px 24px;color:var(--faint);font-size:13px}
+.door-foot a{color:var(--muted);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
+.door-foot a:hover{color:var(--fg)}
 .door-foot .i{width:13px;height:13px}
 .door-links{display:inline-flex;gap:16px}
-.door-form{display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
+.door-form{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
 .door-form>.inner{width:100%;max-width:400px;margin:0 auto}
 .door-form h1{font-size:clamp(36px,3.6vw,48px);line-height:1.02;font-weight:600;letter-spacing:-.045em}
 .door-form .sub{margin:14px 0 32px;font-size:16px;line-height:25px;color:var(--muted)}
@@ -249,7 +248,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .door-form code{background:var(--default);color:var(--fg-2)}
 .door-form button,.door-form .button{border-radius:10px}
 .door-form button.lg,.door-form .button.lg{height:44px;font-size:15px;font-weight:500}
-@media (max-width:900px){.door{display:block}.door-night{margin:10px;min-height:min(42vh,360px);border-radius:20px}.door-form{padding:28px 20px 36px}}
+@media (max-width:900px){.door{display:block}.door-art{min-height:min(48vh,400px)}.door-hint{padding:18px 20px}.door-foot{padding:12px 20px}.door-form{padding:20px 20px 40px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
@@ -519,10 +518,10 @@ export function renderPage(options: PageOptions): string {
     return `${head(options.title)}
 <body>
   <div class="door">
-    <section class="door-night" data-horn aria-label="About unicorn">
-      <canvas aria-hidden="true"></canvas>
+    <canvas class="door-rain" aria-hidden="true"></canvas>
+    <section class="door-art" data-horn aria-label="About unicorn">
+      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>move to shine · drag to spin · click for a wave</span></p>
       <div class="horn-fallback">${HORN_FALLBACK}</div>
-      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>drag to spin · click for a wave</span></p>
       <div class="door-foot">
         <span>${options.actions ?? ""}</span>
         <span class="door-links"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a></span>
