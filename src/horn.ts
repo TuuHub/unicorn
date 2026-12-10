@@ -446,7 +446,10 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
         // it is not even: it drifts outward, slowly, like dust in a beam
         var along = vx * bdx + vy * bdy, across = vx * -bdy + vy * bdx;
         I *= 0.5 + 0.75 * noise(along * 0.011 - flow, across * 0.03 + 40);
-        I *= (1 - Math.min(1, l / TH)) * shelter(pxx, py, list);
+        // clear of the horn's edge only: the faint glow around it (and everywhere else in the art
+        // column) must not dim the light, or the column's edge shows up as a seam in the beam
+        var e = Math.max(0, Math.min(1, (l - 0.16) / (TH - 0.16)));
+        I *= (1 - e * e * (3 - 2 * e)) * shelter(pxx, py, list);
         var lvl = Math.floor(I * L + grain[i] * 0.9);
         if (lvl < 1) continue;
         litBuf[Math.min(LA.length - 1, Math.floor(I * LA.length))][x] = LRAMP.charAt(Math.min(L, lvl)); anyL = true;
