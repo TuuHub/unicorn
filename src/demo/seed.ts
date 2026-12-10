@@ -31,6 +31,7 @@ export const DEMO_TABLES = [
   "activity_log",
   "agent_notes",
   "memory_history",
+  "memory_evidence",
   "memory_items",
   "memory_stores",
   "notification_outbox",

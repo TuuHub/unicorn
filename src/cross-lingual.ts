@@ -81,7 +81,7 @@ export const ACADEMIC_CONCEPTS: ConceptRule[] = [
   },
   {
     id: "submission",
-    en: /\b(submissions?|submit(?:ted|ting|s)?|turn\s+in|hand\s+in|upload(?:ed|ing)?|knitted)\b/i,
+    en: /\b(submissions?|submit(?:ted|ting|s)?|turn\s+in|hand\s+in|upload(?:ed|ing)?)\b/i,
     nonEn: ["提交", "上交", "交作业", "交作業", "上传", "上傳", "提出", "アップロード", "제출", "업로드", "abgabe"],
     ftsEn: ["submission", "submit", "upload"],
     specificity: 1.0,
@@ -214,7 +214,7 @@ export const ACADEMIC_CONCEPTS: ConceptRule[] = [
   },
   {
     id: "study_partner",
-    en: /\b(study[- ]?budd(?:y|ies)|study[- ]?partners?|tutorial\s+partners?|lab\s+partners?|teammates?|group\s+(?:members?|partners?|assignment|project)|studies?\s+(?:[a-z]{2,5}\d{3,4}[a-z]?\s+)?with\b)/i,
+    en: /\b(study[- ]?budd(?:y|ies)|study[- ]?partners?|tutorial\s+partners?|lab\s+partners?|teammates?|group\s+(?:members?|partners?|assignment|project))\b/i,
     nonEn: ["队友", "隊友", "搭档", "搭檔", "学习搭子", "學習搭子", "同伴", "伙伴", "夥伴", "小组作业", "小組作業", "一起学", "一起學", "パートナー", "バディ", "ペア", "チームメイト", "グループ課題", "파트너", "팀원", "스터디", "버디", "조원", "짝"],
     ftsEn: ["partner", "team", "group"],
     specificity: 1.35,
@@ -326,7 +326,7 @@ export const ACADEMIC_CONCEPTS: ConceptRule[] = [
   },
   {
     id: "algorithm",
-    en: /\b(algorithms?|dynamic\s+programming|recurrence|graphs?|bellman-?ford|dijkstra|complexity|big-?o|induction|memo\s+table)\b/i,
+    en: /\b(algorithms?|dynamic\s+programming|recurrence|graphs?|bellman-?ford|dijkstra|complexity|big-?o|induction)\b/i,
     nonEn: ["算法", "演算法", "动态规划", "動態規劃", "递推", "遞推", "图论", "圖論", "复杂度", "複雜度", "アルゴリズム", "動的計画法", "알고리즘", "동적계획법"],
     ftsEn: ["algorithm", "dp", "graph", "complexity", "recurrence"],
     specificity: 1.3,

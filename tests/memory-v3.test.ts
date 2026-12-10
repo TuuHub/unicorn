@@ -72,10 +72,31 @@ describe("the snapshot", () => {
       note("m_00000003", "Ask about FIT3171 extension", { expiresAt: "2026-11-01" }),
       note("m_00000004", "FIT2004 exam closed book", { course: "FIT2004", importance: 5 }),
     ];
-    const ranked = rankNotes(items, NOW, 130, { focus: ["MAT1830"] });
+    const ranked = rankNotes(items, NOW, 32, { focus: ["MAT1830"] });
     expect(ranked.shown.map((item) => item.id)).toEqual(["m_00000002", "m_00000004"]);
     expect(ranked.hidden).toBe(1);
     expect(ranked.expired.map((item) => item.id)).toEqual(["m_00000003"]);
+  });
+
+  it("shows every live note while they fit the default budget", () => {
+    const items = Array.from({ length: 190 }, (_, index) =>
+      note(`m_${String(index + 10).padStart(8, "0")}`, `Standing preference number ${index}: keeps lecture notes in Obsidian, one vault per unit`),
+    );
+    const ranked = rankNotes(items, NOW, MEMORY_TARGETS.notes.snapshotTokens!);
+    expect(ranked.hidden).toBe(0);
+    expect(ranked.shown).toHaveLength(190);
+  });
+
+  it("past the budget, keeps live follow-ups and undated preferences over old dated trivia", () => {
+    const old = { updatedAt: "2026-08-01T00:00:00.000Z", createdAt: "2026-08-01T00:00:00.000Z" };
+    const items = [
+      note("m_00000001", "2026-08-01: printer on level 2 was broken", old),
+      note("m_00000002", "Writes MAT1830 work in LaTeX on Overleaf", old),
+      note("m_00000003", "Waiting on special consideration reply", { expiresAt: "2026-12-20" }),
+    ];
+    const ranked = rankNotes(items, NOW, 36);
+    expect(ranked.shown.map((item) => item.id)).toEqual(["m_00000002", "m_00000003"]);
+    expect(ranked.hidden).toBe(1);
   });
 });
 
@@ -146,6 +167,25 @@ describe("door, against D1", () => {
     expect(text(await client.callTool({ name: "get_memory", arguments: {} }))).toContain("MAY BE STALE");
   });
 
+  it("course() lists every note about the unit, also when the unit has no synced data", async () => {
+    const db = await createTestDb();
+    const memory = new D1MemoryStore(db, () => NOW);
+    const operations = [
+      { action: "add" as const, content: "FIT3171 group meets Friday 8pm on Discord" },
+      { action: "add" as const, content: "FIT3171 tutor wants ERDs drawn in draw.io" },
+      { action: "add" as const, content: "FIT3171 A3 partner is Alex" },
+      { action: "add" as const, content: "FIT3171 lab 5 solutions are on the shared drive" },
+      { action: "add" as const, content: "MAT1830 work goes in LaTeX on Overleaf" },
+    ];
+    await writeMemory(memory, "notes", operations, { now: NOW });
+    const client = await connect(db);
+    const course = text(await client.callTool({ name: "course", arguments: { code: "fit3171" } }));
+    expect(course).toContain('No course matches "fit3171"');
+    expect(course).toContain("## Relevant memory (all 4 for FIT3171)");
+    expect(course).toContain("Friday 8pm");
+    expect(course).not.toContain("Overleaf");
+  });
+
   it("feeds the consolidate playbook stale entries, expired follow-ups and look-alike clusters", async () => {
     const db = await createTestDb();
     const memory = new D1MemoryStore(db, () => NOW);
@@ -166,5 +206,46 @@ describe("door, against D1", () => {
     expect(data.clusters).toHaveLength(1);
     expect(data.clusters[0]).toHaveLength(2);
     expect(data.expired.map((entry) => entry.content)).toEqual(["Email the unit chair about MAT1830"]);
+  });
+});
+
+describe("whole-store rewrites keep ids honest (v5 fixes)", () => {
+  it("a rule remember adds does not inherit the id, unit or evidence of the rule it pushed out", async () => {
+    const { D1MemoryStore: Store } = await import("../src/memory");
+    const { recordCorrection } = await import("../src/corrections");
+    const { createTestDb } = await import("./support/sqlite-d1");
+    const db = await createTestDb();
+    const store = new Store(db, () => new Date("2026-12-09T05:00:00.000Z"));
+    // Fill CORRECTIONS close to its 1,400-character share.
+    for (let index = 0; index < 9; index += 1) {
+      await recordCorrection(store, `FIT2004 rule number ${index}: ${"keep this wording exactly as the student said it ".repeat(3)}`, new Date(`2026-11-0${index + 1}T00:00:00.000Z`));
+    }
+    const before = await store.items("corrections");
+    const oldest = before[0]!;
+    const moved: string[] = [];
+    await expect(recordCorrection(store, `COMP1511 labs are optional; ${"only the weekly quizzes in COMP1511 are practice and never count ".repeat(2)}`, new Date("2026-12-09T05:00:00.000Z"), { onMoved: (rules) => moved.push(...rules) })).resolves.toBe("saved");
+
+    const after = await store.items("corrections");
+    const added = after.find((item) => item.content.includes("COMP1511 labs are optional"))!;
+    expect(before.map((item) => item.id)).not.toContain(added.id);
+    expect(added.course).toBe("COMP1511");
+    expect(after.map((item) => item.id)).not.toContain(oldest.id);
+
+    // The pushed-out rule is not lost: it is a pinned note now.
+    expect(moved.length).toBeGreaterThan(0);
+    const notes = await store.items("notes");
+    const rescued = notes.find((item) => item.content.includes("FIT2004 rule number 0"))!;
+    expect(rescued.importance).toBe(5);
+    expect(rescued.content).toMatch(/^Standing rule \(said 2026-11-01, moved from CORRECTIONS/);
+  });
+
+  it("an edited entry keeps its id only while most of its words survive", async () => {
+    const { matchDrafts } = await import("../src/memory");
+    const item = (id: string, content: string, position: number) => ({ id, content, position }) as never;
+    const current = [item("a", "FIT2004 Algorithms and data structures, S2 2026, active", 0), item("b", "MAT1830 Discrete mathematics, S2 2026, active", 1)];
+    expect(matchDrafts(current, ["FIT2004 Algorithms and data structures, S2 2026, finished", "FIT3171 Databases, S2 2026, active"])).toEqual([
+      { id: "a", content: "FIT2004 Algorithms and data structures, S2 2026, finished" },
+      { content: "FIT3171 Databases, S2 2026, active" },
+    ]);
   });
 });

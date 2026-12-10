@@ -1,4 +1,5 @@
-// Controlled A/B/C Benchmark: Memory v2 (baseline) vs PR #14 Memory v3 vs Proposed v3.5 (Zero-LLM fixes).
+// Memory retrieval benchmark: v2 (no search, baseline) vs the shipped memory store ("current") vs
+// the v3.5 reference ranker in metrics.ts (never shipped), plus a held-out set nobody tuned against.
 //
 // Runs all 7 evaluation dimensions against the real SQLite/D1 schema and MCP Door:
 //   1. Retrieval Quality (Recall@1, Recall@3, Recall@5, MRR, NDCG@5, Abstention) across 7 query strata
@@ -6,7 +7,8 @@
 //   3. Write-Time Dedup (`similarTo`) & Sleep-Time Clustering (`consolidate`) Precision/Recall/F1
 //   4. Evidence-Driven Staleness Accuracy (TP / FP / FN including flap & metadata-edit edge cases)
 //   5. `touch` Feedback-Loop Stability (30-day Hebbian runaway simulation)
-//   6. Token Footprint & KV-Cache Stability across N = 10, 50, 100, 200 entries
+//   6. Token Footprint across N = 10, 50, 100, 200 entries, and whether memory survives clients
+//      that cut server instructions short
 //   7. SQL Query Count & Wall-Clock Latency Scaling (N = 10, 50, 100, 200)
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -28,6 +30,7 @@ import {
   DEDUP_PAIRS,
   FOCUS_COURSES,
   MEMORY_EVAL_NOW,
+  HELDOUT_CASES,
   RETRIEVAL_CASES,
   type QueryStratum,
 } from "../cases/memory";
@@ -45,6 +48,9 @@ import {
   wrapCountingD1,
 } from "./metrics";
 import { seedMemoryWorld } from "./seed";
+
+// The pre-v6 NOTES snapshot budget in characters, kept to compare the older rankers against.
+const LEGACY_NOTES_CHARS = 2200;
 
 function pct(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
@@ -70,13 +76,13 @@ async function benchRetrieval() {
   }
   let v2Chars = 0;
   for (const item of v2Notes) {
-    if (v2Chars + item.content.length + 3 > MEMORY_TARGETS.notes.limit) break;
+    if (v2Chars + item.content.length + 3 > LEGACY_NOTES_CHARS) break;
     v2InContext.add(item.id);
     v2Chars += item.content.length + 3;
   }
 
   // PR #14 v3 snapshot coverage (before calling memory_search)
-  const v3Snapshot = rankNotes(v2Notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+  const v3Snapshot = rankNotes(v2Notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
   const v3InSnapshot = new Set<string>([...v2InContext]);
   for (const item of v2Notes) v3InSnapshot.delete(item.id);
   for (const item of v3Snapshot.shown) v3InSnapshot.add(item.id);
@@ -194,13 +200,13 @@ async function benchSnapshot() {
     let v2Fit = 0;
     let v2Acc = 0;
     for (const item of notesView.items) {
-      if (v2Acc + item.content.length + 3 > MEMORY_TARGETS.notes.limit) break;
+      if (v2Acc + item.content.length + 3 > LEGACY_NOTES_CHARS) break;
       v2Fit += 1;
       v2Acc += item.content.length + 3;
     }
 
     // PR #14 v3 snapshot
-    const v3Ranked = rankNotes(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+    const v3Ranked = rankNotes(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
     const v3FullSnapshot = renderMemorySnapshot(views, MEMORY_EVAL_NOW, [], { focus: [...FOCUS_COURSES] });
     const v3NotesBlock = v3FullSnapshot.split("\n\n").find((b) => b.startsWith("NOTES"))!;
 
@@ -212,7 +218,7 @@ async function benchSnapshot() {
     const clashFocusV3 = shownIdsV3.has(world.keyToId.get("n_lab_clash")!);
 
     // Proposed v3.5 snapshot
-    const v35Ranked = rankNotesV35(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+    const v35Ranked = rankNotesV35(notesView.items, MEMORY_EVAL_NOW, LEGACY_NOTES_CHARS, { focus: [...FOCUS_COURSES] });
     const shownIdsV35 = new Set(v35Ranked.shown.map((i) => i.id));
     const v35CritSurvived = criticalIds.filter((id) => shownIdsV35.has(id)).length;
     const dssSurvivedV35 = shownIdsV35.has(world.keyToId.get("n_dss_reminder")!);
@@ -228,7 +234,7 @@ async function benchSnapshot() {
         hidden: v3Ranked.hidden,
         expiredListed: v3Ranked.expired.length,
         notesBlockChars: v3NotesBlock.length,
-        budgetOverflowPct: ((v3NotesBlock.length - MEMORY_TARGETS.notes.limit) / MEMORY_TARGETS.notes.limit) * 100,
+        budgetOverflowPct: ((estimateTokens(v3NotesBlock) - MEMORY_TARGETS.notes.snapshotTokens!) / MEMORY_TARGETS.notes.snapshotTokens!) * 100,
         notesBlockTokens: estimateTokens(v3NotesBlock),
         fullSnapshotTokens: estimateTokens(v3FullSnapshot),
         criticalSurvival: `${v3CritSurvived}/${criticalIds.length}`,
@@ -239,7 +245,7 @@ async function benchSnapshot() {
       v35: {
         shown: v35Ranked.shown.length,
         renderedChars: v35Ranked.renderedChars,
-        budgetOverflowPct: ((v35Ranked.renderedChars - MEMORY_TARGETS.notes.limit) / MEMORY_TARGETS.notes.limit) * 100,
+        budgetOverflowPct: ((v35Ranked.renderedChars - LEGACY_NOTES_CHARS) / LEGACY_NOTES_CHARS) * 100,
         renderedTokens: v35Ranked.renderedTokens,
         criticalSurvival: `${v35CritSurvived}/${criticalIds.length}`,
         dssNoteSurvived: dssSurvivedV35,
@@ -430,7 +436,7 @@ async function benchTouchFeedbackLoop() {
   // Check if trivial note `n_fresh_3171_5` ("tutor likes blue pens", imp=1) or distractors got reinforced
   const bluePens = finalNotes.find((i) => i.id === world.keyToId.get("n_fresh_3171_5"))!;
   const dssNote = finalNotes.find((i) => i.id === world.keyToId.get("n_dss_reminder"))!;
-  const rankedAfter30d = rankNotes(finalNotes, clock, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+  const rankedAfter30d = rankNotes(finalNotes, clock, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
   const shownAfter30d = new Set(rankedAfter30d.shown.map((i) => i.id));
 
   return {
@@ -475,10 +481,10 @@ async function benchScalingAndTokens() {
     const initMs = performance.now() - tInit;
     const initQueries = counter.stats();
 
-    // Check KV-cache stability across 1 minute
-    const door2 = await world.connectDoor(() => new Date(MEMORY_EVAL_NOW.getTime() + 60_000));
-    const kvCacheStableAcrossMinutes = door1.instructions === door2.instructions;
-    await door2.close();
+    // Claude Code keeps the first 2,048 characters of server instructions and OpenAI asks for the
+    // key points in 512: the pointer to get_memory({snapshot:true}) must sit inside that.
+    const instructionsChars = door1.instructions.length;
+    const memoryReachableWhenCut = door1.instructions.slice(0, 512).includes("get_memory({snapshot:true})");
 
     // 2. get_memory
     counter.reset();
@@ -526,7 +532,8 @@ async function benchScalingAndTokens() {
     rows.push({
       label: cfg.label,
       notes: noteCount,
-      kvCacheStableAcrossMinutes,
+      instructionsChars,
+      memoryReachableWhenCut,
       init: { ms: Number(initMs.toFixed(2)), sqlReads: initQueries.reads, tokens: estimateTokens(door1.instructions) },
       getMemory: { ms: Number(getMemMs.toFixed(2)), sqlReads: getMemQueries.reads, chars: getMemText.length, tokens: estimateTokens(getMemText) },
       memoryAdd: { ms: Number(addMs.toFixed(2)), sqlTotal: addQueries.statements, chars: addText.length, tokens: estimateTokens(addText) },
@@ -537,10 +544,29 @@ async function benchScalingAndTokens() {
   return rows;
 }
 
+// --- Benchmark 1b: Held-out retrieval (never used to tune the glossary or the scorer) ---------
+
+export async function benchHeldOut() {
+  const world = await seedMemoryWorld();
+  const score = async (withPhrasings: boolean) => {
+    const rows: Array<{ id: string; query: string; hit1: number; hit5: number; mrr: number; top: string | null }> = [];
+    for (const tc of HELDOUT_CASES) {
+      const relIds = new Set(tc.expectedKeys.map((k) => world.keyToId.get(k)!).filter(Boolean));
+      const hits = await world.memory.search(tc.query, { limit: 8, ...(withPhrasings ? { queries: tc.phrasings } : {}) });
+      const ids = hits.map((hit) => hit.item.id);
+      rows.push({ id: tc.id, query: tc.query, hit1: hitAtK(ids, relIds, 1), hit5: hitAtK(ids, relIds, 5), mrr: mrr(ids, relIds), top: ids[0] ? world.idToKey.get(ids[0]) ?? ids[0] : null });
+    }
+    const avg = (fn: (row: (typeof rows)[number]) => number) => rows.reduce((sum, row) => sum + fn(row), 0) / rows.length;
+    return { rows, hit1: avg((row) => row.hit1), hit5: avg((row) => row.hit5), mrr: avg((row) => row.mrr) };
+  };
+  return { n: HELDOUT_CASES.length, queryOnly: await score(false), withAgentPhrasings: await score(true) };
+}
+
 // --- Main Runner & Report Generator ----------------------------------------------------------
 
 async function main() {
   const retrieval = await benchRetrieval();
+  const heldOut = await benchHeldOut();
   const snapshot = await benchSnapshot();
   const dedup = await benchDedup();
   const staleness = await benchStaleness();
@@ -550,6 +576,7 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     retrieval,
+    heldOut,
     snapshot,
     dedup,
     staleness,
@@ -558,11 +585,11 @@ async function main() {
   };
 
   const md: string[] = [
-    "# Memory v3 (PR #14) Empirical Evaluation & A/B/C Benchmark",
+    "# Memory retrieval benchmark (current store vs v2 and the v3.5 reference ranker)",
     "",
     "## 1. Retrieval Quality (32 Bilingual Queries across 7 Strata)",
     "",
-    `| Metric | Memory v2 (No Search) | PR #14 Memory v3 | Proposed v3.5 (Zero-LLM Fix) | Delta (v3.5 vs v3) |`,
+    `| Metric | Memory v2 (No Search) | Current (shipped) | v3.5 reference (not shipped) | Delta (v3.5 vs current) |`,
     `| --- | ---: | ---: | ---: | ---: |`,
     `| Overall Hit@1 | – | ${pct(retrieval.overall.v3.hit1)} | **${pct(retrieval.overall.v35.hit1)}** | +${((retrieval.overall.v35.hit1 - retrieval.overall.v3.hit1) * 100).toFixed(1)}pp |`,
     `| Overall Hit@3 | – | ${pct(retrieval.overall.v3.hit3)} | **${pct(retrieval.overall.v35.hit3)}** | +${((retrieval.overall.v35.hit3 - retrieval.overall.v3.hit3) * 100).toFixed(1)}pp |`,
@@ -574,12 +601,28 @@ async function main() {
     "",
     "### Per-Stratum Breakdown",
     "",
-    "| Stratum | N | v3 Hit@1 | v3 Hit@5 | v3 MRR | v3.5 Hit@1 | v3.5 Hit@5 | v3.5 MRR |",
+    "| Stratum | N | current Hit@1 | current Hit@5 | current MRR | v3.5 Hit@1 | v3.5 Hit@5 | v3.5 MRR |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ...retrieval.byStratum.map(
       (s) =>
         `| ${s.stratum} | ${s.n} | ${pct(s.v3Hit1)} | ${pct(s.v3Hit5)} | ${fmt(s.v3Mrr)} | **${pct(s.v35Hit1)}** | **${pct(s.v35Hit5)}** | **${fmt(s.v35Mrr)}** |`,
     ),
+    "",
+    "## 1b. Held-out retrieval (16 queries written after the glossary was frozen; never tuned against)",
+    "",
+    "Section 1's cases were written alongside src/cross-lingual.ts, so its scores are an upper bound. These are the honest number for a phrasing nobody anticipated, with the user's words alone and with the English keywords a connected agent adds through `queries`.",
+    "",
+    "| Mode | Hit@1 | Hit@5 | MRR |",
+    "| --- | ---: | ---: | ---: |",
+    `| query only | ${pct(heldOut.queryOnly.hit1)} | ${pct(heldOut.queryOnly.hit5)} | ${fmt(heldOut.queryOnly.mrr)} |`,
+    `| query + agent phrasings | ${pct(heldOut.withAgentPhrasings.hit1)} | ${pct(heldOut.withAgentPhrasings.hit5)} | ${fmt(heldOut.withAgentPhrasings.mrr)} |`,
+    "",
+    "| Case | Query | query only: top / Hit@5 | + phrasings: top / Hit@5 |",
+    "| --- | --- | --- | --- |",
+    ...heldOut.queryOnly.rows.map((row, index) => {
+      const withP = heldOut.withAgentPhrasings.rows[index]!;
+      return `| ${row.id} | ${row.query} | ${row.top ?? "–"} / ${row.hit5 ? "yes" : "**no**"} | ${withP.top ?? "–"} / ${withP.hit5 ? "yes" : "**no**"} |`;
+    }),
     "",
     "## 2. Snapshot Tiering, Budget Accuracy & Critical Fact Survival",
     "",
@@ -594,10 +637,10 @@ async function main() {
     "",
     "| System | TP | FP | FN | TN | Precision | Recall | F1 |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    `| PR #14 Memory v3 | ${dedup.v3.tp} | ${dedup.v3.fp} | ${dedup.v3.fn} | ${dedup.v3.tn} | ${pct(dedup.v3.precision)} | ${pct(dedup.v3.recall)} | ${fmt(dedup.v3.f1)} |`,
-    `| Proposed v3.5 | ${dedup.v35.tp} | ${dedup.v35.fp} | ${dedup.v35.fn} | ${dedup.v35.tn} | **${pct(dedup.v35.precision)}** | **${pct(dedup.v35.recall)}** | **${fmt(dedup.v35.f1)}** |`,
+    `| Current (shipped) | ${dedup.v3.tp} | ${dedup.v3.fp} | ${dedup.v3.fn} | ${dedup.v3.tn} | ${pct(dedup.v3.precision)} | ${pct(dedup.v3.recall)} | ${fmt(dedup.v3.f1)} |`,
+    `| v3.5 reference | ${dedup.v35.tp} | ${dedup.v35.fp} | ${dedup.v35.fn} | ${dedup.v35.tn} | **${pct(dedup.v35.precision)}** | **${pct(dedup.v35.recall)}** | **${fmt(dedup.v35.f1)}** |`,
     "",
-    `PR #14 \`consolidate\` clusters on 56-note corpus: \`${JSON.stringify(dedup.consolidateClustersOnCorpus)}\` vs Proposed v3.5 (1 SQL read): \`${JSON.stringify(dedup.v35ClustersOnCorpus)}\``,
+    `Current \`consolidate\` clusters on 56-note corpus: \`${JSON.stringify(dedup.consolidateClustersOnCorpus)}\` vs v3.5 reference (1 SQL read): \`${JSON.stringify(dedup.v35ClustersOnCorpus)}\``,
     "",
     "## 4. Evidence-Driven Staleness Audit",
     "",
@@ -615,13 +658,13 @@ async function main() {
     `- Trivial imp=1 note ("tutor likes blue pens") use count: **${touchLoop.bluePensUseCount}**, still in snapshot after 30d: **${touchLoop.bluePensInSnapshotAfter30d}**`,
     `- Critical imp=5 DSS accommodation note use count: **${touchLoop.dssReminderUseCount}**, in snapshot after 30d: **${touchLoop.dssReminderInSnapshotAfter30d}**`,
     "",
-    "## 6. Token Footprint, KV-Cache & SQL Scaling (PR #14)",
+    "## 6. Token Footprint & SQL Scaling (current)",
     "",
-    "| Scale | KV Stable/min | init SQL reads / tok | get_memory tok | memory(add) tok | memory_search tok | consolidate SQL reads / ms / tok |",
+    "| Scale | instructions chars / memory reachable if cut at 512 | init SQL reads / tok | get_memory tok | memory(add) tok | memory_search tok | consolidate SQL reads / ms / tok |",
     "| --- | --- | --- | ---: | ---: | ---: | --- |",
     ...scaling.map(
       (r) =>
-        `| ${r.label} (${r.notes} notes) | ${r.kvCacheStableAcrossMinutes ? "YES" : "**NO (BUSTED)**"} | ${r.init.sqlReads} reads / ${r.init.tokens} tok | ${r.getMemory.tokens} tok | **${r.memoryAdd.tokens} tok** | ${r.memorySearch.tokens} tok | **${r.consolidate.sqlReads} reads** / ${r.consolidate.ms}ms / **${r.consolidate.tokens} tok** |`,
+        `| ${r.label} (${r.notes} notes) | ${r.instructionsChars} / ${r.memoryReachableWhenCut ? "YES" : "**NO**"} | ${r.init.sqlReads} reads / ${r.init.tokens} tok | ${r.getMemory.tokens} tok | **${r.memoryAdd.tokens} tok** | ${r.memorySearch.tokens} tok | **${r.consolidate.sqlReads} reads** / ${r.consolidate.ms}ms / **${r.consolidate.tokens} tok** |`,
     ),
   ];
 

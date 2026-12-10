@@ -29,6 +29,7 @@ export interface ItemSummary {
   timestamp: string; // ISO; creation/post time
   dueAt: string | null; // ISO when the item has a temporal deadline capability
   state: string | null; // submission / answer status when present
+  grade?: string | null; // numeric or letter mark (with optional range) when graded
   course: string | null; // normalised code, e.g. "FIT3175"
   bucket: Bucket | null;
   topic: string | null;

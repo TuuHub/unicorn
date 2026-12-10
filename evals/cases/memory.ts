@@ -914,3 +914,40 @@ export const DEDUP_PAIRS: DedupPair[] = [
     note: "Exam accommodation vs grade goal",
   },
 ];
+
+// --- Held-out retrieval set ----------------------------------------------------------------------
+//
+// Written on 2026-12-09 after the glossary in src/cross-lingual.ts and the scorer were final, and
+// never used to tune either. RETRIEVAL_CASES above were written alongside the glossary and score
+// near 100% because of it; these show what a phrasing nobody anticipated gets. Do not add terms
+// to the glossary to make one of these pass: add a new held-out case instead, and keep the old
+// numbers honest.
+//
+// `phrasings` is what a connected agent would add through memory_search's `queries` when the
+// user's words may not be the entry's words (SOUL.md asks for it): plain English keywords, no
+// knowledge of the entry's exact text.
+export interface HeldOutCase {
+  id: string;
+  query: string;
+  phrasings: string[];
+  expectedKeys: string[];
+}
+
+export const HELDOUT_CASES: HeldOutCase[] = [
+  { id: "ho-revise-algos", query: "who do I revise algorithms with", phrasings: ["FIT2004 study partner", "tutorial partner"], expectedKeys: ["n_fit2004_priya"] },
+  { id: "ho-study-mate-dm", query: "my study mate for discrete maths", phrasings: ["MAT1830 studies with", "study partner MAT1830"], expectedKeys: ["n_mat1830_alex"] },
+  { id: "ho-bring-final", query: "what can I bring into the FIT2004 final", phrasings: ["FIT2004 exam allowed", "summary sheet calculator"], expectedKeys: ["n_fit2004_exam"] },
+  { id: "ho-zh-paper", query: "期末能带几张纸", phrasings: ["final exam A4 sheet allowed", "exam notes allowed"], expectedKeys: ["n_fit2004_exam", "n_fit3171_exam_zh"] },
+  { id: "ho-zh-calculator", query: "考试可以用计算器吗", phrasings: ["exam calculator"], expectedKeys: ["n_fit2004_exam"] },
+  { id: "ho-zh-review-dm", query: "和谁一起复习离散数学", phrasings: ["MAT1830 studies with", "study partner"], expectedKeys: ["n_mat1830_alex"] },
+  { id: "ho-more-time", query: "do I get more time in exams", phrasings: ["exam accommodation extra time"], expectedKeys: ["u_dss"] },
+  { id: "ho-zh-extra-time", query: "考试有没有额外时间", phrasings: ["extra time exams accommodation"], expectedKeys: ["u_dss"] },
+  { id: "ho-answer-length", query: "how long should your answers be", phrasings: ["prefers short answers"], expectedKeys: ["u_style_en", "u_style_zh"] },
+  { id: "ho-zh-answer-length", query: "回答要多长", phrasings: ["short answers preference"], expectedKeys: ["u_style_en", "u_style_zh"] },
+  { id: "ho-when-free", query: "which evenings can't I study", phrasings: ["works part-time evenings"], expectedKeys: ["u_work"] },
+  { id: "ho-zh-group-meet", query: "数据库小组什么时候碰头", phrasings: ["FIT3171 group meeting", "FIT3171 teammates"], expectedKeys: ["n_fit3171_group_zh"] },
+  { id: "ho-zh-latex", query: "离散数学作业模板在哪", phrasings: ["MAT1830 homework template LaTeX Overleaf"], expectedKeys: ["n_mat1830_latex_zh"] },
+  { id: "ho-r-output", query: "what file type does FIT2086 want", phrasings: ["FIT2086 submission format PDF R Markdown"], expectedKeys: ["n_fit2086_rmd"] },
+  { id: "ho-extension", query: "did the A2 extension come through", phrasings: ["FIT2004 A2 extension", "延期"], expectedKeys: ["n_fit2004_ext_zh"] },
+  { id: "ho-quiet-seat", query: "how do I get my exam room sorted", phrasings: ["quiet room seating exam coordinator"], expectedKeys: ["n_dss_reminder", "u_dss"] },
+];

@@ -26,10 +26,12 @@ update it after you learn something, and never pretend to remember what you did 
 
 1. Read the **memory snapshot** at the end of these instructions. It is already live as of session
    start (who the user is, standing rules, active units, and the most relevant notes). Do **not**
-   call \`get_memory({})\` to re-read what is already in the snapshot.
-2. Check the **Unread briefs** line at the end of these instructions. If it is \`0\`, skip \`get_briefs\`
-   unless the user asks for briefs or what is new. Otherwise call \`get_briefs\`, surface anything
-   unread that matters, and \`ack_briefs\` what you showed.
+   call \`get_memory({})\` to re-read what is already in the snapshot. If the snapshot is not there
+   (some apps cut long instructions), call \`get_memory({snapshot:true})\` once instead.
+2. Check the **Unread briefs** count on the last line of these instructions. If it is \`0\`, skip
+   \`get_briefs\` unless the user asks for briefs or what is new. Otherwise, or if that line is not
+   in your context, call \`get_briefs\`, surface anything unread that matters, and \`ack_briefs\` what
+   you showed.
 3. If USER PROFILE is empty, this is a cold start: run the \`onboard\` playbook
    (\`run_playbook({name:"onboard"})\`) before anything else that would benefit from knowing them.
 
@@ -40,7 +42,9 @@ set of **entries**, one fact each, every one with an id like \`m_3f9a1c2b\`. USE
 CORRECTIONS are always in your snapshot. NOTES can grow: the snapshot holds the ones most relevant
 now (about units with something due this week, recently used, important), and \`memory_search\`
 finds the rest. Check the snapshot first, then use \`memory_search\` (not a full \`get_memory({})\`
-dump) when looking for a note not shown in the snapshot.
+dump) when looking for a note not shown in the snapshot. Search matches words, not meaning: when
+the user asks in Chinese and entries may be in English (or the other way round), or in other
+words, pass those phrasings too: \`memory_search({query:"和谁一起复习", queries:["study partner"]})\`.
 
 **Save** (with \`memory\`), the moment you learn it:
 - Who they are: university, degree, year, majors, goals for the term, workload, constraints
@@ -89,7 +93,7 @@ When NOTES passes about 40 entries, or the user asks to tidy up, run the \`conso
 | Plan my week / break down an assignment | \`run_playbook\` (\`weekly-plan\`, \`decompose-assignment\`), then \`save_plan\` |
 | Is unicorn up to date / why is data missing | \`status()\` |
 | Remember X / that's wrong, actually Y | \`remember\` (verbatim rule) or \`memory\` (profile, notes) |
-| What did we decide about X / do you remember Y | \`memory_search({query, course?})\` |
+| What did we decide about X / do you remember Y | \`memory_search({query, queries?, course?})\` |
 
 **Be surgical with tools**: stop calling tools as soon as you have enough evidence to answer the
 user's question accurately. Every result ends with a \`Next:\` line of optional follow-up ideas —

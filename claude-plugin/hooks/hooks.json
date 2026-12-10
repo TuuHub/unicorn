@@ -7,7 +7,39 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/pull-briefs.mjs"],
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/pull-briefs.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session-memory.mjs",
+              "1",
+              "3"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session-memory.mjs",
+              "2",
+              "3"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session-memory.mjs",
+              "3",
+              "3"
+            ],
             "timeout": 10
           }
         ]
@@ -20,7 +52,9 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/prefetch-memory.mjs"],
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/prefetch-memory.mjs"
+            ],
             "timeout": 3
           }
         ]

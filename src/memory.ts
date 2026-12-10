@@ -1,4 +1,4 @@
-// Memory v4 (ADR-0057+): atomic, bi-temporal, evidence-grounded entries with precision hybrid search.
+// Memory v5 (ADR-0057, amended): atomic, bi-temporal, evidence-grounded entries with multilingual lexical search.
 //
 // Every fact unicorn's agents keep about the user is one row in `memory_items`, with a stable id
 // ("m_3f9a1c2b"), store (user / notes / term / corrections), unit code, importance (1-5), optional
@@ -11,8 +11,9 @@
 //     every write appends `memory_history`.
 //   - Relevance-first bilingual retrieval: word-bounded English (stopword-filtered + light stem) +
 //     CJK bigram/trigram tokenization with query-side smoothed IDF, relevance-dominant weighting
-//     (0.72 relevance + 0.14 recency + 0.14 importance), strict lexical gating when a query is
-//     given, and optional Reciprocal Rank Fusion (RRF) when a dense embedder is configured.
+//     (0.72 relevance + 0.14 recency + 0.14 importance) and strict lexical gating when a query is
+//     given. The calling agent can pass several phrasings at once (`queries`): it is a far better
+//     translator than any table unicorn could ship, and unicorn runs no model (ADR-0034).
 //   - Evidence-driven staleness checks `content_verified_at` (never wiped by metadata-only edits)
 //     and ignores archive+restore flaps.
 
@@ -117,6 +118,11 @@ export interface MemorySearchOptions {
   limit?: number;
   /** Include entries whose expiry has passed (off by default: a lapsed follow-up is not a fact). */
   includeExpired?: boolean;
+  /**
+   * More phrasings of the same question, e.g. the English for a Chinese query. Each is scored on
+   * its own and an entry keeps its best score, so adding a phrasing never pushes a hit down.
+   */
+  queries?: string[];
 }
 
 export interface ScoredMemory {
@@ -125,12 +131,6 @@ export interface ScoredMemory {
   relevance: number;
   recency: number;
   importance: number;
-}
-
-/** Optional dense embedder (e.g. Cloudflare Workers AI @cf/baai/bge-m3 or local ONNX) for hybrid RRF search. */
-export interface MemoryEmbedder {
-  readonly model: string;
-  embed(texts: string[]): Promise<number[][]>;
 }
 
 export interface MemoryHealth {
@@ -460,7 +460,6 @@ export class D1MemoryStore implements MemoryItemStore {
   constructor(
     private readonly db: D1Database,
     private readonly now: () => Date = () => new Date(),
-    private readonly embedder?: MemoryEmbedder,
   ) {}
 
   // --- entries ---------------------------------------------------------------------------
@@ -556,7 +555,6 @@ export class D1MemoryStore implements MemoryItemStore {
     const changes: MemoryChange[] = [];
     const statements: D1PreparedStatement[] = [];
     const result: MemoryItem[] = [];
-    const toEmbed: MemoryItem[] = [];
 
     const syncEvidenceStmts = (memoryId: string, evidences: string[]) => {
       statements.push(this.db.prepare("DELETE FROM memory_evidence WHERE memory_id = ?").bind(memoryId));
@@ -631,7 +629,6 @@ export class D1MemoryStore implements MemoryItemStore {
           );
           if (evidencesChanged) syncEvidenceStmts(existing.id, evidences);
           changes.push({ op: "edit", id: existing.id, before: existing, after });
-          if (existing.content !== content || tagsChanged) toEmbed.push(after);
         } else if (existing.position !== index) {
           statements.push(this.db.prepare("UPDATE memory_items SET position = ? WHERE id = ?").bind(index, existing.id));
         }
@@ -670,7 +667,6 @@ export class D1MemoryStore implements MemoryItemStore {
         );
         syncEvidenceStmts(restored.id, evidences);
         changes.push({ op: "restore", id: restored.id, before: null, after });
-        toEmbed.push(after);
         result.push(after);
         continue;
       }
@@ -711,7 +707,6 @@ export class D1MemoryStore implements MemoryItemStore {
       );
       if (evidences.length > 0) syncEvidenceStmts(item.id, evidences);
       changes.push({ op: "add", id: item.id, before: null, after: item });
-      toEmbed.push(item);
       result.push(item);
     }
 
@@ -766,11 +761,6 @@ export class D1MemoryStore implements MemoryItemStore {
     );
     await this.db.batch(statements);
     bumpMemoryEpoch(this.db);
-
-    // Best-effort embedding refresh when an embedder is wired (never blocks or fails writes).
-    if (this.embedder && toEmbed.length > 0) {
-      await this.upsertEmbeddings(toEmbed, at).catch(() => undefined);
-    }
     return { items: result, changes };
   }
 
@@ -779,16 +769,7 @@ export class D1MemoryStore implements MemoryItemStore {
     const course = options.course ? options.course.toUpperCase() : null;
     const pool = (await this.items(options.store)).filter((item) => options.includeExpired || !isExpired(item, now));
     if (pool.length === 0) return [];
-
-    const lexicalScored = scoreLexicalPool(pool, query, now, { course, courseFilter: options.courseFilter });
-
-    // Optional Hybrid RRF fusion when a dense embedder is configured and a query is present.
-    if (this.embedder && query.trim().length > 0) {
-      const fused = await this.fuseWithEmbeddings(pool, lexicalScored, query, now, { course, courseFilter: options.courseFilter });
-      if (fused) return fused.slice(0, options.limit ?? 10);
-    }
-
-    return lexicalScored.slice(0, options.limit ?? 10);
+    return searchPool(pool, query, now, { course, courseFilter: options.courseFilter, queries: options.queries }).slice(0, options.limit ?? 10);
   }
 
   /** Marks entries as used: retrieval reinforces recency, like rehearsal does for people. */
@@ -864,86 +845,6 @@ export class D1MemoryStore implements MemoryItemStore {
       withTagsCount,
       supersededCount: Number(superseded?.n ?? 0),
     };
-  }
-
-  // --- optional dense embedding helpers --------------------------------------------------
-
-  private async upsertEmbeddings(items: MemoryItem[], at: string): Promise<void> {
-    if (!this.embedder || items.length === 0) return;
-    const texts = items.map((item) => [item.course, item.content, ...(item.tags ?? [])].filter(Boolean).join(" "));
-    const vectors = await this.embedder.embed(texts);
-    const stmts: D1PreparedStatement[] = [];
-    for (let i = 0; i < items.length; i += 1) {
-      const vec = vectors[i];
-      if (!vec || vec.length === 0) continue;
-      stmts.push(
-        this.db
-          .prepare(
-            `INSERT INTO memory_embeddings (memory_id, model, dims, vector_json, content_hash, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT (memory_id) DO UPDATE SET model = excluded.model, dims = excluded.dims, vector_json = excluded.vector_json, content_hash = excluded.content_hash, updated_at = excluded.updated_at`,
-          )
-          .bind(items[i]!.id, this.embedder.model, vec.length, JSON.stringify(vec), simpleHash(texts[i]!), at),
-      );
-    }
-    if (stmts.length > 0) await this.db.batch(stmts);
-  }
-
-  private async fuseWithEmbeddings(
-    pool: MemoryItem[],
-    lexical: ScoredMemory[],
-    query: string,
-    now: Date,
-    options: { course: string | null; courseFilter?: boolean },
-  ): Promise<ScoredMemory[] | null> {
-    if (!this.embedder) return null;
-    try {
-      const [qVec] = await this.embedder.embed([query]);
-      if (!qVec || qVec.length === 0) return null;
-      const rows = await this.db
-        .prepare("SELECT memory_id, vector_json FROM memory_embeddings WHERE model = ?")
-        .bind(this.embedder.model)
-        .all<{ memory_id: string; vector_json: string }>();
-      if (rows.results.length === 0) return null;
-
-      const byId = new Map(pool.map((item) => [item.id, item]));
-      const vecScored: Array<{ item: MemoryItem; sim: number }> = [];
-      for (const row of rows.results) {
-        const item = byId.get(row.memory_id);
-        if (!item) continue;
-        if (options.courseFilter && options.course && !matchesCourse(item, options.course)) continue;
-        const sim = cosineVectors(qVec, JSON.parse(row.vector_json) as number[]);
-        if (sim >= 0.45) vecScored.push({ item, sim });
-      }
-      if (vecScored.length === 0) return lexical;
-      vecScored.sort((a, b) => b.sim - a.sim);
-
-      const K = 60;
-      const rrf = new Map<string, number>();
-      const lexById = new Map(lexical.map((entry, idx) => [entry.item.id, { entry, rank: idx + 1 }]));
-      const vecById = new Map(vecScored.map((entry, idx) => [entry.item.id, { entry, rank: idx + 1 }]));
-      const allIds = new Set([...lexById.keys(), ...vecById.keys()]);
-      for (const id of allIds) {
-        const lRank = lexById.get(id)?.rank;
-        const vRank = vecById.get(id)?.rank;
-        rrf.set(id, (lRank ? 1 / (K + lRank) : 0) + (vRank ? 1 / (K + vRank) : 0));
-      }
-      const maxRrf = Math.max(...rrf.values(), 1e-9);
-      const fused: ScoredMemory[] = [];
-      for (const id of allIds) {
-        const item = byId.get(id)!;
-        const lexRel = lexById.get(id)?.entry.relevance ?? 0;
-        const vecSim = vecById.get(id)?.entry.sim ?? 0;
-        const relevance = Math.min(1, Math.max(lexRel, vecSim, (rrf.get(id) ?? 0) / maxRrf));
-        const recency = recencyOf(item, now);
-        const importance = item.importance / 5;
-        const score = SEARCH_WEIGHT_RELEVANCE * relevance + SEARCH_WEIGHT_RECENCY * recency + SEARCH_WEIGHT_IMPORTANCE * importance;
-        fused.push({ item, relevance: round(relevance), recency: round(recency), importance: round(importance), score: round(score) });
-      }
-      return fused.sort((a, b) => b.score - a.score || b.relevance - a.relevance || b.item.updatedAt.localeCompare(a.item.updatedAt));
-    } catch {
-      return null;
-    }
   }
 
   // --- the whole-note view ---------------------------------------------------------------
@@ -1060,6 +961,30 @@ export function tokenizeMemory(text: string): string[] {
     }
   }
   return [...new Set(tokens)];
+}
+
+/**
+ * Scores `pool` for a query and any extra phrasings of it. An entry keeps the best score any
+ * phrasing gives it, so a phrasing in the entry's own language rescues a cross-lingual miss and
+ * an unhelpful phrasing costs nothing.
+ */
+export function searchPool(
+  pool: MemoryItem[],
+  query: string,
+  now: Date,
+  options: { course?: string | null; courseFilter?: boolean; queries?: string[] } = {},
+): ScoredMemory[] {
+  const given = [...new Set([query, ...(options.queries ?? [])].map((text) => text.trim()).filter(Boolean))].slice(0, 5);
+  // No words at all means "list by course / recency / importance", which the empty query does.
+  const phrasings = given.length > 0 ? given : [""];
+  const best = new Map<string, ScoredMemory>();
+  for (const phrasing of phrasings) {
+    for (const hit of scoreLexicalPool(pool, phrasing, now, options)) {
+      const seen = best.get(hit.item.id);
+      if (!seen || hit.score > seen.score) best.set(hit.item.id, hit);
+    }
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score || b.relevance - a.relevance || b.item.updatedAt.localeCompare(a.item.updatedAt));
 }
 
 export function scoreLexicalPool(
@@ -1306,23 +1231,50 @@ export function clusterSimilarItems(items: MemoryItem[], threshold = 0.5): Memor
   return [...groups.values()].filter((group) => group.length > 1);
 }
 
-/** Pairs new note entries with live rows: same text keeps its id, the rest pair up in order. */
+/**
+ * Pairs new note entries with live rows for a whole-store rewrite (TERM, `remember`). Same text
+ * keeps its id. A changed entry keeps its id only when it still reads like the same fact (most of
+ * its words survive); anything else is a new entry, and the row it did not pair with is deleted.
+ * Pairing by position alone would hand a new rule the id, unit, importance and evidence of
+ * whatever rule `remember` just trimmed to make room.
+ */
 export function matchDrafts(current: MemoryItem[], entries: string[]): MemoryDraft[] {
   const unused = new Map<string, MemoryItem[]>();
   for (const item of current) {
     unused.set(item.content, [...(unused.get(item.content) ?? []), item]);
   }
   const drafts: MemoryDraft[] = entries.map((content) => {
-    const same = unused.get(content);
-    const item = same?.shift();
+    const item = unused.get(content)?.shift();
     return item ? { id: item.id, content } : { content };
   });
-  const leftover = [...unused.values()].flat().sort((left, right) => left.position - right.position);
+  const leftover = [...unused.values()].flat();
+  const candidates: Array<{ draft: MemoryDraft; item: MemoryItem; overlap: number }> = [];
   for (const draft of drafts) {
-    if (draft.id || leftover.length === 0) continue;
-    draft.id = leftover.shift()!.id;
+    if (draft.id) continue;
+    const words = new Set(tokenizeMemory(draft.content));
+    for (const item of leftover) {
+      const overlap = jaccard(words, new Set(tokenizeMemory(item.content)));
+      if (overlap >= SAME_FACT_OVERLAP) candidates.push({ draft, item, overlap });
+    }
+  }
+  candidates.sort((a, b) => b.overlap - a.overlap || a.item.position - b.item.position);
+  const paired = new Set<string>();
+  for (const { draft, item } of candidates) {
+    if (draft.id || paired.has(item.id)) continue;
+    draft.id = item.id;
+    paired.add(item.id);
   }
   return drafts;
+}
+
+// Share of words two versions of one entry have in common before they count as the same fact.
+const SAME_FACT_OVERLAP = 0.5;
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 1;
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return shared / (a.size + b.size - shared);
 }
 
 function noteOf(store: MemoryStoreName, items: MemoryItem[], version: string | null): MemoryNote {
@@ -1349,29 +1301,6 @@ export function recencyOf(item: Pick<MemoryItem, "lastUsedAt" | "updatedAt">, no
   const last = Date.parse(item.lastUsedAt && item.lastUsedAt > item.updatedAt ? item.lastUsedAt : item.updatedAt);
   const days = Math.max(0, (now.getTime() - last) / 86_400_000);
   return Math.pow(0.5, days / RECENCY_HALF_LIFE_DAYS);
-}
-
-function cosineVectors(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < len; i += 1) {
-    dot += a[i]! * b[i]!;
-    normA += a[i]! * a[i]!;
-    normB += b[i]! * b[i]!;
-  }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  return denom === 0 ? 0 : dot / denom;
-}
-
-function simpleHash(text: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
 }
 
 function round(value: number): number {
