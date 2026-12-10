@@ -22,19 +22,16 @@ Three ways in, the same code underneath:
 - **Host it for your friends or class**: run the Node server on your own machine with Docker. See [docs/HOSTED.md](docs/HOSTED.md).
 - **Self-deploy on your free Cloudflare account**, so nobody else holds your tokens:
 
-Ask your coding agent (Claude Code, Codex, or anything with a terminal) from a clone of this repository:
+```bash
+npm install -g @tuuhub/unicorn
+unicorn setup
+```
+
+Setup deploys the Worker from the installed package to your Cloudflare account (no clone needed), then walks you through each source. Or ask your coding agent:
 
 ```text
 Read https://unicorn.tuuhub.com/docs/unicorn/agent-setup.md and set up unicorn for me.
 ```
-
-Or by hand:
-
-```bash
-npm run setup
-```
-
-Setup deploys the Worker to your Cloudflare account, then walks you through each source.
 
 ## Use it from
 
@@ -42,6 +39,26 @@ Setup deploys the Worker to your Cloudflare account, then walks you through each
 | --- | --- |
 | Claude, ChatGPT or any web AI | Add your Worker as a custom connector. [Connect](https://unicorn.tuuhub.com/docs/unicorn/connect) |
 | Claude Code, Cowork | Add the same Worker as a remote MCP server. [Connect](https://unicorn.tuuhub.com/docs/unicorn/connect) |
+
+## The `unicorn` CLI
+
+The same package installs `unicorn`, one command for Moodle, Ed Discussion and OnTrack. It signs in on your machine and calls each site directly; nothing goes through the Worker. It reuses what moodle-cli, edstem-cli and ontrack already saved, so if you use them you start signed in.
+
+```bash
+unicorn auth moodle --url https://learning.example.edu   # browser cookies or a browser sign-in
+unicorn auth ed                                          # an Ed API token
+unicorn auth ontrack --url https://ontrack.example.edu   # Okta, or a pasted auth token
+unicorn auth cloud --url https://unicorn.you.workers.dev # your Worker, for changes and memory
+
+unicorn                    # your units and what is due in the next two weeks
+unicorn due --days 7       # Moodle and OnTrack deadlines, soonest first
+unicorn FIT2094            # one unit across its Moodle course, Ed course and OnTrack project
+unicorn find "week 5" FIT2094
+unicorn moodle grades      # every Moodle, Ed and OnTrack Operation, under its namespace
+unicorn changes --since 2026-12-01
+```
+
+Output is a table on a terminal and JSON in a pipe. Commands that write (`unicorn moodle submit`, `unicorn ed reply-thread`, `unicorn ontrack send-chat`) take `--dry-run` and ask first, or need `--yes`. `unicorn skills generate` prints a SKILL.md for coding agents and `unicorn commands` the full command tree.
 
 ## What you can ask
 

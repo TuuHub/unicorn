@@ -16,7 +16,7 @@ Five rules govern every surface:
 
 ## 2. Face 1: The unified `unicorn` CLI
 
-The `unicorn` binary (npm package `@tuuhub/unicorn`, not built yet; see ARCHITECTURE §9) replaces separate Moodle, Ed Discussion, and OnTrack CLIs with a two-layer command surface built on the shared `@bunizao/cli-kit` contract.
+The `unicorn` binary (npm package `@tuuhub/unicorn`, first shipped in 0.1.0; see ARCHITECTURE §9 for what is still to come) replaces separate Moodle, Ed Discussion, and OnTrack CLIs with a two-layer command surface built on the shared `@bunizao/cli-kit` contract.
 
 ### Layer 1: Unit-first cross-source verbs
 
