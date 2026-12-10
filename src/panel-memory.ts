@@ -78,7 +78,7 @@ export async function renderMemoryPage(
     ${PANEL_SCRIPT}
     ${MEMORY_SCRIPT}`;
   return renderPage({
-    title: "unicorn — memory",
+    title: "Unicorn — memory",
     active: "/panel/memory",
     heading: "Memory",
     subtitle: "One fact per entry. Agents read the most relevant ones before they answer, keep them current, and you can see and undo every change.",
@@ -192,7 +192,7 @@ function entryMeta(item: MemoryItem, now: Date, editable: boolean): string {
     for (const tag of item.tags.slice(0, 4)) chips.push(`<span class="mem-chip">#${escapeHtml(tag)}</span>`);
   }
   if (item.useCount > 0) chips.push(`<span class="mem-chip" title="Times an agent's search surfaced it">Used ${item.useCount}×</span>`);
-  if (editable && item.author !== "agent") chips.push(`<span class="mem-chip">${item.author === "user" ? "You" : "unicorn"}</span>`);
+  if (editable && item.author !== "agent") chips.push(`<span class="mem-chip">${item.author === "user" ? "You" : "Unicorn"}</span>`);
   else if (item.actor) chips.push(`<span class="mem-chip">${escapeHtml(item.actor)}</span>`);
   const stale = item.stale
     ? `<span class="mem-stale" role="note">${icon("alert")}Its source changed ${escapeHtml(shortAgo(item.stale.at, now))}: ${escapeHtml(item.stale.title)} (${escapeHtml(item.stale.type.replace(".", " "))}). Still true?</span>`
@@ -235,7 +235,7 @@ function renderHistory(id: string, history: MemoryHistoryEntry[], views: MemoryV
   const rows = [...history]
     .reverse()
     .map((entry) => {
-      const who = entry.author === "user" ? "You" : entry.author === "unicorn" ? "unicorn" : entry.actor ?? "An agent";
+      const who = entry.author === "user" ? "You" : entry.author === "unicorn" ? "Unicorn" : entry.actor ?? "An agent";
       const before = typeof entry.before?.content === "string" ? entry.before.content : null;
       const after = typeof entry.after?.content === "string" ? entry.after.content : null;
       const diff = [
@@ -279,7 +279,7 @@ function renderChange(change: ActivityEntry, csrf: string, now: Date, undone: bo
   const removed = lines(change.detail.removed);
   const actor = change.actor ?? change.via;
   const mark = clientMark(actor);
-  const name = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
+  const name = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "Unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
   const store = memoryTitle(change.name);
   const verb = typeof change.detail.undo === "number" ? `undid a change to ${store}` : added.length && removed.length ? `edited ${store}` : added.length ? `added to ${store}` : removed.length ? `removed from ${store}` : `changed a setting in ${store}`;
   const strip = (entry: string) => entry.replace(CORRECTION_PREFIX, "");

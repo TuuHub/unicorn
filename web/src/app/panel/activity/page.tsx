@@ -207,10 +207,10 @@ export default function ActivityPage() {
   }
 
   return (
-    <PageFrame title="Activity" subtitle="What your agents and unicorn did, newest first" wide>
+    <PageFrame title="Activity" subtitle="What your agents and Unicorn did, newest first" wide>
       <p {...stylex.props(s.summary)}>
         In the last 24 hours your agents made <span {...stylex.props(s.strong)}>{stats.toolCalls24h}</span> request
-        {stats.toolCalls24h === 1 ? "" : "s"} and unicorn synced <span {...stylex.props(s.strong)}>{stats.syncs24h}</span> time
+        {stats.toolCalls24h === 1 ? "" : "s"} and Unicorn synced <span {...stylex.props(s.strong)}>{stats.syncs24h}</span> time
         {stats.syncs24h === 1 ? "" : "s"}.{" "}
         {stats.errors24h > 0 ? (
           <button type="button" onClick={() => setErrorsOnly(true)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ display: "inline-flex", verticalAlign: "baseline" }}>
@@ -330,7 +330,7 @@ export default function ActivityPage() {
                   const runs = Math.ceil(line.entries.length / Math.max(sources.length, 1));
                   return (
                     <li key={`s${line.id}`} {...stylex.props(s.row)}>
-                      <ClientBadge actorId={line.entries[0]!.actorId} name="unicorn" size="sm" />
+                      <ClientBadge actorId={line.entries[0]!.actorId} name="Unicorn" size="sm" />
                       <span {...stylex.props(s.rowText)}>
                         Synced{" "}
                         {sources.map(([name, hue], i) => (

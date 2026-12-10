@@ -198,7 +198,7 @@ export async function renderNotificationsPage(
     </div>
     ${PANEL_STYLE}${NOTIFY_STYLE}${PANEL_SCRIPT}${PUSH_SCRIPT}`;
   const html = renderPage({
-    title: "unicorn — notifications",
+    title: "Unicorn — notifications",
     active: "/panel/notifications",
     heading: "Notifications",
     subtitle: anyOn ? "unicorn tells you when something changes, after each hourly sync." : "Turn on at least one channel and unicorn will tell you when deadlines appear or move, grades come out, or staff post.",

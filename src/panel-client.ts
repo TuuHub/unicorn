@@ -1308,7 +1308,7 @@ export const PANEL_SHELL_SCRIPT = `<script data-shell>${compactJs(`
         if (course) params.set("course", course);
         var nextUrl = "/panel/search" + (params.toString() ? "?" + params.toString() : "");
         history.replaceState(null, "", nextUrl);
-        document.title = q ? "unicorn \u2014 " + q : "unicorn \u2014 search";
+        document.title = q ? "Unicorn \u2014 " + q : "Unicorn \u2014 search";
         var slot = document.querySelector("[data-search-results]");
         if (!q) {
           if (slot) slot.innerHTML = '<p class="muted small">Matches titles and bodies across every source. Add a unit code (e.g. <code>FIT2004 exam</code>) to narrow it down.</p>';

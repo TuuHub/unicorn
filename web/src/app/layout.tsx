@@ -11,7 +11,7 @@ const paperMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "unicorn",
+  title: "Unicorn",
   robots: { index: false, follow: false },
 };
 

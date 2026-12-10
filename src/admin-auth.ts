@@ -127,7 +127,7 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
     </style>`;
   return htmlResponse(
     renderPage({
-      title: "unicorn — sign in",
+      title: "Unicorn — sign in",
       active: "",
       heading: "Sign in to Unicorn",
       subtitle: "Deadlines across your units, every call your agents made, and what they remember about you.",

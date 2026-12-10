@@ -170,7 +170,7 @@ export default function ConnectPage() {
 
       <section {...stylex.props(ui.card)} style={{ marginBottom: 28 }}>
         <div {...stylex.props(ui.cardHeadRow)}>
-          <h2 {...stylex.props(ui.cardTitle)}>2. Add unicorn to it</h2>
+          <h2 {...stylex.props(ui.cardTitle)}>2. Add Unicorn to it</h2>
         </div>
         <div {...stylex.props(ui.cardBody)}>
           {client === "claude" || client === "chatgpt" ? (
@@ -245,7 +245,7 @@ export default function ConnectPage() {
         <div {...stylex.props(ui.cardBody)}>
           {recent.length === 0 && (!info || info.grants.length === 0) ? (
             <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
-              Nothing has connected yet. Once your app reads from unicorn, it shows up here with when it last asked.
+              Nothing has connected yet. Once your app reads from Unicorn, it shows up here with when it last asked.
             </p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>

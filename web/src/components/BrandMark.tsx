@@ -75,7 +75,7 @@ export function BrandBadge({ size = 20 }: { size?: number }) {
 }
 
 export function Wordmark() {
-  return <span {...stylex.props(s.wordmark)}>unicorn</span>;
+  return <span {...stylex.props(s.wordmark)}>Unicorn</span>;
 }
 
 export function SourceDot({ hue, size = 6 }: { hue: string; size?: number }) {

@@ -388,7 +388,7 @@ async function renderOverview(runtime: PanelRuntime, preloaded?: OverviewPreload
   const actions = `${demoMark}${syncState}<button type="button" class="secondary" data-board-edit>${icon("edit")}Customize</button><form method="post" action="/settings/sync-now" style="margin:0"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit" class="secondary">${icon("sync")}Sync now</button></form>`;
 
   return renderPage({
-    title: "unicorn — overview",
+    title: "Unicorn — overview",
     active: "/panel",
     heading: headline(overdue, ahead, zone, now),
     subtitle: standfirst({ now, zone, overdue, ahead }),
@@ -732,7 +732,7 @@ async function renderActivity(
     ${PANEL_STYLE}
     ${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — activity",
+    title: "Unicorn — activity",
     active: "/panel/activity",
     heading: "Activity",
     subtitle: "Every agent call and source sync from the last 30 days, with arguments, timing and errors. Long text is stored as its length; credentials are never logged.",
@@ -822,7 +822,7 @@ export const DAILY_RUN_PROMPT = [
 function renderScheduleCard(timezone: string): string {
   return `<section class="card schedule" id="schedule" style="margin-top:16px">
       <div class="card-head"><div class="card-title">${icon("clock")}<h2>Run it on a schedule</h2></div>
-        <p class="card-sub">unicorn syncs every hour by itself. Sorting, forum briefs and plans need a model, and that's your AI client: give it one daily task.</p></div>
+        <p class="card-sub">Unicorn syncs every hour by itself. Sorting, forum briefs and plans need a model, and that's your AI client: give it one daily task.</p></div>
       <div class="card-body">
         <div class="sched-prompt"><pre>${escapeHtml(DAILY_RUN_PROMPT)}</pre><button type="button" class="ghost sm" data-copy="${escapeHtml(DAILY_RUN_PROMPT)}" aria-label="Copy the prompt">${icon("copy")}<span>Copy</span></button></div>
         <ol class="steps">
@@ -882,7 +882,7 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
         "One connector covers claude.ai, desktop and mobile.",
         `<ol class="steps">
           <li>Open <a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Settings → Connectors</a> and choose <strong>Add custom connector</strong>.</li>
-          <li>Name it <code>unicorn</code> and paste your address.</li>
+          <li>Name it <code>Unicorn</code> and paste your address.</li>
           <li>Click <strong>Connect</strong>. A pop-up opens this site: ${runtime.hosted ? "sign in" : "enter your admin password"} and approve.</li>
           <li>In a chat, enable unicorn under the tools menu and ask <em>“get to know me”</em>.</li>
         </ol>`,
@@ -933,7 +933,7 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
     ${PANEL_STYLE}
     ${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — connect",
+    title: "Unicorn — connect",
     active: "/panel/connect",
     heading: "Connect your AI",
     subtitle: "One address works in every MCP client. Each app signs in once; revoke it at the bottom.",

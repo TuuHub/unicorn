@@ -113,7 +113,7 @@ export async function renderGrades(runtime: PanelRuntime, preloaded?: { rows?: G
     })
     .join("");
   return renderPage({
-    title: "unicorn — grades",
+    title: "Unicorn — grades",
     active: "/panel/grades",
     heading: "Grades",
     body: `${cards || `<section class="card">${empty("check", "No grades yet. Connect Moodle on Sources; they show up after its next sync.")}</section>`}${PANEL_STYLE}${PANEL_SCRIPT}`,

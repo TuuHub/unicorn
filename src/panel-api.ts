@@ -146,7 +146,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
     const removed = asLines(change.detail.removed).map(strip);
     const actor = change.actor ?? change.via;
     const mark = clientMark(actor);
-    const actorName = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
+    const actorName = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "Unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
     const storeTitle = memoryTitle(change.name);
     const meta = metaLines(change.detail.meta);
     const verb =

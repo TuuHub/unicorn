@@ -217,7 +217,7 @@ export default function NotificationsPage() {
     <PageFrame title="Settings" wide={false}>
       <SettingsTabs active="notifications" />
       <p {...stylex.props(ui.cardSub)} style={{ margin: "-8px 0 20px" }}>
-        unicorn tells you when deadlines appear or move, grades come out, or staff post. Turn on at least one channel.
+        Unicorn tells you when deadlines appear or move, grades come out, or staff post. Turn on at least one channel.
       </p>
       <div {...stylex.props(s.grid)}>
         <div {...stylex.props(s.col)}>
