@@ -49,6 +49,9 @@ import {
 } from "./metrics";
 import { seedMemoryWorld } from "./seed";
 
+// The pre-v6 NOTES snapshot budget in characters, kept to compare the older rankers against.
+const LEGACY_NOTES_CHARS = 2200;
+
 function pct(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
 }
@@ -73,13 +76,13 @@ async function benchRetrieval() {
   }
   let v2Chars = 0;
   for (const item of v2Notes) {
-    if (v2Chars + item.content.length + 3 > MEMORY_TARGETS.notes.limit) break;
+    if (v2Chars + item.content.length + 3 > LEGACY_NOTES_CHARS) break;
     v2InContext.add(item.id);
     v2Chars += item.content.length + 3;
   }
 
   // PR #14 v3 snapshot coverage (before calling memory_search)
-  const v3Snapshot = rankNotes(v2Notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+  const v3Snapshot = rankNotes(v2Notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
   const v3InSnapshot = new Set<string>([...v2InContext]);
   for (const item of v2Notes) v3InSnapshot.delete(item.id);
   for (const item of v3Snapshot.shown) v3InSnapshot.add(item.id);
@@ -197,13 +200,13 @@ async function benchSnapshot() {
     let v2Fit = 0;
     let v2Acc = 0;
     for (const item of notesView.items) {
-      if (v2Acc + item.content.length + 3 > MEMORY_TARGETS.notes.limit) break;
+      if (v2Acc + item.content.length + 3 > LEGACY_NOTES_CHARS) break;
       v2Fit += 1;
       v2Acc += item.content.length + 3;
     }
 
     // PR #14 v3 snapshot
-    const v3Ranked = rankNotes(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+    const v3Ranked = rankNotes(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
     const v3FullSnapshot = renderMemorySnapshot(views, MEMORY_EVAL_NOW, [], { focus: [...FOCUS_COURSES] });
     const v3NotesBlock = v3FullSnapshot.split("\n\n").find((b) => b.startsWith("NOTES"))!;
 
@@ -215,7 +218,7 @@ async function benchSnapshot() {
     const clashFocusV3 = shownIdsV3.has(world.keyToId.get("n_lab_clash")!);
 
     // Proposed v3.5 snapshot
-    const v35Ranked = rankNotesV35(notesView.items, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+    const v35Ranked = rankNotesV35(notesView.items, MEMORY_EVAL_NOW, LEGACY_NOTES_CHARS, { focus: [...FOCUS_COURSES] });
     const shownIdsV35 = new Set(v35Ranked.shown.map((i) => i.id));
     const v35CritSurvived = criticalIds.filter((id) => shownIdsV35.has(id)).length;
     const dssSurvivedV35 = shownIdsV35.has(world.keyToId.get("n_dss_reminder")!);
@@ -231,7 +234,7 @@ async function benchSnapshot() {
         hidden: v3Ranked.hidden,
         expiredListed: v3Ranked.expired.length,
         notesBlockChars: v3NotesBlock.length,
-        budgetOverflowPct: ((v3NotesBlock.length - MEMORY_TARGETS.notes.limit) / MEMORY_TARGETS.notes.limit) * 100,
+        budgetOverflowPct: ((estimateTokens(v3NotesBlock) - MEMORY_TARGETS.notes.snapshotTokens!) / MEMORY_TARGETS.notes.snapshotTokens!) * 100,
         notesBlockTokens: estimateTokens(v3NotesBlock),
         fullSnapshotTokens: estimateTokens(v3FullSnapshot),
         criticalSurvival: `${v3CritSurvived}/${criticalIds.length}`,
@@ -242,7 +245,7 @@ async function benchSnapshot() {
       v35: {
         shown: v35Ranked.shown.length,
         renderedChars: v35Ranked.renderedChars,
-        budgetOverflowPct: ((v35Ranked.renderedChars - MEMORY_TARGETS.notes.limit) / MEMORY_TARGETS.notes.limit) * 100,
+        budgetOverflowPct: ((v35Ranked.renderedChars - LEGACY_NOTES_CHARS) / LEGACY_NOTES_CHARS) * 100,
         renderedTokens: v35Ranked.renderedTokens,
         criticalSurvival: `${v35CritSurvived}/${criticalIds.length}`,
         dssNoteSurvived: dssSurvivedV35,
@@ -433,7 +436,7 @@ async function benchTouchFeedbackLoop() {
   // Check if trivial note `n_fresh_3171_5` ("tutor likes blue pens", imp=1) or distractors got reinforced
   const bluePens = finalNotes.find((i) => i.id === world.keyToId.get("n_fresh_3171_5"))!;
   const dssNote = finalNotes.find((i) => i.id === world.keyToId.get("n_dss_reminder"))!;
-  const rankedAfter30d = rankNotes(finalNotes, clock, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+  const rankedAfter30d = rankNotes(finalNotes, clock, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
   const shownAfter30d = new Set(rankedAfter30d.shown.map((i) => i.id));
 
   return {

@@ -230,6 +230,10 @@ function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: 
   return [header, ...lines].join("\n");
 }
 
+// course() lists a unit's notes whole up to this many; a unit rarely has more.
+const COURSE_MEMORY_LIMIT = 25;
+const UNIT_CODE = /^[A-Za-z]{2,5}\d{3,5}[A-Za-z]?$/;
+
 // Tools whose own output is memory — no nudge appended to them.
 const NO_NUDGE = new Set(["get_memory", "memory", "memory_search", "remember"]);
 
@@ -407,8 +411,13 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderCourseView(view, tz);
-      if (view.code && !view.ambiguous) {
-        const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [view.code], now(), { limit: 3 });
+      // Every note about the unit, not a top few: agents asking about a unit look here and stop,
+      // so a note left out reads as "nothing known" (read-path A/B: unit conventions such as a
+      // group meeting time went unanswered 3 times in 3). A unit with no synced data still shows
+      // what the user told us about it.
+      const unit = !view.ambiguous ? (view.code ?? (UNIT_CODE.test(code.trim()) ? code.trim().toUpperCase() : null)) : null;
+      if (unit) {
+        const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
       return toolResult(view, text);

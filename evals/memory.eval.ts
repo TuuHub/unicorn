@@ -69,7 +69,7 @@ describe("memory v4: core capabilities and scaling gates", () => {
     const res = await world.memory.search("Week 6 lab exemption", { limit: 10 });
     expect(res.map((r) => world.idToKey.get(r.item.id))).not.toContain("n_exp_1");
     const notes = await world.memory.items("notes");
-    const ranked = rankNotes(notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
+    const ranked = rankNotes(notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.snapshotTokens!, { focus: [...FOCUS_COURSES] });
     expect(ranked.expired.length).toBe(6);
     expect(ranked.shown.some((item) => ranked.expired.some((e) => e.id === item.id))).toBe(false);
   });
@@ -114,19 +114,23 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     expect(res[0] && world.idToKey.get(res[0].item.id)).toBe("n_fit2004_priya");
   });
 
-  it("GAP-5: importance=5 'never forget' notes (e.g. DSS exam accommodation) survive snapshot ranking even without a focus course", async () => {
-    const world = await seedMemoryWorld();
+  it("GAP-5: past a tight budget, 'never forget' notes and live follow-ups survive ranking; old dated trivia does not", async () => {
+    const world = await seedMemoryWorld({ extraNotes: 140 });
     const notes = await world.memory.items("notes");
-    const ranked = rankNotes(notes, MEMORY_EVAL_NOW, MEMORY_TARGETS.notes.limit, { focus: [...FOCUS_COURSES] });
-    expect(ranked.shown.map((i) => world.idToKey.get(i.id))).toContain("n_dss_reminder");
+    const ranked = rankNotes(notes, MEMORY_EVAL_NOW, 600, { focus: [...FOCUS_COURSES] });
+    expect(ranked.hidden).toBeGreaterThan(0);
+    const shown = ranked.shown.map((i) => world.idToKey.get(i.id));
+    expect(shown).toContain("n_dss_reminder");
+    expect(shown).toContain("n_fit2086_sc");
   });
 
-  it("GAP-6: snapshot NOTES section stays within its 2,200-char budget (accounting for rendered metadata and capped expired footer)", async () => {
-    const world = await seedMemoryWorld();
+  it("GAP-6: a term of notes (187) goes into the snapshot whole, inside the NOTES token budget", async () => {
+    const world = await seedMemoryWorld({ extraNotes: 140 });
     const views = await readAllMemory(world.memory);
     const snapshot = renderMemorySnapshot(views, MEMORY_EVAL_NOW, [], { focus: [...FOCUS_COURSES] });
     const notesBlock = snapshot.split("\n\n").find((b) => b.startsWith("NOTES"))!;
-    expect(notesBlock.length).toBeLessThanOrEqual(MEMORY_TARGETS.notes.limit);
+    expect(notesBlock).not.toContain("more not shown");
+    expect(estimateTokens(notesBlock)).toBeLessThanOrEqual(MEMORY_TARGETS.notes.snapshotTokens!);
   });
 
   it("GAP-7: write-time similarTo finds an old duplicate hidden behind 5 fresh imp=5 same-course notes", async () => {

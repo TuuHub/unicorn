@@ -18,6 +18,7 @@ import {
   courseParts,
   detectCourse,
   detectCourses,
+  estimateTokens,
   isExpired,
   joinNote,
   matchesCourse,
@@ -37,10 +38,14 @@ export type MemoryTarget = "user" | "notes" | "term" | "corrections";
 export interface MemoryTargetSpec {
   target: MemoryTarget;
   domain: string;
-  // Hard cap in characters for pinned stores; for notes, the rendered snapshot budget.
+  // Hard cap in characters for the pinned stores. NOTES has no character cap (see maxEntries).
   limit: number;
   // Hard cap on the number of entries (notes only: the other stores are bounded by `limit`).
   maxEntries?: number;
+  // Notes only: estimated tokens of NOTES the session snapshot may carry. Capacity and
+  // snapshot size are separate numbers on purpose: a term of notes fits whole, and only
+  // past this budget do notes get ranked and the rest left to memory_search.
+  snapshotTokens?: number;
   title: string;
   purpose: string;
   split: "section" | "line";
@@ -60,8 +65,9 @@ export const MEMORY_TARGETS: Record<MemoryTarget, MemoryTargetSpec> = {
   notes: {
     target: "notes",
     domain: "notes",
-    limit: 2200,
+    limit: 0,
     maxEntries: 200,
+    snapshotTokens: 6000,
     title: "NOTES",
     purpose: "your working notes — what the user is following up, decisions made, conventions per course",
     split: "section",
@@ -667,36 +673,43 @@ function isFocused(item: MemoryItem, focus: Set<string>): boolean {
 }
 
 /**
- * Picks the notes a session starts with:
+ * Picks the notes a session starts with. Agents seldom search for notes they were told exist
+ * but cannot see (read-path A/B: 73% answered with a 2,200-char snapshot, 98% with every note),
+ * so the snapshot carries every live note while they fit in `budgetTokens`. Past that:
  *   1. `importance === 5` ("never forget") entries are pinned first so trivia never evicts them.
- *   2. Remaining live notes rank by focus (unit due soon) + recency + importance.
- *   3. Budget is accounted against each entry's ACTUAL rendered line length (including metadata/stale),
- *      so the rendered snapshot stays inside `budget`.
+ *   2. Follow-ups whose date is still ahead come next: they matter until that day and not after.
+ *   3. The rest rank by focus (unit due soon) + importance. Only dated entries (follow-ups, "2026-11-06: ...")
+ *      decay with age; a standing preference or a person does not get less true for being old.
+ * Cost is each entry's rendered line, so the block stays inside the budget.
  */
-export function rankNotes(items: MemoryItem[], now: Date, budget: number, options: SnapshotOptions = {}): RankedNotes {
+export function rankNotes(items: MemoryItem[], now: Date, budgetTokens: number, options: SnapshotOptions = {}): RankedNotes {
   const focus = new Set((options.focus ?? []).map((code) => code.toUpperCase()));
   const expired = items.filter((item) => isExpired(item, now));
   const live = items.filter((item) => !isExpired(item, now));
   const ranked = live
-    .map((item) => ({
-      item,
-      score:
-        (item.importance === 5 ? 10 : 0) +
-        (item.stale ? 1.5 : 0) +
-        (isFocused(item, focus) ? 1.0 : 0) +
-        0.5 * recencyOf(item, now) +
-        0.8 * (item.importance / 5),
-    }))
+    .map((item) => {
+      const dated = item.expiresAt !== null || entryDate(item.content) !== null;
+      return {
+        item,
+        score:
+          (item.importance === 5 ? 10 : 0) +
+          (item.expiresAt !== null ? 3 : 0) +
+          (item.stale ? 1.5 : 0) +
+          (isFocused(item, focus) ? 1.0 : 0) +
+          0.5 * (dated ? recencyOf(item, now) : 1) +
+          0.8 * (item.importance / 5),
+      };
+    })
     .sort((left, right) => right.score - left.score || left.item.position - right.item.position);
 
-  // Reserve space for header + hidden/expired footer lines on normal budgets so the full block stays inside `budget`.
-  const footerReserve = budget >= 600 ? (expired.length > 0 ? 480 : 210) : 0;
-  const entryBudget = Math.max(0, budget - footerReserve);
+  // Header and the hidden/expired footer lines come out of the same budget.
+  const footerReserve = budgetTokens >= 200 ? (expired.length > 0 ? 140 : 60) : 0;
+  const entryBudget = Math.max(0, budgetTokens - footerReserve);
 
   const shown: MemoryItem[] = [];
   let used = 0;
   for (const { item } of ranked) {
-    const cost = renderEntry(item).length + 1;
+    const cost = estimateTokens(renderEntry(item)) + 1;
     if (shown.length > 0 && used + cost > entryBudget) continue;
     shown.push(item);
     used += cost;
@@ -727,7 +740,7 @@ export function renderEntry(item: MemoryItem, options: { meta?: boolean } = {}):
 export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date(), rejections: Rejection[] = [], options: SnapshotOptions = {}): string {
   const blocks = views.map((view) => {
     if (view.target === "notes") {
-      const { shown, hidden, expired } = rankNotes(view.items, now, view.limit, options);
+      const { shown, hidden, expired } = rankNotes(view.items, now, MEMORY_TARGETS.notes.snapshotTokens ?? 6000, options);
       const header = `${view.title} [${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${hidden ? `; the ${shown.length} most relevant shown` : ""}]`;
       if (view.items.length === 0) return `${header}\n(empty)`;
       const lines = shown.map((item) => renderEntry(item));

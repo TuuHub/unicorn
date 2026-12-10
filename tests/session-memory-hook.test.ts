@@ -52,6 +52,34 @@ describe("session-memory SessionStart hook", () => {
     );
   });
 
+  it("splits a long snapshot into parts that each stay under Claude Code's 10,000-character cap", async () => {
+    const notes = Array.from({ length: 260 }, (_, index) => `- [m_${String(index).padStart(8, "0")}] Note ${index}: ${"keeps a weekly review on Sunday evening ".repeat(2)}`);
+    const big = `${SNAPSHOT}\n\nNOTES [260 entries]\n${notes.join("\n")}`;
+    await withServer(
+      (req, res) => {
+        req.resume();
+        req.on("end", () => reply(res, { content: [{ type: "text", text: big }], structuredContent: {} }));
+      },
+      async (url) => {
+        const outputs: string[] = [];
+        for (const part of ["1", "2", "3"]) {
+          const { stdout } = await execFileAsync("node", [SCRIPT, part, "3"], { env: { ...process.env, CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "t" }, timeout: 6000 });
+          const context = JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
+          expect(context.length).toBeLessThan(10_000);
+          outputs.push(context);
+        }
+        expect(outputs[0]).toContain("part 1 of 3");
+        expect(outputs[1]).toContain("continued (part 2 of 3)");
+        const joined = outputs.join("\n");
+        const shown = notes.filter((line) => joined.includes(line));
+        // Whatever does not fit in three parts is counted, so the agent knows to search.
+        const left = notes.length - shown.length;
+        expect(left).toBeGreaterThan(0);
+        expect(outputs[2]).toContain(`(${left} more entries not shown here: memory_search({query}) finds them.)`);
+      },
+    );
+  });
+
   it("stays silent on a tool error or a reply that is not a snapshot", async () => {
     for (const result of [{ isError: true, content: [{ type: "text", text: "Error (x): y" }] }, { content: [{ type: "text", text: "something else" }] }]) {
       await withServer(
