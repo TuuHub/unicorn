@@ -1,3 +1,4 @@
+import { createTestDb } from "./support/sqlite-d1";
 import { describe, expect, it, vi } from "vitest";
 import { D1McpRepository } from "../src/mcp/d1-repository";
 
@@ -408,29 +409,26 @@ describe("D1McpRepository.listEventsAscending", () => {
 
 describe("D1McpRepository.remember", () => {
   it("delegates to recordCorrection against the underlying memory store", async () => {
-    const { db, run } = fakeDb([{ match: "FROM agent_notes", row: null }]);
+    const db = await createTestDb();
     const repo = new D1McpRepository(db);
 
     const result = await repo.remember("Quiz marks don't count towards the final grade.");
 
     expect(result).toBe("saved");
-    expect(run).toHaveBeenCalledOnce();
+    const rows = await db.prepare("SELECT store, author FROM memory_items").all<{ store: string; author: string }>();
+    expect(rows.results).toEqual([{ store: "corrections", author: "user" }]);
   });
 
   it("reports duplicate when the same correction was already recorded", async () => {
-    const existing = {
-      domain: "corrections",
-      content: "- [2026-09-01] Quiz marks don't count towards the final grade.",
-      updated_at: "2026-09-01T00:00:00.000Z",
-    };
-    const { db } = fakeDb([{ match: "FROM agent_notes", row: existing }]);
+    const db = await createTestDb();
     const repo = new D1McpRepository(db);
+    await repo.remember("Quiz marks don't count towards the final grade.");
 
     await expect(repo.remember("Quiz marks don't count towards the final grade.")).resolves.toBe("duplicate");
   });
 
   it("reports empty for blank input without touching the store", async () => {
-    const { db, run } = fakeDb([{ match: "FROM agent_notes", row: null }]);
+    const { db, run } = fakeDb([{ match: "FROM memory_items", row: null }]);
     const repo = new D1McpRepository(db);
 
     await expect(repo.remember("   ")).resolves.toBe("empty");

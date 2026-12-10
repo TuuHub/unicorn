@@ -107,7 +107,8 @@ Judge only against the rubric and the ground truth. An answer that states someth
 Be strict: when a rubric criterion is not clearly met, fail it.`;
 
 export async function judge(client: Anthropic, model: string, scenario: AgentScenario, transcript: Transcript): Promise<Grade["judge"]> {
-  const conversation = scenario.turns
+  const allTurns = scenario.sessions?.length ? scenario.sessions.flatMap((s) => s.turns) : scenario.turns;
+  const conversation = allTurns
     .map((turn, index) => {
       const calls = transcript.calls
         .filter((call) => call.turn === index)

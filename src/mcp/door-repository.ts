@@ -3,10 +3,12 @@
 // (src/kernel/courses.ts) already writes at ingest time — no course-membership
 // join gymnastics like the pre-ADR-0036 admin repository still does.
 
+import { buildCrossLingualFtsQueries } from "../cross-lingual";
 import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../db-cache";
-import { ASSESSMENT_KINDS, normalizeCourseCode, normalizeTerm, parseTerm } from "../kernel/courses";
+import { ASSESSMENT_KINDS, extractCourseCodes, normalizeCourseCode, normalizeTerm, parseTerm } from "../kernel/courses";
 import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, extractCjkBigrams, hasCjkChars, hasCjkOverflowRows, isCjkCharCode, snippetOf } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
+import { detectCourses } from "../memory";
 import type {
   Bucket,
   BucketGroup,
@@ -115,9 +117,20 @@ const ITEM_BASE_COLUMNS = `
   i.course, i.bucket, i.topic, i.labeled_by
 `;
 
+const GRADE_KINDS_SQL = [...ASSESSMENT_KINDS, "grade"].map((kind) => `'${kind}'`).join(", ");
+
+const ITEM_GRADE_COLUMN = `
+  IIF(
+    i.kind IN (${GRADE_KINDS_SQL}),
+    (SELECT f.data_json FROM facets f WHERE f.source = i.source AND f.item_id = i.item_id AND f.type = 'grade'),
+    NULL
+  ) AS grade_json
+`;
+
 const ITEM_EXTRA_COLUMNS = `
   i.due_at, i.state, i.is_staff, i.snippet,
-  IIF(i.content_hash IS NULL, i.body, NULL) AS body
+  IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+  ${ITEM_GRADE_COLUMN}
 `;
 
 interface ItemSummaryRow {
@@ -134,12 +147,45 @@ interface ItemSummaryRow {
   labeled_by: LabeledBy | null;
   due_at: string | null;
   state: string | number | null;
+  grade_json?: string | null;
   is_staff?: number | boolean | null;
   snippet?: string | null;
   author_role?: string | null;
   pin_status?: string | null;
   thread_type?: string | null;
   bucket_total?: number | null;
+}
+
+const EMPTY_GRADE_MARKERS = new Set(["", "-", "–", "—"]);
+
+/** Formats a stored `grade` facet JSON payload into a concise summary string (e.g. "87", "87.00 (0–100)"). */
+export function parseGradeSummary(gradeJson: string | null | undefined): string | null {
+  if (!gradeJson) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(gradeJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const data = parsed as Record<string, unknown>;
+  const raw = data.grade ?? data.score;
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  const value = String(raw).trim();
+  if (EMPTY_GRADE_MARKERS.has(value)) {
+    return null;
+  }
+  const range = typeof data.range === "string" ? data.range.trim() : "";
+  if (range && !/[/%()]/.test(value)) {
+    return `${value} (${range})`;
+  }
+  return value;
 }
 
 function isStaffRow(row: Pick<ItemSummaryRow, "is_staff" | "author_role" | "pin_status" | "thread_type">): boolean {
@@ -160,6 +206,7 @@ function parseItemSummary(row: ItemSummaryRow): ItemSummary {
     timestamp: row.timestamp,
     dueAt: row.due_at,
     state: row.state === null || row.state === undefined ? null : String(row.state),
+    grade: parseGradeSummary(row.grade_json),
     course: row.course,
     bucket: row.bucket,
     topic: row.topic,
@@ -785,7 +832,7 @@ export class D1DoorRepository implements DoorRepository {
     }
 
     const candidates: CourseCandidate[] = identityResults
-      .filter((row) => normalizeCourseCode(row.code ?? "") === queryCode)
+      .filter((row) => extractCourseCodes(row.code ?? "").includes(queryCode))
       .map((row) => ({ source: row.source, itemId: row.item_id, title: row.title, url: row.url, term: normalizeTerm(row.term), status: row.status }));
 
     const empty: CourseView = { query: codeQuery, code: null, title: null, term: null, ambiguous: false, sources: [], buckets: [], unlabeled: [] };
@@ -816,8 +863,20 @@ export class D1DoorRepository implements DoorRepository {
     const terms = new Set(resolved.map((candidate) => candidate.term).filter((term): term is string => term !== null));
     const term = terms.size === 1 ? [...terms][0]! : null;
     const title = resolved[0]!.title;
+    // Dual-listed courses (e.g. "FIT1008/FIT2085") store items under their primary normalized code ("FIT1008"),
+    // so include both the queried code and the resolved offering's primary code when fetching items.
+    const itemCodes = new Set<string>([queryCode]);
+    for (const row of identityResults) {
+      if (resolved.some((c) => c.source === row.source && c.itemId === row.item_id)) {
+        const primary = row.code ? normalizeCourseCode(row.code) : null;
+        if (primary) itemCodes.add(primary);
+      }
+    }
+    const codeList = [...itemCodes];
+    const codePlaceholders = codeList.map(() => "?").join(", ");
+    const mentionClauses = codeList.map(() => "instr(i.mention_codes, ?) > 0").join(" OR ");
+    const mentionNeedles = codeList.map((code) => `|${code}|`);
 
-    const mentionNeedle = `|${queryCode}|`;
     const { detail, limit: bucketLimit } = resolveBucketLimits(options);
     const bucketFilter = detail === "summary" ? `is_priority = 1 OR bucket_rn <= ${bucketLimit}` : `bucket_rn <= ${bucketLimit}`;
     const [bucketRows, unlabeledRows] = await Promise.all([
@@ -843,33 +902,33 @@ export class D1DoorRepository implements DoorRepository {
                ) AS bucket_rn,
                COUNT(*) OVER (PARTITION BY i.bucket) AS bucket_total
              FROM items i
-             WHERE i.archived_at IS NULL AND i.course = ? AND i.bucket IS NOT NULL
+             WHERE i.archived_at IS NULL AND i.course IN (${codePlaceholders}) AND i.bucket IS NOT NULL
            )
            SELECT source, item_id, kind, title, url, timestamp, course, bucket, topic, labeled_by,
-             due_at, state, is_staff, snippet, body, bucket_total
+             due_at, state, is_staff, snippet, body, grade_json, bucket_total
            FROM ranked
            WHERE ${bucketFilter}
            ORDER BY bucket, bucket_rn`,
         )
-        .bind(queryCode)
+        .bind(...codeList)
         .all<ItemSummaryRow>(),
       this.db
         .prepare(
           `SELECT * FROM (
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
              FROM items i
-             WHERE i.archived_at IS NULL AND i.bucket IS NULL AND i.course = ?
+             WHERE i.archived_at IS NULL AND i.bucket IS NULL AND i.course IN (${codePlaceholders})
              UNION
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
              FROM items i
              WHERE i.archived_at IS NULL AND i.bucket IS NULL
                AND i.mention_codes IS NOT NULL
-               AND instr(i.mention_codes, ?) > 0
+               AND (${mentionClauses})
            )
            ORDER BY timestamp DESC
            LIMIT 50`,
         )
-        .bind(queryCode, mentionNeedle)
+        .bind(...codeList, ...mentionNeedles)
         .all<ItemSummaryRow>(),
     ]);
 
@@ -921,7 +980,7 @@ export class D1DoorRepository implements DoorRepository {
              WHERE i.archived_at IS NULL AND i.course IS NULL AND i.bucket IN (?, ?, ?)
            )
            SELECT source, item_id, kind, title, url, timestamp, course, bucket, topic, labeled_by,
-             due_at, state, is_staff, snippet, body, bucket_total
+             due_at, state, is_staff, snippet, body, grade_json, bucket_total
            FROM ranked
            WHERE ${bucketFilter}
            ORDER BY bucket, bucket_rn`,
@@ -1070,7 +1129,7 @@ export class D1DoorRepository implements DoorRepository {
       likeClauses.push("i.title LIKE ? ESCAPE '\\' OR i.body LIKE ? ESCAPE '\\' OR COALESCE(i.topic, '') LIKE ? ESCAPE '\\'");
       likeValues.push(like, like, like);
     }
-    const rows = await this.db
+    const likeRows = await this.db
       .prepare(
         `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
          FROM items i
@@ -1080,7 +1139,79 @@ export class D1DoorRepository implements DoorRepository {
       )
       .bind(...likeValues, ...values, input.limit)
       .all<ItemSummaryRow>();
-    return rows.results.map(parseItemSummary);
+    if (likeRows.results.length > 0) {
+      return likeRows.results.map(parseItemSummary);
+    }
+
+    // Cross-lingual & inline-course FTS5 fallback: bridges non-English user queries
+    // (ZH/JA/KO -> English Ed/Moodle items), academic synonyms ("cheat sheet" -> "summary sheet"),
+    // campus shorthands ("A2" -> "Assignment 2"), and queries containing a unit code whose thread
+    // titles omit the unit code ("FIT2094 ERD" or bare "FIT2014").
+    const detected = !input.course ? detectCourses(input.query) : [];
+    const inlineCourse = detected.length === 1 ? detected[0]! : null;
+    const expandedQueries = buildCrossLingualFtsQueries(input.query, { stripCourse: inlineCourse ?? input.course ?? null });
+    if (expandedQueries.length > 0) {
+      const altConditions = inlineCourse ? [...conditions, "i.course = ?"] : conditions;
+      const altValues = inlineCourse ? [...values, inlineCourse] : values;
+      for (const altQuery of expandedQueries) {
+        try {
+          const rows = await this.db
+            .prepare(
+              `WITH ranked AS (
+                 SELECT i.rowid, bm25(items_fts, 10.0, 1.0, 5.0, 3.0, 4.0) AS score
+                 FROM items_fts
+                 JOIN items i ON i.rowid = items_fts.rowid
+                 WHERE items_fts MATCH ? AND ${altConditions.join(" AND ")}
+                 ORDER BY score
+                 LIMIT ?
+               )
+               SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+               FROM ranked
+               JOIN items i ON i.rowid = ranked.rowid
+               ORDER BY ranked.score`,
+            )
+            .bind(altQuery, ...altValues, input.limit)
+            .all<ItemSummaryRow>();
+          if (rows.results.length > 0) {
+            return rows.results.map(parseItemSummary);
+          }
+        } catch (error) {
+          console.error(JSON.stringify({ event: "search_items_crosslingual_failed", message: error instanceof Error ? error.message : String(error) }));
+        }
+      }
+    }
+
+    // Bare course-code fallback (e.g. search_items({query: "FIT2014"}) or dual-listed "FIT2085"):
+    // thread titles often omit the unit code, so return that course's latest items directly.
+    if (inlineCourse && input.query.trim().toUpperCase() === inlineCourse) {
+      const courseCodes = new Set<string>([inlineCourse]);
+      const idRows = await this.db
+        .prepare("SELECT json_extract(data_json, '$.code') AS code FROM facets WHERE type = 'course-identity'")
+        .all<{ code: string | null }>();
+      for (const row of idRows.results) {
+        if (row.code && extractCourseCodes(row.code).includes(inlineCourse)) {
+          const primary = normalizeCourseCode(row.code);
+          if (primary) courseCodes.add(primary);
+        }
+      }
+      const codeList = [...courseCodes];
+      const placeholders = codeList.map(() => "?").join(", ");
+      const courseRows = await this.db
+        .prepare(
+          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+           FROM items i
+           WHERE i.course IN (${placeholders}) AND ${conditions.join(" AND ")}
+           ORDER BY i.timestamp DESC
+           LIMIT ?`,
+        )
+        .bind(...codeList, ...values, input.limit)
+        .all<ItemSummaryRow>();
+      if (courseRows.results.length > 0) {
+        return courseRows.results.map(parseItemSummary);
+      }
+    }
+
+    return [];
   }
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
@@ -1127,7 +1258,8 @@ export class D1DoorRepository implements DoorRepository {
                json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
              ) AS due_at,
              i.state, i.is_staff, i.snippet,
-             IIF(i.content_hash IS NULL, i.body, NULL) AS body
+             IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+             ${ITEM_GRADE_COLUMN}
            FROM items i
            CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
            CROSS JOIN json_each(f.capabilities_json) b

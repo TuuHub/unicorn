@@ -75,6 +75,15 @@ describe("memory v2 operations (pure)", () => {
     expect(memoryNudge(views, NOW)).toContain("1 NOTES entry is over 21 days old");
   });
 
+  it("returns no memoryNudge in steady state (populated profile, <80% full, no stale notes)", async () => {
+    const db = await createTestDb();
+    const store = new D1MemoryStore(db);
+    await writeMemory(store, "user", [{ action: "add", content: "Year 2 CS at Monash" }]);
+    await writeMemory(store, "notes", [{ action: "add", content: "2026-11-04: paired with Marcus for P2" }]);
+    const views = await readAllMemory(store);
+    expect(memoryNudge(views, NOW)).toBe("");
+  });
+
   it("dates a correction added through memory()", () => {
     expect(applyOperations(MEMORY_TARGETS.corrections, [], [{ action: "add", content: "no work on Sundays" }], "2026-11-06")).toEqual([
       "- [2026-11-06] no work on Sundays",
@@ -164,7 +173,9 @@ describe("door memory tools and instructions", () => {
     await writeMemory(new D1MemoryStore(db), "user", [{ action: "add", content: "Prefers replies in Chinese" }]);
     const client = await connect(db);
     const instructions = client.getInstructions() ?? "";
-    expect(instructions.startsWith(SOUL.slice(0, 40))).toBe(true);
+    // The clock and the way to reach memory come first, because clients may cut long instructions.
+    expect(instructions.startsWith("Today is ")).toBe(true);
+    expect(instructions).toContain(SOUL.slice(0, 40));
     expect(instructions).toContain("Memory snapshot");
     expect(instructions).toContain("Prefers replies in Chinese");
   });
@@ -201,6 +212,29 @@ describe("door memory tools and instructions", () => {
     expect(stats.toolCalls24h).toBe(5);
     expect(stats.errors24h).toBe(1);
     expect(stats.clients7d[0]).toMatchObject({ actor: "Claude", calls: 5 });
+  });
+
+  it("omits the Memory: nudge line on door tools once USER PROFILE is populated and healthy", async () => {
+    const db = await createTestDb();
+    await writeMemory(new D1MemoryStore(db, () => NOW), "user", [{ action: "add", content: "Year 2 CS" }]);
+    const client = await connect(db);
+
+    const briefs = await client.callTool({ name: "get_briefs", arguments: {} });
+    const briefsText = (briefs.content as Array<{ text: string }>)[0]!.text;
+    expect(briefsText).not.toContain("Memory:");
+    expect(briefsText.split("\n").at(-1)!.startsWith("Next:")).toBe(true);
+  });
+
+  it("guides instructionless clients in tool descriptions (remember for rules, study partners OK, save unprompted)", async () => {
+    const db = await createTestDb();
+    const client = await connect(db);
+    const { tools } = await client.listTools();
+    const memTool = tools.find((t) => t.name === "memory")!;
+    const remTool = tools.find((t) => t.name === "remember")!;
+    expect(memTool.description).toContain("add new ones with remember");
+    expect(memTool.description).toContain("who they study with");
+    expect(memTool.description).toContain("without being asked");
+    expect(remTool.description).toContain("Use this, not memory()");
   });
 
   it("tells agents what the user undid, refuses to re-add it, and flags the stale snapshot", async () => {

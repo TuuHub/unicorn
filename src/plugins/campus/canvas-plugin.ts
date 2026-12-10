@@ -413,10 +413,12 @@ export class CanvasPlugin implements Plugin {
       });
     }
     const score = asOptionalNumber(submission.score);
+    const pointsPossible = asOptionalNumber(assignment.points_possible);
     if (score !== null) {
       facets.push({
         type: "grade",
-        data: { grade: score },
+        // Canvas scores are points; keep the maximum so "8" reads as "8 (0–10)", not a percentage.
+        data: pointsPossible !== null ? { grade: score, range: `0–${pointsPossible}` } : { grade: score },
         capabilities: [{ name: "has-grade", primitive: "scalar", field: "grade" }],
       });
     }

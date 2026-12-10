@@ -68,6 +68,12 @@ export async function recentChanges(
     conditions.push(`c.type IN (${options.types.map(() => "?").join(", ")})`);
     values.push(...options.types);
   }
+  // An archive and a restore of the same item within two hours cancel out: a source that
+  // dropped an item for one pull, or retention racing the next ingest. Neither is news.
+  conditions.push(`NOT (c.type IN ('item.archived', 'item.restored') AND EXISTS (
+    SELECT 1 FROM changes o WHERE o.source = c.source AND o.item_id = c.item_id
+      AND o.type = CASE c.type WHEN 'item.archived' THEN 'item.restored' ELSE 'item.archived' END
+      AND abs(julianday(o.created_at) - julianday(c.created_at)) < 2.0 / 24))`);
   const rows = await db
     .prepare(
       `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.created_at, i.course

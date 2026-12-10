@@ -13,6 +13,10 @@ interface ArchivedRow {
 export class D1RetentionRepository implements RetentionRepository {
   constructor(private readonly db: D1Database) {}
 
+  // Courses and grades are records the source keeps listing for as long as they
+  // exist, and the next ingest restores an archived item that is still listed. Archiving them by
+  // age made a semester-old grade flap every cycle (archived by retention, restored by the next
+  // pull), flooding the change feed. They leave through archiveMissing when the source drops them.
   async archiveBefore(cutoff: string, archivedAt: string): Promise<number> {
     // RETURNING the archived rows lets us emit one item.archived change per row
     // (ADR-0036) without a second per-item SELECT.
@@ -21,7 +25,7 @@ export class D1RetentionRepository implements RetentionRepository {
         `UPDATE items
          SET archived_at = ?
          WHERE archived_at IS NULL
-           AND kind != 'course'
+           AND kind NOT IN ('course', 'grade')
            AND timestamp < ?
          RETURNING source, item_id, kind, title, url`,
       )

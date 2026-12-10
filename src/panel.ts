@@ -71,6 +71,8 @@ export { relative } from "./panel-kit";
 
 export interface PanelRuntime {
   db: D1Database;
+  // The public demo deployment (UNICORN_DEMO): seeded data, no setup checklist.
+  demo?: boolean;
   adminToken: string; // CSRF key, as on /settings
   memory: MemoryStore;
   activity: ActivityLog;
@@ -295,7 +297,7 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
   const doneCount = checklist.filter((step) => step.done).length;
   const asks = connected ? renderAsks({ overdue, ahead, hasPlan: Boolean(plan), hasProfile: user.entries.length > 0 }) : "";
   const setup =
-    doneCount === checklist.length
+    doneCount === checklist.length || runtime.demo
       ? ""
       : `<section class="card setup" aria-labelledby="setup-title">
       <div class="card-head row">
@@ -315,7 +317,8 @@ async function renderOverview(runtime: PanelRuntime): Promise<string> {
   const syncState = runtime.schedulerRunning
     ? ""
     : `<a class="sync-stopped" href="${runtime.hosted ? "/settings" : "/panel/deployment"}"><span class="dot" aria-hidden="true"></span>Sync stopped</a>`;
-  const actions = `${syncState}<button type="button" class="secondary" data-board-edit>${icon("edit")}Customize</button><form method="post" action="/settings/sync-now" style="margin:0"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit" class="secondary">${icon("sync")}Sync now</button></form>`;
+  const demoMark = runtime.demo ? `<span class="demo-pill" title="Seeded demo data, refreshed daily">Demo data</span>` : "";
+  const actions = `${demoMark}${syncState}<button type="button" class="secondary" data-board-edit>${icon("edit")}Customize</button><form method="post" action="/settings/sync-now" style="margin:0"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit" class="secondary">${icon("sync")}Sync now</button></form>`;
 
   return renderPage({
     title: "unicorn — overview",
@@ -479,6 +482,7 @@ const OVERVIEW_STYLE = `<style>
 .page-head h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.02em}
 .page-head .sub{margin-top:6px}
 .sync-stopped{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;color:var(--fg);font-size:14px;font-weight:500}
+.demo-pill{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:999px;background:var(--surface-2);color:var(--muted);font-size:12.5px;font-weight:500;align-self:center}
 .sync-stopped:hover{background:var(--default)}
 .sync-stopped .dot{width:7px;height:7px;border-radius:50%;background:var(--danger)}
 @media (max-width:640px){.sync-stopped{flex-basis:100%;padding:0;height:28px}}

@@ -43,9 +43,11 @@ describe("memory page", () => {
     const log = await activity.list({ kind: "memory" });
     expect(log.map((entry) => entry.detail)).toEqual([
       { added: [], removed: ["Studies with Alex on Wednesdays"] },
-      { added: ["Studies with Alex on Wednesdays"], removed: ["Studies with Alex on Tuesdays"] },
-      { added: ["Studies with Alex on Tuesdays"], removed: [] },
+      { added: ["Studies with Alex on Wednesdays"], removed: ["Studies with Alex on Tuesdays"], ids: [expect.stringMatching(/^m_/)] },
+      { added: ["Studies with Alex on Tuesdays"], removed: [], ids: [expect.stringMatching(/^m_/)] },
     ]);
+    // An edit keeps the entry's id.
+    expect(log[1]!.detail.ids).toEqual(log[2]!.detail.ids);
     expect(log[0]).toMatchObject({ via: "panel", actor: null });
   });
 

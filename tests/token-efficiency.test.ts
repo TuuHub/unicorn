@@ -178,7 +178,7 @@ async function seedRichWorld() {
 }
 
 describe("token efficiency optimizations", () => {
-  it("keeps initialize instructions KV-cache-stable across minutes and reports unread brief count at tail", async () => {
+  it("keeps initialize instructions KV-cache-stable across minutes, with the clock and unread brief count in the last line", async () => {
     const { deps, briefs } = await seedRichWorld();
     const res1 = await callStateless({ ...deps, now: () => NOW }, "initialize", {
       protocolVersion: "2025-03-26",
@@ -193,7 +193,10 @@ describe("token efficiency optimizations", () => {
 
     const instr1 = res1.result.instructions as string;
     const instr2 = res2.result.instructions as string;
-    expect(instr1).toBe(instr2);
+    // Only the last line (session clock + unread count) may differ between sessions on one day.
+    const prefix = (text: string) => text.slice(0, text.lastIndexOf("\n\n"));
+    expect(prefix(instr1)).toBe(prefix(instr2));
+    expect(instr1).not.toBe(instr2);
     expect(instr1).toContain("Unread briefs: 0");
 
     await briefs.insert({ id: "b-1", kind: "digest", subject: "2026-09-20", title: "Daily digest", body: "Updates." });
@@ -880,7 +883,7 @@ describe("token efficiency optimizations", () => {
     const { deps, memory } = await seedRichWorld();
     const views = await readAllMemory(memory);
     const panelEditAt = "2026-09-20T09:15:00.000Z";
-    const instructions = buildInstructions(views, NOW, [], 0, panelEditAt);
+    const instructions = buildInstructions(views, NOW, [], { unreadBriefs: 0, lastPanelEditAt: panelEditAt });
     expect(instructions).toContain(`updated ${panelEditAt}`);
 
     // Also verified through initialize with a logged panel memory edit

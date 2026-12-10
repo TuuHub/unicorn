@@ -1,77 +1,166 @@
-import { describe, expect, it, vi } from "vitest";
-import { D1MemoryStore, estimateTokens, MemoryCapExceededError, MemoryConflictError, MEMORY_TOKEN_CAP } from "../src/memory";
+import { describe, expect, it } from "vitest";
+import { D1MemoryStore, detectCourse, estimateTokens, MemoryCapExceededError, MemoryConflictError, MEMORY_TOKEN_CAP, matchDrafts, type MemoryItem } from "../src/memory";
+import { createTestDb } from "./support/sqlite-d1";
 
-describe("D1MemoryStore", () => {
-  it("returns an empty note for an unknown domain", async () => {
-    const db = fakeDb(null);
-    const store = new D1MemoryStore(db);
-    await expect(store.get("preferences")).resolves.toMatchObject({ domain: "preferences", content: "" });
+const NOW = new Date("2026-11-06T09:00:00.000Z");
+const agent = { writer: { author: "agent" as const, actor: "Claude", via: "oauth" } };
+
+async function store(now: () => Date = () => NOW) {
+  const db = await createTestDb();
+  return { db, memory: new D1MemoryStore(db, now) };
+}
+
+describe("D1MemoryStore: the whole-note view", () => {
+  it("returns an empty note for an empty store", async () => {
+    const { memory } = await store();
+    await expect(memory.get("notes")).resolves.toMatchObject({ domain: "notes", content: "" });
   });
 
-  it("rejects a note over the token cap so full-read stays viable", async () => {
-    const store = new D1MemoryStore(fakeDb(null));
+  it("rejects a note over the token cap", async () => {
+    const { memory } = await store();
     const oversized = "x".repeat((MEMORY_TOKEN_CAP + 10) * 4);
-    await expect(store.save("preferences", oversized)).rejects.toBeInstanceOf(MemoryCapExceededError);
+    await expect(memory.save("corrections", oversized)).rejects.toBeInstanceOf(MemoryCapExceededError);
   });
 
-  it("enforces the cap across all domains combined, not per note", async () => {
-    // Another domain already holds ~3000 tokens; a 2000-token write must fail even
-    // though it is under the per-note cap, because every domain is read per call.
-    const existing = [{ domain: "per-course", content: "x".repeat(3000 * 4), updated_at: "2026-07-01T00:00:00.000Z" }];
-    const store = new D1MemoryStore(fakeDb(null, undefined, existing));
-    await expect(store.save("preferences", "y".repeat(2000 * 4))).rejects.toThrow(/total cap/);
+  it("rejects a stale rewrite", async () => {
+    const { memory } = await store();
+    await memory.save("corrections", "- [2026-11-01] a");
+    await expect(memory.save("corrections", "- [2026-11-01] b", "2026-07-19T09:00:00.000Z")).rejects.toBeInstanceOf(MemoryConflictError);
   });
 
-  it("rejects a stale rewrite when ifUnmodifiedSince does not match", async () => {
-    const row = { domain: "preferences", content: "old", updated_at: "2026-07-19T10:00:00.000Z" };
-    const store = new D1MemoryStore(fakeDb(row));
-    await expect(store.save("preferences", "new", "2026-07-19T09:00:00.000Z")).rejects.toBeInstanceOf(
-      MemoryConflictError,
-    );
+  it("rejects an unknown store", async () => {
+    const { memory } = await store();
+    await expect(memory.save("preferences", "content")).rejects.toThrow(/Unknown memory store/);
   });
 
-  it("rejects a domain that is not a kebab-case slug", async () => {
-    const store = new D1MemoryStore(fakeDb(null));
-    await expect(store.save("Not A Slug", "content")).rejects.toThrow(/kebab-case/);
-  });
-
-  it("persists a valid note", async () => {
-    const run = vi.fn().mockResolvedValue({ meta: { changes: 1 } });
-    const db = fakeDb(null, run);
-    const store = new D1MemoryStore(db, () => new Date("2026-07-19T00:00:00.000Z"));
-    const note = await store.save("per-course", "FIT2099 quizzes don't count.");
-    expect(note).toEqual({ domain: "per-course", content: "FIT2099 quizzes don't count.", updatedAt: "2026-07-19T00:00:00.000Z" });
-    expect(run).toHaveBeenCalledOnce();
+  it("keeps the ids of unchanged and edited-in-place entries across a whole-note rewrite", async () => {
+    const { memory } = await store();
+    await memory.save("term", "- FIT2004 Algorithms\n- FIT3171 Databases\n- MAT1830 Discrete maths");
+    const before = await memory.items("term");
+    await memory.save("term", "- FIT2004 Algorithms and data structures\n- FIT3171 Databases\n- MAT1830 Discrete maths");
+    const after = await memory.items("term");
+    expect(after.map((item) => item.id)).toEqual(before.map((item) => item.id));
+    expect(after[0]!.content).toBe("- FIT2004 Algorithms and data structures");
+    expect(after.map((item) => item.course)).toEqual(["FIT2004", "FIT3171", "MAT1830"]);
   });
 });
 
-describe("estimateTokens", () => {
-  it("approximates four characters per token for Latin text", () => {
-    expect(estimateTokens("12345678")).toBe(2);
+describe("D1MemoryStore: entries", () => {
+  it("adds, edits and soft-deletes by id, with a history row for each step", async () => {
+    const { memory } = await store();
+    const { items } = await memory.commit("notes", [{ content: "Waiting on tutor re FIT3175 A2 extension", importance: 4 }], agent);
+    const id = items[0]!.id;
+    expect(id).toMatch(/^m_[0-9a-f]{8}$/);
+    expect(items[0]).toMatchObject({ course: "FIT3175", importance: 4, author: "agent", actor: "Claude" });
+
+    await memory.commit("notes", [{ id, content: "FIT3175 A2 extension granted to 14 Nov", expiresAt: "2026-11-14" }], agent);
+    await memory.commit("notes", [], { writer: { author: "user", via: "panel", reason: "done" } });
+
+    expect(await memory.items("notes")).toEqual([]);
+    const history = await memory.history(id);
+    expect(history.map((entry) => [entry.op, entry.author])).toEqual([
+      ["add", "agent"],
+      ["edit", "agent"],
+      ["delete", "user"],
+    ]);
+    expect(history[1]!.after).toMatchObject({ content: "FIT3175 A2 extension granted to 14 Nov", expiresAt: "2026-11-14" });
   });
 
-  it("counts CJK characters far more heavily than length/4 so the cap holds", () => {
-    // 8 Han characters would be 2 tokens under a naive length/4; real tokenizers put
-    // this near one-token-per-character, so the estimate must be much higher.
+  it("restores a deleted entry under the same id", async () => {
+    const { memory } = await store();
+    const { items } = await memory.commit("user", [{ content: "Second-year IT student" }], agent);
+    await memory.commit("user", [], agent);
+    await memory.commit("user", [{ id: items[0]!.id, content: "Second-year IT student" }], { writer: { author: "user", via: "panel" } });
+    expect((await memory.items("user")).map((item) => item.id)).toEqual([items[0]!.id]);
+    expect((await memory.history(items[0]!.id)).at(-1)!.op).toBe("restore");
+  });
+
+  it("rejects a write against an older version", async () => {
+    const { memory } = await store();
+    await memory.commit("notes", [{ content: "a" }], agent);
+    await expect(memory.commit("notes", [{ content: "b" }], { ...agent, expectedVersion: null })).rejects.toBeInstanceOf(MemoryConflictError);
+  });
+
+  it("flags an entry whose evidence item changed after it was written, until it is confirmed", async () => {
+    let now = NOW;
+    const { db, memory } = await store(() => now);
+    const { items } = await memory.commit("notes", [{ content: "FIT2004 A2 is due 14 Nov", evidence: "campus-moodle:assessment:42" }], agent);
+    expect((await memory.items("notes"))[0]!.stale).toBeNull();
+
+    await db
+      .prepare("INSERT INTO changes (type, source, item_id, kind, title, created_at) VALUES ('deadline.changed', 'campus-moodle', 'assessment:42', 'assessment', 'Assignment 2', ?)")
+      .bind("2026-11-07T00:00:00.000Z")
+      .run();
+    expect((await memory.items("notes"))[0]!.stale).toEqual({ type: "deadline.changed", title: "Assignment 2", at: "2026-11-07T00:00:00.000Z" });
+
+    now = new Date("2026-11-08T00:00:00.000Z");
+    await memory.commit("notes", [{ id: items[0]!.id, content: "FIT2004 A2 is due 14 Nov", confirm: true }], agent);
+    expect((await memory.items("notes"))[0]!.stale).toBeNull();
+  });
+});
+
+describe("D1MemoryStore.search", () => {
+  it("ranks by relevance + recency + importance and refreshes recency when used", async () => {
+    let now = NOW;
+    const { memory } = await store(() => now);
+    await memory.commit(
+      "notes",
+      [
+        { content: "FIT2004 exam is closed book", importance: 5 },
+        { content: "FIT2004 tutor is Sam, Thursday 2pm" },
+        { content: "Studies with Alex on Tuesdays" },
+      ],
+      agent,
+    );
+    now = new Date("2026-12-06T09:00:00.000Z");
+    const results = await memory.search("FIT2004 exam");
+    expect(results.map((result) => result.item.content)).toEqual(["FIT2004 exam is closed book", "FIT2004 tutor is Sam, Thursday 2pm"]);
+    expect(results[0]!.relevance).toBe(1);
+    expect(results[0]!.recency).toBeCloseTo(0.226, 2);
+    expect(results[0]!.importance).toBe(1);
+
+    await memory.touch([results[1]!.item.id]);
+    const again = await memory.search("FIT2004");
+    expect(again.find((result) => result.item.id === results[1]!.item.id)!.recency).toBe(1);
+  });
+
+  it("finds Chinese entries by a phrase inside them, and two-character words by substring", async () => {
+    const { memory } = await store();
+    await memory.commit("user", [{ content: "希望用中文回复，回答要简短" }, { content: "Second-year IT student" }], agent);
+    expect((await memory.search("用中文回复")).map((result) => result.item.content)).toEqual(["希望用中文回复，回答要简短"]);
+    expect((await memory.search("简短")).map((result) => result.item.content)).toEqual(["希望用中文回复，回答要简短"]);
+  });
+
+  it("boosts entries about a course and leaves expired follow-ups out", async () => {
+    const { memory } = await store();
+    await memory.commit(
+      "notes",
+      [
+        { content: "Ask about MAT1830 special consideration", expiresAt: "2026-11-01" },
+        { content: "MAT1830 problem sets are marked on effort" },
+        { content: "Prefers morning study" },
+      ],
+      agent,
+    );
+    const results = await memory.search("", { course: "MAT1830" });
+    expect(results[0]!.item.content).toBe("MAT1830 problem sets are marked on effort");
+    expect(results.some((result) => result.item.content.startsWith("Ask about"))).toBe(false);
+  });
+});
+
+describe("helpers", () => {
+  it("detects one unit code and ignores entries naming several", () => {
+    expect(detectCourse("fit3171 lab is on Mondays")).toBe("FIT3171");
+    expect(detectCourse("FIT3171 and FIT2004 clash")).toBeNull();
+  });
+
+  it("pairs a whole-note rewrite with live rows: same text first, then in order", () => {
+    const item = (id: string, content: string, position: number) => ({ id, content, position }) as MemoryItem;
+    expect(matchDrafts([item("a", "one", 0), item("b", "two", 1)], ["two", "one!", "three"])).toEqual([{ id: "b", content: "two" }, { id: "a", content: "one!" }, { content: "three" }]);
+  });
+
+  it("approximates tokens, counting CJK more heavily", () => {
+    expect(estimateTokens("12345678")).toBe(2);
     expect(estimateTokens("课程作业截止日期")).toBeGreaterThanOrEqual(5);
   });
 });
-
-function fakeDb(
-  row: unknown,
-  run = vi.fn().mockResolvedValue({ meta: { changes: 1 } }),
-  listRows: unknown[] = [],
-) {
-  return {
-    prepare() {
-      return {
-        bind() {
-          return this;
-        },
-        first: vi.fn().mockResolvedValue(row),
-        all: vi.fn().mockResolvedValue({ results: listRows }),
-        run,
-      };
-    },
-  } as unknown as D1Database;
-}
