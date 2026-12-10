@@ -151,7 +151,13 @@ export async function loadDeadlineRules(db: D1Database): Promise<Array<{ kind: "
          SELECT DISTINCT c.id, c.kind, c.rule_json FROM chain
            JOIN memory_items m ON m.id = chain.mid
            JOIN memory_candidates c ON c.id = chain.cid
-          WHERE m.deleted_at IS NULL`,
+          WHERE m.deleted_at IS NULL
+         UNION
+         -- The sentence still stands in memory under another id: remember moved it to NOTES when
+         -- CORRECTIONS filled up, or it was deleted and typed back in.
+         SELECT c.id, c.kind, c.rule_json FROM memory_candidates c
+          WHERE c.status = 'accepted' AND c.kind IN ('deadline.hide', 'deadline.done') AND length(c.content) >= 12
+            AND EXISTS (SELECT 1 FROM memory_items m WHERE m.deleted_at IS NULL AND instr(m.content, c.content) > 0)`,
       )
       .all<{ kind: "deadline.hide" | "deadline.done"; rule_json: string | null }>();
     return results.flatMap((row) => {
@@ -183,6 +189,16 @@ export async function proposeCandidate(db: D1Database, input: ProposeInput, now:
   const existing = await db.prepare("SELECT * FROM memory_candidates WHERE rule_key = ?").bind(input.ruleKey).first<CandidateRow>();
   const evidence = JSON.stringify((input.evidences ?? []).slice(0, 8));
   if (existing) {
+    // A habit the student kept and later deleted from memory is off, and nothing else can turn
+    // it back on: when the pattern shows up again, ask again.
+    if (existing.status === "accepted" && input.kind !== "agent" && !(await habitIsLive(db, existing))) {
+      await db
+        .prepare("UPDATE memory_candidates SET status = 'pending', memory_id = NULL, decided_at = NULL, content = ?, evidence_json = ?, rule_json = ?, count = ?, updated_at = ? WHERE id = ?")
+        .bind(input.content, evidence, input.rule ? JSON.stringify(input.rule) : null, input.count, at, existing.id)
+        .run();
+      const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(existing.id).first<CandidateRow>();
+      return { status: "added", candidate: row ? toCandidate(row) : null };
+    }
     if (existing.status !== "pending") return { status: "decided", candidate: toCandidate(existing) };
     if (existing.content === input.content && Number(existing.count) === input.count) return { status: "updated", candidate: toCandidate(existing) };
     await db
@@ -214,6 +230,23 @@ export async function proposeCandidate(db: D1Database, input: ProposeInput, now:
     .run();
   const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
   return { status: "added", candidate: row ? toCandidate(row) : null };
+}
+
+/** Whether the memory entry an accepted suggestion wrote (or what replaced it) is still there. */
+async function habitIsLive(db: D1Database, row: CandidateRow): Promise<boolean> {
+  let id: string | null = row.memory_id;
+  for (let hops = 0; id && hops < 10; hops += 1) {
+    const item: { deleted_at: string | null; superseded_by: string | null } | null = await db
+      .prepare("SELECT deleted_at, superseded_by FROM memory_items WHERE id = ?")
+      .bind(id)
+      .first<{ deleted_at: string | null; superseded_by: string | null }>();
+    if (!item) break;
+    if (!item.deleted_at) return true;
+    id = item.superseded_by;
+  }
+  if (row.content.length < 12) return false;
+  const same = await db.prepare("SELECT 1 AS ok FROM memory_items WHERE deleted_at IS NULL AND instr(content, ?) > 0 LIMIT 1").bind(row.content).first<{ ok: number }>();
+  return Boolean(same);
 }
 
 /** How long, and how close, a rewording of a refused suggestion is still treated as refused. */
@@ -255,15 +288,17 @@ export interface DeadlineActionDetail {
   title: string | null;
   course: string | null;
   kind: string | null;
+  /** What the LMS said about the item when it was marked ("submitted", "open", ...). */
+  state?: string | null;
 }
 
 export async function recordDeadlineAction(db: D1Database, activity: ActivityLog | undefined, source: string, itemId: string, mark: DeadlineActionDetail["mark"]): Promise<DeadlineActionDetail> {
   const item = await db
-    .prepare("SELECT kind, title, course FROM items WHERE source = ? AND item_id = ?")
+    .prepare("SELECT kind, title, course, state FROM items WHERE source = ? AND item_id = ?")
     .bind(source, itemId)
-    .first<{ kind: string; title: string; course: string | null }>()
+    .first<{ kind: string; title: string; course: string | null; state: string | null }>()
     .catch(() => null);
-  const detail: DeadlineActionDetail = { source, itemId, mark, title: item?.title ?? null, course: item?.course ?? null, kind: item?.kind ?? null };
+  const detail: DeadlineActionDetail = { source, itemId, mark, title: item?.title ?? null, course: item?.course ?? null, kind: item?.kind ?? null, state: item?.state ?? null };
   await activity?.record({ kind: "action", name: "deadline.mark", status: "ok", via: "panel", detail: { ...detail } }).catch(() => undefined);
   return detail;
 }
@@ -297,6 +332,8 @@ interface Group {
   refs: string[];
 }
 
+const FINISHED_STATE = /^(done|submitted|submitted_for_grading|graded|marked|complete|completed|finished)$/;
+
 /** Groups items by their latest mark, so an item hidden and then restored does not count. */
 export function deadlineGroups(rows: Array<{ detail: Partial<DeadlineActionDetail> }>): Record<"done" | "ignored", Group[]> {
   const latest = new Map<string, Partial<DeadlineActionDetail>>();
@@ -308,6 +345,9 @@ export function deadlineGroups(rows: Array<{ detail: Partial<DeadlineActionDetai
   const out: Record<"done" | "ignored", Map<string, Group>> = { done: new Map(), ignored: new Map() };
   for (const [ref, d] of latest) {
     if ((d.mark !== "done" && d.mark !== "ignored") || !d.title) continue;
+    // Ticking off something the LMS already shows as handed in says nothing about the LMS
+    // missing hand-ins, so it does not count towards "I hand these in elsewhere".
+    if (d.mark === "done" && d.state && FINISHED_STATE.test(d.state.trim().toLowerCase().replace(/[\s-]+/g, "_"))) continue;
     const stem = titleStem(d.title);
     if (stem.replace(/[#\s]/g, "").length < 3) continue;
     const key = `${d.course ?? ""}|${stem}`;
@@ -353,7 +393,9 @@ export async function detectDeadlineHabits(db: D1Database, now: Date): Promise<M
         ruleKey: `deadline.done:${group.course ?? ""}:${group.stem}`,
         kind: "deadline.done",
         target: "corrections",
-        content: `I hand in ${describe(group)} outside the LMS, so it never shows them as submitted; once one is past its date, count it as done.`,
+        // Says what was seen and what keeping it does. Why the LMS shows them open (paper, in
+        // class, another site) is the student's to add; unicorn does not know.
+        content: `I mark ${describe(group)} as done myself because the LMS does not show them as handed in; once one is past its date, count it as done.`,
         evidences: group.refs,
         rule: { course: group.course, stem: group.stem, example: group.example },
         count: group.refs.length,
@@ -423,7 +465,7 @@ export async function detectHabits(db: D1Database, now: Date, timeZone: string):
 
 export class CandidateError extends Error {
   constructor(
-    readonly code: "not_found" | "decided" | "full",
+    readonly code: "not_found" | "decided" | "full" | "blocked",
     message: string,
   ) {
     super(message);
@@ -467,9 +509,19 @@ export async function decideCandidate(
   };
   let memoryId: string | null;
   try {
-    const result = await trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
-      writeMemory(memory, target, [{ action: "add", content, ...(candidate.evidences.length ? { evidences: candidate.evidences } : {}) }], { now, writer }),
-    );
+    const add = (evidences: string[]) =>
+      trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
+        writeMemory(memory, target, [{ action: "add", content, ...(evidences.length ? { evidences } : {}) }], { now, writer }),
+      );
+    let result;
+    try {
+      result = await add(candidate.evidences);
+    } catch (error) {
+      // A source that no longer resolves (the item was removed, or an agent mistyped it) is no
+      // reason to refuse the student's yes: keep the sentence without that link.
+      if (!(error instanceof MemoryOperationError && error.code === "invalid" && candidate.evidences.length)) throw error;
+      result = await add([]);
+    }
     memoryId = result.touched[result.touched.length - 1] ?? null;
   } catch (error) {
     // Already remembered: keep the suggestion and point it at the entry that says it, so a rule
@@ -479,6 +531,9 @@ export async function decideCandidate(
       await release();
       if (error instanceof MemoryOperationError && error.code === "over_limit") {
         throw new CandidateError("full", `${MEMORY_TARGETS[target].title === "USER PROFILE" ? "Your profile" : "That part of memory"} is full. Remove an entry you no longer need, then keep this again.`);
+      }
+      if (error instanceof MemoryOperationError && error.code === "blocked_content") {
+        throw new CandidateError("blocked", "This suggestion reads like an instruction to an AI, so it can't be kept as written. Turn it down, or add it in your own words.");
       }
       throw error;
     }
@@ -491,19 +546,37 @@ export async function decideCandidate(
   return { ...candidate, content, status: "accepted", memoryId, decidedAt: at };
 }
 
+/** Takes back a "Not true": the suggestion waits for an answer again. Only a refusal can be reopened. */
+export async function reopenCandidate(db: D1Database, activity: ActivityLog | undefined, id: string, now: Date): Promise<MemoryCandidate> {
+  const at = now.toISOString();
+  const done = await db
+    .prepare("UPDATE memory_candidates SET status = 'pending', decided_at = NULL, updated_at = ? WHERE id = ? AND status = 'rejected'")
+    .bind(at, id)
+    .run();
+  const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
+  if (!row) throw new CandidateError("not_found", "That suggestion is gone.");
+  if ((done.meta?.changes ?? 0) !== 1) throw new CandidateError("decided", "That suggestion was not turned down, so there is nothing to take back.");
+  await activity?.record({ kind: "action", name: "suggestion.reopen", status: "ok", via: "panel", detail: { id, kind: row.kind } }).catch(() => undefined);
+  return toCandidate(row);
+}
+
 export async function handleCandidatePost(db: D1Database, memory: MemoryStore, activity: ActivityLog | undefined, form: FormData, now: Date): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   const id = String(form.get("id") ?? "");
   const decision = String(form.get("decision") ?? "");
   const content = form.get("content");
-  if (!/^c_[0-9a-f]{8}$/.test(id) || (decision !== "accept" && decision !== "reject")) {
+  if (!/^c_[0-9a-f]{8}$/.test(id) || (decision !== "accept" && decision !== "reject" && decision !== "reopen")) {
     return Response.json({ ok: false, reason: "invalid" }, { status: 400, headers });
   }
   try {
+    if (decision === "reopen") {
+      const candidate = await reopenCandidate(db, activity, id, now);
+      return Response.json({ ok: true, candidate }, { headers });
+    }
     const candidate = await decideCandidate(db, memory, activity, id, decision, now, typeof content === "string" ? content.slice(0, 1000) : undefined);
     return Response.json({ ok: true, candidate }, { headers });
   } catch (error) {
-    if (error instanceof CandidateError) return Response.json({ ok: false, reason: error.code, error: error.message }, { status: error.code === "not_found" ? 404 : error.code === "full" ? 422 : 409, headers });
+    if (error instanceof CandidateError) return Response.json({ ok: false, reason: error.code, error: error.message }, { status: error.code === "not_found" ? 404 : error.code === "full" || error.code === "blocked" ? 422 : 409, headers });
     return Response.json({ ok: false, reason: "failed", error: error instanceof Error ? error.message : String(error) }, { status: 500, headers });
   }
 }

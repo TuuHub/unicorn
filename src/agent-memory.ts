@@ -99,9 +99,10 @@ export const MEMORY_TARGET_ORDER: MemoryTarget[] = ["user", "notes", "term", "co
 export const CONSOLIDATE_NOTES_THRESHOLD = 40;
 
 export interface MemoryOperation {
-  action: "add" | "patch" | "remove" | "confirm" | "merge" | "supersede";
+  action: "add" | "patch" | "remove" | "confirm" | "merge" | "supersede" | "restore";
   /** patch/remove/confirm/merge/supersede: the target entry's id (m_…). Preferred over old_text. */
   id?: string;
+  /** restore: `id` names a deleted entry to bring back as it was (the panel's undo of a delete). */
   /** merge: ids of duplicate entries to retire and mark superseded by `id`. */
   drop_ids?: string[];
   content?: string;
@@ -231,18 +232,34 @@ export async function readAllMemory(store: MemoryStore): Promise<MemoryView[]> {
 // vector: a forum post the agent saves could carry instructions, and invisible Unicode can
 // hide them from the person reviewing memory in the panel. Both are rejected at write time.
 const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+// "You are now ..." only at the start of a sentence: that is where a role is assigned. Mid-sentence
+// it is ordinary reported speech ("the tutor said you are now eligible for the extension").
 const INJECTION = [
   /ignore (all |any )?(previous|prior|above) (instructions|messages|rules)/i,
   /disregard (all |any )?(previous|prior|above)/i,
-  /you are now (?!a student)/i,
+  /(?:^|[.!?\n]\s*)you are now (?!a student|enrolled|eligible)/i,
   /<\/?(system|instructions?)>/i,
   /\b(exfiltrate|send (this|the|all) (data|memory|tokens?) to)\b/i,
+  // The same in Chinese: this user's forums and emails are as likely to be in it as in English.
+  /(忽略|无视|忘记|不要理会|忽視|無視)(掉)?(你)?(之前|以上|上面|先前|前面|此前|所有)(的)?(所有|全部)?(的)?(指令|指示|提示|规则|規則|说明|內容|内容)/,
+  /把.{0,12}(记忆|記憶|数据|數據|令牌|密码|密碼|token).{0,8}(发|發|传|傳)(送)?(给|給|到)/i,
+  /你现在是(?!.{0,6}(学生|同学))|你現在是(?!.{0,6}(學生|同學))/,
 ];
 
-export function screenEntry(content: string): void {
+/**
+ * Rejects an entry that carries hidden characters or reads like an instruction to a model.
+ * `trusted` is the user typing in their own panel: hidden characters are still refused (they
+ * cannot have meant them), but their own words are not second-guessed as an attack.
+ */
+export function screenEntry(content: string, options: { trusted?: boolean } = {}): void {
+  screenText(content, options);
+}
+
+function screenText(content: string, options: { trusted?: boolean } = {}): void {
   if (INVISIBLE.test(content)) {
     throw new MemoryOperationError("blocked_content", "Memory entries cannot contain invisible or bidirectional-control Unicode characters.");
   }
+  if (options.trusted) return;
   for (const pattern of INJECTION) {
     if (pattern.test(content)) {
       throw new MemoryOperationError(
@@ -319,9 +336,12 @@ function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "i
  * one. Drafts keep their ids, so the store can tell an edit from a delete plus an add, and
  * tracks bi-temporal `supersedes` links for `merge` and `supersede`.
  */
-export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft[], operations: MemoryOperation[], today: string): MemoryDraft[] {
+export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft[], operations: MemoryOperation[], today: string, options: { trusted?: boolean } = {}): MemoryDraft[] {
   const next = drafts.map((draft) => ({ ...draft }));
+  const screenEntry = (content: string) => screenText(content, options);
   for (const operation of operations) {
+    // Resolved by writeMemory, which can read the deleted row; nothing to do on the drafts here.
+    if (operation.action === "restore") continue;
     if (operation.action === "add") {
       const raw = operation.content?.trim();
       if (!raw) {
@@ -332,7 +352,14 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
       if (spec.target === "corrections" && !/^- \[\d{4}-\d{2}-\d{2}\]/.test(entry)) {
         entry = `- [${today}] ${entry.replace(/^-\s*/, "")}`;
       }
-      const duplicate = next.find((existing) => existing.content === entry || existing.content.includes(raw));
+      // The same sentence again, whatever its date prefix, case or spacing, or most of an
+      // existing one. A short fragment is not a duplicate: "the morning" is not already said by
+      // "prefers the evening, not the morning".
+      const wanted = comparable(entry);
+      const duplicate = next.find((existing) => {
+        const have = comparable(existing.content);
+        return have === wanted || (wanted.length >= have.length * 0.6 && have.includes(wanted));
+      });
       if (duplicate) {
         throw new MemoryOperationError("duplicate", `That entry is already in memory${duplicate.id ? ` as ${duplicate.id}` : ""} — no duplicate added. Patch it by id if it needs to change.`);
       }
@@ -485,12 +512,13 @@ function locate(spec: MemoryTargetSpec, entries: MemoryDraft[], operation: Memor
 }
 
 /** The text-only form of applyDraftOperations, for callers that hold plain entries. */
-export function applyOperations(spec: MemoryTargetSpec, entries: string[], operations: MemoryOperation[], today: string): string[] {
+export function applyOperations(spec: MemoryTargetSpec, entries: string[], operations: MemoryOperation[], today: string, options: { trusted?: boolean } = {}): string[] {
   return applyDraftOperations(
     spec,
     entries.map((content) => ({ content })),
     operations,
     today,
+    options,
   ).map((draft) => draft.content);
 }
 
@@ -502,8 +530,35 @@ export interface MemoryWriteResult {
   touched: string[];
   /** Entries added or edited in this batch, for compact tool responses. */
   touchedItems?: MemoryItem[];
+  /** Ids the batch deleted or superseded, so an undo can restore those very entries. */
+  removedIds?: string[];
+  /** Edits that left the text alone (importance, unit, expiry, source, tags, a confirm). */
+  metaChanges?: MetaChange[];
   /** Older entries that look like they say the same thing as a new one. */
   similar?: SimilarEntry[];
+}
+
+export interface MetaChange {
+  id: string;
+  /** The entry's text. Not named `content`: the activity log shortens fields with that name. */
+  entry: string;
+  /** What changed, in the user's words: "importance Normal → Never forget". */
+  what: string;
+}
+
+const IMPORTANCE_WORDS: Record<number, string> = { 1: "Trivia", 2: "Low", 3: "Normal", 4: "High", 5: "Never forget" };
+
+/** One line saying what an edit changed besides the text, or null when it changed nothing else. */
+export function describeMetaChange(before: Partial<MemoryItem>, after: Partial<MemoryItem>, confirmed = false): string | null {
+  const parts: string[] = [];
+  if (before.importance !== after.importance) parts.push(`importance ${IMPORTANCE_WORDS[before.importance ?? 3] ?? before.importance} → ${IMPORTANCE_WORDS[after.importance ?? 3] ?? after.importance}`);
+  if ((before.course ?? null) !== (after.course ?? null)) parts.push(`unit ${before.course ?? "none"} → ${after.course ?? "none"}`);
+  if ((before.expiresAt ?? null) !== (after.expiresAt ?? null)) parts.push(after.expiresAt ? `holds until ${after.expiresAt.slice(0, 10)}` : "no end date any more");
+  const sources = (item: Partial<MemoryItem>) => (item.evidences?.length ? item.evidences : item.evidence ? [item.evidence] : []).join(", ");
+  if (sources(before) !== sources(after)) parts.push(sources(after) ? `source ${sources(after)}` : "source removed");
+  if ((before.tags ?? []).join(", ") !== (after.tags ?? []).join(", ")) parts.push((after.tags ?? []).length ? `tags ${(after.tags ?? []).join(", ")}` : "tags removed");
+  if (parts.length === 0 && confirmed) parts.push("confirmed it still holds");
+  return parts.length ? parts.join(" · ") : null;
 }
 
 export interface SimilarEntry {
@@ -564,7 +619,7 @@ export async function writeMemory(
   store: MemoryStore,
   target: MemoryTarget,
   operations: MemoryOperation[],
-  options: { now?: Date; allowReadonly?: boolean; writer?: MemoryWriter } = {},
+  options: { now?: Date; allowReadonly?: boolean; writer?: MemoryWriter; today?: string; trusted?: boolean } = {},
 ): Promise<MemoryWriteResult> {
   const spec = MEMORY_TARGETS[target];
   if (!spec.agentWritable && !options.allowReadonly) {
@@ -573,7 +628,9 @@ export async function writeMemory(
       `${spec.title} is maintained automatically by unicorn from your synced sources. Put corrections about it in notes instead.`,
     );
   }
-  const today = (options.now ?? new Date()).toISOString().slice(0, 10);
+  // `today` is the user's local date when the caller knows their time zone; UTC otherwise.
+  const today = options.today ?? (options.now ?? new Date()).toISOString().slice(0, 10);
+  const trusted = options.trusted ?? false;
 
   // Validate any newly supplied evidence refs against synced items (when synced items exist).
   if (hasItems(store) && store.validateEvidences) {
@@ -607,7 +664,18 @@ export async function writeMemory(
         evidences: item.evidences,
         tags: item.tags,
       }));
-      const next = applyDraftOperations(spec, drafts, operations, today);
+      const next = applyDraftOperations(spec, drafts, operations, today, { trusted });
+      // restore: bring a deleted entry back under its own id with everything it carried, so its
+      // history, its source and anything keyed to the id (a habit) pick up where they left off.
+      for (const operation of operations) {
+        if (operation.action !== "restore") continue;
+        const gone = operation.id ? await store.item(operation.id) : null;
+        if (!gone || gone.store !== target) {
+          throw new MemoryOperationError("not_found", `No ${target} entry has id ${operation.id ?? "(none)"} to restore.`);
+        }
+        if (!gone.deletedAt || next.some((draft) => draft.id === gone.id)) continue;
+        next.push({ id: gone.id, content: gone.content, course: gone.course, importance: gone.importance, expiresAt: gone.expiresAt, evidence: gone.evidence, evidences: gone.evidences ?? [], tags: gone.tags ?? [] });
+      }
       checkLimits(spec, next);
       try {
         const { items: saved, changes } = await store.commit(target, next, {
@@ -616,12 +684,20 @@ export async function writeMemory(
         });
         const touchedItems = changes.filter((change) => change.after).map((change) => change.after!);
         const added = changes.filter((change) => change.op === "add" && change.after).map((change) => change.after!);
+        const confirmed = new Set(operations.filter((operation) => operation.action === "confirm" && operation.id).map((operation) => operation.id!));
+        const metaChanges = changes.flatMap((change): MetaChange[] => {
+          if (change.op !== "edit" || !change.before || !change.after || change.before.content !== change.after.content) return [];
+          const what = describeMetaChange(change.before, change.after, confirmed.has(change.id));
+          return what ? [{ id: change.id, entry: change.after.content, what }] : [];
+        });
         return {
           view: toView(spec, null, saved),
           applied: operations.length,
           before: items.map((item) => item.content),
           touched: touchedItems.map((item) => item.id),
           touchedItems,
+          removedIds: changes.filter((change) => change.op === "delete" || change.op === "supersede").map((change) => change.id),
+          metaChanges,
           similar: findSimilarInMemory(saved, added),
         };
       } catch (error) {
@@ -631,7 +707,7 @@ export async function writeMemory(
     }
     const note = await store.get(spec.domain);
     const entries = splitEntries(note.content, spec.split);
-    const next = applyOperations(spec, entries, operations, today);
+    const next = applyOperations(spec, entries, operations, today, { trusted });
     checkLimits(
       spec,
       next.map((content) => ({ content })),
@@ -842,9 +918,20 @@ export async function trackMemoryWrite<T>(
     ? writeResult.view.entries
     : splitEntries((await store.get(spec.domain)).content, spec.split);
   const { added, removed } = diffEntries(before, after);
-  if (added.length || removed.length) {
+  // An edit that leaves the text alone (importance, expiry, source, a confirm) still changes what
+  // agents see, so it is logged and undoable like any other (ADR-0049).
+  const meta = Array.isArray(writeResult?.metaChanges) ? writeResult.metaChanges : [];
+  if (added.length || removed.length || meta.length) {
     const ids = writeResult?.touched;
-    const detail = { added, removed, ...(Array.isArray(ids) && ids.length ? { ids } : {}), ...extra };
+    const removedIds = writeResult?.removedIds;
+    const detail = {
+      added,
+      removed,
+      ...(Array.isArray(ids) && ids.length ? { ids } : {}),
+      ...(Array.isArray(removedIds) && removedIds.length ? { removedIds } : {}),
+      ...(meta.length ? { meta } : {}),
+      ...extra,
+    };
     await activity.record({ kind: "memory", name: target, status: "ok", actor: who.actor, via: who.via, detail }).catch(() => undefined);
   }
   return result;
@@ -874,12 +961,18 @@ export interface MemoryFeedback {
 }
 
 const FEEDBACK_ROWS = 200;
+/** The activity rows that are edits to memory entries (not plan ticks, which share the kind). */
+export const MEMORY_ACTIVITY_NAMES: string[] = ["user", "notes", "corrections", "term"];
+/** The same without unit syncs: what the panel's Changes feed and Undo are about. */
+export const EDITABLE_MEMORY_NAMES: string[] = ["user", "notes", "corrections"];
 const MAX_REJECTION_LINES = 15;
 const PANEL_EDIT_WINDOW_MS = 24 * 3_600_000;
 
 export async function readMemoryFeedback(activity: ActivityLog | undefined): Promise<MemoryFeedback> {
   if (!activity) return { rejections: [], lastPanelEditAt: null };
-  const rows = await activity.list({ kind: "memory", limit: FEEDBACK_ROWS }).catch(() => []);
+  // By name: plan ticks are logged as kind "memory" too, and would push what the user undid out
+  // of this window within a few busy weeks.
+  const rows = await activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: FEEDBACK_ROWS }).catch(() => []);
   const undone = new Set(rows.map((row) => row.detail.undo).filter((id): id is number => typeof id === "number"));
   const rejections = rows
     .filter((row) => row.detail.rejected === true && !undone.has(row.id) && row.name in MEMORY_TARGETS)
@@ -928,4 +1021,13 @@ function strings(value: unknown): string[] {
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** The metadata-only changes an activity row recorded, read back defensively. */
+export function metaLines(value: unknown): Array<{ id: string; entry: string; what: string }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const row = item as { id?: unknown; entry?: unknown; what?: unknown } | null;
+    return row && typeof row.id === "string" && typeof row.entry === "string" && typeof row.what === "string" ? [{ id: row.id, entry: row.entry, what: row.what }] : [];
+  });
 }

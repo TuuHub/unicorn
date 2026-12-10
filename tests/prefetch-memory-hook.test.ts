@@ -71,12 +71,30 @@ describe("prefetch-memory UserPromptSubmit hook", () => {
           CLAUDE_PLUGIN_OPTION_URL: url,
           CLAUDE_PLUGIN_OPTION_TOKEN: "tok",
         });
-        expect(seenArgs).toMatchObject({ course: "FIT2004", limit: 3 });
+        expect(seenArgs).toMatchObject({ course: "FIT2004", limit: 3, passive: true });
         const parsed = JSON.parse(stdout);
         expect(parsed.hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
         expect(parsed.hookSpecificOutput.additionalContext).toContain("m_11111111");
         expect(parsed.hookSpecificOutput.additionalContext).toContain("MAY BE STALE");
         expect(parsed.hookSpecificOutput.additionalContext).not.toContain("Low-signal noise");
+      },
+    );
+  });
+
+  it("sends nothing when the message names no unit code", async () => {
+    let calls = 0;
+    await withServer(
+      (_req, res) => {
+        calls += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      },
+      async (url) => {
+        for (const prompt of ["Refactor the billing module and rotate the api key", "why does http2 fail on port8080 with es2020 and utf8?", "see PR123 and RFC9457"]) {
+          const { stdout } = await runHook(JSON.stringify({ prompt }), { CLAUDE_PLUGIN_OPTION_URL: url, CLAUDE_PLUGIN_OPTION_TOKEN: "tok" });
+          expect(stdout.trim()).toBe("");
+        }
+        expect(calls).toBe(0);
       },
     );
   });

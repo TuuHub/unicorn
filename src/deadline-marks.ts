@@ -4,7 +4,8 @@
 // schema change is needed, keyed by `source:itemId`. A sync never overwrites it.
 
 import type { ActivityLog } from "./activity";
-import { type DeadlineRule, detectDeadlineHabits, type MemoryCandidate, recordDeadlineAction, ruleMatches } from "./memory-candidates";
+import { canCacheAcrossRequests, getTenantCache } from "./db-cache";
+import { type DeadlineRule, detectDeadlineHabits, loadDeadlineRules, type MemoryCandidate, recordDeadlineAction, ruleMatches } from "./memory-candidates";
 
 export type DeadlineMark = "done" | "ignored";
 export type MarkedBy = DeadlineMark | "rule";
@@ -95,6 +96,47 @@ export function applyDeadlineMarks<T extends { source: string; itemId: string; s
     out.push(item);
   }
   return out;
+}
+
+export type HiddenBy = "you" | "habit";
+
+/**
+ * The same marks and habits, keeping what they hide: the panel lists it under "Hidden" so a
+ * deadline the student (or a habit they kept) took out can always be seen and brought back.
+ */
+export function partitionDeadlines<T extends { source: string; itemId: string; state?: string | null; title?: string | null; course?: string | null; dueAt?: string | null }>(
+  items: T[],
+  marks: DeadlineMarks,
+  rules: Array<{ kind: "deadline.hide" | "deadline.done"; rule: DeadlineRule }> = [],
+  now: Date = new Date(),
+): { shown: Array<T & { markedBy?: MarkedBy }>; hidden: Array<T & { hiddenBy: HiddenBy }> } {
+  const shown = applyDeadlineMarks(items, marks, rules, now);
+  const kept = new Set(shown.map((item) => markKey(item.source, item.itemId)));
+  const hidden = items
+    .filter((item) => !kept.has(markKey(item.source, item.itemId)))
+    .map((item) => ({ ...item, hiddenBy: (marks[markKey(item.source, item.itemId)]?.mark === "ignored" ? "you" : "habit") as HiddenBy }));
+  return { shown, hidden };
+}
+
+/**
+ * Deadlines as the student has said they are, for every reader: the panel, the tools agents call
+ * and the reminders. One function so the three can never disagree about what is due.
+ */
+export async function studentDeadlines<T extends { source: string; itemId: string; state?: string | null; title?: string | null; course?: string | null; dueAt?: string | null }>(
+  db: D1Database,
+  items: T[],
+  now: Date = new Date(),
+): Promise<{ shown: Array<T & { markedBy?: MarkedBy }>; hidden: Array<T & { hiddenBy: HiddenBy }> }> {
+  // Tools call this on every deadline read, so a local single-process database reuses the
+  // student's marks and habits until the next write.
+  const cache = canCacheAcrossRequests(db) ? getTenantCache(db) : undefined;
+  if (cache?.deadlineSay && cache.deadlineSay.epoch === cache.dataEpoch) {
+    return partitionDeadlines(items, cache.deadlineSay.marks as DeadlineMarks, cache.deadlineSay.rules as Awaited<ReturnType<typeof loadDeadlineRules>>, now);
+  }
+  const startEpoch = cache?.dataEpoch ?? 0;
+  const [marks, rules] = await Promise.all([loadDeadlineMarks(db), loadDeadlineRules(db)]);
+  if (cache && cache.dataEpoch === startEpoch) cache.deadlineSay = { epoch: startEpoch, marks, rules };
+  return partitionDeadlines(items, marks, rules, now);
 }
 
 function isFinished(state: string | null | undefined): boolean {

@@ -4,7 +4,9 @@
 import type { ActivityEntry } from "./activity";
 import {
   entryDate,
+  MEMORY_ACTIVITY_NAMES,
   MEMORY_TARGETS,
+  metaLines,
   MemoryOperationError,
   type MemoryOperation,
   type MemoryTarget,
@@ -16,7 +18,7 @@ import {
   writeMemory,
 } from "./agent-memory";
 import { clientMark, clientTile, icon } from "./marks";
-import { isExpired, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore, MemoryConflictError, type ScoredMemory } from "./memory";
+import { isExpired, localDay, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore, MemoryConflictError, type ScoredMemory } from "./memory";
 import type { PanelRuntime } from "./panel";
 import { buildStructuredMemory } from "./panel-api";
 import { emptyAsk, MEMORY_PURPOSE, memoryTitle, PANEL_SCRIPT, PANEL_STYLE, shortAgo } from "./panel-kit";
@@ -48,7 +50,7 @@ export async function renderMemoryPage(
   const entryId = url.searchParams.get("entry");
   const [views, changes, csrf, results, history] = await Promise.all([
     preloaded?.views ? Promise.resolve(preloaded.views) : readAllMemory(runtime.memory),
-    preloaded?.changes ? Promise.resolve(preloaded.changes) : runtime.activity.list({ kind: "memory", limit: 60 }),
+    preloaded?.changes ? Promise.resolve(preloaded.changes) : runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }),
     preloaded?.csrf ? Promise.resolve(preloaded.csrf) : computeCsrfToken(runtime.adminToken),
     items && query ? items.search(query, { limit: 12, includeExpired: true }) : Promise.resolve(null),
     items && entryId && /^m_[0-9a-f]{8}$/.test(entryId) ? items.history(entryId) : Promise.resolve(null),
@@ -262,7 +264,7 @@ function metaChange(entry: MemoryHistoryEntry): string {
 }
 
 function renderChanges(changes: ActivityEntry[], csrf: string, now: Date): string {
-  const relevant = changes.filter((change) => MEMORY_TARGETS[change.name as MemoryTarget] && (lines(change.detail.added).length || lines(change.detail.removed).length));
+  const relevant = changes.filter((change) => MEMORY_TARGETS[change.name as MemoryTarget] && (lines(change.detail.added).length || lines(change.detail.removed).length || metaLines(change.detail.meta).length));
   const undone = new Set(relevant.map((change) => change.detail.undo).filter((id): id is number => typeof id === "number"));
   const items = relevant.slice(0, 30).map((change) => renderChange(change, csrf, now, undone.has(change.id))).join("");
   const body = items ? `<ol class="mem-feed">${items}</ol>` : `<p class="muted mem-none">When an agent adds, edits or removes an entry, it shows up here.</p>`;
@@ -279,9 +281,10 @@ function renderChange(change: ActivityEntry, csrf: string, now: Date, undone: bo
   const mark = clientMark(actor);
   const name = mark.id === "unicorn" ? "You" : mark.id === "scheduler" ? "unicorn" : mark.id === "other" || mark.id === "token" || !actor ? mark.name : actor;
   const store = memoryTitle(change.name);
-  const verb = typeof change.detail.undo === "number" ? `undid a change to ${store}` : added.length && removed.length ? `edited ${store}` : added.length ? `added to ${store}` : `removed from ${store}`;
+  const verb = typeof change.detail.undo === "number" ? `undid a change to ${store}` : added.length && removed.length ? `edited ${store}` : added.length ? `added to ${store}` : removed.length ? `removed from ${store}` : `changed a setting in ${store}`;
   const strip = (entry: string) => entry.replace(CORRECTION_PREFIX, "");
   const diff = [
+    ...metaLines(change.detail.meta).map((line) => `<li><span class="sign"></span><span>${escapeHtml(strip(line.entry))} <span class="muted">(${escapeHtml(line.what)})</span></span></li>`),
     ...removed.map((entry) => `<li class="del"><span class="sign" aria-label="removed">−</span><span>${escapeHtml(strip(entry))}</span></li>`),
     ...added.map((entry) => `<li class="add"><span class="sign" aria-label="added">+</span><span>${escapeHtml(strip(entry))}</span></li>`),
   ].join("");
@@ -310,6 +313,18 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
   let content = String(form.get("content") ?? "").replace(/\r\n/g, "\n").trim();
   let operations: MemoryOperation[];
   let done: string;
+  // The editor sends unit and end date only when the student changed them; "" clears either.
+  const meta: Pick<MemoryOperation, "course" | "expires"> = {};
+  if (op === "edit" && form.has("course")) {
+    const course = String(form.get("course") ?? "").trim().toUpperCase();
+    if (course && !/^[A-Z]{2,5}\d{3,5}[A-Z]?$/.test(course)) return refuse(url, target, "A unit is a code like FIT2004. Leave it empty for no unit.", wantsJson);
+    meta.course = course || null;
+  }
+  if (op === "edit" && form.has("expires")) {
+    const expires = String(form.get("expires") ?? "").trim();
+    if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) return refuse(url, target, "Pick the last day this holds, or clear the date.", wantsJson);
+    meta.expires = expires || null;
+  }
   if (op === "add") {
     // Adding under a unit in the panel files the entry under that unit.
     const course = String(form.get("course") ?? "").trim().toUpperCase();
@@ -326,7 +341,7 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
     const prefix = target === "corrections" ? old.match(CORRECTION_PREFIX)?.[0] : undefined;
     if (prefix && !CORRECTION_PREFIX.test(content)) content = `${prefix}${content}`;
     if ("id" in byId) {
-      operations = [{ action: "patch", id, ...(content !== old ? { content } : {}), ...(importance !== undefined ? { importance } : {}) }];
+      operations = [{ action: "patch", id, ...(content !== old ? { content } : {}), ...(importance !== undefined ? { importance } : {}), ...meta }];
     } else {
       if (content === old) {
         return wantsJson ? Response.json({ ok: true, saved: "edited", message: "No changes.", target }, { headers: { "cache-control": "no-store" } }) : back(url, "", target);
@@ -340,6 +355,60 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
   return applyFromPanel(runtime, target, operations, done, url, {}, wantsJson);
 }
 
+/**
+ * The inverse of one logged change, by entry id. A deleted entry is restored as itself, with its
+ * importance, end date, source and tags, and under its own id, so its history continues and a
+ * habit keyed to it switches back on. An edit goes back to every field it had before, not only
+ * the text. Returns null for rows logged before ids were recorded; those replay as text.
+ */
+async function undoOperationsById(runtime: PanelRuntime, target: MemoryTarget, change: ActivityEntry): Promise<MemoryOperation[] | null> {
+  const store = itemStore(runtime);
+  const touched = lines(change.detail.ids);
+  const removedIds = lines(change.detail.removedIds);
+  const hasMeta = metaLines(change.detail.meta).length > 0;
+  // Rows from before removedIds were logged: a delete cannot be told from an edit by id alone.
+  if (!store || (touched.length === 0 && removedIds.length === 0)) return null;
+  if (removedIds.length === 0 && lines(change.detail.removed).length > lines(change.detail.added).length && !hasMeta) return null;
+  const cutoff = new Date(Date.parse(change.at) + 5_000).toISOString();
+  const operations: MemoryOperation[] = [];
+  for (const id of touched) {
+    const [history, current] = await Promise.all([store.history(id), store.item(id)]);
+    if (!current || current.store !== target) continue;
+    // The history row this change wrote: the last one at or before the time it was logged.
+    const entry = [...history].reverse().find((row) => row.at <= cutoff && row.op !== "delete" && row.op !== "supersede");
+    if (!entry) continue;
+    if (entry.op === "add" || entry.op === "restore") {
+      if (!current.deletedAt) operations.push({ action: "remove", id });
+      continue;
+    }
+    const before = entry.before;
+    if (!before || typeof before.content !== "string") continue;
+    if (current.deletedAt) {
+      operations.push({ action: "restore", id });
+      continue;
+    }
+    const evidences = Array.isArray(before.evidences) ? before.evidences : before.evidence ? [before.evidence] : [];
+    operations.push({
+      action: "patch",
+      id,
+      content: before.content,
+      course: before.course ?? null,
+      ...(typeof before.importance === "number" ? { importance: before.importance } : {}),
+      expires: before.expiresAt ? before.expiresAt.slice(0, 10) : null,
+      evidences,
+      tags: Array.isArray(before.tags) ? before.tags : [],
+    });
+  }
+  for (const id of removedIds) operations.push({ action: "restore", id });
+  return operations;
+}
+
+function refuse(url: URL, target: MemoryTarget, message: string, wantsJson: boolean): Response {
+  return wantsJson
+    ? Response.json({ ok: false, error: message, target }, { status: 400, headers: { "cache-control": "no-store" } })
+    : back(url, `error=${encodeURIComponent(message)}&target=${target}`, target);
+}
+
 /** POST /panel/memory/undo — replays the inverse of one logged change. */
 export async function undoMemoryChange(runtime: PanelRuntime, form: FormData, url: URL, wantsJson = false): Promise<Response> {
   const id = Number(form.get("id"));
@@ -351,7 +420,12 @@ export async function undoMemoryChange(runtime: PanelRuntime, form: FormData, ur
       : back(url, `error=${encodeURIComponent(msg)}`);
   }
   const target = change.name as MemoryTarget;
-  const operations = undoOperations({ added: lines(change.detail.added), removed: lines(change.detail.removed) });
+  const operations =
+    (await undoOperationsById(runtime, target, change)) ?? undoOperations({ added: lines(change.detail.added), removed: lines(change.detail.removed) });
+  if (operations.length === 0) {
+    const msg = "There is nothing left to undo: those entries have changed since.";
+    return wantsJson ? Response.json({ ok: false, error: msg }, { status: 409, headers: { "cache-control": "no-store" } }) : back(url, `error=${encodeURIComponent(msg)}`);
+  }
   // Undoing an agent's change is the user saying it was wrong: agents see it until the row ages out.
   const rejected = change.via !== "panel";
   return applyFromPanel(runtime, target, operations, "undone", url, rejected ? { undo: id, rejected } : { undo: id }, wantsJson);
@@ -369,11 +443,13 @@ async function applyFromPanel(
   const now = runtime.now ? runtime.now() : new Date();
   try {
     const writer = { author: "user" as const, via: "panel", reason: typeof extra.undo === "number" ? "Undo from the panel" : null };
-    await trackMemoryWrite(runtime.memory, runtime.activity, target, { actor: null, via: "panel" }, () => writeMemory(runtime.memory, target, operations, { now, writer }), extra);
+    // The student's own words in their own panel: dated by their day, and not screened as an attack.
+    const options = { now, writer, today: localDay(now, runtime.timezone), trusted: true };
+    await trackMemoryWrite(runtime.memory, runtime.activity, target, { actor: null, via: "panel" }, () => writeMemory(runtime.memory, target, operations, options), extra);
     if (wantsJson) {
       const [views, changes, csrf] = await Promise.all([
         readAllMemory(runtime.memory),
-        runtime.activity.list({ kind: "memory", limit: 60 }),
+        runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }),
         computeCsrfToken(runtime.adminToken),
       ]);
       const ordered = [...views].sort((a, b) => Number(!WRITABLE.has(a.target)) - Number(!WRITABLE.has(b.target)));
@@ -383,7 +459,7 @@ async function applyFromPanel(
       const stale = views.reduce((sum, view) => sum + view.items.filter((item) => item.stale).length, 0);
       const upcoming = await runtime.repo.upcoming({ days: 7, includeOverdue: false, now }).catch(() => []);
       const focus = [...new Set(upcoming.map((item) => item.course).filter((code): code is string => Boolean(code)))];
-      const memory = buildStructuredMemory(views, changes, now, focus);
+      const memory = buildStructuredMemory(views, changes, now, focus, runtime.timezone);
       return Response.json(
         { ok: true, saved: done, message: DONE[done] ?? "Saved.", target, storesHtml, sideHtml, total, stale, memory },
         { headers: { "cache-control": "no-store" } },
@@ -397,7 +473,15 @@ async function applyFromPanel(
           ? "That entry changed since the page loaded, probably by an agent. Nothing was saved. Reload and try again."
           : error.code === "duplicate"
             ? "That's already in memory."
-            : error.message
+            : error.code === "over_limit"
+              ? target === "notes"
+                ? "Notes is full (200 entries). Delete or merge a few, then add this."
+                : `${memoryTitle(MEMORY_TARGETS[target].title)} is full. Delete or shorten an entry there, then try again.`
+              : error.code === "blocked_content"
+                ? "That text has hidden characters in it. Type it again without pasting."
+                : error.code === "invalid"
+                  ? "That could not be saved as written. Check the unit code and the date."
+                  : "Memory could not be saved."
         : error instanceof MemoryConflictError
           ? "An agent saved at the same moment. Nothing was saved. Try again."
           : "Memory could not be saved.";
@@ -413,6 +497,7 @@ function back(url: URL, query: string, target?: MemoryTarget): Response {
   return new Response(null, { status: 303, headers: { location: new URL(`/panel/memory?${query}${anchor}`, url).toString() } });
 }
 
+/** Metadata-only edits on an activity row: what changed besides the text. */
 function lines(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }

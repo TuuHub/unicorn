@@ -183,6 +183,7 @@ function DeadlinesContent() {
   });
   const [course, setCourse] = useState<string>(() => params.get("course") ?? "");
   const [showPastDone, setShowPastDone] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
 
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
   const zone = data?.meta.timezone ?? "Australia/Melbourne";
@@ -225,6 +226,8 @@ function DeadlinesContent() {
   }, [filtered, nowMs]);
 
   if (!data) return null;
+
+  const hidden = (data.hiddenDeadlines ?? []).filter((item) => !course || item.course === course);
 
   const icsHref = `/panel/due.ics${course ? `?course=${encodeURIComponent(course)}` : ""}`;
 
@@ -347,19 +350,6 @@ function DeadlinesContent() {
         hint={null}
       />
 
-      {(data.hiddenByHabits ?? 0) > 0 ? (
-        // Hidden is not gone: say how many a kept habit hides, and where to change it.
-        <p {...stylex.props(ui.muted, ui.small)} style={{ display: "flex", alignItems: "center", gap: 6, margin: "0 0 4px" }}>
-          <EyeOff size={12.5} strokeWidth={1.7} />
-          <span>
-            {data.hiddenByHabits} hidden by a habit you kept.{" "}
-            <Link href="/panel/memory/" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>
-              Change it in Memory
-            </Link>
-          </span>
-        </p>
-      ) : null}
-
       {groups.length === 0 ? (
         <div {...stylex.props(ui.empty)}>
           <Calendar size={20} strokeWidth={1.6} style={{ opacity: 0.5 }} />
@@ -387,6 +377,44 @@ function DeadlinesContent() {
             <span {...stylex.props(s.count)}>{pastDone.length}</span>
           </button>
           {showPastDone ? <div>{pastDone.map(renderRow)}</div> : null}
+        </section>
+      ) : null}
+
+      {hidden.length > 0 ? (
+        // Hidden is not gone: every deadline left off the list is here, with who hid it and the
+        // one click that brings it back.
+        <section {...stylex.props(s.group)}>
+          <button type="button" aria-expanded={showHidden} onClick={() => setShowHidden((v) => !v)} {...stylex.props(s.disclose)}>
+            <ChevronRight size={13} strokeWidth={1.8} {...stylex.props(s.chevron, showHidden && s.chevronOpen)} />
+            <span>Hidden</span>
+            <span {...stylex.props(s.count)}>{hidden.length}</span>
+          </button>
+          {showHidden ? (
+            <div>
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 4px" }}>
+                Left out of this list, your agent’s answers and reminders.
+              </p>
+              {hidden.map((item) => (
+                <div key={`${item.source}:${item.itemId}`} {...stylex.props(s.row)}>
+                  <EyeOff size={14} strokeWidth={1.7} aria-hidden style={{ opacity: 0.5, flexShrink: 0 }} />
+                  <span {...stylex.props(s.title, s.titleDone)}>{item.title}</span>
+                  <span {...stylex.props(s.course)}>{item.course ?? ""}</span>
+                  <span {...stylex.props(s.when)}>
+                    {item.dueAt ? formatIn(item.dueAt, zone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : ""}
+                  </span>
+                  {item.hiddenBy === "you" ? (
+                    <button type="button" onClick={() => markDeadline(item.source, item.itemId, "clear")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                      Show again
+                    </button>
+                  ) : (
+                    <Link href="/panel/memory/" title="A habit you kept hides deadlines like this one. Edit or delete it in Memory." {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                      Hidden by a habit · Change
+                    </Link>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
       ) : null}
     </PageFrame>

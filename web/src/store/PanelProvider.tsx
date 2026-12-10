@@ -40,7 +40,7 @@ interface PanelContextValue {
   refreshBootstrap: () => Promise<void>;
   togglePlanTask: (planKey: string, line: number, text: string) => void;
   markDeadline: (source: string, itemId: string, mark: "done" | "ignored" | "clear") => void;
-  decideSuggestion: (id: string, decision: "accept" | "reject") => Promise<boolean>;
+  decideSuggestion: (id: string, decision: "accept" | "reject" | "reopen") => Promise<boolean>;
   setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
   markBriefRead: (id: string, opts?: { silent?: boolean }) => void;
   markBriefUnread: (id: string) => void;
@@ -428,7 +428,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       const cur = dataRef.current;
       if (!cur) return;
       const same = (i: SerializedItem) => i.source === source && i.itemId === itemId;
-      const title = cur.deadlines.find(same)?.title ?? "Deadline";
+      const title = cur.deadlines.find(same)?.title ?? cur.hiddenDeadlines?.find(same)?.title ?? "Deadline";
       if (mark !== "clear") {
         setData((prev) => {
           if (!prev) return prev;
@@ -438,14 +438,16 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
               : prev.deadlines.map((i) => (same(i) ? { ...i, handedIn: true, markedBy: "done" as const, state: "done" } : i));
           const overdue = prev.overview.overdue.filter((i) => !same(i));
           const ahead = mark === "ignored" ? prev.overview.ahead.filter((i) => !same(i)) : prev.overview.ahead;
+          const hiding = mark === "ignored" ? prev.deadlines.find(same) : undefined;
           return {
             ...prev,
             deadlines,
+            hiddenDeadlines: hiding ? [...(prev.hiddenDeadlines ?? []), { ...hiding, hiddenBy: "you" as const }] : prev.hiddenDeadlines,
             overview: { ...prev.overview, overdue, ahead },
             meta: { ...prev.meta, overdueCount: overdue.length },
           };
         });
-        pushToast(mark === "done" ? `Marked “${title}” done.` : `Removed “${title}” from your deadlines.`, {
+        pushToast(mark === "done" ? `Marked “${title}” done.` : `Hid “${title}”. It stays under Hidden on Deadlines.`, {
           actionLabel: "Undo",
           onAction: () => markDeadline(source, itemId, "clear"),
         });
@@ -471,8 +473,9 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast, refreshBootstrap],
   );
 
+  const decideRef = useRef<((id: string, decision: "accept" | "reject" | "reopen") => Promise<boolean>) | null>(null);
   const decideSuggestion = useCallback(
-    async (id: string, decision: "accept" | "reject") => {
+    async (id: string, decision: "accept" | "reject" | "reopen") => {
       const cur = dataRef.current;
       if (!cur) return false;
       const suggestion = cur.suggestions?.find((x) => x.id === id);
@@ -492,6 +495,9 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
         }
         if (decision === "accept") {
           pushToast(suggestion?.kind.startsWith("deadline.") ? "Saved. Deadlines like these follow it from now on." : "Saved to memory.");
+        } else if (decision === "reject") {
+          // A refusal is remembered for good, so a slip must be one click to take back.
+          pushToast("Got it. This will not be suggested again.", { actionLabel: "Undo", onAction: () => void decideRef.current?.(id, "reopen") });
         }
         void refreshBootstrap();
         return true;
@@ -503,6 +509,8 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     },
     [pushToast, refreshBootstrap],
   );
+
+  decideRef.current = decideSuggestion;
 
   const markBriefRead = useCallback(
     (id: string, opts?: { silent?: boolean }) => {

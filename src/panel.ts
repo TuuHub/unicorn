@@ -17,7 +17,7 @@ import type { GradeScaleId } from "./grade-scale";
 import { loadGrades, renderGrades, renderGradesWidget, type GradeRow } from "./panel-grades";
 import type { GrantSummary } from "@cloudflare/workers-oauth-provider";
 import type { ActivityEntry, ActivityKind, ActivityLog } from "./activity";
-import { type MemoryTarget, readAllMemory } from "./agent-memory";
+import { MEMORY_ACTIVITY_NAMES, type MemoryTarget, readAllMemory } from "./agent-memory";
 import type { BriefStore } from "./briefs";
 import type { MemoryStore } from "./memory";
 import type { ItemSummary } from "./mcp/door-contracts";
@@ -990,7 +990,7 @@ async function renderPreloadBundle(runtime: PanelRuntime, url: URL, sessionScope
     readAllMemory(runtime.memory),
     runtime.activity.list({ limit: 50 }).catch(() => []),
     runtime.activity.stats(now),
-    runtime.activity.list({ kind: "memory", limit: 60 }).catch(() => []),
+    runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }).catch(() => []),
     computeCsrfToken(runtime.adminToken),
     runtime.preloadedBoard ? Promise.resolve(runtime.preloadedBoard) : loadBoard(runtime.db),
   ]);

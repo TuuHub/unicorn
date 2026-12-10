@@ -34,6 +34,7 @@ export interface TenantCache {
   courseMeta?: { epoch: number; identities: unknown[]; relations: unknown[] };
   compiledUserTools?: { epoch: number; value: unknown };
   cjkOverflow?: { epoch: number; hasOverflow: boolean };
+  deadlineSay?: { epoch: number; marks: unknown; rules: unknown };
   panelPages: Map<string, CachedPanelPage>;
 }
 
