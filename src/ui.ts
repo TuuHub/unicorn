@@ -214,16 +214,17 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
 .bare>.brand{margin:0 0 24px -8px}
 .bare .sub{margin-bottom:24px}
-/* The door: the horn is set in ASCII on the page itself, with ASCII rain falling across the whole
-   page (src/horn.ts draws both on one fixed canvas). The form sits on the plain page; the rain
-   gives way around it. Ink on white (or white on near-black); the only colour is the horn. */
+/* The door: the horn is set in ASCII on the page itself, over a quiet ASCII contour map that fills
+   the page (src/horn.ts draws both on one fixed canvas). The form sits on the plain page; the map
+   fades out around it and never touches text. Ink on white (or white on near-black); the only
+   colour is the horn. */
 .door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh;background:var(--bg);
 --bg:#fff;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.12);--separator:rgb(0 0 0/.07);
 --accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);
 --paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
 @media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
-.door-rain{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity .6s ease-out}
-.door.is-live .door-rain{opacity:1}
+.door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
+.door.is-live .door-field{opacity:1}
 .door-art{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;min-height:100vh;min-height:100dvh;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .door-art:active{cursor:grabbing}
 .horn-fallback{position:absolute;inset:60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
@@ -518,9 +519,9 @@ export function renderPage(options: PageOptions): string {
     return `${head(options.title)}
 <body>
   <div class="door">
-    <canvas class="door-rain" aria-hidden="true"></canvas>
+    <canvas class="door-field" aria-hidden="true"></canvas>
     <section class="door-art" data-horn aria-label="About unicorn">
-      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>move to shine · drag to spin · click for a wave</span></p>
+      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>drag to spin · click for a ripple</span></p>
       <div class="horn-fallback">${HORN_FALLBACK}</div>
       <div class="door-foot">
         <span>${options.actions ?? ""}</span>
