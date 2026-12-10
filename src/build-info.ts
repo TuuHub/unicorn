@@ -28,3 +28,10 @@ export function buildLabel(info: BuildInfo | null = current): string {
     : "";
   return date ? `Build ${name} · ${date}` : `Build ${name}`;
 }
+
+/** The short name of the running build ("8d35681b", or its tag) and when it went out, for a chip. */
+export function buildChip(info: BuildInfo | null = current): { name: string; when: string } | null {
+  if (!info) return null;
+  const label = buildLabel(info);
+  return { name: info.tag?.trim() || info.id.slice(0, 8), when: label.includes(" · ") ? label.split(" · ")[1] : "" };
+}

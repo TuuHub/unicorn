@@ -4,12 +4,13 @@
 // src/components/hero/horn-frag.ts): a raymarched spiral horn shaded as a thin film, so its
 // colour slides as it turns. On the sign-in page it is set in type, on the page itself: the shader
 // renders offscreen, and each character cell over the art column takes a glyph by brightness
-// (RAMP) and the horn's own colour. Behind it the whole page is a quiet ASCII contour map: a
-// slowly drifting height field whose level lines are drawn with the stroke closest to their
-// direction (- / | \). The pointer raises a soft hill the lines ring around, and a click sends a
-// ripple out through them as the horn's colour wave runs up. The field fades out around the form
-// and every block of text, so nothing is ever drawn over words. The pointer leans the horn and a
-// drag spins it with momentum, as on the hero. Reduced motion gets one still frame.
+// (RAMP) and the horn's own colour. The tip is a flashlight: its beam follows the pointer (and
+// sweeps slowly, like a lighthouse, when there is none), and what is written in the dark shows up
+// in it in the horn's spectrum: the name across the top in letters made of itself, lines of the
+// kind of thing unicorn keeps, and dust. Out of the light the page is a faint grid of points.
+// What the light finds fades out around the form and every block of text, so it never writes over
+// words. A click flares the beam as the horn's colour wave runs up; the pointer leans the horn and
+// a drag spins it with momentum, as on the hero. Reduced motion gets one still frame.
 // Inline script only, so the pages' CSP needs nothing new.
 //
 // Until the first frame lands, and wherever WebGL2 is missing, HORN_FALLBACK stands in: the
@@ -266,43 +267,37 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
   var RAMP = " .\`-:;=+*ox%#&@";               // the horn, dark to bright
   var SS = 2;                                    // shader texels per character, each way
   var HA = [0.22, 0.42, 0.68, 1];                // horn opacity steps
-  var CA = [0.07, 0.11, 0.16, 0.24];             // contour opacity steps
-  var LA = [0.35, 0.6, 0.85, 1];                 // opacity steps for lines the laser lights
+  var LA = [0.16, 0.3, 0.5, 0.75, 1];            // opacity steps for what the light finds
   var SPEC = ["#ffc35c", "#ff7a70", "#ff8fc8", "#6dbbff", "#8be39a"];  // the horn's film, tip to far end
-  var SPARK = "*+\u00b7.'\u0060";
+  var SPEC_PAPER = ["#d97a00", "#e5484d", "#d6409f", "#0b84e5", "#2b9a66"];  // the same, deep enough to read on white
   var TH = 0.27;                                 // brightness where the horn begins
-  var LEVEL = 0.09;                              // height between two contour lines
-  // A contour takes the stroke closest to its direction.
-  var SLOPE = ["-", "\\\\", "|", "/"];
+  var DUST = ".:·'*+";
+  // What is written in the dark, for the light to find: the kind of thing unicorn keeps for you.
+  var HIDDEN = ["FIT2004 Assignment 2 · due Sat 23:55", "Claude read your upcoming deadlines", "3 new posts in Ed since yesterday",
+    "memory: prefers short answers", "A2 marks are out · 74%", "Quiz 9 covers weeks 8 and 9 only",
+    "your agents remember, so you don't have to", "Lab 10 exercises · due tomorrow", "nothing gets lost in the dark",
+    "you found the light", "every call your agents made, kept"].join("     ·     ");
+  // and, across the top, the name in letters made of itself
+  var WORD = "unicorn";
+  var LETTERS = {
+    u: ["#...#", "#...#", "#...#", "#...#", ".###."], n: ["#...#", "##..#", "#.#.#", "#..##", "#...#"],
+    i: ["#####", "..#..", "..#..", "..#..", "#####"], c: [".####", "#....", "#....", "#....", ".####"],
+    o: [".###.", "#...#", "#...#", "#...#", ".###."], r: ["####.", "#...#", "####.", "#..#.", "#...#"]
+  };
 
   function spring(x, k, c) { return { x: x, v: 0, t: x, step: function (dt) {
     var a = -k * (this.x - this.t) - c * this.v; this.v += a * dt; this.x += this.v * dt;
     var m = Math.abs(this.v) > 1e-4 || Math.abs(this.x - this.t) > 1e-4; if (!m) this.x = this.t; return m; } }; }
-  // Smooth value noise over a fixed lattice: cheap enough to run for every cell, every frame.
-  var P = new Uint8Array(512), V = new Float32Array(256);
-  (function () { var seed = 7; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-    for (var i = 0; i < 256; i++) { P[i] = i; V[i] = rnd(); }
-    for (var j = 255; j > 0; j--) { var k = Math.floor(rnd() * (j + 1)), t = P[j]; P[j] = P[k]; P[k] = t; }
-    for (var m = 0; m < 256; m++) P[m + 256] = P[m]; })();
-  function noise(x, y) {
-    var ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy; ix &= 255; iy &= 255;
-    var a = V[P[P[ix] + iy]], b = V[P[P[ix + 1] + iy]], c = V[P[P[ix] + iy + 1]], d = V[P[P[ix + 1] + iy + 1]];
-    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-  }
+  function hash(i) { var x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
   var tiltX = spring(0, 100, 18), tiltY = spring(0, 100, 18);
-  // the pointer raises a gentle hill in the field; the contours ring around it
-  var hillX = spring(-1e4, 60, 15), hillY = spring(-1e4, 60, 15), hillA = spring(0, 30, 11);
-  var spin = 0.6, spinV = 0, pulse = -1, time = 0, drag = null, first = true;
+  var spin = 0.6, spinV = 0, pulse = -1, time = 0, drag = null, first = true, flare = 0;
   var dpr = 1, fs = 12, lh = 14, cw = 7, cols = 1, rows = 1, W = 1, H = 1;
   var hc = 1, hr = 1, gw = 1, gh = 1, px = new Uint8Array(4);
-  var lum, field, ripples = [];
+  var lum, sign;                                 // horn brightness per cell; the big word's cells
   var hornLayer = document.createElement("canvas"), hctx = hornLayer.getContext("2d");
   var litLayer = document.createElement("canvas"), lctx = litLayer.getContext("2d");
-  var lineBuf = [], hornBuf = [], litBuf = [];
-  // The tip is a laser: it follows the pointer and stops short of any text, throwing sparks where it lands.
-  var ptr = { x: -1e4, y: -1e4, on: false }, tip = { x: -1, y: -1 }, laserA = spring(0, 40, 13);
-  var beamEnd = { x: 0, y: 0, hit: false }, sparks = [], sparkClock = 0;
+  var dotBuf = [], hornBuf = [], litBuf = [];
+  var ptr = { x: -1e4, y: -1e4, on: false }, tip = { x: -1, y: -1 }, beam = { a: 0.4, on: 0 };
 
   function layout() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -314,10 +309,28 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     ctx.font = fs + "px " + FONT;
     cw = ctx.measureText("M").width || fs * 0.6;
     cols = Math.ceil(W / cw); rows = Math.ceil(H / lh);
-    lum = new Float32Array(cols * rows); field = new Float32Array((cols + 2) * (rows + 2));
-    lineBuf = CA.map(function () { return new Array(cols); });
+    lum = new Float32Array(cols * rows); sign = new Uint8Array(cols * rows);
+    dotBuf = new Array(cols);
     hornBuf = HA.map(function () { return new Array(cols); });
     litBuf = LA.map(function () { return new Array(cols); });
+    // the word: each letter pixel is sx columns by sy rows, low under the form, where the light
+    // falls most often (on a phone, across the top)
+    var wide = W > 900, form = root.querySelector(".door-form"), fr = form ? form.getBoundingClientRect() : null;
+    var span = wide && fr ? fr.width / cw : cols;
+    var px5 = WORD.length * 6 - 1, sx = Math.max(1, Math.min(2, Math.floor(span * 0.98 / px5))), sy = 2;
+    var mid = wide && fr ? (fr.left + fr.width / 2) / cw : cols / 2;
+    var x0 = Math.floor(mid - px5 * sx / 2), y0 = wide ? rows - 5 * sy - 4 : 2;
+    for (var li = 0; li < WORD.length; li++) {
+      var g = LETTERS[WORD.charAt(li)];
+      for (var gy = 0; gy < 5; gy++) for (var gx = 0; gx < 5; gx++) if (g[gy].charAt(gx) === "#")
+        for (var yy = 0; yy < sy; yy++) for (var xx = 0; xx < sx; xx++) {
+          var cx = x0 + (li * 6 + gx) * sx + xx, cy = y0 + gy * sy + yy;
+          if (cx >= 0 && cx < cols && cy < rows) sign[cy * cols + cx] = 1;
+        }
+    }
+    // keep the word's block clear of everything else, so it reads
+    for (var by = y0 - 1; by <= y0 + 5 * sy; by++) for (var bx = x0 - 2; bx <= x0 + px5 * sx + 1; bx++)
+      if (by >= 0 && by < rows && bx >= 0 && bx < cols && !sign[by * cols + bx]) sign[by * cols + bx] = 2;
     // the horn's own canvas covers the art column; a cell is taller than wide, so the texture is too
     var r = art.getBoundingClientRect();
     hc = Math.max(1, Math.ceil(r.width / cw)); hr = Math.max(1, Math.ceil(Math.min(r.height, H) / lh));
@@ -325,15 +338,12 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     glc.width = gw; glc.height = gh; gl.viewport(0, 0, gw, gh);
     px = new Uint8Array(gw * gh * 4);
     gl.uniform2f(u("uRes"), gw, gh);
-    var foot = art.querySelector(".door-foot");
-    var used = foot ? foot.offsetHeight : 0;
-    var free = Math.max(0.3, (Math.min(r.height, H) - used) / Math.min(r.height, H));
     var aspect = r.width / Math.min(r.height, H);
-    gl.uniform2f(u("uCenter"), 0.035 * Math.min(1, aspect), 0.5 - free / 2);
-    gl.uniform1f(u("uZoom"), Math.min(1.2, free * 1.1, aspect * 1.45));
+    gl.uniform2f(u("uCenter"), 0.035 * Math.min(1, aspect), 0.06);
+    gl.uniform1f(u("uZoom"), Math.min(1.2, aspect * 1.45));
   }
 
-  // The field stays off the words: it fades out around every block of text, so nothing is ever drawn over them.
+  // The light never writes over words: what it finds fades out around every block of text.
   function shelters() {
     var out = [], els = root.querySelectorAll(".door-form .inner, .door-foot");
     for (var i = 0; i < els.length; i++) { var r = els[i].getBoundingClientRect(); if (r.width) out.push(r); }
@@ -343,7 +353,7 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     var f = 1;
     for (var i = 0; i < list.length; i++) {
       var r = list[i], dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
-      f = Math.min(f, Math.max(0, Math.min(1, (Math.sqrt(dx * dx + dy * dy) - 16) / 96)));
+      f = Math.min(f, Math.max(0, Math.min(1, (Math.sqrt(dx * dx + dy * dy) - 10) / 60)));
     }
     return f;
   }
@@ -382,70 +392,33 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     tip.x += ((fx + 0.5) * cw - tip.x) * k2; tip.y += ((fy + 0.5) * lh - tip.y) * k2;
   }
 
-  // From the tip toward the pointer, stopping where text begins to need the room.
-  function aimLaser(list, dt) {
-    var dx = ptr.x - tip.x, dy = ptr.y - tip.y, len = Math.sqrt(dx * dx + dy * dy);
-    laserA.t = ptr.on && tip.x >= 0 && time > 0.6 && len > 28 ? 1 : 0;
-    if (len < 1) return;
-    var ux = dx / len, uy = dy / len, d = 0, hit = false;
-    for (d = 8; d < len; d += 4) if (shelter(tip.x + ux * d, tip.y + uy * d, list) < 0.3) { hit = true; break; }
-    d = Math.min(d, len);
-    beamEnd.x = tip.x + ux * d; beamEnd.y = tip.y + uy * d; beamEnd.hit = hit;
-    // where it lands it throws sparks back, a few at a time
-    if (laserA.x > 0.5 && !reduced) {
-      sparkClock += dt * (hit ? 46 : 18);
-      while (sparkClock > 1 && sparks.length < 160) {
-        sparkClock -= 1;
-        var a = Math.atan2(-uy, -ux) + (Math.random() - 0.5) * 2.4, v = 60 + Math.random() * 150;
-        sparks.push({ x: beamEnd.x, y: beamEnd.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.35 + Math.random() * 0.45, g: Math.floor(Math.random() * SPARK.length), c: Math.floor(Math.random() * SPEC.length) });
-      }
-    }
-    for (var i = sparks.length - 1; i >= 0; i--) {
-      var p = sparks[i]; p.t += dt; p.vy += 220 * dt; p.vx *= Math.exp(-dt * 2); p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.t > p.life) sparks.splice(i, 1);
-    }
-  }
-
-  // Height at every cell (with a one-cell border for the slope): drifting noise, the pointer's hill,
-  // and any ripples from a click.
-  function fillField() {
-    var t = time, s = 0.0032, fw = cols + 2, hx = hillX.x, hy = hillY.x, ha = hillA.x, sig = 2 * 90 * 90;
-    for (var y = -1; y <= rows; y++) {
-      var py = (y + 0.5) * lh, ny = py * s;
-      for (var x = -1; x <= cols; x++) {
-        var pxx = (x + 0.5) * cw, nx = pxx * s;
-        // a slow domain warp keeps the lines organic instead of blobby
-        var wx = noise(nx * 0.7 + t * 0.045, ny * 0.7) * 0.9, wy = noise(nx * 0.7 + 9.2, ny * 0.7 - t * 0.04) * 0.9;
-        var h = noise(nx + wx, ny + wy) * 0.7 + noise(nx * 2.03 - t * 0.06 + 3.1, ny * 2.03 + 1.7) * 0.3;
-        if (ha > 0.001) { var dx = pxx - hx, dy = py - hy; h += ha * 0.42 * Math.exp(-(dx * dx + dy * dy) / sig); }
-        for (var q = 0; q < ripples.length; q++) {
-          var rp = ripples[q], dist = Math.sqrt((pxx - rp.x) * (pxx - rp.x) + (py - rp.y) * (py - rp.y)), w = (dist - rp.t * 380) / 46;
-          if (w > -3 && w < 3) h += 0.14 * Math.exp(-w * w) * Math.cos(w * 2.4) * (1 - rp.t / 2.2);
-        }
-        field[(y + 1) * fw + x + 1] = h;
-      }
-    }
+  function aim(dt) {
+    // the light follows the pointer; with none it sweeps slowly, like a lighthouse
+    var want = ptr.on ? Math.atan2(ptr.y - tip.y, ptr.x - tip.x) : 0.25 + Math.sin(time * 0.33) * 0.9;
+    var da = Math.atan2(Math.sin(want - beam.a), Math.cos(want - beam.a));
+    beam.a += da * Math.min(1, dt * (ptr.on ? 10 : 2));
+    beam.on += ((tip.x >= 0 && time > 0.5 ? 1 : 0) - beam.on) * Math.min(1, dt * 1.6);
+    flare *= Math.exp(-dt * 2.5);
   }
 
   function paint() {
     var dark = darkQuery.matches, ink = dark ? "#fafafa" : "#0a0a0a";
-    var list = shelters(), r = art.getBoundingClientRect(), fw = cols + 2;
-    var la = laserA.x, sx = tip.x, sy = tip.y, ex = beamEnd.x - sx, ey = beamEnd.y - sy, el2 = ex * ex + ey * ey || 1;
-    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = "source-over"; lctx.clearRect(0, 0, litLayer.width, litLayer.height);
-    lctx.setTransform(dpr, 0, 0, dpr, 0, 0); lctx.font = fs + "px " + FONT; lctx.textBaseline = "top"; lctx.fillStyle = ink;
-    var lift = dark ? 0.85 : 1;
+    var list = shelters(), r = art.getBoundingClientRect();
+    var tick = Math.floor(time * 4);
+    var half = 0.17 + flare * 0.12, COS_IN = Math.cos(half), COS_OUT = Math.cos(half + 0.11);
+    var bdx = Math.cos(beam.a), bdy = Math.sin(beam.a), REACH = Math.hypot(W, H), on = beam.on;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, view.width, view.height);
     hctx.setTransform(1, 0, 0, 1, 0, 0); hctx.globalCompositeOperation = "source-over"; hctx.clearRect(0, 0, hornLayer.width, hornLayer.height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = hctx.font = fs + "px " + FONT;
-    ctx.textBaseline = hctx.textBaseline = "top";
-    ctx.fillStyle = hctx.fillStyle = ink;
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = "source-over"; lctx.clearRect(0, 0, litLayer.width, litLayer.height);
+    [ctx, hctx, lctx].forEach(function (c) { c.setTransform(dpr, 0, 0, dpr, 0, 0); c.font = fs + "px " + FONT; c.textBaseline = "top"; c.fillStyle = ink; });
+    var dotA = dark ? 0.12 : 0.09;
     for (var y = 0; y < rows; y++) {
       var b, x;
-      for (b = 0; b < CA.length; b++) lineBuf[b].fill(" ");
+      dotBuf.fill(" ");
       for (b = 0; b < HA.length; b++) hornBuf[b].fill(" ");
       for (b = 0; b < LA.length; b++) litBuf[b].fill(" ");
-      var anyC = false, anyH = false, anyL = false, py = (y + 0.5) * lh;
+      var anyD = false, anyH = false, anyL = false, py = (y + 0.5) * lh;
+      var hiddenRow = y % 3 === 1, hOff = (y * 41) % HIDDEN.length;
       for (x = 0; x < cols; x++) {
         var i = y * cols + x, l = lum[i];
         if (l >= TH) {
@@ -454,39 +427,50 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
           anyH = true;
           continue;
         }
-        // a contour crosses this cell when a level line passes within half a cell of its centre
-        var k = (y + 1) * fw + x + 1, f = field[k];
-        var gx = (field[k + 1] - field[k - 1]) / (2 * cw), gy = (field[k + fw] - field[k - fw]) / (2 * lh);
-        var g = Math.sqrt(gx * gx + gy * gy); if (g < 1e-7) continue;
-        var v = f / LEVEL, n = Math.round(v), dist = Math.abs(v - n) * LEVEL / g;
-        var half = 0.5 * (Math.abs(gx) * cw + Math.abs(gy) * lh) / g;
-        if (dist > half) continue;
-        var sh = shelter((x + 0.5) * cw, py, list) * (1 - Math.min(1, l / TH));
-        if (sh < 0.04) continue;
-        var major = ((n % 4) + 4) % 4 === 0;
-        var a = (major ? 1 : 0.55) * (1 - 0.5 * dist / half) * sh * lift;
-        var cb = Math.min(CA.length - 1, Math.floor(a * CA.length));
-        if (a < 0.12) continue;
-        // the line runs across the slope: its direction on screen picks the stroke
-        var ang = Math.atan2(gx, -gy) * 180 / Math.PI; if (ang < 0) ang += 180;
-        var ch = ang < 24 || ang >= 156 ? SLOPE[0] : ang < 66 ? SLOPE[3] : ang < 114 ? SLOPE[2] : SLOPE[1];
-        // lines near the laser, or where it lands, catch its light
-        var lit = 0;
-        if (la > 0.02) {
-          var cx = (x + 0.5) * cw - sx, cy = py - sy, tt = Math.max(0, Math.min(1, (cx * ex + cy * ey) / el2));
-          var qx = cx - tt * ex, qy = cy - tt * ey, dl = Math.sqrt(qx * qx + qy * qy);
-          lit = Math.max(0, 1 - dl / 26);
-          var hx2 = (x + 0.5) * cw - beamEnd.x, hy2 = py - beamEnd.y;
-          lit = Math.max(lit, 1 - Math.sqrt(hx2 * hx2 + hy2 * hy2) / 70) * la * sh;
+        var pxx = (x + 0.5) * cw, near = 1 - Math.min(1, l / TH);
+        // how much of the light reaches this cell
+        var I = 0;
+        if (on > 0.01) {
+          var vx = pxx - tip.x, vy = py - tip.y, vd = Math.sqrt(vx * vx + vy * vy) + 1e-3, ca = (vx * bdx + vy * bdy) / vd;
+          if (ca > COS_OUT) {
+            I = Math.min(1, (ca - COS_OUT) / (COS_IN - COS_OUT));
+            I = I * I * (3 - 2 * I) * Math.min(1, vd / 40) * Math.pow(Math.max(0, 1 - vd / REACH), 0.5) * on;
+          }
         }
-        if (lit > 0.12) { litBuf[Math.min(LA.length - 1, Math.floor(lit * LA.length))][x] = ch; anyL = true; continue; }
-        lineBuf[cb][x] = ch; anyC = true;
+        var sh = (I > 0.02 || (x % 4 === 0 && y % 2 === 0)) ? shelter(pxx, py, list) * near : 0;
+        if (I > 0.02 && sh > 0.03) {
+          var ch = " ", a = I * sh;
+          if (sign[i] === 1) { ch = WORD.charAt((x + y * 3) % WORD.length); a = Math.min(1, a * 1.25); }
+          else if (sign[i] === 2) ch = " ";
+          else if (hiddenRow) ch = HIDDEN.charAt((x + hOff) % HIDDEN.length);
+          if (ch === " " && !sign[i] && hash(i * 1.37 + tick) < 0.06 + 0.1 * I) { ch = DUST.charAt(Math.floor(hash(i + tick) * DUST.length)); a *= 0.6; }
+          if (ch !== " " && a > 0.08) {
+            var lb = 0; while (lb < LA.length - 1 && LA[lb + 1] <= a) lb++;
+            litBuf[lb][x] = ch; anyL = true; continue;
+          }
+        }
+        // in the dark: a faint grid of points, so the page reads as a surface waiting to be lit
+        if (x % 4 === 0 && y % 2 === 0 && sh > 0.2) { dotBuf[x] = "·"; anyD = true; }
       }
-      if (anyC) for (b = 0; b < CA.length; b++) { ctx.globalAlpha = CA[b] * (dark ? 1.15 : 1); ctx.fillText(lineBuf[b].join(""), 0, y * lh); }
+      if (anyD) { ctx.globalAlpha = dotA; ctx.fillText(dotBuf.join(""), 0, y * lh); }
       if (anyH) for (b = 0; b < HA.length; b++) { hctx.globalAlpha = HA[b]; hctx.fillText(hornBuf[b].join(""), 0, y * lh); }
       if (anyL) for (b = 0; b < LA.length; b++) { lctx.globalAlpha = LA[b]; lctx.fillText(litBuf[b].join(""), 0, y * lh); }
     }
-    if (la > 0.02) paintLaser(dark, list);
+    if (on > 0.01 && tip.x >= 0) {
+      var grad = function (c, reach, spec) { spec = spec || SPEC; var g = c.createLinearGradient(tip.x, tip.y, tip.x + bdx * reach, tip.y + bdy * reach); spec.forEach(function (s, k) { g.addColorStop(k / (spec.length - 1), s); }); return g; };
+      // what the light finds takes the horn's colours along its length
+      lctx.globalCompositeOperation = "source-atop"; lctx.globalAlpha = 1;
+      lctx.fillStyle = grad(lctx, REACH * 0.7, dark ? SPEC : SPEC_PAPER); lctx.fillRect(0, 0, W, H);
+      // the cone itself: two soft fills, wide and narrow, so its edge is soft
+      ctx.save();
+      ctx.fillStyle = grad(ctx, REACH * 0.8);
+      [[half + 0.12, dark ? 0.05 : 0.04], [half, dark ? 0.06 : 0.05]].forEach(function (cone) {
+        ctx.globalAlpha = cone[1] * on;
+        ctx.beginPath(); ctx.moveTo(tip.x, tip.y);
+        ctx.arc(tip.x, tip.y, REACH, beam.a - cone[0], beam.a + cone[0]); ctx.closePath(); ctx.fill();
+      });
+      ctx.restore();
+    }
     // the horn's glyphs take its own colour: lifted on the night, deepened on paper
     hctx.globalAlpha = dark ? 0.85 : 0.62;
     hctx.globalCompositeOperation = "source-atop";
@@ -496,52 +480,20 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     hctx.filter = "none";
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
+    ctx.drawImage(litLayer, 0, 0);
     ctx.drawImage(hornLayer, 0, 0);
-    if (la > 0.02) {
-      // the tip itself glows while it fires
+    if (on > 0.01 && tip.x >= 0) {
+      // the tip itself glows, breathing
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 26);
-      glow.addColorStop(0, dark ? "rgba(255,255,255,0.95)" : "rgba(255,200,120,0.9)");
-      glow.addColorStop(0.4, "rgba(255,140,120,0.3)");
-      glow.addColorStop(1, "rgba(255,140,120,0)");
-      ctx.globalAlpha = la * (0.85 + 0.15 * Math.sin(time * 9));
-      ctx.fillStyle = glow; ctx.fillRect(sx - 30, sy - 30, 60, 60);
+      var br = 0.75 + 0.25 * Math.sin(time * 2.4) + flare;
+      var glow = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, 34);
+      glow.addColorStop(0, dark ? "rgba(255,255,255,0.95)" : "rgba(255,214,140,0.95)");
+      glow.addColorStop(0.35, dark ? "rgba(255,214,150,0.45)" : "rgba(255,140,110,0.35)");
+      glow.addColorStop(1, "rgba(255,160,120,0)");
+      ctx.globalAlpha = Math.min(1, on * br);
+      ctx.fillStyle = glow; ctx.fillRect(tip.x - 40, tip.y - 40, 80, 80);
       ctx.globalAlpha = 1;
     }
-  }
-
-  function paintLaser(dark, list) {
-    var la = laserA.x, sx = tip.x, sy = tip.y, bx = beamEnd.x, by = beamEnd.y;
-    var grad = function (c) { var g = c.createLinearGradient(sx, sy, bx, by); SPEC.forEach(function (s, k) { g.addColorStop(k / (SPEC.length - 1), s); }); return g; };
-    // the lit contour lines take the beam's colours
-    lctx.globalCompositeOperation = "source-atop"; lctx.globalAlpha = dark ? 0.95 : 0.85;
-    lctx.fillStyle = grad(lctx); lctx.fillRect(0, 0, W, H);
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(litLayer, 0, 0);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.strokeStyle = grad(ctx);
-    // a soft halo, then the hot core
-    ctx.globalAlpha = (dark ? 0.22 : 0.16) * la; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(bx, by); ctx.stroke();
-    ctx.globalAlpha = 0.95 * la; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(bx, by); ctx.stroke();
-    if (dark) { ctx.strokeStyle = "#fff"; ctx.globalAlpha = 0.7 * la; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(bx, by); ctx.stroke(); }
-    // where it lands: a hot spot
-    var spot = ctx.createRadialGradient(bx, by, 0, bx, by, 18);
-    spot.addColorStop(0, dark ? "rgba(255,255,255,0.9)" : "rgba(255,170,150,0.85)");
-    spot.addColorStop(1, "rgba(255,170,150,0)");
-    ctx.globalAlpha = la * (beamEnd.hit ? 1 : 0.55); ctx.fillStyle = spot; ctx.fillRect(bx - 20, by - 20, 40, 40);
-    // sparks, set in type, never over text
-    ctx.font = fs + "px " + FONT; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-    for (var i = 0; i < sparks.length; i++) {
-      var p = sparks[i], sh = shelter(p.x, p.y, list);
-      if (sh < 0.2) continue;
-      ctx.globalAlpha = la * sh * (1 - p.t / p.life);
-      ctx.fillStyle = SPEC[p.c];
-      ctx.fillText(SPARK.charAt(p.g), p.x, p.y);
-    }
-    ctx.restore();
   }
 
   var raf = 0, last = 0;
@@ -551,23 +503,19 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     last = now;
     if (!reduced) time += dt;
     var moving = tiltX.step(dt); moving = tiltY.step(dt) || moving;
-    moving = hillX.step(dt) || moving; moving = hillY.step(dt) || moving; moving = hillA.step(dt) || moving;
     if (!drag) { spinV *= Math.exp(-dt * 2.2); if (Math.abs(spinV) < 1e-3) spinV = 0; }
     spin += (reduced ? 0 : 0.3 * dt) + spinV * dt;
     if (pulse >= 0) { pulse += dt; if (pulse > 2.6) pulse = -1; }
-    for (var q = ripples.length - 1; q >= 0; q--) { ripples[q].t += dt; if (ripples[q].t > 2.2) ripples.splice(q, 1); }
     gl.uniform1f(u("uTime"), time);
     gl.uniform1f(u("uSpin"), spin);
     gl.uniform2f(u("uTilt"), tiltX.x, tiltY.x);
     gl.uniform1f(u("uPulse"), pulse);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     readHorn();
-    fillField();
-    moving = laserA.step(dt) || moving;
-    aimLaser(shelters(), reduced ? 0 : dt);
+    aim(reduced ? 1 : dt);
     paint();
     if (first) { first = false; root.classList.add("is-live"); }
-    if (!reduced || moving || spinV !== 0 || pulse >= 0 || ripples.length || sparks.length) schedule();
+    if (!reduced || moving || spinV !== 0 || pulse >= 0 || flare > 0.01) schedule();
   }
   function schedule() { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); }
   function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; }
@@ -577,13 +525,10 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
   window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { layout(); schedule(); }, 80); });
   darkQuery.addEventListener("change", schedule);
   layout();
+  if (reduced) { time = 1; beam.on = 1; }
 
   window.addEventListener("pointermove", function (e) {
     if (e.pointerType === "mouse" || drag) { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; }
-    if (e.pointerType === "mouse") {
-      if (hillA.t === 0) { hillX.x = e.clientX; hillY.x = e.clientY; }
-      hillX.t = e.clientX; hillY.t = e.clientY; hillA.t = 1;
-    }
     var r = art.getBoundingClientRect();
     var nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = ((e.clientY - r.top) / r.height) * 2 - 1;
     if (drag && e.pointerId === drag.id) {
@@ -595,13 +540,13 @@ export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(functi
     tiltY.t = Math.max(-1.2, Math.min(1.2, ny)) * 0.22;
     schedule();
   }, { passive: true });
-  function away() { hillA.t = 0; ptr.on = false; schedule(); }
+  function away() { ptr.on = false; schedule(); }
   document.documentElement.addEventListener("mouseleave", away);
   window.addEventListener("blur", away);
   art.addEventListener("pointerdown", function (e) {
     if (e.target.closest("a,button,input")) return;
-    drag = { x: e.clientX, t: performance.now(), id: e.pointerId }; pulse = 0;
-    if (ripples.length < 4) ripples.push({ x: e.clientX, y: e.clientY, t: 0 });
+    drag = { x: e.clientX, t: performance.now(), id: e.pointerId }; pulse = 0; flare = 1;
+    ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true;
     schedule();
   });
   window.addEventListener("pointerup", function (e) { drag = null; if (e.pointerType !== "mouse") ptr.on = false; });

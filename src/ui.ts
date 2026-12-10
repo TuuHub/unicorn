@@ -6,7 +6,7 @@
 // colour reserved for meaning. Source hues stay the landing page's spectrum; the sign-in keeps
 // its hero horn.
 
-import { buildLabel } from "./build-info";
+import { buildChip } from "./build-info";
 import { HORN_FALLBACK, HORN_SCRIPT } from "./horn";
 import { Hash128 } from "./kernel/item-fields";
 import { icon, MARKS_SPRITE } from "./marks";
@@ -49,18 +49,19 @@ const GITHUB = "https://github.com/TuuHub/unicorn";
 // The sign-in footer says whether this Worker is healthy (public /health) and where agents connect.
 const DOOR_STATUS_SCRIPT = `<script>(function () {
   var el = document.querySelector("[data-door-status]"); if (!el) return;
-  var url = location.origin + "/mcp", code = el.querySelector("[data-mcp-url]"), text = el.querySelector("[data-status-text]");
-  code.textContent = url.replace(/^https?:\\/\\//, "");
-  el.querySelector("[data-copy-mcp]").addEventListener("click", function (e) {
-    var b = e.currentTarget;
-    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { b.setAttribute("data-done", ""); b.setAttribute("aria-label", "Copied"); setTimeout(function () { b.removeAttribute("data-done"); b.setAttribute("aria-label", "Copy the MCP endpoint"); }, 1600); });
-  });
   fetch("/health", { headers: { accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (h) {
-    el.setAttribute("data-state", h.status === "ready" ? "ready" : "degraded");
-    text.textContent = (h.status === "ready" ? "Online" : "Database not answering") + " \\u00b7 hourly sync " + (h.scheduler === "running" ? "on" : "off");
+    var ok = h.status === "ready";
+    el.setAttribute("data-state", ok ? "ready" : "degraded");
+    el.querySelector("[data-status-text]").textContent = ok ? "Online" : "Degraded";
+    el.title = (ok ? "This Worker and its database are answering" : "The database is not answering") + "; hourly sync is " + (h.scheduler === "running" ? "on" : "off") + ".";
     el.hidden = false;
   }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
 })();</script>`;
+/** The running build as a small mono chip, with its deploy date on hover; nothing when unknown. */
+function doorBuild(): string {
+  const build = buildChip();
+  return build ? `<span class="door-ver" title="${escapeHtml(build.when ? `Deployed ${build.when}` : "Running build")}">${escapeHtml(build.name)}</span>` : "";
+}
 
 // The hosted server (ADR-0046) adds its account links once at startup; a self-deployed Worker
 // never calls this. Module-level on purpose: one process serves one deployment mode.
@@ -248,22 +249,18 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .horn-mark{width:min(52%,300px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-foot{position:relative;z-index:1;grid-column:1;grid-row:2;display:grid;gap:10px;padding:20px 28px 24px;color:var(--faint);font-size:13px;line-height:18px}
-.door-foot .sep{margin:0 8px;color:var(--faint)}
-.door-status{display:flex;align-items:center;flex-wrap:wrap;gap:0;margin:0;color:var(--muted)}
-.door-status .dot{width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--faint)}
-.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.14)}
-.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.14)}
-.door-status code{margin-left:6px;padding:1px 6px;border-radius:6px;background:var(--default);color:var(--fg-2);font-size:12px}
-.door-copy{height:24px;width:24px;margin-left:4px;padding:0;border-radius:6px;background:transparent;color:var(--muted)}
-.door-copy:hover{background:var(--default);color:var(--fg)}
-.door-copy .i{width:13px;height:13px}
-.door-copy[data-done] {color:#16a34a}
-.door-meta{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap}
-.door-foot a{color:var(--muted);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
-.door-foot a:hover{color:var(--fg)}
-.door-foot a .i{width:13px;height:13px}
-.door-links{display:inline-flex;flex-wrap:wrap;gap:4px 16px}
+.door-foot{position:relative;z-index:1;grid-column:1;grid-row:2;display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:20px 28px 24px;font-size:13px;line-height:18px;color:var(--muted)}
+.door-foot .i{width:15px;height:15px;flex:none}
+.door-id{display:flex;align-items:center;gap:10px}
+.door-name{display:inline-flex;align-items:center;gap:6px;color:var(--fg);font-weight:600;letter-spacing:-.01em}
+.door-ver{padding:1px 6px;border-radius:6px;background:var(--default);color:var(--muted);font:500 11.5px/18px ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+.door-status{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.15)}
+.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.15)}
+.door-links{display:flex;flex-wrap:wrap;gap:2px}
+.door-links a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;color:var(--muted);transition:color .15s ease-out,background-color .15s ease-out}
+.door-links a:hover{color:var(--fg);background:var(--default)}
 .door-form{position:relative;z-index:1;grid-column:2;grid-row:1/span 2;display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
 .door-form>.inner{width:100%;max-width:400px;margin:0 auto}
 .door-form h1{font-size:clamp(36px,3.6vw,48px);line-height:1.02;font-weight:600;letter-spacing:-.045em}
@@ -275,7 +272,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .door-form code{background:var(--default);color:var(--fg-2)}
 .door-form button,.door-form .button{border-radius:10px}
 .door-form button.lg,.door-form .button.lg{height:44px;font-size:15px;font-weight:500}
-@media (max-width:900px){.door{display:flex;flex-direction:column}.door-art{min-height:min(48vh,400px)}.door-foot{padding:8px 20px 28px}.door-form{padding:20px 20px 40px}}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-art{min-height:min(48vh,400px)}.door-foot{padding:8px 14px 28px 20px}.door-form{padding:20px 20px 40px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
@@ -555,11 +552,17 @@ export function renderPage(options: PageOptions): string {
       ${options.body}
     </div></main>
     <footer class="door-foot">
-      <p class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span><span class="sep" aria-hidden="true">·</span><span>MCP</span><code data-mcp-url>/mcp</code><button type="button" class="door-copy" data-copy-mcp aria-label="Copy the MCP endpoint">${icon("copy")}</button></p>
-      <div class="door-meta">
-        <span>${[options.actions ?? "", "Apache-2.0", buildLabel()].filter(Boolean).join('<span class="sep" aria-hidden="true">·</span>')}</span>
-        <nav class="door-links" aria-label="About unicorn"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub${icon("external")}</a><a href="${GITHUB}/releases" target="_blank" rel="noopener">Releases${icon("external")}</a><a href="${GITHUB}/issues/new" target="_blank" rel="noopener">Report an issue${icon("external")}</a></nav>
+      <div class="door-id">
+        <a class="door-name" href="${SITE}" target="_blank" rel="noopener">${icon("horn")}unicorn</a>
+        ${doorBuild()}
+        <span class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
       </div>
+      <nav class="door-links" aria-label="About unicorn">
+        <a href="${DOCS}" target="_blank" rel="noopener">${icon("docs")}Docs</a>
+        <a href="${GITHUB}" target="_blank" rel="noopener">${icon("github")}GitHub</a>
+        <a href="${GITHUB}/releases" target="_blank" rel="noopener">${icon("changes")}Releases</a>
+        <a href="${GITHUB}/issues/new" target="_blank" rel="noopener">${icon("alert")}Feedback</a>
+      </nav>
     </footer>
   </div>
   ${HORN_SCRIPT}
