@@ -57,10 +57,10 @@ const DOOR_STATUS_SCRIPT = `<script>(function () {
     el.hidden = false;
   }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
 })();</script>`;
-/** The running build as a small mono chip, with its deploy date on hover; nothing when unknown. */
+/** The running build and when it went out, as the status line's quiet right-hand end. */
 function doorBuild(): string {
   const build = buildChip();
-  return build ? `<span class="door-ver" title="${escapeHtml(build.when ? `Deployed ${build.when}` : "Running build")}">${escapeHtml(build.name)}</span>` : "";
+  return build ? `<span class="door-ver" title="The build this Worker is running">${escapeHtml(build.when ? `${build.name} · ${build.when}` : build.name)}</span>` : "";
 }
 
 // The hosted server (ADR-0046) adds its account links once at startup; a self-deployed Worker
@@ -231,48 +231,54 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
 .bare>.brand{margin:0 0 24px -8px}
 .bare .sub{margin-bottom:24px}
-/* The door: the horn is set in ASCII on the page itself, over a quiet ASCII contour map that fills
-   the page (src/horn.ts draws both on one fixed canvas). The form sits on the plain page; the map
-   fades out around it and never touches text. Ink on white (or white on near-black); the only
-   colour is the horn. */
-.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
---bg:#fff;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.12);--separator:rgb(0 0 0/.07);
---accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);
---paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
-@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
+/* The door (sign-in): one frame, one subject. A top bar (name, two links) and a status line
+   (is it up, which build) frame the page; between them the horn stands on the left and the
+   sign-in card on the right. src/horn.ts draws the horn in ASCII and the light its tip throws on
+   one fixed canvas behind everything, so the light passes behind the card, whose edge catches
+   it (--lit*). Neutral paper and ink; the only colour on the page is that light. */
+.door{position:relative;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
+--bg:#f6f6f6;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.1);--separator:rgb(0 0 0/.07);
+--accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);--card-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0/.04),0 18px 44px -16px rgb(0 0 0/.14);
+--paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted);
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#131313;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.11);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c;--card-shadow:0 0 0 1px var(--border),0 24px 60px -20px rgb(0 0 0/.7)}}
 .door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
 .door.is-live .door-field{opacity:1}
-.door-art{position:relative;z-index:1;grid-column:1;grid-row:1;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.door-top{position:relative;z-index:1;grid-column:1/-1;grid-row:1;display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 28px}
+.door-name{display:inline-flex;align-items:center;gap:7px;color:var(--fg);font-size:15px;font-weight:600;letter-spacing:-.015em}
+.door-name .i{width:17px;height:17px}
+.door-links{display:flex;gap:2px;margin-right:-10px}
+.door-links a{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:500;transition:color .15s ease-out,background-color .15s ease-out}
+.door-links a:hover{color:var(--fg);background:var(--default)}
+.door-links .i{width:15px;height:15px}
+.door-art{position:relative;z-index:1;grid-column:1;grid-row:2;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .door-art:active{cursor:grabbing}
-.horn-fallback{position:absolute;inset:60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
+.horn-fallback{position:absolute;inset:0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
 .door.is-live .horn-fallback{opacity:0}
-.horn-mark{width:min(52%,300px);height:auto;overflow:visible}
+.horn-mark{width:min(46%,280px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-foot{position:relative;z-index:1;grid-column:1;grid-row:2;display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:20px 28px 24px;font-size:13px;line-height:18px;color:var(--muted)}
-.door-foot .i{width:15px;height:15px;flex:none}
-.door-id{display:flex;align-items:center;gap:10px}
-.door-name{display:inline-flex;align-items:center;gap:6px;color:var(--fg);font-weight:600;letter-spacing:-.01em}
-.door-ver{padding:1px 6px;border-radius:6px;background:var(--default);color:var(--muted);font:500 11.5px/18px ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
-.door-status{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
-.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
-.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.15)}
-.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.15)}
-.door-links{display:flex;flex-wrap:wrap;gap:2px}
-.door-links a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;color:var(--muted);transition:color .15s ease-out,background-color .15s ease-out}
-.door-links a:hover{color:var(--fg);background:var(--default)}
-.door-form{position:relative;z-index:1;grid-column:2;grid-row:1/span 2;display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
-.door-form>.inner{width:100%;max-width:400px;margin:0 auto}
-.door-form h1{font-size:clamp(36px,3.6vw,48px);line-height:1.02;font-weight:600;letter-spacing:-.045em}
-.door-form .sub{margin:14px 0 32px;font-size:16px;line-height:25px;color:var(--muted)}
-.door-form label.field{font-size:14px;font-weight:500;margin-bottom:8px}
-.door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:44px;padding:0 14px;border-radius:10px;font-size:15px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
+.door-form{position:relative;z-index:1;grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;padding:24px clamp(20px,4vw,64px);color:var(--fg)}
+.door-form>.inner{position:relative;width:100%;max-width:400px;padding:32px;border-radius:18px;background:var(--surface);box-shadow:var(--card-shadow)}
+.door-form>.inner::before{content:"";position:absolute;inset:-1px;padding:1.5px;border-radius:19px;pointer-events:none;background:radial-gradient(280px circle at var(--lit-x,0px) var(--lit-y,50%),var(--lit-c,#ff7a70),transparent 72%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:var(--lit,0);transition:opacity .3s ease-out}
+.door-form h1{font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
+.door-form .sub{margin:8px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
+.door-form label.field{font-size:13px;font-weight:500;margin-bottom:7px}
+.door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:40px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
 .door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
-.door-form .hint{color:var(--muted)}
+.door-form .hint{font-size:12.5px;line-height:18px;color:var(--muted)}
 .door-form code{background:var(--default);color:var(--fg-2)}
 .door-form button,.door-form .button{border-radius:10px}
-.door-form button.lg,.door-form .button.lg{height:44px;font-size:15px;font-weight:500}
-@media (max-width:900px){.door{display:flex;flex-direction:column}.door-art{min-height:min(48vh,400px)}.door-foot{padding:8px 14px 28px 20px}.door-form{padding:20px 20px 40px}}
+.door-form button.lg,.door-form .button.lg{height:40px;font-size:14px;font-weight:500}
+.door-foot{position:relative;z-index:1;grid-column:1/-1;grid-row:3;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-height:52px;padding:8px 28px 14px;font-size:12.5px;line-height:18px;color:var(--muted)}
+.door-status{display:inline-flex;align-items:center;gap:7px;color:var(--fg-2);font-weight:500}
+.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.16)}
+.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.16)}
+.door-status:not([hidden])+.door-meta:not(:empty)::before{content:"";display:inline-block;width:1px;height:11px;margin-right:14px;background:var(--border);vertical-align:-1px}
+.door-ver{margin-left:auto;font:11.5px/18px var(--mono);letter-spacing:.01em;color:var(--faint)}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{padding:8px 20px 18px}}
+@media (max-width:420px){.door-links span{display:none}.door-links a{padding:0 8px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
@@ -543,7 +549,14 @@ export function renderPage(options: PageOptions): string {
 <body>
   <div class="door">
     <canvas class="door-field" aria-hidden="true"></canvas>
-    <section class="door-art" data-horn aria-label="About unicorn">
+    <header class="door-top">
+      <a class="door-name" href="${SITE}" target="_blank" rel="noopener" title="How unicorn works">${icon("horn")}unicorn</a>
+      <nav class="door-links" aria-label="About unicorn">
+        <a href="${DOCS}" target="_blank" rel="noopener" aria-label="Docs">${icon("docs")}<span>Docs</span></a>
+        <a href="${GITHUB}" target="_blank" rel="noopener" aria-label="GitHub">${icon("github")}<span>GitHub</span></a>
+      </nav>
+    </header>
+    <section class="door-art" data-horn aria-hidden="true">
       <div class="horn-fallback">${HORN_FALLBACK}</div>
     </section>
     <main class="door-form"><div class="inner">
@@ -552,17 +565,9 @@ export function renderPage(options: PageOptions): string {
       ${options.body}
     </div></main>
     <footer class="door-foot">
-      <div class="door-id">
-        <a class="door-name" href="${SITE}" target="_blank" rel="noopener">${icon("horn")}unicorn</a>
-        ${doorBuild()}
-        <span class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
-      </div>
-      <nav class="door-links" aria-label="About unicorn">
-        <a href="${DOCS}" target="_blank" rel="noopener">${icon("docs")}Docs</a>
-        <a href="${GITHUB}" target="_blank" rel="noopener">${icon("github")}GitHub</a>
-        <a href="${GITHUB}/releases" target="_blank" rel="noopener">${icon("changes")}Releases</a>
-        <a href="${GITHUB}/issues/new" target="_blank" rel="noopener">${icon("alert")}Feedback</a>
-      </nav>
+      <span class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
+      <span class="door-meta">${options.actions ?? ""}</span>
+      ${doorBuild()}
     </footer>
   </div>
   ${HORN_SCRIPT}
