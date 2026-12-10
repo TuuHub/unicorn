@@ -78,18 +78,19 @@ function back(url: URL, query: Record<string, string>, hash = ""): Response {
   return new Response(null, { status: 303, headers: { location: new URL(`/panel/notifications?${params}${hash}`, url).toString() } });
 }
 
-export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, request?: Request, sessionScope?: string): Promise<Response> {
+export async function renderNotificationsPage(
+  runtime: PanelRuntime,
+  url: URL,
+  request?: Request,
+  sessionScope?: string,
+  options?: { readOnly?: boolean; csrf?: string },
+): Promise<Response> {
   const notifications = store(runtime);
   const now = runtime.now ? runtime.now() : new Date();
   const zone = safeZone(runtime.timezone);
-  let prefs = await notifications.prefs();
-  if (!prefs.panelUrl) {
-    // Messages link back to the panel; remember where it lives the first time it is opened.
-    prefs = { ...prefs, panelUrl: url.origin };
-    await notifications.savePrefs(prefs);
-  }
-  const [csrf, summaries, vapid, subscriptions, recent] = await Promise.all([
-    computeCsrfToken(runtime.adminToken),
+  const [loadedPrefs, csrf, summaries, vapid, subscriptions, recent] = await Promise.all([
+    notifications.prefs(),
+    options?.csrf ? Promise.resolve(options.csrf) : computeCsrfToken(runtime.adminToken),
     notifications.summaries(),
     notifications.vapid(url.protocol === "https:" ? url.origin : "mailto:unicorn@example.invalid"),
     notifications.subscriptions(),
@@ -99,6 +100,14 @@ export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, r
       .then((rows) => rows.results)
       .catch(() => []),
   ]);
+  let prefs = loadedPrefs;
+  if (!prefs.panelUrl && !options?.readOnly) {
+    // Messages link back to the panel; remember where it lives the first time it is opened.
+    prefs = { ...prefs, panelUrl: url.origin };
+    const savePromise = notifications.savePrefs(prefs).catch(() => undefined);
+    if (runtime.waitUntil) runtime.waitUntil(savePromise);
+    else await savePromise;
+  }
   const error = url.searchParams.get("error");
   const saved = url.searchParams.get("saved");
   const anyOn = summaries.some((summary) => summary.configured);
@@ -136,7 +145,7 @@ export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, r
   };
 
   const check = (name: keyof NotificationPrefs, label: string, hint: string) =>
-    `<label class="tg"><input type="checkbox" name="${name}" value="1"${prefs[name] ? " checked" : ""}><span><strong>${label}</strong><span class="purpose">${hint}</span></span></label>`;
+    `<label class="tg tg-switch"><span><strong>${label}</strong><span class="purpose">${hint}</span></span><input type="checkbox" class="switch" name="${name}" value="1"${prefs[name] ? " checked" : ""}></label>`;
   const hourOptions = (selected: number | null) =>
     Array.from({ length: 24 }, (_, hour) => `<option value="${hour}"${selected === hour ? " selected" : ""}>${String(hour).padStart(2, "0")}:00</option>`).join("");
   const prefsCard = `<section class="card" id="what">
@@ -151,7 +160,7 @@ export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, r
         <div class="chips">${REMIND_HOURS.map((hours) => `<label class="chip"><input type="checkbox" name="remindHours" value="${hours}"${prefs.remindHours.includes(hours) ? " checked" : ""}><span>${hours >= 24 ? `${hours / 24} day${hours === 24 ? "" : "s"}` : `${hours} hours`}</span></label>`).join("")}</div>
         <p class="group">Quiet hours <span class="purpose">(${escapeHtml(zone)})</span></p>
         <div class="quiet">
-          <label class="tg"><input type="checkbox" name="quiet" value="1"${prefs.quietStart !== null ? " checked" : ""}><span>Hold messages from</span></label>
+          <label class="tg tg-quiet"><input type="checkbox" class="switch" name="quiet" value="1"${prefs.quietStart !== null ? " checked" : ""}><span>Hold messages from</span></label>
           <select name="quietStart" aria-label="Quiet hours start">${hourOptions(prefs.quietStart ?? 23)}</select>
           <span>to</span>
           <select name="quietEnd" aria-label="Quiet hours end">${hourOptions(prefs.quietEnd ?? 8)}</select>
@@ -189,12 +198,13 @@ export async function renderNotificationsPage(runtime: PanelRuntime, url: URL, r
     </div>
     ${PANEL_STYLE}${NOTIFY_STYLE}${PANEL_SCRIPT}${PUSH_SCRIPT}`;
   const html = renderPage({
-    title: "unicorn — notifications",
+    title: "Unicorn — notifications",
     active: "/panel/notifications",
     heading: "Notifications",
     subtitle: anyOn ? "unicorn tells you when something changes, after each hourly sync." : "Turn on at least one channel and unicorn will tell you when deadlines appear or move, grades come out, or staff post.",
     body,
     wide: true,
+    preloadEnabled: !runtime.hosted,
   });
   return request
     ? panelHtmlResponse(request, html, 200, { connectSelf: true, workerSelf: true, sessionScope })
@@ -224,7 +234,7 @@ function channelFields(id: ChannelId): string {
   }
 }
 
-export async function handleNotificationsPost(runtime: PanelRuntime, path: string, form: FormData, url: URL): Promise<Response> {
+export async function handleNotificationsPost(runtime: PanelRuntime, path: string, form: FormData, url: URL, wantsJson = false): Promise<Response> {
   const notifications = store(runtime);
   const prefs = await notifications.prefs();
   const panelUrl = prefs.panelUrl ?? url.origin;
@@ -244,13 +254,18 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
       panelUrl: url.origin,
     });
     await notifications.savePrefs(next);
+    if (wantsJson) {
+      return Response.json({ ok: true, saved: "prefs", message: "Preferences saved." }, { headers: { "cache-control": "no-store" } });
+    }
     return back(url, { saved: "prefs" }, "#what");
   }
 
   if (path === "/panel/notifications/channel") {
     const channel = String(form.get("channel") ?? "") as ChannelId;
     const action = String(form.get("action") ?? "");
-    if (!(CHANNEL_IDS as readonly string[]).includes(channel)) return new Response("Unknown channel.", { status: 400 });
+    if (!(CHANNEL_IDS as readonly string[]).includes(channel)) {
+      return wantsJson ? Response.json({ ok: false, error: "Unknown channel." }, { status: 400 }) : new Response("Unknown channel.", { status: 400 });
+    }
     const value = (name: string) => String(form.get(name) ?? "");
     try {
       if (action === "save" && channel !== "webpush") {
@@ -259,14 +274,17 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
         if (channel === "discord") await notifications.saveChannel("discord", validateDiscord({ webhookUrl: value("webhookUrl") }));
         if (channel === "email") await notifications.saveChannel("email", validateEmail({ apiKey: value("apiKey"), from: value("from"), to: value("to") }));
         if (!prefs.panelUrl) await notifications.savePrefs({ ...prefs, panelUrl });
+        if (wantsJson) return Response.json({ ok: true, saved: "channel", channel, message: `${NAMES[channel]} saved.` }, { headers: { "cache-control": "no-store" } });
         return back(url, { saved: "channel" }, `#ch-${channel}`);
       }
       if (action === "remove" && channel !== "webpush") {
         await notifications.deleteChannel(channel as SecretChannelId);
+        if (wantsJson) return Response.json({ ok: true, saved: "removed", channel, message: `Removed ${NAMES[channel]}.` }, { headers: { "cache-control": "no-store" } });
         return back(url, { saved: "removed" }, `#ch-${channel}`);
       }
       if (action === "test") {
         await sendTest(notifications, channel, panelUrl);
+        if (wantsJson) return Response.json({ ok: true, saved: "test", channel, message: "Test sent. Check it arrived." }, { headers: { "cache-control": "no-store" } });
         return back(url, { saved: "test" }, `#ch-${channel}`);
       }
     } catch (error) {
@@ -274,9 +292,12 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
         error instanceof ChannelConfigError
           ? error.message
           : `${NAMES[channel]} didn't take it${error instanceof Error && error.message !== "not_configured" ? ` (${error.message})` : ""}. Check the settings and try again.`;
+      if (wantsJson) {
+        return Response.json({ ok: false, error: message, channel }, { status: 400, headers: { "cache-control": "no-store" } });
+      }
       return back(url, { error: message, channel }, `#ch-${channel}`);
     }
-    return new Response("Unknown action.", { status: 400 });
+    return wantsJson ? Response.json({ ok: false, error: "Unknown action." }, { status: 400 }) : new Response("Unknown action.", { status: 400 });
   }
 
   if (path === "/panel/notifications/push/subscribe") {
@@ -300,47 +321,14 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
 
   if (path === "/panel/notifications/push/remove") {
     await notifications.removeSubscription(String(form.get("endpoint") ?? ""));
-    if (form.get("json") === "1") return Response.json({ ok: true });
+    if (wantsJson || form.get("json") === "1") return Response.json({ ok: true, message: "Removed." }, { headers: { "cache-control": "no-store" } });
     return back(url, { saved: "removed" }, "#ch-webpush");
   }
 
   return new Response("Not found.", { status: 404 });
 }
 
-const NOTIFY_STYLE = `<style>
-  .nt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-  .nt-grid .col{display:flex;flex-direction:column;gap:16px;min-width:0}
-  .nt-grid .card{height:auto;margin:0}
-  @media (max-width:1000px){.nt-grid{grid-template-columns:minmax(0,1fr)}}
-  .ch .card-head.row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-  .nt-grid .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--fg)}
-  .nt-grid .dot.ok{background:var(--fg)}
-  .nt-grid .dot.idle{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint)}
-  .nt-grid .dot.bad{background:var(--danger)}
-  .nt-grid .bind-state{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--fg-2);white-space:nowrap}
-  .nt-grid .bind-state.idle{color:var(--muted)}
-  .nt-grid .bind-state.bad{color:var(--danger)}
-  .nt-grid .hint{font-size:12.5px;color:var(--muted);margin:8px 0 0}
-  .nt-grid .list .purpose{display:block;color:var(--muted);font-size:12.5px}
-  .nt-grid .list li{gap:12px}
-  .ch .bind-state{white-space:nowrap;font-size:13px;display:inline-flex;align-items:center;gap:6px}
-  @media (max-width:600px){.ch .card-head.row{flex-direction:column;gap:6px}}
-  .ch-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-  .ch-actions form{margin:0}
-  .ch-form summary{cursor:pointer;font-size:14px;font-weight:500}
-  .ch-form form button[type=submit]{margin-top:14px}
-  .tg{display:flex;gap:10px;align-items:flex-start;padding:8px 0;font-size:14px;cursor:pointer}
-  .tg input{margin-top:3px}
-  .tg .purpose,.subs .purpose{display:block;color:var(--muted);font-size:12.5px;font-weight:400}
-  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
-  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:var(--surface-2);font-size:13.5px;cursor:pointer}
-  .quiet{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
-  .quiet select{width:auto}
-  .quiet .tg{padding:0}
-  .push-box{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
-  .push-box .hint{margin:0}
-  #what form > button[type=submit]{margin-top:14px}
-</style>`;
+const NOTIFY_STYLE = "";
 
 // Subscribes this browser: register the service worker, ask for permission, subscribe with the
 // deployment's VAPID key, and hand the subscription to the panel.

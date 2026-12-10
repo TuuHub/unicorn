@@ -31,11 +31,8 @@ export type WidgetId = keyof typeof WIDGETS;
 export const DEFAULT_BOARD: BoardSlot[] = [
   { id: "due", size: "m" },
   { id: "changes", size: "s" },
-  { id: "units", size: "m" },
-  { id: "briefs", size: "s" },
-  { id: "plan", size: "s" },
-  { id: "grades", size: "s" },
-  { id: "agents", size: "s" },
+  { id: "plan", size: "l" },
+  { id: "units", size: "l" },
 ];
 
 const SIZES: WidgetSize[] = ["s", "m", "l"];
@@ -82,17 +79,26 @@ export async function saveBoard(db: D1Database, slots: BoardSlot[] | null): Prom
 }
 
 /** POST /panel/board: `reset=1` restores the default, otherwise `layout` is the edited board. */
-export async function handleBoardPost(db: D1Database, form: FormData, url: URL): Promise<Response> {
+export async function handleBoardPost(db: D1Database, form: FormData, url: URL, wantsJson = false): Promise<Response> {
   if (form.get("reset")) {
     await saveBoard(db, null);
+    if (wantsJson) {
+      return Response.json({ ok: true, reset: true, layout: DEFAULT_BOARD }, { headers: { "cache-control": "no-store" } });
+    }
   } else {
     let parsed: unknown = null;
     try {
       parsed = JSON.parse(String(form.get("layout") ?? ""));
     } catch {
-      return new Response("Invalid layout.", { status: 400 });
+      return wantsJson
+        ? Response.json({ ok: false, error: "Invalid layout." }, { status: 400, headers: { "cache-control": "no-store" } })
+        : new Response("Invalid layout.", { status: 400 });
     }
-    await saveBoard(db, parseBoard(parsed));
+    const slots = parseBoard(parsed);
+    await saveBoard(db, slots);
+    if (wantsJson) {
+      return Response.json({ ok: true, reset: false, layout: slots }, { headers: { "cache-control": "no-store" } });
+    }
   }
   return new Response(null, { status: 303, headers: { location: new URL("/panel", url).toString() } });
 }
@@ -136,124 +142,166 @@ export function renderBoard(slots: BoardSlot[], content: Record<WidgetId, Widget
       <div class="board-tray"><span class="muted small">Add a widget</span>${tray}</div>
       <div class="board-actions">
         <button type="submit" name="reset" value="1" class="ghost sm">Reset to default</button>
-        <a class="button secondary sm" href="/panel">Cancel</a>
+        <a class="button secondary sm" href="/panel" data-board-cancel>Cancel</a>
         <button type="submit" class="sm" data-save>Save layout</button>
       </div>
     </form>`;
 }
 
-export const BOARD_STYLE = `<style>
-.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch;margin-bottom:16px}
-.widget{margin:0;display:flex;flex-direction:column;position:relative}
-.widget>.card-body{flex:1}
-.widget[data-size=s]{grid-column:span 1}
-.widget[data-size=m]{grid-column:span 2}
-.widget[data-size=l]{grid-column:1/-1}
-@media (max-width:1100px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}.widget[data-size=m]{grid-column:1/-1}}
-@media (max-width:640px){.board{grid-template-columns:minmax(0,1fr)}.widget[data-size]{grid-column:1/-1}}
-.w-edit{display:none}
-.editing .widget{cursor:grab;box-shadow:0 0 0 1.5px var(--faint)}
-.editing .widget.dragging{opacity:.4}
-.editing .widget.drop-before{box-shadow:-3px 0 0 0 var(--fg),0 0 0 1.5px var(--faint)}
-.editing .widget.drop-after{box-shadow:3px 0 0 0 var(--fg),0 0 0 1.5px var(--faint)}
-.editing .w-edit{display:flex;align-items:center;gap:6px;padding:10px 12px 0}
-.editing .widget>.card-body{pointer-events:none;opacity:.55;max-height:220px;overflow:hidden}
-.w-grip{color:var(--faint);display:grid;place-items:center;width:20px}
-.w-sizes{display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:var(--default)}
-.w-sizes button{height:24px;min-width:28px;padding:0 8px;background:none;color:var(--muted)}
-.w-sizes button[aria-pressed=true]{background:var(--surface);color:var(--fg);box-shadow:var(--shadow)}
-.w-moves{display:inline-flex;gap:4px;margin-left:auto}
-.w-edit .icon-btn{width:28px;height:28px}
-.w-edit .icon-btn .i{width:14px;height:14px}
-.w-edit .i.up{transform:rotate(-90deg)}.w-edit .i.down{transform:rotate(90deg)}
-.board-bar{position:sticky;bottom:16px;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:16px;background:var(--surface);box-shadow:var(--shadow-lg)}
-.board-tray{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.board-tray .muted{margin-right:4px}
-.board-actions{display:flex;gap:8px;margin-left:auto}
-@media (prefers-reduced-motion:no-preference){.widget{transition:box-shadow .15s,opacity .15s}}
-${Object.keys(WIDGETS)
-  .map((id) => `.widget[data-widget=${id}]{view-transition-name:w-${id}}`)
-  .join("\n")}
-::view-transition-group(*){animation-duration:.24s;animation-timing-function:cubic-bezier(.23,1,.32,1)}
-::view-transition-image-pair(*){overflow:hidden;border-radius:16px}
-::view-transition-old(*),::view-transition-new(*){height:100%;object-fit:none;object-position:left top}
-</style>`;
+export const BOARD_STYLE = "";
 
 export const BOARD_SCRIPT = `<script>
 (function () {
-  var board = document.querySelector("[data-board]");
-  var bar = document.querySelector("[data-board-bar]");
-  var toggle = document.querySelector("[data-board-edit]");
-  if (!board || !bar || !toggle) return;
-  var widgets = function () { return Array.prototype.slice.call(board.querySelectorAll(".widget")); };
-  var shown = function () { return widgets().filter(function (w) { return !w.hidden; }); };
-  // Resizing, moving, hiding and adding glide each widget to its new place where the browser can.
-  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function morph(change) {
-    if (still || !document.startViewTransition) return change();
-    document.startViewTransition(change);
-  }
-  function start() {
-    board.classList.add("editing"); bar.hidden = false; toggle.hidden = true;
-    widgets().forEach(function (w) { w.draggable = true; });
-  }
-  toggle.addEventListener("click", start);
-  board.addEventListener("click", function (event) {
-    var button = event.target.closest("button"); if (!button) return;
-    var w = button.closest(".widget"); if (!w) return;
-    if (button.dataset.size) {
-      if (w.dataset.size === button.dataset.size) return;
-      morph(function () {
-        w.dataset.size = button.dataset.size;
-        w.querySelectorAll(".w-sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
-      });
-    } else if (button.dataset.move) {
-      var list = shown(); var i = list.indexOf(w); var j = i + Number(button.dataset.move);
-      if (j < 0 || j >= list.length) return;
-      morph(function () {
-        if (j < i) board.insertBefore(w, list[j]); else board.insertBefore(w, list[j].nextSibling);
-        button.focus();
-      });
-    } else if (button.hasAttribute("data-hide")) {
-      morph(function () {
-        w.hidden = true;
-        var add = bar.querySelector('[data-add="' + w.dataset.widget + '"]'); if (add) add.hidden = false;
+  function initBoard() {
+    var board = document.querySelector("[data-board]");
+    var bar = document.querySelector("[data-board-bar]");
+    var toggle = document.querySelector("[data-board-edit]");
+    if (!board || !bar || !toggle || board.dataset.boardBound) return;
+    board.dataset.boardBound = "1";
+    var widgets = function () { return Array.prototype.slice.call(board.querySelectorAll(".widget")); };
+    var shown = function () { return widgets().filter(function (w) { return !w.hidden; }); };
+    var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var snapshot = null;
+    function captureLayout() {
+      return shown().map(function (w) { return { id: w.dataset.widget, size: w.dataset.size }; });
+    }
+    function applyLayout(slots) {
+      var visible = {};
+      for (var i = 0; i < slots.length; i++) visible[slots[i].id] = slots[i].size;
+      for (var j = 0; j < slots.length; j++) {
+        var el = board.querySelector('[data-widget="' + slots[j].id + '"]');
+        if (!el) continue;
+        el.hidden = false;
+        el.dataset.size = slots[j].size;
+        el.querySelectorAll(".w-sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.size === slots[j].size)); });
+        board.appendChild(el);
+        var addBtn = bar.querySelector('[data-add="' + slots[j].id + '"]');
+        if (addBtn) addBtn.hidden = true;
+      }
+      widgets().forEach(function (w) {
+        if (!visible[w.dataset.widget]) {
+          w.hidden = true;
+          board.appendChild(w);
+          var addBtn = bar.querySelector('[data-add="' + w.dataset.widget + '"]');
+          if (addBtn) addBtn.hidden = false;
+        }
       });
     }
-  });
-  bar.addEventListener("click", function (event) {
-    var add = event.target.closest("[data-add]"); if (!add) return;
-    var w = board.querySelector('[data-widget="' + add.dataset.add + '"]'); if (!w) return;
-    var list = shown(); var last = list[list.length - 1];
-    morph(function () {
-      board.insertBefore(w, last ? last.nextSibling : board.firstChild);
-      w.hidden = false; add.hidden = true; w.scrollIntoView({ block: "nearest" });
+    function morph(change) {
+      if (still || !document.startViewTransition) return change();
+      document.documentElement.classList.add("is-board-morph");
+      var vt = document.startViewTransition(change);
+      if (vt && vt.finished) vt.finished.finally(function () { document.documentElement.classList.remove("is-board-morph"); });
+      else document.documentElement.classList.remove("is-board-morph");
+    }
+    function stop() {
+      board.classList.remove("editing"); bar.hidden = true; toggle.hidden = false;
+      widgets().forEach(function (w) { w.draggable = false; });
+    }
+    function start() {
+      snapshot = captureLayout();
+      board.classList.add("editing"); bar.hidden = false; toggle.hidden = true;
+      widgets().forEach(function (w) { w.draggable = true; });
+    }
+    toggle.addEventListener("click", start);
+    var cancelBtn = bar.querySelector("[data-board-cancel]");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", function (event) {
+        event.preventDefault();
+        if (snapshot && JSON.stringify(captureLayout()) !== JSON.stringify(snapshot)) {
+          morph(function () { applyLayout(snapshot); stop(); });
+        } else {
+          stop();
+        }
+      });
+    }
+    board.addEventListener("click", function (event) {
+      var button = event.target.closest("button"); if (!button) return;
+      var w = button.closest(".widget"); if (!w) return;
+      if (button.dataset.size) {
+        if (w.dataset.size === button.dataset.size) return;
+        morph(function () {
+          w.dataset.size = button.dataset.size;
+          w.querySelectorAll(".w-sizes button").forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+        });
+      } else if (button.dataset.move) {
+        var list = shown(); var i = list.indexOf(w); var j = i + Number(button.dataset.move);
+        if (j < 0 || j >= list.length) return;
+        morph(function () {
+          if (j < i) board.insertBefore(w, list[j]); else board.insertBefore(w, list[j].nextSibling);
+          button.focus();
+        });
+      } else if (button.hasAttribute("data-hide")) {
+        morph(function () {
+          w.hidden = true;
+          var add = bar.querySelector('[data-add="' + w.dataset.widget + '"]'); if (add) add.hidden = false;
+        });
+      }
     });
-  });
-  bar.addEventListener("submit", function () {
-    bar.elements.layout.value = JSON.stringify(shown().map(function (w) { return { id: w.dataset.widget, size: w.dataset.size }; }));
-  });
-  var dragged = null;
-  function clearMarks() { widgets().forEach(function (w) { w.classList.remove("drop-before", "drop-after"); }); }
-  board.addEventListener("dragstart", function (event) {
-    if (!board.classList.contains("editing")) return;
-    dragged = event.target.closest(".widget"); if (!dragged) return;
-    dragged.classList.add("dragging"); event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", dragged.dataset.widget);
-  });
-  board.addEventListener("dragover", function (event) {
-    var w = event.target.closest(".widget"); if (!dragged || !w || w === dragged) return;
-    event.preventDefault(); clearMarks();
-    var box = w.getBoundingClientRect();
-    w.classList.add(event.clientX < box.left + box.width / 2 ? "drop-before" : "drop-after");
-  });
-  board.addEventListener("drop", function (event) {
-    var w = event.target.closest(".widget"); if (!dragged || !w || w === dragged) return;
-    event.preventDefault();
-    var moved = dragged; var before = w.classList.contains("drop-before");
-    clearMarks();
-    morph(function () { board.insertBefore(moved, before ? w : w.nextSibling); });
-  });
-  board.addEventListener("dragend", function () { if (dragged) dragged.classList.remove("dragging"); dragged = null; clearMarks(); });
+    bar.addEventListener("click", function (event) {
+      var add = event.target.closest("[data-add]"); if (!add) return;
+      var w = board.querySelector('[data-widget="' + add.dataset.add + '"]'); if (!w) return;
+      var list = shown(); var last = list[list.length - 1];
+      morph(function () {
+        board.insertBefore(w, last ? last.nextSibling : board.firstChild);
+        w.hidden = false; add.hidden = true; w.scrollIntoView({ block: "nearest" });
+      });
+    });
+    bar.addEventListener("submit", function (event) {
+      var nextLayout = captureLayout();
+      bar.elements.layout.value = JSON.stringify(nextLayout);
+      if (typeof fetch !== "function") return;
+      event.preventDefault();
+      var submitter = event.submitter;
+      var isReset = Boolean(submitter && submitter.name === "reset");
+      var body = new FormData(bar);
+      if (isReset) body.set("reset", "1");
+      if (!isReset) {
+        stop();
+        if (typeof window.__unicornToast === "function") window.__unicornToast("Layout saved.");
+        if (typeof window.__unicornSnapshotCache === "function") window.__unicornSnapshotCache();
+      }
+      fetch("/panel/board", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "x-unicorn-ajax": "1", accept: "application/json" },
+        body: body
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        if (!data || !data.ok) throw new Error("save_failed");
+        if (isReset && Array.isArray(data.layout)) {
+          morph(function () { applyLayout(data.layout); stop(); });
+          if (typeof window.__unicornToast === "function") window.__unicornToast("Layout reset to default.");
+        }
+        if (typeof window.__unicornSnapshotCache === "function") window.__unicornSnapshotCache();
+      }).catch(function () {
+        if (snapshot) morph(function () { applyLayout(snapshot); });
+        if (typeof window.__unicornToast === "function") window.__unicornToast("Couldn't save layout.", { tone: "error" });
+      });
+    });
+    var dragged = null;
+    function clearMarks() { widgets().forEach(function (w) { w.classList.remove("drop-before", "drop-after"); }); }
+    board.addEventListener("dragstart", function (event) {
+      if (!board.classList.contains("editing")) return;
+      dragged = event.target.closest(".widget"); if (!dragged) return;
+      dragged.classList.add("dragging"); event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", dragged.dataset.widget);
+    });
+    board.addEventListener("dragover", function (event) {
+      var w = event.target.closest(".widget"); if (!dragged || !w || w === dragged) return;
+      event.preventDefault(); clearMarks();
+      var box = w.getBoundingClientRect();
+      w.classList.add(event.clientX < box.left + box.width / 2 ? "drop-before" : "drop-after");
+    });
+    board.addEventListener("drop", function (event) {
+      var w = event.target.closest(".widget"); if (!dragged || !w || w === dragged) return;
+      event.preventDefault();
+      var moved = dragged; var before = w.classList.contains("drop-before");
+      clearMarks();
+      morph(function () { board.insertBefore(moved, before ? w : w.nextSibling); });
+    });
+    board.addEventListener("dragend", function () { if (dragged) dragged.classList.remove("dragging"); dragged = null; clearMarks(); });
+  }
+  window.__unicornInitBoard = initBoard;
+  initBoard();
 })();
 </script>`;

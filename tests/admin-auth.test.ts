@@ -54,6 +54,24 @@ describe("admin sign-in", () => {
     expect(await isAdminRequest(later, TOKEN)).toBe(true);
   });
 
+  it("signs in from a ?token= link and drops the token from the redirect", async () => {
+    const forwarded = await requireAdmin(new Request(`${ORIGIN}/panel/due?course=FIT2004&token=${TOKEN}`), TOKEN);
+    expect(forwarded?.headers.get("location")).toBe(`/login?token=${TOKEN}&next=%2Fpanel%2Fdue%3Fcourse%3DFIT2004`);
+
+    const response = await handleLogin(new Request(`${ORIGIN}${forwarded!.headers.get("location")}`), TOKEN, null);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/panel/due?course=FIT2004");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const later = new Request(`${ORIGIN}/panel`, { headers: { cookie: sessionFrom(response) } });
+    expect(await isAdminRequest(later, TOKEN)).toBe(true);
+  });
+
+  it("refuses a wrong ?token= link without setting a cookie", async () => {
+    const response = await handleLogin(new Request(`${ORIGIN}/login?token=nope&next=%2Fpanel`), TOKEN, null);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
   it("rejects a wrong token without setting a cookie", async () => {
     const response = await handleLogin(loginPost("nope"), TOKEN, null);
 

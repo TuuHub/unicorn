@@ -118,6 +118,8 @@ export interface MemorySearchOptions {
   limit?: number;
   /** Include entries whose expiry has passed (off by default: a lapsed follow-up is not a fact). */
   includeExpired?: boolean;
+  /** The user's time zone, so a date-only expiry ends with their day rather than UTC's. */
+  timeZone?: string | null;
   /**
    * More phrasings of the same question, e.g. the English for a Chinese query. Each is scored on
    * its own and an entry keeps its best score, so adding a phrasing never pushes a hit down.
@@ -228,6 +230,14 @@ export interface MemoryItemStore extends MemoryStore {
 
 const EPOCH = "1970-01-01T00:00:00.000Z";
 
+// Not JSON on purpose: commit()'s guard statement passes it to json() to abort a stale batch.
+const VERSION_GUARD = "memory store changed since it was read";
+
+function isVersionGuardError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /malformed JSON/i.test(message);
+}
+
 export function storeSplit(store: MemoryStoreName): "section" | "line" {
   return store === "user" || store === "notes" ? "section" : "line";
 }
@@ -255,7 +265,7 @@ export function joinNote(entries: string[], split: "section" | "line"): string {
 // and international codes (CS101, CS106A, MATH201), while excluding non-course prefixes.
 const COURSE_CODE = /\b([A-Z]{2,4}\d{3,4}[A-Z]?)\b/g;
 const DUAL_COURSE_CODE = /\b([A-Z]{2,4}\d{3,4}[A-Z]?)\/([A-Z]{2,4}\d{3,4}[A-Z]?)\b/g;
-const NON_COURSE_PREFIX = /^(PDF|UTF|ISO|UTC|GMT|HTTP|SHA|AES|RFC|ERR|SQL|API|URL|CSS|HTML|JSON|XML|CSV|PNG|JPG|SVG|MP|DOC|PPT|XLS|ZIP|TAR|VER|REV|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MON|TUE|WED|THU|FRI|SAT|SUN|WEEK|WK|LAB|TUT|LEC|SEM|TERM|YEAR|YR|ROOM|BLDG|NO|ID|V)$/i;
+const NON_COURSE_PREFIX = /^(PDF|UTF|ISO|UTC|GMT|HTTP|SHA|AES|RFC|ERR|SQL|API|URL|CSS|HTML|JSON|XML|CSV|PNG|JPG|SVG|MP|DOC|PPT|XLS|ZIP|TAR|VER|REV|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MON|TUE|WED|THU|FRI|SAT|SUN|WEEK|WK|LAB|TUT|LEC|SEM|TERM|YEAR|YR|ROOM|BLDG|NO|ID|V|PORT|HTTPS|IPV|COVID|WIN|MAC|IOS|ES|PY|GPT|ARM|AMD|RTX|GTX)$/i;
 
 function isValidCourseCode(code: string): boolean {
   const prefix = code.match(/^[A-Z]+/)?.[0] ?? "";
@@ -549,6 +559,12 @@ export class D1MemoryStore implements MemoryItemStore {
     }
     const at = this.stamp(version);
     const writer = options.writer;
+    // The check above and the batch below are separate round trips. This first statement repeats
+    // the check inside the batch's transaction: if another writer committed in between, it raises
+    // (json() on a non-JSON string) and the whole batch rolls back.
+    const guard = this.db
+      .prepare("SELECT CASE WHEN (SELECT updated_at FROM memory_stores WHERE store = ?) IS NOT ? THEN json(?) END")
+      .bind(store, version, VERSION_GUARD);
     const byId = new Map(current.map((item) => [item.id, item]));
     const kept = new Set<string>();
     const supersededByMap = new Map<string, string>();
@@ -759,7 +775,14 @@ export class D1MemoryStore implements MemoryItemStore {
         .prepare("INSERT INTO memory_stores (store, updated_at) VALUES (?, ?) ON CONFLICT (store) DO UPDATE SET updated_at = excluded.updated_at")
         .bind(store, at),
     );
-    await this.db.batch(statements);
+    try {
+      await this.db.batch([guard, ...statements]);
+    } catch (error) {
+      if (isVersionGuardError(error)) {
+        throw new MemoryConflictError((await this.version(store)) ?? EPOCH);
+      }
+      throw error;
+    }
     bumpMemoryEpoch(this.db);
     return { items: result, changes };
   }
@@ -767,7 +790,7 @@ export class D1MemoryStore implements MemoryItemStore {
   async search(query: string, options: MemorySearchOptions = {}): Promise<ScoredMemory[]> {
     const now = this.now();
     const course = options.course ? options.course.toUpperCase() : null;
-    const pool = (await this.items(options.store)).filter((item) => options.includeExpired || !isExpired(item, now));
+    const pool = (await this.items(options.store)).filter((item) => options.includeExpired || !isExpired(item, now, options.timeZone));
     if (pool.length === 0) return [];
     return searchPool(pool, query, now, { course, courseFilter: options.courseFilter, queries: options.queries }).slice(0, options.limit ?? 10);
   }
@@ -881,7 +904,9 @@ export class D1MemoryStore implements MemoryItemStore {
       throw new MemoryConflictError(version ?? EPOCH);
     }
     const drafts = matchDrafts(current, splitNote(content, storeSplit(store)));
-    const { items } = await this.commit(store, drafts, { writer: { author: DEFAULT_AUTHOR[store], via: store === "term" ? "sync" : null } });
+    // Guarded by the version read above: a write that lands in between raises a conflict rather
+    // than having its new entries deleted as "not in the rewritten note".
+    const { items } = await this.commit(store, drafts, { writer: { author: DEFAULT_AUTHOR[store], via: store === "term" ? "sync" : null }, expectedVersion: version });
     return noteOf(store, items, (await this.version(store)) ?? this.now().toISOString());
   }
 
@@ -1252,7 +1277,11 @@ export function matchDrafts(current: MemoryItem[], entries: string[]): MemoryDra
   for (const draft of drafts) {
     if (draft.id) continue;
     const words = new Set(tokenizeMemory(draft.content));
+    const specifics = specificsOf(draft.content);
     for (const item of leftover) {
+      // "Assignment 1 is due Friday" and "Assignment 2 is due Friday" share nearly every word and
+      // are different facts: a number, date or unit code that differs means a new entry.
+      if (specificsOf(item.content) !== specifics) continue;
       const overlap = jaccard(words, new Set(tokenizeMemory(item.content)));
       if (overlap >= SAME_FACT_OVERLAP) candidates.push({ draft, item, overlap });
     }
@@ -1269,6 +1298,13 @@ export function matchDrafts(current: MemoryItem[], entries: string[]): MemoryDra
 
 // Share of words two versions of one entry have in common before they count as the same fact.
 const SAME_FACT_OVERLAP = 0.5;
+
+// The tokens that pin a fact to one thing: anything with a digit (numbers, dates, unit codes).
+// A correction's leading "- [2026-12-09]" is when it was said, not part of the fact.
+function specificsOf(content: string): string {
+  const body = content.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, "").toLowerCase();
+  return [...new Set(body.match(/[a-z]*\d[a-z0-9-]*/g) ?? [])].sort().join(" ");
+}
 
 function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 && b.size === 0) return 1;
@@ -1293,8 +1329,33 @@ function toStoreName(domain: string): MemoryStoreName {
   return key as MemoryStoreName;
 }
 
-export function isExpired(item: Pick<MemoryItem, "expiresAt">, now: Date): boolean {
-  return item.expiresAt !== null && Date.parse(item.expiresAt.length === 10 ? `${item.expiresAt}T23:59:59Z` : item.expiresAt) < now.getTime();
+/**
+ * True once an entry's last day is over. A date-only expiry ("2026-12-10") ends with that day in
+ * the user's time zone when one is given; UTC would keep it alive until 11 am the next day in
+ * Melbourne, or drop it the evening before in Los Angeles.
+ */
+export function isExpired(item: Pick<MemoryItem, "expiresAt">, now: Date, timeZone?: string | null): boolean {
+  if (item.expiresAt === null) return false;
+  if (item.expiresAt.length !== 10) return Date.parse(item.expiresAt) < now.getTime();
+  return item.expiresAt < localDay(now, timeZone);
+}
+
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** "2026-12-10" for `now` in `timeZone` (UTC when missing or unknown). */
+export function localDay(now: Date, timeZone?: string | null): string {
+  const zone = timeZone || "UTC";
+  let formatter = dayFormatters.get(zone);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    } catch {
+      return now.toISOString().slice(0, 10);
+    }
+    if (dayFormatters.size < 128) dayFormatters.set(zone, formatter);
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(now).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export function recencyOf(item: Pick<MemoryItem, "lastUsedAt" | "updatedAt">, now: Date): number {

@@ -29,7 +29,12 @@ export async function requireAdmin(request: Request, adminToken: string): Promis
   if (await isAdminRequest(request, adminToken)) return null;
   const url = new URL(request.url);
   if (request.method === "GET" || request.method === "HEAD") {
-    return redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+    // A shared link like /panel/due?token=… signs in on the way: hand the token to /login and
+    // keep it out of the page the browser lands on.
+    const token = url.searchParams.get("token");
+    url.searchParams.delete("token");
+    const next = encodeURIComponent(url.pathname + url.search);
+    return redirect(token ? `/login?token=${encodeURIComponent(token)}&next=${next}` : `/login?next=${next}`);
   }
   return new Response("Sign in first.", { status: 401, headers: { "cache-control": "no-store" } });
 }
@@ -37,8 +42,18 @@ export async function requireAdmin(request: Request, adminToken: string): Promis
 export async function handleLogin(request: Request, adminToken: string, access: AccessConfig | null): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "GET") {
-    if (await isAdminRequest(request, adminToken)) return redirect(safeNext(url.searchParams.get("next")));
-    return renderLogin(safeNext(url.searchParams.get("next")), access);
+    const next = safeNext(url.searchParams.get("next"));
+    const token = url.searchParams.get("token");
+    // GET /login?token=ADMIN_TOKEN: one-click sign-in from a bookmarked or pasted link. The
+    // redirect drops the token from the address bar and history, and sends no Referer.
+    if (token !== null) {
+      if (!adminToken || !constantTimeEqual(token, adminToken)) {
+        return renderLogin(next, access, "That link's token is not this Worker's ADMIN_TOKEN.");
+      }
+      return signIn(url, adminToken, next);
+    }
+    if (await isAdminRequest(request, adminToken)) return redirect(next);
+    return renderLogin(next, access);
   }
   if (request.method !== "POST") return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   if (request.headers.get("origin") !== url.origin) return new Response("Invalid request origin.", { status: 403 });
@@ -112,15 +127,17 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
     </style>`;
   return htmlResponse(
     renderPage({
-      title: "unicorn — sign in",
+      title: "Unicorn — sign in",
       active: "",
-      heading: "Sign in to unicorn",
+      heading: "Sign in to Unicorn",
       subtitle: "Deadlines across your units, every call your agents made, and what they remember about you.",
       body,
       layout: "door",
       actions: "Self-hosted",
     }),
     error ? 401 : 200,
+    // the footer reads the public /health to show whether this Worker is up
+    { connectSelf: true },
   );
 }
 
@@ -150,7 +167,7 @@ function cookie(url: URL, value: string, maxAge: number): string {
 }
 
 function redirect(location: string, setCookie?: string): Response {
-  const headers = new Headers({ location, "cache-control": "no-store" });
+  const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
   if (setCookie) {
     headers.append("set-cookie", setCookie);
     headers.set("clear-site-data", '"cache"');

@@ -96,7 +96,7 @@ export function renderAuthForm(options: AuthFormOptions): Response {
     renderPage({
       title: isSignup ? "unicorn — create account" : "unicorn — sign in",
       active: "",
-      heading: isSignup ? "Create your unicorn" : "Sign in to unicorn",
+      heading: isSignup ? "Create your Unicorn" : "Sign in to Unicorn",
       subtitle: isSignup ? "Next: add a source token, then paste one address into Claude, ChatGPT or Claude Code." : "Deadlines across your units, every call your agents made, and what they remember about you.",
       body,
       // the OAuth pop-up is a small window: just the form
