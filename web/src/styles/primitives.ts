@@ -1,9 +1,25 @@
 import * as stylex from "@stylexjs/stylex";
-import { colors, fonts, radii } from "./tokens.stylex";
+import { colors, fonts, fx, radii } from "./tokens.stylex";
 
 export const ui = stylex.create({
-  // Open layout: a section is a heading, a hairline and its content, straight on the page.
-  // No boxes, no rounded panels; only things that float (menus, dialogs, toasts) get a surface.
+  // A pane of glass: translucent fill, blurred backdrop, a lit top edge and a soft drop.
+  // Overview widgets and any block that stands on the wash by itself use it.
+  pane: {
+    minWidth: 0,
+    borderRadius: radii.xl,
+    backgroundColor: colors.pane,
+    backgroundImage: colors.sheen,
+    backdropFilter: fx.blurPane,
+    boxShadow: `${colors.shadowPane}, inset 0 1px 0 ${colors.edge}`,
+  },
+  // What floats above the page (menus, dialogs, toasts): denser glass, deeper shadow.
+  float: {
+    backgroundColor: colors.float,
+    backdropFilter: fx.blurFloat,
+    boxShadow: `${colors.shadowFloat}, inset 0 1px 0 ${colors.edge}`,
+  },
+  // Inside a sheet, a section is a heading, a hairline and its content. The sheet is the
+  // container; sections do not get boxes of their own.
   card: {
     minWidth: 0,
   },
@@ -43,18 +59,15 @@ export const ui = stylex.create({
     color: colors.muted,
   },
 
-  // Crisp Linear-geometry buttons (6px radius, never pill bloat)
   btn: {
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
     height: 30,
-    paddingLeft: 11,
-    paddingRight: 11,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "transparent",
+    paddingLeft: 12,
+    paddingRight: 12,
+    borderWidth: 0,
     borderRadius: radii.sm,
     backgroundColor: {
       default: colors.accent,
@@ -66,20 +79,25 @@ export const ui = stylex.create({
     whiteSpace: "nowrap",
     cursor: "pointer",
     userSelect: "none",
-    transitionProperty: "background-color, border-color, color, transform, opacity",
+    transitionProperty: "background-color, box-shadow, color, transform, opacity",
     transitionDuration: "140ms",
     transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
     transform: {
       default: "none",
-      ":active": "scale(0.97)",
+      ":active": "scale(0.96)",
+    },
+    opacity: {
+      default: 1,
+      ":disabled": 0.5,
     },
   },
+  // A lit tile of glass: the standard button for anything that is not the page's one filled action.
   btnSecondary: {
     backgroundColor: {
       default: colors.surface,
-      ":hover": colors.surface2,
+      ":hover": colors.segActive,
     },
-    borderColor: colors.border,
+    boxShadow: `${colors.shadowCard}, inset 0 1px 0 ${colors.edge}`,
     color: colors.fg,
   },
   btnGhost: {
@@ -87,39 +105,40 @@ export const ui = stylex.create({
       default: "transparent",
       ":hover": colors.control,
     },
-    borderColor: "transparent",
-    color: colors.muted,
+    color: {
+      default: colors.fg2,
+      ":hover": colors.fg,
+    },
   },
   btnDanger: {
     backgroundColor: {
       default: "transparent",
       ":hover": colors.dangerSoft,
     },
-    borderColor: "transparent",
     color: colors.dangerText,
   },
   btnSm: {
-    height: 26,
-    paddingLeft: 9,
-    paddingRight: 9,
-    fontSize: 12,
+    height: 28,
+    paddingLeft: 10,
+    paddingRight: 10,
+    fontSize: 12.5,
   },
   btnIcon: {
     width: 28,
     height: 28,
+    flexShrink: 0,
     paddingLeft: 0,
     paddingRight: 0,
   },
 
-  // Restraint-first micro-tags: 4px crisp corners, low visual weight
   badge: {
     display: "inline-flex",
     alignItems: "center",
     gap: 4,
     height: 20,
-    paddingLeft: 6,
-    paddingRight: 6,
-    borderRadius: radii.xs,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderRadius: radii.pill,
     fontSize: 11.5,
     fontWeight: 500,
     lineHeight: 1,
@@ -156,7 +175,7 @@ export const ui = stylex.create({
     color: colors.opalText,
   },
 
-  // Precision inputs (6px radius, crisp hairline focus)
+  // Fields are wells pressed into the glass: a quiet fill, a ring that lights up on focus.
   input: {
     width: "100%",
     height: 32,
@@ -166,21 +185,25 @@ export const ui = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: colors.border,
-      ":focus": colors.fg,
+      ":focus": colors.brand,
     },
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
     color: colors.fg,
     outline: "none",
+    boxShadow: {
+      default: "none",
+      ":focus": `0 0 0 3px ${colors.brandSoft}`,
+    },
     fontSize: 13,
-    transitionProperty: "border-color, background-color",
+    transitionProperty: "border-color, background-color, box-shadow",
     transitionDuration: "140ms",
   },
   inputInset: {
     backgroundColor: colors.surface2,
     borderColor: {
       default: "transparent",
-      ":focus": colors.fg,
+      ":focus": colors.brand,
     },
   },
   textarea: {
@@ -194,10 +217,10 @@ export const ui = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: colors.border,
-      ":focus": colors.fg,
+      ":focus": colors.brand,
     },
     borderRadius: radii.sm,
-    backgroundColor: colors.surface2,
+    backgroundColor: colors.surface,
     color: colors.fg,
     outline: "none",
     fontSize: 13,
@@ -276,9 +299,8 @@ export const ui = stylex.create({
     fontSize: 13,
   },
 
-  // Hairline precision progress bar (3px Linear-style)
   progressTrack: {
-    height: 3,
+    height: 4,
     backgroundColor: colors.control,
     borderRadius: radii.pill,
     overflow: "hidden",
@@ -286,10 +308,11 @@ export const ui = stylex.create({
   progressFill: {
     display: "block",
     height: "100%",
-    backgroundColor: colors.fg,
+    backgroundImage: colors.iris,
     borderRadius: radii.pill,
   },
   progressFillDone: {
+    backgroundImage: "none",
     backgroundColor: colors.success,
   },
 

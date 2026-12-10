@@ -1,6 +1,6 @@
 ---
 name: panel-design
-description: Design or review a screen of the unicorn panel (web/) from the student's side. Use before changing any panel page or component, and to audit one against the six principles and the open-layout design language.
+description: Design or review a screen of the unicorn panel (web/) from the student's side. Use before changing any panel page or component, and to audit one against the six principles and the glass design language.
 ---
 
 # unicorn panel design
@@ -68,13 +68,15 @@ The student always knows whether the data is fresh and whether their action took
 
 ### 5. Aesthetic and minimalist design
 
-The open layout. Nothing on the page competes with the content.
+Glass over aurora (see "The material system" below). The material is the decoration; nothing else on the page competes with the content.
 
-- A section is a heading, a hairline and its content, directly on the page background. No bordered cards, no large radii, no shadows on content. Only menus, dialogs and toasts float.
-- Group with space first, hairlines second. Lists step out by their hover padding (negative inline margin) so text aligns with the headings above.
+- Every block has a visible container: a page's content sits on one sheet of glass, each Overview widget is its own pane. Nothing floats loose on the wash except the page header.
+- Inside a sheet, a section is a heading, a hairline and its content. Do not nest a pane in a sheet or a card in a pane; group with space first, hairlines second.
+- Lists step out by their hover padding (negative inline margin) so text aligns with the headings above.
 - One quiet meta line per row, parts joined with "·". Monospace only for codes and commands, never for prose or relative times.
 - Repetitive rows fold: a run of hourly syncs is one line ("Synced Ed and Moodle · 12 times since 12:31 am").
-- Colour means state (danger, warning, success) and nothing else. Brand colour is for the brand mark.
+- Colour means state (danger, warning, success) and nothing else. The iridescent hues live in the wash behind the glass, the brand mark, the current page's icon, focus rings and progress fills. Never as a fill behind text.
+- One filled (ink) button per view, for the action the screen exists for. Everything else is a lit tile (`ui.btnSecondary`) or a ghost.
 
 ### 6. Progressive disclosure
 
@@ -84,6 +86,30 @@ Show the decision first; keep detail one step away, with a visible cue.
 - Technical detail (tool names, timings) sits behind a Details toggle.
 - Setup is numbered steps for the app the student picked, not every app at once. Secrets are hidden until "Show".
 - Destructive actions take a second click on the same button ("Click again to disconnect").
+
+## The material system
+
+The page is a cool neutral base with a fixed, soft wash of indigo, sky and violet (`colors.aurora`) and a film of grain. Everything the student reads sits on glass. There are four materials, and each has one job:
+
+| Material | Token | Where | How |
+| --- | --- | --- | --- |
+| Rail | `colors.rail` | The floating sidebar | `Shell` |
+| Sheet | `colors.sheet` | One per page, holds the page's content | `PageFrame` (default) |
+| Pane | `colors.pane` | An Overview widget, or a block that stands alone on the wash | `ui.pane`, with `PageFrame bare` |
+| Float | `colors.float` | Menus, dialogs, toasts, the drag chip | `ui.float` |
+
+- Glass is a translucent fill, `colors.sheen` over it, a backdrop blur (`fx.blurRail`, `fx.blurPane`, `fx.blurFloat`), a lit top edge (`inset 0 1px 0 colors.edge`) and a soft drop (`colors.shadowPane` or `colors.shadowFloat`). Use the primitive; do not rebuild it from parts.
+- Neutrals inside glass are ink at low alpha (`control`, `controlHover`, `surface2`, `surface3`, `border`, `separator`), so a hover or a hairline tints what is behind it. Never paint an opaque grey or a warm off-white on glass.
+- No yellow and no beige. The base is `#eff1f6` in light and `#090a0f` in dark; a new neutral keeps that cool hue.
+- Radii are concentric: pane and sheet `radii.xl` (18), blocks inside them `radii.lg` or `radii.md`, controls `radii.sm`, chips inside controls `radii.xs`.
+- A colour lives in two files, `tokens.stylex.ts` (follows the system theme) and `themes.ts` (the Appearance setting). Change both; they must hold the same values.
+- Text on glass still has to pass contrast: `fg`, `fg2` and `muted` are for text, `faint` is for decoration only.
+
+### Overview and Customize
+
+- A widget's heading is the name it has in Customize and in "Hidden widgets" (`WIDGETS` in `src/panel-board.ts`). One name per widget, everywhere.
+- "Customize" is a labelled button in the page header. In Customize each pane grows a bar: its name is the drag handle (grip icon, grab cursor), then Narrow / Wide / Full, Move earlier / later for the keyboard, and Hide. A line above the board says what to do and holds Reset, Cancel and Save layout.
+- While a widget is dragged, the pane it will land on is outlined and a chip with the widget's name follows the pointer. Nothing is saved until "Save layout".
 
 ## Built on the memory design (ADR-0057, ADR-0058)
 
@@ -105,11 +131,11 @@ Memory is atomic: one fact per entry, with an importance, an optional unit, expi
 ## Stack rules
 
 - StyleX and Base UI only. No Tailwind, no coss. Constants used inside `stylex.create` must come from `.stylex.ts` files. No `\p{…}` regex in web code (the babel step rejects it).
-- Tokens: `web/src/styles/tokens.stylex.ts`. Shared styles: `web/src/styles/primitives.ts` (`ui.*`). Use them before inventing a value.
+- Tokens: `web/src/styles/tokens.stylex.ts` (`colors`, `radii`, `fx`, `fonts`). Shared styles: `web/src/styles/primitives.ts` (`ui.*`) and `web/src/styles/widget.ts` (an Overview widget's header). Use them before inventing a value.
 - Shared pieces: `PageFrame`, `SegmentedControl`, `Menu`, `AskChip`, `ClientBadge`/`ClientLogo`, `StatusRing`, `EventGlyph`, `Suggestions`.
 
 ## Verify
 
 1. `npx tsc --noEmit -p web` and `npm test`.
-2. `npm run web:build`, restart `wrangler dev -c wrangler.demo.jsonc`, then screenshot each changed page in light and dark at 1440 wide, full page, and at 390 wide.
+2. `npm run web:build`, restart `wrangler dev -c wrangler.demo.jsonc`, then screenshot each changed page in light and dark at 1440 wide, and at 390 wide. The wash is fixed to the viewport, so size the viewport to the page height instead of taking a full-page capture.
 3. Look at each screenshot as the student: answer the three questions again. A finding you could not check is "not verified", never "fine".

@@ -14,7 +14,8 @@ const s = stylex.create({
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fit, minmax(min(400px, 100%), 1fr))",
-    gap: 14,
+    columnGap: 44,
+    rowGap: 28,
   },
   row: {
     display: "flex",

@@ -3,7 +3,7 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, fx, radii } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   positioner: {
@@ -17,7 +17,8 @@ const s = stylex.create({
     paddingLeft: 4,
     paddingRight: 4,
     borderRadius: radii.md,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.float,
+    backdropFilter: fx.blurFloat,
     boxShadow: colors.shadowFloat,
     outline: "none",
     transformOrigin: "var(--transform-origin)",

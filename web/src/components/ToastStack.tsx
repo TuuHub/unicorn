@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check } from "lucide-react";
 import { EASE_OUT } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, fx, radii } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   host: {
@@ -31,7 +31,8 @@ const s = stylex.create({
     paddingLeft: 10,
     paddingRight: 12,
     borderRadius: radii.md,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.float,
+    backdropFilter: fx.blurFloat,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
     fontSize: 12.5,

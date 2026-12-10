@@ -3,7 +3,20 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { AnimatePresence, motion } from "motion/react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { motion } from "motion/react";
 import {
   ArrowDown,
   ArrowUp,
@@ -26,10 +39,11 @@ import { UnitsList } from "@/components/overview/UnitsList";
 import { PlanBoard } from "@/components/overview/PlanBoard";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
-import { EASE_OUT, SPRING_GENTLE } from "@/lib/motion";
+import { SPRING_GENTLE } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, fx, radii } from "@/styles/tokens.stylex";
+import { widget as w } from "@/styles/widget";
 import type { BoardSlot, WidgetId, WidgetSize } from "@/types";
 
 const TABLET = "@media (max-width: 1060px)";
@@ -42,22 +56,51 @@ const s = stylex.create({
       default: "repeat(12, minmax(0, 1fr))",
       [TABLET]: "minmax(0, 1fr)",
     },
-    columnGap: 48,
-    rowGap: 40,
-    alignItems: "start",
+    gap: 14,
+    alignItems: "stretch",
   },
-  // Open layout: a widget is a heading, a hairline and rows, straight on the page.
+  // Each widget is its own pane of glass, so its edge says where it starts and stops.
   widget: {
+    position: "relative",
     minWidth: 0,
     display: "flex",
     flexDirection: "column",
-    borderRadius: radii.md,
+    paddingTop: 14,
+    paddingBottom: 12,
+    paddingLeft: {
+      default: 20,
+      [MOBILE]: 14,
+    },
+    paddingRight: {
+      default: 20,
+      [MOBILE]: 14,
+    },
   },
   widgetEditing: {
-    outlineWidth: 1,
-    outlineStyle: "dashed",
+    paddingTop: 0,
+    paddingLeft: 0,
+    paddingRight: 0,
+    paddingBottom: 0,
+    overflow: "hidden",
+  },
+  widgetEditingBody: {
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingLeft: 20,
+    paddingRight: 20,
+    maxHeight: 190,
+    overflow: "hidden",
+    maskImage: "linear-gradient(to bottom, black 55%, transparent)",
+  },
+  // While another widget is dragged over this one, it lights up as the place the drop lands.
+  widgetTarget: {
+    outlineWidth: 2,
+    outlineStyle: "solid",
     outlineColor: colors.brand,
-    outlineOffset: 6,
+    outlineOffset: 3,
+  },
+  widgetLifted: {
+    opacity: 0.35,
   },
   spanS: {
     gridColumn: {
@@ -77,41 +120,6 @@ const s = stylex.create({
       [TABLET]: "span 1",
     },
   },
-
-  wHead: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    minHeight: 32,
-    paddingTop: 0,
-    paddingBottom: 8,
-    paddingLeft: 0,
-    paddingRight: 0,
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
-  },
-  wTitleRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    minWidth: 0,
-  },
-  wTitle: {
-    margin: 0,
-    fontSize: 13.5,
-    lineHeight: "18px",
-    fontWeight: 600,
-    letterSpacing: "-0.01em",
-    color: colors.fg,
-  },
-  wMeta: {
-    fontSize: 12,
-    fontWeight: 500,
-    color: colors.muted,
-    fontVariantNumeric: "tabular-nums",
-  },
   wBody: {
     flex: 1,
     display: "flex",
@@ -119,8 +127,9 @@ const s = stylex.create({
     minWidth: 0,
   },
   wBodyDim: {
-    opacity: 0.45,
+    opacity: 0.5,
     pointerEvents: "none",
+    userSelect: "none",
   },
 
   // Widget 1: Interactive 7-day calendar strip
@@ -381,73 +390,134 @@ const s = stylex.create({
     minWidth: 0,
   },
 
-  // Customize edit controls
-  editStrip: {
+  // Customize: every pane grows a bar that is its handle, its width and its way out.
+  editBar: {
     display: "flex",
     alignItems: "center",
-    gap: 6,
-    paddingTop: 7,
-    paddingBottom: 7,
-    paddingLeft: 12,
+    gap: 8,
+    flexWrap: "wrap",
+    paddingTop: 8,
+    paddingBottom: 8,
+    paddingLeft: 8,
     paddingRight: 10,
-    backgroundColor: colors.surface2,
+    backgroundColor: colors.control,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.separator,
+  },
+  handle: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 28,
+    paddingLeft: 6,
+    paddingRight: 10,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.controlHover,
+    },
+    color: colors.fg,
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: {
+      default: "grab",
+      ":active": "grabbing",
+    },
+    touchAction: "none",
+    userSelect: "none",
+  },
+  handleGrip: {
+    color: colors.muted,
+  },
+  editTools: {
+    marginLeft: "auto",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
   },
   sizeGroup: {
     display: "inline-flex",
     gap: 1,
     padding: 2,
-    borderRadius: radii.xs,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
+    borderRadius: radii.sm,
+    backgroundColor: colors.control,
   },
   sizeBtn: {
-    height: 20,
-    minWidth: 22,
-    paddingLeft: 5,
-    paddingRight: 5,
+    height: 24,
+    paddingLeft: 9,
+    paddingRight: 9,
     borderWidth: 0,
-    borderRadius: 3,
+    borderRadius: radii.xs,
     backgroundColor: "transparent",
-    color: colors.muted,
-    fontSize: 11,
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    fontSize: 12,
     fontWeight: 500,
     cursor: "pointer",
   },
   sizeBtnActive: {
-    backgroundColor: colors.accent,
-    color: colors.accentFg,
+    backgroundColor: colors.segActive,
+    boxShadow: colors.shadowCard,
+    color: colors.fg,
   },
-  tray: {
-    marginTop: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+  editHint: {
     display: "flex",
+    alignItems: "center",
+    gap: 10,
     flexWrap: "wrap",
+    marginBottom: 14,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingLeft: 16,
+    paddingRight: 10,
+    borderRadius: radii.lg,
+    backgroundColor: colors.brandSoft,
+    color: colors.fg,
+    fontSize: 13,
+  },
+  editHintActions: {
+    marginLeft: "auto",
+    display: "inline-flex",
     alignItems: "center",
     gap: 6,
   },
-  floatBar: {
-    position: "fixed",
-    left: "50%",
-    bottom: 20,
-    zIndex: 60,
+  tray: {
+    marginTop: 14,
+    paddingTop: 14,
+    paddingBottom: 14,
+    paddingLeft: 20,
+    paddingRight: 20,
     display: "flex",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
-    paddingTop: 6,
-    paddingBottom: 6,
+  },
+  trayLabel: {
+    marginRight: 6,
+    fontSize: 13,
+    fontWeight: 600,
+    color: colors.fg,
+  },
+  dragChip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 8,
+    height: 40,
     paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
+    paddingRight: 16,
+    borderRadius: radii.lg,
+    backgroundColor: colors.float,
+    backdropFilter: fx.blurFloat,
     boxShadow: colors.shadowFloat,
+    color: colors.fg,
+    fontSize: 13.5,
+    fontWeight: 600,
+    cursor: "grabbing",
   },
   spin: {
     animationName: "spin",
@@ -459,6 +529,74 @@ const s = stylex.create({
 
 const ALL_WIDGET_IDS: WidgetId[] = ["due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
 const SIZES: WidgetSize[] = ["s", "m", "l"];
+const SIZE_LABEL: Record<WidgetSize, string> = { s: "Narrow", m: "Wide", l: "Full" };
+
+/** One pane on the board. In Customize it is both the thing you drag and a place to drop. */
+function BoardWidget({
+  slot,
+  title,
+  editing,
+  dragging,
+  bar,
+  children,
+}: {
+  slot: BoardSlot;
+  title: string;
+  editing: boolean;
+  dragging: boolean;
+  bar: (handle: React.ReactNode) => React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const drag = useDraggable({ id: slot.id, disabled: !editing });
+  const drop = useDroppable({ id: slot.id, disabled: !editing });
+  const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : s.spanS;
+  const setRef = (node: HTMLElement | null) => {
+    drag.setNodeRef(node);
+    drop.setNodeRef(node);
+  };
+  return (
+    <motion.section
+      ref={setRef}
+      layout
+      transition={SPRING_GENTLE}
+      data-widget={slot.id}
+      data-size={slot.size}
+      aria-label={title}
+      {...stylex.props(
+        ui.pane,
+        s.widget,
+        spanStyle,
+        editing && s.widgetEditing,
+        editing && dragging && drop.isOver && !drag.isDragging && s.widgetTarget,
+        drag.isDragging && s.widgetLifted,
+      )}
+    >
+      {editing
+        ? bar(
+            <button
+              type="button"
+              data-drag-handle
+              aria-label={`Drag to move ${title}`}
+              title="Drag to move"
+              {...drag.listeners}
+              {...drag.attributes}
+              {...stylex.props(s.handle)}
+            >
+              <GripVertical size={14} strokeWidth={1.8} {...stylex.props(s.handleGrip)} />
+              <span>{title}</span>
+            </button>,
+          )
+        : null}
+      {editing ? (
+        <div aria-hidden="true" inert {...stylex.props(s.widgetEditingBody, s.wBodyDim)}>
+          {children}
+        </div>
+      ) : (
+        children
+      )}
+    </motion.section>
+  );
+}
 
 function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, todayKey: string, tomorrowKey: string): string {
   if (!dueAt) return "";
@@ -473,6 +611,13 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 export default function OverviewPage() {
   const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
+  const [dragId, setDragId] = useState<WidgetId | null>(null);
+  // A short pull starts a drag, so a click on the handle is still a click; a touch waits a beat
+  // so the page can still scroll under the finger.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 6 } }),
+  );
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -518,6 +663,24 @@ export default function OverviewPage() {
       : ahead.length > 0
         ? `${ahead.length} due in 14 days`
         : "All clear";
+
+  const onDragStart = (e: DragStartEvent) => setDragId(e.active.id as WidgetId);
+  const onDragEnd = (e: DragEndEvent) => {
+    setDragId(null);
+    const from = e.active.id;
+    const to = e.over?.id;
+    if (!to || from === to) return;
+    setDraft((cur) => {
+      if (!cur) return cur;
+      const a = cur.findIndex((x) => x.id === from);
+      const b = cur.findIndex((x) => x.id === to);
+      if (a < 0 || b < 0) return cur;
+      const copy = [...cur];
+      const [moved] = copy.splice(a, 1);
+      copy.splice(b, 0, moved);
+      return copy;
+    });
+  };
 
   const startEdit = () => {
     setDraft(data.overview.boardLayout.map((x) => ({ ...x })));
@@ -565,10 +728,10 @@ export default function OverviewPage() {
 
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <div {...stylex.props(s.wTitleRow)}>
-                <h2 {...stylex.props(s.wTitle)}>Schedule</h2>
-                <span {...stylex.props(s.wMeta)}>{allDue.length}</span>
+            <div {...stylex.props(w.head)}>
+              <div {...stylex.props(w.titleRow)}>
+                <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.due}</h2>
+                <span {...stylex.props(w.meta)}>{allDue.length}</span>
               </div>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 {selectedDay ? (
@@ -583,7 +746,7 @@ export default function OverviewPage() {
               </div>
             </div>
 
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               <div {...stylex.props(s.calStrip)} role="group" aria-label="Next 7 days">
                 {sevenDays.map((d) => {
                   const active = selectedDay === d.key;
@@ -650,17 +813,17 @@ export default function OverviewPage() {
       }
 
       case "plan":
-        return <PlanBoard plan={thisWeekPlan} editing={editing} />;
+        return <PlanBoard plan={thisWeekPlan} editing={false} />;
 
       case "units":
-        return <UnitsList data={data} editing={editing} />;
+        return <UnitsList data={data} editing={false} />;
 
       case "changes": {
         const list = data.overview.recentChanges.slice(0, 6);
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <h2 {...stylex.props(s.wTitle)}>Inbox</h2>
+            <div {...stylex.props(w.head)}>
+              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.changes}</h2>
               <SegmentedControl
                 layoutKey="ov-inbox"
                 value={inboxTab}
@@ -673,7 +836,7 @@ export default function OverviewPage() {
               />
             </div>
 
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               {inboxTab === "updates" ? (
                 list.length === 0 ? (
                   <div {...stylex.props(ui.empty)}>No recent updates.</div>
@@ -742,17 +905,17 @@ export default function OverviewPage() {
       case "briefs": {
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <div {...stylex.props(s.wTitleRow)}>
-                <h2 {...stylex.props(s.wTitle)}>Briefs</h2>
-                {unreadBriefs.length > 0 ? <span {...stylex.props(s.wMeta)}>{unreadBriefs.length}</span> : null}
+            <div {...stylex.props(w.head)}>
+              <div {...stylex.props(w.titleRow)}>
+                <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.briefs}</h2>
+                {unreadBriefs.length > 0 ? <span {...stylex.props(w.meta)}>{unreadBriefs.length}</span> : null}
               </div>
               <Link href="/panel/briefs/" {...stylex.props(ui.moreLink)}>
                 <span>All</span>
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               {unreadBriefs.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>All caught up.</div>
               ) : (
@@ -780,14 +943,14 @@ export default function OverviewPage() {
           .slice(0, 5);
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <h2 {...stylex.props(s.wTitle)}>Recent grades</h2>
+            <div {...stylex.props(w.head)}>
+              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.grades}</h2>
               <Link href="/panel/grades/" {...stylex.props(ui.moreLink)}>
                 <span>All</span>
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               {marked.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>No grades yet.</div>
               ) : (
@@ -811,17 +974,17 @@ export default function OverviewPage() {
         const weekCalls = data.activity.stats.daily7d.reduce((sum, d) => sum + d.calls, 0);
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <div {...stylex.props(s.wTitleRow)}>
-                <h2 {...stylex.props(s.wTitle)}>Agent activity</h2>
-                <span {...stylex.props(s.wMeta)}>{weekCalls} in 7d</span>
+            <div {...stylex.props(w.head)}>
+              <div {...stylex.props(w.titleRow)}>
+                <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.agents}</h2>
+                <span {...stylex.props(w.meta)}>{weekCalls} in 7d</span>
               </div>
               <Link href="/panel/activity/" {...stylex.props(ui.moreLink)}>
                 <span>Log</span>
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)} style={{ padding: 14 }}>
+            <div {...stylex.props(s.wBody)} style={{ padding: 14 }}>
               <ActivityChart days={data.activity.stats.daily7d} compact />
             </div>
           </>
@@ -832,14 +995,14 @@ export default function OverviewPage() {
         const user = data.memory.stores.find((st) => st.target === "user");
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <h2 {...stylex.props(s.wTitle)}>Memory profile</h2>
+            <div {...stylex.props(w.head)}>
+              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.profile}</h2>
               <Link href="/panel/memory/" {...stylex.props(ui.moreLink)}>
                 <span>Edit</span>
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               {!user || user.items.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>Nothing saved yet.</div>
               ) : (
@@ -860,14 +1023,14 @@ export default function OverviewPage() {
         const list = data.overview.recentActivity.slice(0, 5);
         return (
           <>
-            <div {...stylex.props(s.wHead)}>
-              <h2 {...stylex.props(s.wTitle)}>Recent calls</h2>
+            <div {...stylex.props(w.head)}>
+              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.calls}</h2>
               <Link href="/panel/activity/" {...stylex.props(ui.moreLink)}>
                 <span>All</span>
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody, editing && s.wBodyDim)}>
+            <div {...stylex.props(s.wBody)}>
               {list.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>No agent calls yet.</div>
               ) : (
@@ -889,161 +1052,154 @@ export default function OverviewPage() {
   };
 
   const topAsk = data.overview.asks[0];
+  const move = (index: number, by: -1 | 1) =>
+    setDraft((cur) => {
+      const j = index + by;
+      if (!cur || j < 0 || j >= cur.length) return cur;
+      const copy = [...cur];
+      [copy[index], copy[j]] = [copy[j], copy[index]];
+      return copy;
+    });
 
   return (
     <PageFrame
       title="Overview"
       subtitle={subtitleSummary}
       wide
+      bare
       actions={
-        <>
-          {topAsk ? <AskChip line={topAsk} /> : null}
-          <button
-            type="button"
-            data-board-edit
-            onClick={editing ? cancelEdit : startEdit}
-            aria-label={editing ? "Done customizing" : "Customize overview"}
-            title={editing ? "Done" : "Customize overview"}
-            {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, !editing && ui.btnIcon)}
-          >
-            <SlidersHorizontal size={12.5} strokeWidth={1.7} />
-            {editing ? <span>Done</span> : null}
-          </button>
-          <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-            <RefreshCw size={12.5} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
-            <span>{syncing ? "Syncing…" : "Sync"}</span>
-          </button>
-        </>
+        editing ? null : (
+          <>
+            {topAsk ? <AskChip line={topAsk} /> : null}
+            <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              <RefreshCw size={13} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
+              <span>{syncing ? "Syncing…" : "Sync now"}</span>
+            </button>
+            <button type="button" data-board-edit onClick={startEdit} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              <SlidersHorizontal size={13} strokeWidth={1.7} />
+              <span>Customize</span>
+            </button>
+          </>
+        )
       }
     >
-      <div {...stylex.props(s.board)} data-board data-editing={editing ? "1" : undefined}>
-        {slots.map((slot, index) => {
-          const title = data.overview.widgetsMeta[slot.id] ?? slot.id;
-          const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : s.spanS;
-          return (
-            <motion.section
-              key={slot.id}
-              layout
-              transition={SPRING_GENTLE}
-              data-widget={slot.id}
-              data-size={slot.size}
-              {...stylex.props(s.widget, spanStyle, editing && s.widgetEditing)}
-            >
-              {editing ? (
-                <div {...stylex.props(s.editStrip)}>
-                  <GripVertical size={13} style={{ opacity: 0.4 }} />
-                  <div {...stylex.props(s.sizeGroup)} role="group" aria-label="Widget width">
-                    {SIZES.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        data-size={sz}
-                        aria-pressed={slot.size === sz}
-                        onClick={() =>
-                          setDraft((cur) => (cur ? cur.map((x) => (x.id === slot.id ? { ...x, size: sz } : x)) : cur))
-                        }
-                        {...stylex.props(s.sizeBtn, slot.size === sz && s.sizeBtnActive)}
-                      >
-                        {sz.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                  <div style={{ marginLeft: "auto", display: "inline-flex", gap: 3 }}>
-                    <button
-                      type="button"
-                      disabled={index === 0}
-                      aria-label="Move earlier"
-                      onClick={() =>
-                        setDraft((cur) => {
-                          if (!cur || index === 0) return cur;
-                          const copy = [...cur];
-                          [copy[index - 1], copy[index]] = [copy[index], copy[index - 1]];
-                          return copy;
-                        })
-                      }
-                      {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
-                    >
-                      <ArrowUp size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={index === slots.length - 1}
-                      aria-label="Move later"
-                      onClick={() =>
-                        setDraft((cur) => {
-                          if (!cur || index >= cur.length - 1) return cur;
-                          const copy = [...cur];
-                          [copy[index], copy[index + 1]] = [copy[index + 1], copy[index]];
-                          return copy;
-                        })
-                      }
-                      {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
-                    >
-                      <ArrowDown size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Hide ${title}`}
-                      onClick={() => setDraft((cur) => (cur ? cur.filter((x) => x.id !== slot.id) : cur))}
-                      {...stylex.props(ui.btn, ui.btnSecondary, ui.btnIcon)}
-                    >
-                      <EyeOff size={12} />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {renderWidget(slot)}
-            </motion.section>
-          );
-        })}
-      </div>
-
-      {editing && hiddenIds.length > 0 ? (
-        <div {...stylex.props(s.tray)}>
-          <span {...stylex.props(ui.muted, ui.small)} style={{ marginRight: 4 }}>
-            Add widget
-          </span>
-          {hiddenIds.map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: id === "units" || id === "due" ? "m" : "s" }])}
-              {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
-            >
-              <Plus size={12} />
-              <span>{data.overview.widgetsMeta[id] ?? id}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <AnimatePresence>
-        {editing ? (
-          <motion.div
-            initial={{ opacity: 0, y: 14, x: "-50%" }}
-            animate={{ opacity: 1, y: 0, x: "-50%" }}
-            exit={{ opacity: 0, y: 14, x: "-50%" }}
-            transition={{ duration: 0.16, ease: EASE_OUT }}
-            {...stylex.props(s.floatBar)}
-          >
-            <span {...stylex.props(ui.small, ui.muted)} style={{ paddingRight: 4 }}>
-              Customize layout
-            </span>
-            <button type="button" onClick={resetEdit} disabled={savingBoard} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-              <RotateCcw size={12} />
+      {editing ? (
+        <div role="status" {...stylex.props(s.editHint)}>
+          <SlidersHorizontal size={14} strokeWidth={1.7} />
+          <span>Drag a widget by its name to move it. Choose how wide it is, or hide it.</span>
+          <div {...stylex.props(s.editHintActions)}>
+            <button type="button" onClick={resetEdit} disabled={savingBoard} title="Back to the layout unicorn starts with" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              <RotateCcw size={12.5} />
               <span>Reset</span>
             </button>
             <button type="button" data-board-cancel onClick={cancelEdit} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
               Cancel
             </button>
-            <button type="button" onClick={commitEdit} disabled={savingBoard} {...stylex.props(ui.btn, ui.btnSm)}>
-              <Check size={12} />
-              <span>{savingBoard ? "Saving…" : "Save"}</span>
+            <button type="button" data-board-save onClick={commitEdit} disabled={savingBoard} {...stylex.props(ui.btn, ui.btnSm)}>
+              <Check size={12.5} />
+              <span>{savingBoard ? "Saving…" : "Save layout"}</span>
             </button>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+          </div>
+        </div>
+      ) : null}
+
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+        <div {...stylex.props(s.board)} data-board data-editing={editing ? "1" : undefined}>
+          {slots.map((slot, index) => {
+            const title = data.overview.widgetsMeta[slot.id] ?? slot.id;
+            return (
+              <BoardWidget
+                key={slot.id}
+                slot={slot}
+                title={title}
+                editing={editing}
+                dragging={dragId !== null}
+                bar={(handle) => (
+                  <div {...stylex.props(s.editBar)}>
+                    {handle}
+                    <div {...stylex.props(s.editTools)}>
+                      <div {...stylex.props(s.sizeGroup)} role="group" aria-label={`Width of ${title}`}>
+                        {SIZES.map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            data-size={sz}
+                            aria-pressed={slot.size === sz}
+                            onClick={() => setDraft((cur) => (cur ? cur.map((x) => (x.id === slot.id ? { ...x, size: sz } : x)) : cur))}
+                            {...stylex.props(s.sizeBtn, slot.size === sz && s.sizeBtnActive)}
+                          >
+                            {SIZE_LABEL[sz]}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        aria-label={`Move ${title} earlier`}
+                        title="Move earlier"
+                        onClick={() => move(index, -1)}
+                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === slots.length - 1}
+                        aria-label={`Move ${title} later`}
+                        title="Move later"
+                        onClick={() => move(index, 1)}
+                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hide ${title}`}
+                        onClick={() => setDraft((cur) => (cur ? cur.filter((x) => x.id !== slot.id) : cur))}
+                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+                      >
+                        <EyeOff size={12.5} />
+                        <span>Hide</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              >
+                {renderWidget(slot)}
+              </BoardWidget>
+            );
+          })}
+        </div>
+        <DragOverlay dropAnimation={null}>
+          {dragId ? (
+            <div {...stylex.props(s.dragChip)}>
+              <GripVertical size={14} strokeWidth={1.8} />
+              <span>{data.overview.widgetsMeta[dragId] ?? dragId}</span>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+
+      {editing ? (
+        <div {...stylex.props(ui.pane, s.tray)}>
+          <span {...stylex.props(s.trayLabel)}>Hidden widgets</span>
+          {hiddenIds.length === 0 ? (
+            <span {...stylex.props(ui.muted, ui.small)}>None. Every widget is on your Overview.</span>
+          ) : (
+            hiddenIds.map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: id === "units" || id === "due" ? "m" : "s" }])}
+                {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+              >
+                <Plus size={12.5} />
+                <span>Add {data.overview.widgetsMeta[id] ?? id}</span>
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
     </PageFrame>
   );
 }

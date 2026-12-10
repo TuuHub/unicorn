@@ -448,7 +448,7 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
     <div {...stylex.props(widget.root, editing && widget.dim)}>
       <div {...stylex.props(widget.head)}>
         <div {...stylex.props(widget.titleRow)}>
-          <h2 {...stylex.props(widget.title)}>This week</h2>
+          <h2 {...stylex.props(widget.title)}>This week’s plan</h2>
           {plan ? (
             <span {...stylex.props(widget.meta)}>
               <span {...stylex.props(widget.num)}>{done}</span> of <span {...stylex.props(widget.num)}>{base.length}</span> done

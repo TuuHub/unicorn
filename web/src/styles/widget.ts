@@ -13,19 +13,14 @@ export const widget = stylex.create({
     opacity: 0.45,
     pointerEvents: "none",
   },
+  // Inside a pane the edge is the container, so the header needs no rule under it.
   head: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
     minHeight: 32,
-    paddingTop: 0,
-    paddingBottom: 8,
-    paddingLeft: 0,
-    paddingRight: 0,
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
+    marginBottom: 4,
   },
   titleRow: {
     display: "flex",
@@ -35,10 +30,10 @@ export const widget = stylex.create({
   },
   title: {
     margin: 0,
-    fontSize: 13.5,
-    lineHeight: "18px",
-    fontWeight: 600,
-    letterSpacing: "-0.01em",
+    fontSize: 14,
+    lineHeight: "20px",
+    fontWeight: 620,
+    letterSpacing: "-0.012em",
     color: colors.fg,
   },
   meta: {

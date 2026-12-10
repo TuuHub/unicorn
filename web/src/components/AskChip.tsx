@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Sparkles } from "lucide-react";
 import { ClientLogo } from "@/components/BrandMark";
 import { EASE_OUT } from "@/lib/motion";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, fx, radii } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   wrap: {
@@ -19,17 +19,16 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    height: 27,
+    height: 28,
     paddingLeft: 9,
     paddingRight: 10,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
+    borderWidth: 0,
     borderRadius: radii.sm,
     backgroundColor: {
       default: colors.surface,
-      ":hover": colors.surface2,
+      ":hover": colors.segActive,
     },
+    boxShadow: `${colors.shadowCard}, inset 0 1px 0 ${colors.edge}`,
     color: colors.fg2,
     fontSize: 12,
     fontWeight: 480,
@@ -43,7 +42,7 @@ const s = stylex.create({
     },
   },
   triggerOpen: {
-    backgroundColor: colors.surface2,
+    backgroundColor: colors.segActive,
     color: colors.fg,
   },
   label: {
@@ -59,7 +58,8 @@ const s = stylex.create({
     minWidth: 192,
     padding: 4,
     borderRadius: radii.md,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.float,
+    backdropFilter: fx.blurFloat,
     boxShadow: colors.shadowFloat,
     display: "flex",
     flexDirection: "column",
