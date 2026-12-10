@@ -27,6 +27,8 @@ import { runNotifications, type NotifyOutcome } from "../notify/run";
 // channels are configured in the panel and stored in D1, so they need nothing here.
 export interface Env {
   ADMIN_TOKEN: string;
+  // Cloudflare's version metadata binding: which deployment is running (src/build-info.ts).
+  CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
   DB: D1Database;
   ED_API_TOKEN?: string;
   MCP_TOKEN: string;

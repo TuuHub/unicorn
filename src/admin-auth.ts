@@ -136,6 +136,8 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
       actions: "Self-hosted",
     }),
     error ? 401 : 200,
+    // the footer reads the public /health to show whether this Worker is up
+    { connectSelf: true },
   );
 }
 

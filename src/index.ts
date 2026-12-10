@@ -19,6 +19,7 @@ import { parseBoard, type BoardSlot } from "./panel-board";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
+import { noteBuild } from "./build-info";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
 import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, parseSettings, type LastCycleInfo } from "./settings";
@@ -777,6 +778,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
 export default {
   async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    noteBuild(env.CF_VERSION_METADATA);
 
     // The OAuthProvider's apiRoute matching treats any sub-path of "/mcp" as the door's own
     // resource, by design (it's meant for REST-style resource hierarchies) — that would swallow

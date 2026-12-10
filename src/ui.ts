@@ -6,6 +6,7 @@
 // colour reserved for meaning. Source hues stay the landing page's spectrum; the sign-in keeps
 // its hero horn.
 
+import { buildLabel } from "./build-info";
 import { HORN_FALLBACK, HORN_SCRIPT } from "./horn";
 import { Hash128 } from "./kernel/item-fields";
 import { icon, MARKS_SPRITE } from "./marks";
@@ -45,6 +46,21 @@ const NAV_GROUPS: Array<{ label: string; links: NavLink[] }> = [
 const SITE = "https://unicorn.tuuhub.com";
 const DOCS = `${SITE}/docs/unicorn`;
 const GITHUB = "https://github.com/TuuHub/unicorn";
+// The sign-in footer says whether this Worker is healthy (public /health) and where agents connect.
+const DOOR_STATUS_SCRIPT = `<script>(function () {
+  var el = document.querySelector("[data-door-status]"); if (!el) return;
+  var url = location.origin + "/mcp", code = el.querySelector("[data-mcp-url]"), text = el.querySelector("[data-status-text]");
+  code.textContent = url.replace(/^https?:\\/\\//, "");
+  el.querySelector("[data-copy-mcp]").addEventListener("click", function (e) {
+    var b = e.currentTarget;
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { b.setAttribute("data-done", ""); b.setAttribute("aria-label", "Copied"); setTimeout(function () { b.removeAttribute("data-done"); b.setAttribute("aria-label", "Copy the MCP endpoint"); }, 1600); });
+  });
+  fetch("/health", { headers: { accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (h) {
+    el.setAttribute("data-state", h.status === "ready" ? "ready" : "degraded");
+    text.textContent = (h.status === "ready" ? "Online" : "Database not answering") + " \\u00b7 hourly sync " + (h.scheduler === "running" ? "on" : "off");
+    el.hidden = false;
+  }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
+})();</script>`;
 
 // The hosted server (ADR-0046) adds its account links once at startup; a self-deployed Worker
 // never calls this. Module-level on purpose: one process serves one deployment mode.
@@ -218,27 +234,37 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
    the page (src/horn.ts draws both on one fixed canvas). The form sits on the plain page; the map
    fades out around it and never touches text. Ink on white (or white on near-black); the only
    colour is the horn. */
-.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh;background:var(--bg);
+.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
 --bg:#fff;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.12);--separator:rgb(0 0 0/.07);
 --accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);
 --paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
 @media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
 .door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
 .door.is-live .door-field{opacity:1}
-.door-art{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:space-between;min-height:100vh;min-height:100dvh;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.door-art{position:relative;z-index:1;grid-column:1;grid-row:1;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .door-art:active{cursor:grabbing}
 .horn-fallback{position:absolute;inset:60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
 .door.is-live .horn-fallback{opacity:0}
 .horn-mark{width:min(52%,300px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-hint{display:flex;justify-content:space-between;gap:12px;margin:0;padding:24px 28px;font:11px/1.4 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;color:var(--faint);pointer-events:none}
-.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:20px 28px 24px;color:var(--faint);font-size:13px}
+.door-foot{position:relative;z-index:1;grid-column:1;grid-row:2;display:grid;gap:10px;padding:20px 28px 24px;color:var(--faint);font-size:13px;line-height:18px}
+.door-foot .sep{margin:0 8px;color:var(--faint)}
+.door-status{display:flex;align-items:center;flex-wrap:wrap;gap:0;margin:0;color:var(--muted)}
+.door-status .dot{width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--faint)}
+.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.14)}
+.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.14)}
+.door-status code{margin-left:6px;padding:1px 6px;border-radius:6px;background:var(--default);color:var(--fg-2);font-size:12px}
+.door-copy{height:24px;width:24px;margin-left:4px;padding:0;border-radius:6px;background:transparent;color:var(--muted)}
+.door-copy:hover{background:var(--default);color:var(--fg)}
+.door-copy .i{width:13px;height:13px}
+.door-copy[data-done] {color:#16a34a}
+.door-meta{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap}
 .door-foot a{color:var(--muted);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
 .door-foot a:hover{color:var(--fg)}
-.door-foot .i{width:13px;height:13px}
-.door-links{display:inline-flex;gap:16px}
-.door-form{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
+.door-foot a .i{width:13px;height:13px}
+.door-links{display:inline-flex;flex-wrap:wrap;gap:4px 16px}
+.door-form{position:relative;z-index:1;grid-column:2;grid-row:1/span 2;display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
 .door-form>.inner{width:100%;max-width:400px;margin:0 auto}
 .door-form h1{font-size:clamp(36px,3.6vw,48px);line-height:1.02;font-weight:600;letter-spacing:-.045em}
 .door-form .sub{margin:14px 0 32px;font-size:16px;line-height:25px;color:var(--muted)}
@@ -249,7 +275,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .door-form code{background:var(--default);color:var(--fg-2)}
 .door-form button,.door-form .button{border-radius:10px}
 .door-form button.lg,.door-form .button.lg{height:44px;font-size:15px;font-weight:500}
-@media (max-width:900px){.door{display:block}.door-art{min-height:min(48vh,400px)}.door-hint{padding:18px 20px}.door-foot{padding:12px 20px}.door-form{padding:20px 20px 40px}}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-art{min-height:min(48vh,400px)}.door-foot{padding:8px 20px 28px}.door-form{padding:20px 20px 40px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
@@ -521,20 +547,23 @@ export function renderPage(options: PageOptions): string {
   <div class="door">
     <canvas class="door-field" aria-hidden="true"></canvas>
     <section class="door-art" data-horn aria-label="About unicorn">
-      <p class="door-hint" aria-hidden="true"><span>unicorn/horn</span><span>drag to spin · click for a ripple</span></p>
       <div class="horn-fallback">${HORN_FALLBACK}</div>
-      <div class="door-foot">
-        <span>${options.actions ?? ""}</span>
-        <span class="door-links"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a></span>
-      </div>
     </section>
     <main class="door-form"><div class="inner">
       <h1>${options.heading}</h1>
       <p class="sub">${options.subtitle ?? ""}</p>
       ${options.body}
     </div></main>
+    <footer class="door-foot">
+      <p class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span><span class="sep" aria-hidden="true">·</span><span>MCP</span><code data-mcp-url>/mcp</code><button type="button" class="door-copy" data-copy-mcp aria-label="Copy the MCP endpoint">${icon("copy")}</button></p>
+      <div class="door-meta">
+        <span>${[options.actions ?? "", "Apache-2.0", buildLabel()].filter(Boolean).join('<span class="sep" aria-hidden="true">·</span>')}</span>
+        <nav class="door-links" aria-label="About unicorn"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub${icon("external")}</a><a href="${GITHUB}/releases" target="_blank" rel="noopener">Releases${icon("external")}</a><a href="${GITHUB}/issues/new" target="_blank" rel="noopener">Report an issue${icon("external")}</a></nav>
+      </div>
+    </footer>
   </div>
   ${HORN_SCRIPT}
+  ${DOOR_STATUS_SCRIPT}
   ${authBroadcastScript}
 </body>
 </html>`;
