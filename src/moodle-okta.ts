@@ -167,8 +167,9 @@ function permanentBlock(error: unknown): OktaBlock | null {
     if (error.code === "credentials_rejected" || error.code === "passcode_rejected" || error.code === "mfa_unsupported") return error.code;
     return null;
   }
-  // okta-auth throws TypeError for input it refuses before reaching Okta, such as a non-base32 secret.
-  return error instanceof TypeError ? "invalid_secret" : null;
+  // okta-auth refuses a non-base32 TOTP secret with a TypeError before reaching Okta. fetch also
+  // throws TypeError ("fetch failed") when the network drops, so only that one message is permanent.
+  return error instanceof TypeError && /TOTP secret/i.test(error.message) ? "invalid_secret" : null;
 }
 
 function moodleCookie(cookies: readonly Cookie[]): MoodleCookie | null {
