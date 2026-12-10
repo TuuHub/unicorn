@@ -55,9 +55,9 @@ const DOOR_STATUS_SCRIPT = `<script>(function () {
     el.querySelector("[data-status-text]").textContent = ok ? "Online" : "Degraded";
     el.title = (ok ? "This Worker and its database are answering" : "The database is not answering") + "; hourly sync is " + (h.scheduler === "running" ? "on" : "off") + ".";
     el.hidden = false;
-    // Once /health reports the Worker's version, the status line shows that, and the build moves to the hover.
-    var ver = document.querySelector(".door-ver"), v = h.version && h.version.worker;
-    if (ver && typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v)) { ver.title = ver.textContent ? "Build " + ver.textContent : "The version this Worker is running"; ver.textContent = "v" + v; }
+    // Once /health reports the product version, the status line shows that, and the build moves to the hover.
+    var ver = document.querySelector(".door-ver"), v = h.version;
+    if (ver && typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v)) { ver.title = ver.textContent ? "Build " + ver.textContent : "The version of unicorn this Worker is running"; ver.textContent = "v" + v; }
   }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
 })();</script>`;
 /** The running build and when it went out, as the status line's quiet right-hand end. */
