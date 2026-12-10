@@ -79,7 +79,7 @@ export async function renderPlaybooks(
     </ul></section>
     ${PANEL_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — playbooks",
+    title: "Unicorn — playbooks",
     active: "/panel/playbooks",
     heading: "Playbooks",
     subtitle: "Step-by-step procedures your agent follows. Say the line, or pick the prompt from your app's prompt menu. Scheduled ones run in your AI client and file a brief: <a href=\"/panel/connect#schedule\">set that up once</a>.",
@@ -192,7 +192,7 @@ export async function renderDeployment(runtime: PanelRuntime, url: URL): Promise
     </div>
     ${PANEL_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — deployment",
+    title: "Unicorn — deployment",
     active: "/panel/deployment",
     heading: "Deployment",
     subtitle: `${escapeHtml(host)}, on your own Cloudflare account.`,

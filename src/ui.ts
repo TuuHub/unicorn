@@ -57,7 +57,7 @@ const DOOR_STATUS_SCRIPT = `<script>(function () {
     el.hidden = false;
     // Once /health reports the product version, the status line shows that, and the build moves to the hover.
     var ver = document.querySelector(".door-ver"), v = h.version;
-    if (ver && typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v)) { ver.title = ver.textContent ? "Build " + ver.textContent : "The version of unicorn this Worker is running"; ver.textContent = "v" + v; }
+    if (ver && typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v)) { ver.title = ver.textContent ? "Build " + ver.textContent : "The version of Unicorn this Worker is running"; ver.textContent = "v" + v; }
   }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
 })();</script>`;
 /** The running build and when it went out, as the status line's quiet right-hand end. */
@@ -499,10 +499,14 @@ function renderNav(active: string): string {
 }
 
 function brand(href: string, withInstance = false): string {
-  return `<a class="brand" href="${href}" translate="no"><span class="brand-mark">${icon("horn")}</span><span class="brand-text"><span class="brand-name">unicorn</span>${withInstance ? `<span class="brand-sub">${instanceLabel}</span>` : ""}</span></a>`;
+  return `<a class="brand" href="${href}" translate="no"><span class="brand-mark">${icon("horn")}</span><span class="brand-text"><span class="brand-name">Unicorn</span>${withInstance ? `<span class="brand-sub">${instanceLabel}</span>` : ""}</span></a>`;
 }
 
 const ext = icon("external", "i ext");
+
+// The panel's own icon (web/src/app/icon.svg), inlined so Worker pages such as sign-in have a
+// tab icon even when no asset bundle is attached.
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="s" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff5c4f"/><stop offset="0.3" stop-color="#ffa833"/><stop offset="0.55" stop-color="#5cdb78"/><stop offset="0.8" stop-color="#4a9eff"/><stop offset="1" stop-color="#a875ff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#030304"/><g fill="none" stroke="url(#s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z"/><path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5"/></g></svg>`)}`;
 
 function head(title: string, includePanelCss = false): string {
   return `<!doctype html>
@@ -514,6 +518,7 @@ function head(title: string, includePanelCss = false): string {
   <meta name="theme-color" content="#060607" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex">
   <title>${title}</title>
+  <link rel="icon" type="image/svg+xml" href="${FAVICON}">
   <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
@@ -554,8 +559,8 @@ export function renderPage(options: PageOptions): string {
   <div class="door">
     <canvas class="door-field" aria-hidden="true"></canvas>
     <header class="door-top">
-      <a class="door-name" href="${SITE}" target="_blank" rel="noopener" title="How unicorn works">${icon("horn")}unicorn</a>
-      <nav class="door-links" aria-label="About unicorn">
+      <a class="door-name" href="${SITE}" target="_blank" rel="noopener" title="How Unicorn works">${icon("horn")}Unicorn</a>
+      <nav class="door-links" aria-label="About Unicorn">
         <a href="${DOCS}" target="_blank" rel="noopener" aria-label="Docs">${icon("docs")}<span>Docs</span></a>
         <a href="${GITHUB}" target="_blank" rel="noopener" aria-label="GitHub">${icon("github")}<span>GitHub</span></a>
       </nav>
@@ -658,7 +663,7 @@ export function htmlResponse(body: string, status = 200, allow: { connectSelf?: 
       // enhancement (copy buttons, timezone auto-detect) is the only script on
       // any page, and CSS-var theming needs style-src unsafe-inline too.
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
         (allow.connectSelf ? "; connect-src 'self'" : "") +
         (allow.workerSelf ? "; worker-src 'self'" : ""),
       // "same-origin", not "no-referrer": since Chrome 85 the Origin header on

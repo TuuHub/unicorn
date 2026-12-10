@@ -135,7 +135,7 @@ export async function renderChanges(
     <section class="card"><div class="card-body" style="padding-top:14px">${page.length ? renderChangeDays(page, zone, at) : empty("changes", course || filter.key ? "Nothing matches." : "No changes yet. They appear after the first sync.")}<div class="filter-empty" hidden>${empty("changes", "Nothing matches.")}</div>${older}</div></section>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — changes",
+    title: "Unicorn — changes",
     active: "/panel/changes",
     heading: "Changes",
     subtitle: "Everything unicorn noticed across your sources: new items, moved deadlines, grades, notices and edits. Your agents read the same feed.",
@@ -287,7 +287,7 @@ export async function renderDeadlines(
     ${fullItems.length ? `<div class="board" data-due-board${visibleTotal ? "" : " hidden"}>${board}</div><section class="card" data-due-empty${visibleTotal ? " hidden" : ""}>${empty("check", `Nothing due in the next ${days} days.`)}</section>` : `<section class="card">${empty("check", `Nothing due in the next ${days} days.`)}</section>`}
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — deadlines",
+    title: "Unicorn — deadlines",
     active: "/panel/due",
     heading: "Deadlines",
     subtitle: `Every dated item from Moodle, Canvas and Ed, in ${escapeHtml(zone)}. Overdue items stay listed until their source marks them done.`,
@@ -430,7 +430,7 @@ export async function renderUnits(
     }
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — units",
+    title: "Unicorn — units",
     active: "/panel/units",
     heading: "Units",
     subtitle: `${term ? `${escapeHtml(term)}. ` : ""}Each unit joined across Moodle, Canvas and Ed. Open one to see it grouped by assignment.`,
@@ -503,7 +503,7 @@ export async function renderUnit(runtime: PanelRuntime, code: string, url?: URL)
     </div>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}${MOVE_SCRIPT}`;
   return renderPage({
-    title: `unicorn — ${view.code}`,
+    title: `Unicorn — ${view.code}`,
     active: "/panel/units",
     heading: `${escapeHtml(view.code)} <span class="muted-h">${escapeHtml(unitName(view.title, view.code, view.term))}</span>`,
     subtitle: `${escapeHtml(view.term ?? "")}${view.term ? " · " : ""}Grouped by assignment, the way your agent sees it with <code>course("${escapeHtml(view.code)}")</code>.`,
@@ -596,7 +596,7 @@ export async function renderBriefs(
     ${briefs.length ? "" : `<section class="card"><div class="card-body" style="padding-top:18px">${empty("brief", "No briefs yet. The daily digest and scheduled playbooks file them here.")}</div></section>`}
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — briefs",
+    title: "Unicorn — briefs",
     active: "/panel/briefs",
     heading: "Briefs",
     subtitle: "What the daily digest and scheduled playbooks filed. An agent reads unread briefs at the start of a session, then marks them read. Missed one? Mark it unread.",
@@ -764,7 +764,7 @@ export async function renderPlans(
     <div hidden data-plans-state>${plansStateJson}</div>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: "unicorn — plans",
+    title: "Unicorn — plans",
     active: "/panel/plans",
     heading,
     subtitle: assignment ? "Written by your agent. Tick items here or in any app." : "Written by your agent from your deadlines. Tick items here or in any app.",
@@ -1116,7 +1116,7 @@ export async function renderSearch(runtime: PanelRuntime, url: URL): Promise<str
     }</div>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: q ? `unicorn — ${escapeHtml(q)}` : "unicorn — search",
+    title: q ? `Unicorn — ${escapeHtml(q)}` : "Unicorn — search",
     active: "/panel/search",
     heading: "Search",
     subtitle: "The same full-text index your agents query with search_items.",
@@ -1216,7 +1216,7 @@ export async function renderEdThread(runtime: PanelRuntime, threadId: number): P
        ${view.answers.length + view.comments.length === 0 ? `<p class="muted ed-quiet">No replies yet.</p>` : ""}`
     : `<section class="card"><div class="card-body"><p class="ed-problem" role="alert">${problem}</p></div></section>`;
   return renderPage({
-    title: `unicorn — ${view?.title ?? known?.title ?? "Ed thread"}`,
+    title: `Unicorn — ${view?.title ?? known?.title ?? "Ed thread"}`,
     active: "/panel/changes",
     heading: escapeHtml(view?.title ?? known?.title ?? "Ed thread"),
     subtitle: `${course}${view?.category ? `${escapeHtml(view.category)} · ` : ""}Ed Discussion, read live.`,

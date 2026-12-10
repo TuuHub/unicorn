@@ -1107,7 +1107,7 @@ export default function OverviewPage() {
           <SlidersHorizontal size={14} strokeWidth={1.7} />
           <span>Drag a widget by its name to move it. Choose how wide it is, or hide it.</span>
           <div {...stylex.props(s.editHintActions)}>
-            <button type="button" onClick={resetEdit} disabled={savingBoard} title="Back to the layout unicorn starts with" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+            <button type="button" onClick={resetEdit} disabled={savingBoard} title="Back to the layout Unicorn starts with" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
               <RotateCcw size={12.5} />
               <span>Reset</span>
             </button>

@@ -629,7 +629,7 @@ function renderMoodleWaitingPage(state: Extract<SignInState, { state: "waiting" 
   const steps = [
     { label: "Remote browser open", done: true },
     { label: "You sign in to Moodle there", done: state.seen === "rejected", now: state.seen !== "rejected" },
-    { label: "unicorn checks the session from Cloudflare", done: false, now: state.seen === "rejected" },
+    { label: "Unicorn checks the session from Cloudflare", done: false, now: state.seen === "rejected" },
   ];
   const stepList = `<ol class="signin-steps">${steps.map((step) => `<li class="${step.done ? "done" : step.now ? "now" : ""}"><span class="step-dot" aria-hidden="true"></span>${step.label}</li>`).join("")}</ol>`;
   const problem =
@@ -671,7 +671,7 @@ function renderMoodleWaitingPage(state: Extract<SignInState, { state: "waiting" 
       @keyframes pulse{50%{opacity:.25}}
       @media (prefers-reduced-motion:reduce){.pulse{animation:none}}
     </style>`;
-  return renderPage({ title: "unicorn — sign in to Moodle", active: "/settings", heading: "Moodle", subtitle: "Signing in through a private browser.", body, wide: true });
+  return renderPage({ title: "Unicorn — sign in to Moodle", active: "/settings", heading: "Moodle", subtitle: "Signing in through a private browser.", body, wide: true });
 }
 
 function redirectToSettings(url: URL, query: string): Response {
@@ -865,7 +865,7 @@ async function renderSettingsPage(settings: AppSettings, runtime: SettingsRuntim
     ${PAGE_SCRIPT}`;
 
   return renderPage({
-    title: "unicorn — sources",
+    title: "Unicorn — sources",
     active: "/settings",
     heading: "Sources",
     subtitle: "Where unicorn reads from. Switch one off to pause it; its login stays saved.",
@@ -1012,7 +1012,7 @@ async function renderCatalogPage(settings: AppSettings, runtime: SettingsRuntime
     ${PAGE_STYLE}
     ${PAGE_SCRIPT}`;
   return renderPage({
-    title: "unicorn — add a source",
+    title: "Unicorn — add a source",
     active: "/settings",
     heading: "Add a source",
     subtitle: "Pick what unicorn reads. You can pause or remove any of them later.",
@@ -1232,7 +1232,7 @@ function renderGmailCard(status: SourceStatus, context: PageContext): string {
       ? `<p class="src-how">Reads only mail that matches your Gmail scope below, never the whole inbox.</p>`
       : `<p class="src-how">Reads only mail from your university, from senders you allow, or that mentions a unit code.</p><div class="row-end"><a class="button" href="/settings/oauth/gmail/start">Connect Gmail</a></div>`;
   const foot = connected
-    ? `<a class="button ghost sm" href="/settings/oauth/gmail/start">Reconnect</a>${runtime.db ? removeForm("/settings/sources/gmail/disconnect", "Gmail", csrf, "unicorn forgets its Google token. Items already synced stay.") : ""}`
+    ? `<a class="button ghost sm" href="/settings/oauth/gmail/start">Reconnect</a>${runtime.db ? removeForm("/settings/sources/gmail/disconnect", "Gmail", csrf, "Unicorn forgets its Google token. Items already synced stay.") : ""}`
     : `<span></span>${removeForm("/settings/sources/gmail/disconnect", "Gmail", csrf, "It goes back to Add source.")}`;
   return renderCard({
     id: "source-gmail",
