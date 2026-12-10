@@ -28,7 +28,7 @@ Domain terms as unicorn uses them. If code and this file disagree, update one of
 ## Memory and agent protocol
 
 - **`SOUL.md`:** The system prompt served as MCP `instructions` at session initialization, defining tone, session-start steps, memory rules, live-vs-memory routing, and untrusted-body defense, followed by a frozen memory snapshot.
-- **Memory Stores:** Four bounded Hermes-style markdown stores in `agent_notes` totaling under 4,000 tokens: `user` (1,400 chars), `notes` (2,200 chars, entries older than 21 days flagged stale), `term` (1,000 chars, kernel-only), and `corrections` (1,400 chars).
+- **Memory Stores:** Four bounded Hermes-style markdown stores in `agent_notes` totaling under 4,000 tokens: `user` (1,400 chars), `notes` (200 entries, loaded whole into the snapshot up to 6,000 tokens; dated entries older than 21 days flagged stale), `term` (1,000 chars, kernel-only), and `corrections` (1,400 chars).
 - **Sticky Undo / Rejection:** Clicking Undo on an agent memory edit in `/panel/memory` restores the store and logs `rejected: true` in `activity_log`. Future `memory` and `remember` calls refuse to re-add rejected text, and session snapshots list recent rejections for 30 days.
 - **Brief:** A durable inbox entry (`briefs` table) written by the 07:00 digest, kernel term changes, or scheduled routines (`write_brief`). Read via `get_briefs`, acknowledged via `ack_briefs`, and inspectable (read or unread) in `/panel/briefs`.
 - **Plan:** A shared per-subject Markdown checklist (`plans` table) read via `get_plan`, written via `save_plan`, and tickable across devices and `/panel/plans` behind a stale-line guard.
