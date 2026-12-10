@@ -42,23 +42,32 @@ Read https://unicorn.tuuhub.com/docs/unicorn/agent-setup.md and set up unicorn f
 
 ## The `unicorn` CLI
 
-The same package installs `unicorn`, one command for Moodle, Ed Discussion and OnTrack. It signs in on your machine and calls each site directly; nothing goes through the Worker. It reuses what moodle-cli, edstem-cli and ontrack already saved, so if you use them you start signed in.
+The same package installs `unicorn`, one command for Moodle, Ed Discussion and OnTrack, and for the Worker itself. It signs in on your machine and calls each site directly; nothing goes through the Worker. It reuses what moodle-cli, edstem-cli and ontrack already saved, so if you use them you start signed in.
 
 ```bash
-unicorn auth moodle --url https://learning.example.edu   # browser cookies or a browser sign-in
-unicorn auth ed                                          # an Ed API token
-unicorn auth ontrack --url https://ontrack.example.edu   # Okta, or a pasted auth token
-unicorn auth cloud --url https://unicorn.you.workers.dev # your Worker, for changes and memory
+unicorn auth login         # pick Moodle, Ed, OnTrack or your Worker; it asks for the rest
 
-unicorn                    # your units and what is due in the next two weeks
-unicorn due --days 7       # Moodle and OnTrack deadlines, soonest first
+unicorn                    # what is due in the next two weeks, and your units
 unicorn FIT2094            # one unit across its Moodle course, Ed course and OnTrack project
+unicorn due --days 7
 unicorn find "week 5" FIT2094
-unicorn moodle grades      # every Moodle, Ed and OnTrack Operation, under its namespace
-unicorn changes --since 2026-12-01
+unicorn read FIT2094#42    # an Ed thread, an OnTrack task or a Moodle activity
+
+unicorn submit FIT1045 1.1P report.pdf       # shows what will be sent, then asks
+unicorn download FIT1045 1.1P --to ~/Units   # the task sheet and its resources
+unicorn reply FIT2094#42 -m "Thanks, that fixed it."
+unicorn ask FIT2094 "Is the exam closed book?"
+
+unicorn status             # sign-ins on this machine, and your Worker's sync
+unicorn sync               # make the Worker fetch every source now
+unicorn memory add "FIT2094 exam is closed book" --unit FIT2094
+unicorn settings set timezone Australia/Melbourne
+unicorn sources disable gmail
 ```
 
-Output is a table on a terminal and JSON in a pipe. Commands that write (`unicorn moodle submit`, `unicorn ed reply-thread`, `unicorn ontrack send-chat`) take `--dry-run` and ask first, or need `--yes`. `unicorn skills generate` prints a SKILL.md for coding agents and `unicorn commands` the full command tree.
+You name the unit; unicorn finds which source holds the thing. When two sources have it, it lists both and does nothing until you say which. Every Operation of each source is also there under its own name: `unicorn moodle --help`, `unicorn ed --help`, `unicorn ontrack --help`.
+
+Anything that writes shows its plan and asks first. `--dry-run` prints the plan and stops, `--yes` skips the question, and from a pipe a write without `--yes` changes nothing. Downloads never replace a file without `--force`. Output is a table on a terminal and JSON in a pipe. `unicorn skills generate` prints a SKILL.md for coding agents and `unicorn commands` the full command tree.
 
 ## What you can ask
 

@@ -107,6 +107,24 @@ export function sortDue(items: readonly DueRow[]): DueRow[] {
   return [...items].sort((a, b) => Date.parse(a.due) - Date.parse(b.due) || a.unit.localeCompare(b.unit));
 }
 
+/** Deadlines as a person scans them: the day and time here, and how far away it is. */
+export function dueTable(items: readonly DueRow[], now: Date): Record<string, string>[] {
+  return items.map((item) => {
+    const at = new Date(item.due);
+    const valid = Number.isFinite(at.getTime());
+    const hasTime = /T\d{2}:\d{2}/.test(item.due);
+    const when = valid ? at.toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", ...(hasTime ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}) }) : item.due;
+    return { due: when, in: valid ? relativeDays(at, now) : "", unit: item.unit, name: item.name, source: item.source, status: item.status ?? "" };
+  });
+}
+
+export function relativeDays(at: Date, now: Date): string {
+  const hours = (at.getTime() - now.getTime()) / 3_600_000;
+  if (hours < 0) return hours > -24 ? "overdue" : `overdue ${Math.floor(-hours / 24)}d`;
+  if (hours < 24) return hours < 1 ? "under 1h" : `${Math.floor(hours)}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
 /** The units a filter keeps: all of them, or the one whose code or name matches. */
 export function matchUnits(units: readonly UnitRow[], filter: string | undefined): UnitRow[] {
   if (!filter) return [...units];

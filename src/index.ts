@@ -19,7 +19,7 @@ import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
-import { constantTimeEqual, D1SettingsRepository, handleSettings, type LastCycleInfo } from "./settings";
+import { constantTimeEqual, D1SettingsRepository, handleSettings, isValidTimeZone, type LastCycleInfo } from "./settings";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, PLUGIN_ID, resolveEdCredentials, SOURCE_PRESETS } from "./sources";
 import { etagMatches } from "./ui";
@@ -109,6 +109,19 @@ async function readBoundedText(
   return { tooLarge: false, text: text + decoder.decode() };
 }
 
+/** Every built-in source with whether a credential is saved for it. */
+async function sourcePresetStates(env: Env): Promise<Array<{ id: string; pluginId: string; label: string; configured: boolean }>> {
+  const [plugins, gmailConnected] = await Promise.all([
+    buildSourcePlugins(env, new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN)),
+    new D1OAuthTokenStore(env.DB).has("gmail"),
+  ]);
+  const configured = new Set(plugins.map((plugin) => plugin.id));
+  return SOURCE_PRESETS.map((preset) => {
+    const pluginId = PLUGIN_ID[preset.id];
+    return { id: preset.id, pluginId, label: preset.label, configured: preset.id === "gmail" ? gmailConnected : configured.has(pluginId) };
+  });
+}
+
 // The door (ADR-0030/0034/0035): a memory-layer tool set for a client agent. Reachable with
 // either the static MCP_TOKEN bearer or an OAuth access token /authorize issued — both are
 // authenticated by the OAuthProvider wrapping this Worker (see oauth-server.ts) before this
@@ -156,17 +169,7 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     repo: new D1DoorRepository(env.DB),
     settings: new D1SettingsRepository(env.DB),
     schedulerStatus: async () => ({ running: (await operationalStatus(env)).schedulerRunning }),
-    sourcePresets: async () => {
-      const [plugins, gmailConnected] = await Promise.all([
-        buildSourcePlugins(env, new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN)),
-        new D1OAuthTokenStore(env.DB).has("gmail"),
-      ]);
-      const configured = new Set(plugins.map((plugin) => plugin.id));
-      return SOURCE_PRESETS.map((preset) => {
-        const id = PLUGIN_ID[preset.id];
-        return { id, label: preset.label, configured: preset.id === "gmail" ? gmailConnected : configured.has(id) };
-      });
-    },
+    sourcePresets: async () => (await sourcePresetStates(env)).map(({ pluginId, label, configured }) => ({ id: pluginId, label, configured })),
     db: env.DB,
     // ADR-0048: who is calling, for the activity log. The provider puts the grant's props on
     // ctx.props; older grants (before clientName was recorded) fall back to the User-Agent.
@@ -568,7 +571,34 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       enableJsonResponse: true,
       sessionIdGenerator: undefined,
     });
-    const server = createAdminMcpServer(new D1McpRepository(env.DB), { db: env.DB });
+    const server = createAdminMcpServer(new D1McpRepository(env.DB), {
+      db: env.DB,
+      settings: {
+        settings: new D1SettingsRepository(env.DB),
+        isValidTimeZone,
+        listSources: async (settings) => {
+          const [presets, status, gmail] = await Promise.all([sourcePresetStates(env), new D1DoorRepository(env.DB).sourceStatus(), new D1ManifestStore(env.DB).list()]);
+          const gmailEnabled = gmail.find((manifest) => manifest.id === "gmail")?.enabled ?? false;
+          return presets.map((preset) => {
+            const synced = status.sources.find((source) => source.id === preset.pluginId);
+            return {
+              id: preset.id,
+              label: preset.label,
+              configured: preset.configured,
+              enabled: preset.id === "gmail" ? gmailEnabled : !settings.disabledSources.some((entry) => entry === preset.id),
+              lastSyncAt: synced?.lastSyncAt ?? null,
+              lastError: synced?.lastError ?? null,
+            };
+          });
+        },
+        setEnabledElsewhere: async (id, enabled) => {
+          // Gmail is a manifest, so its switch is the manifest's own enabled flag.
+          if (id !== "gmail") return false;
+          await new D1ManifestStore(env.DB).setEnabled("gmail", enabled);
+          return true;
+        },
+      },
+    });
     await server.connect(transport);
     return transport.handleRequest(request);
   }

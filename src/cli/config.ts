@@ -9,8 +9,10 @@ import { dirname, join } from "node:path";
 export interface UnicornConfig {
   moodle?: { baseUrl?: string };
   ed?: { token?: string; region?: string };
-  ontrack?: { baseUrl?: string; username?: string; token?: string };
-  cloud?: { url?: string; token?: string };
+  /** The session itself lives in ontrack's own encrypted cache, which `ontrack/sign-in` reads. */
+  ontrack?: { baseUrl?: string };
+  /** `token` is the Worker's MCP_TOKEN; `adminToken` its ADMIN_TOKEN, only needed to sync and change settings. */
+  worker?: { url?: string; token?: string; adminToken?: string };
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;

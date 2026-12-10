@@ -5,6 +5,7 @@ import { estimateTokens, MEMORY_TOKEN_CAP, type MemoryNote } from "../memory";
 import type { StoredPluginManifest } from "../plugins/declarative/store";
 import { buildPublishPayload, browseTools, installTool, resolveToolsRepo } from "../tools/library";
 import { ALLOWED_VIEWS, D1UserToolStore, toolErrorResult } from "../tools/user-tools";
+import { registerSettingsTools, type AdminSettingsDeps } from "./admin-settings";
 
 const READ_ONLY = { destructiveHint: false, readOnlyHint: true } as const;
 const WRITE = { destructiveHint: false, readOnlyHint: false } as const;
@@ -79,10 +80,13 @@ export interface AdminMcpDeps {
   // publish_tool). Optional so existing callers/tests that only exercise
   // the McpRepository-backed tools above don't need to touch D1 at all.
   db: D1Database;
+  /** Settings and source switches for the unicorn CLI (`unicorn settings`, `unicorn sources`). */
+  settings?: AdminSettingsDeps;
 }
 
 export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpDeps): McpServer {
   const server = new McpServer({ name: "unicorn-admin", version: "0.1.0" });
+  if (deps?.settings) registerSettingsTools(server, deps.settings);
 
   server.registerTool(
     "list_items",
