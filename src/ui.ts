@@ -280,8 +280,8 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.16)}
 .door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.16)}
 .door-status:not([hidden])+.door-meta:not(:empty)::before{content:"";display:inline-block;width:1px;height:11px;margin-right:14px;background:var(--border);vertical-align:-1px}
-.door-ver{margin-left:auto;font:11.5px/18px var(--mono);letter-spacing:.01em;color:var(--faint)}
-@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{padding:8px 20px 18px}}
+.door-ver{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{margin-top:auto;padding:8px 20px max(18px,env(safe-area-inset-bottom))}}
 @media (max-width:420px){.door-links span{display:none}.door-links a{padding:0 8px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
