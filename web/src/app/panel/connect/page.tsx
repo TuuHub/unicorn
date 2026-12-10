@@ -30,7 +30,7 @@ const s = stylex.create({
     flex: 1,
     minWidth: 0,
     fontFamily: fonts.mono,
-    fontSize: 12.5,
+    fontSize: 13,
     overflowX: "auto",
     whiteSpace: "nowrap",
     scrollbarWidth: "none",
@@ -42,7 +42,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
     fontFamily: fonts.mono,
-    fontSize: 12.5,
+    fontSize: 13,
     lineHeight: 1.6,
     overflowX: "auto",
     whiteSpace: "pre-wrap",
@@ -54,7 +54,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 6,
-    fontSize: 13.5,
+    fontSize: 14,
     color: colors.fg2,
   },
 });
@@ -252,7 +252,7 @@ export default function ConnectPage() {
               {recent.map((c, idx) => (
                 <li key={c.actor} {...stylex.props(idx > 0 && ui.sepTop)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0" }}>
                   <ClientBadge actorId={idByName.get(c.actor.toLowerCase()) ?? c.actor} name={c.actor} size="sm" />
-                  <span style={{ flex: 1, fontWeight: 520 }}>{c.actor}</span>
+                  <span style={{ flex: 1, fontWeight: 500 }}>{c.actor}</span>
                   <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
                     {c.calls} request{c.calls === 1 ? "" : "s"} this week · last {shortAgo(c.lastAt, nowMs) === "now" ? "just now" : `${shortAgo(c.lastAt, nowMs)} ago`}
                   </span>
@@ -262,14 +262,14 @@ export default function ConnectPage() {
           )}
           {info && info.grants.length > 0 ? (
             <>
-              <h3 style={{ margin: "18px 0 2px", fontSize: 12.5, fontWeight: 560 }}>Signed in with OAuth</h3>
+              <h3 style={{ margin: "18px 0 2px", fontSize: 13, fontWeight: 500 }}>Signed in with OAuth</h3>
               {info.grants.map((g, idx) => (
                 <div
                   key={g.id}
                   {...stylex.props(idx > 0 && ui.sepTop)}
                   style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 0" }}
                 >
-                  <span style={{ fontWeight: 520 }}>{g.clientName ?? g.clientId}</span>
+                  <span style={{ fontWeight: 500 }}>{g.clientName ?? g.clientId}</span>
                   <RevokeButton csrf={info.csrf} grantId={g.id} name={g.clientName ?? g.clientId} />
                 </div>
               ))}

@@ -109,7 +109,7 @@ const s = stylex.create({
   title: {
     margin: 0,
     fontSize: 13,
-    fontWeight: 550,
+    fontWeight: 500,
     color: colors.fg,
   },
   count: {
@@ -169,7 +169,7 @@ const s = stylex.create({
   note: {
     margin: 0,
     marginTop: 2,
-    fontSize: 12.5,
+    fontSize: 13,
     lineHeight: 1.5,
     color: colors.fg2,
   },

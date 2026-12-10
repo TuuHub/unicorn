@@ -150,15 +150,15 @@ function SearchContent() {
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       {hit.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{hit.course}</span> : null}
                       {href && hit.external ? (
-                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 550 }}>
+                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500 }}>
                           {hit.title}
                         </a>
                       ) : href ? (
-                        <Link href={href} style={{ fontWeight: 550 }}>
+                        <Link href={href} style={{ fontWeight: 500 }}>
                           {hit.title}
                         </Link>
                       ) : (
-                        <span style={{ fontWeight: 550 }}>{hit.title}</span>
+                        <span style={{ fontWeight: 500 }}>{hit.title}</span>
                       )}
                     </div>
                     <div {...stylex.props(ui.muted, ui.small)}>

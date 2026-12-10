@@ -42,7 +42,7 @@ import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/da
 import { SPRING_GENTLE } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fx, radii } from "@/styles/tokens.stylex";
+import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { BoardSlot, WidgetId, WidgetSize } from "@/types";
 
@@ -56,48 +56,33 @@ const s = stylex.create({
       default: "repeat(12, minmax(0, 1fr))",
       [TABLET]: "minmax(0, 1fr)",
     },
-    gap: 14,
+    gap: 12,
     alignItems: "stretch",
   },
-  // Each widget is its own pane of glass, so its edge says where it starts and stops.
+  // Each widget is a frame: a grey tray with its title on it and a white inset for the content.
   widget: {
     position: "relative",
     minWidth: 0,
     display: "flex",
     flexDirection: "column",
-    paddingTop: 14,
-    paddingBottom: 12,
-    paddingLeft: {
-      default: 20,
-      [MOBILE]: 14,
-    },
-    paddingRight: {
-      default: 20,
-      [MOBILE]: 14,
-    },
+    padding: 6,
   },
   widgetEditing: {
-    paddingTop: 0,
-    paddingLeft: 0,
-    paddingRight: 0,
-    paddingBottom: 0,
     overflow: "hidden",
   },
   widgetEditingBody: {
-    paddingTop: 12,
-    paddingBottom: 12,
-    paddingLeft: 20,
-    paddingRight: 20,
-    maxHeight: 190,
+    display: "flex",
+    flexDirection: "column",
+    maxHeight: 180,
     overflow: "hidden",
-    maskImage: "linear-gradient(to bottom, black 55%, transparent)",
+    maskImage: "linear-gradient(to bottom, black 50%, transparent)",
   },
   // While another widget is dragged over this one, it lights up as the place the drop lands.
   widgetTarget: {
     outlineWidth: 2,
     outlineStyle: "solid",
     outlineColor: colors.brand,
-    outlineOffset: 3,
+    outlineOffset: 2,
   },
   widgetLifted: {
     opacity: 0.35,
@@ -172,7 +157,7 @@ const s = stylex.create({
     backgroundColor: colors.control,
   },
   calDow: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: 500,
     color: colors.muted,
     lineHeight: 1,
@@ -246,9 +231,10 @@ const s = stylex.create({
   rowTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 13,
-    lineHeight: "18px",
-    fontWeight: 500,
+    fontSize: 14,
+    lineHeight: "20px",
+    fontWeight: 400,
+    letterSpacing: "-0.006em",
     color: colors.fg,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -260,14 +246,14 @@ const s = stylex.create({
   },
   rowDue: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: 13,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
   rowDueLate: {
     color: colors.dangerText,
-    fontWeight: 540,
+    fontWeight: 500,
   },
   rowDueFaint: {
     color: colors.faint,
@@ -367,7 +353,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -390,20 +376,17 @@ const s = stylex.create({
     minWidth: 0,
   },
 
-  // Customize: every pane grows a bar that is its handle, its width and its way out.
+  // Customize: every frame grows a bar that is its handle, its width and its way out.
   editBar: {
     display: "flex",
     alignItems: "center",
     gap: 8,
     flexWrap: "wrap",
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 8,
-    paddingRight: 10,
-    backgroundColor: colors.control,
+    paddingBottom: 6,
+    marginBottom: 6,
     borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
+    borderBottomStyle: "dashed",
+    borderBottomColor: colors.border,
   },
   handle: {
     display: "inline-flex",
@@ -415,12 +398,13 @@ const s = stylex.create({
     borderWidth: 0,
     borderRadius: radii.sm,
     backgroundColor: {
-      default: "transparent",
-      ":hover": colors.controlHover,
+      default: colors.inset,
+      ":hover": colors.inset,
     },
+    boxShadow: colors.shadowCard,
     color: colors.fg,
     fontSize: 13,
-    fontWeight: 600,
+    fontWeight: 500,
     cursor: {
       default: "grab",
       ":active": "grabbing",
@@ -476,9 +460,9 @@ const s = stylex.create({
     paddingLeft: 16,
     paddingRight: 10,
     borderRadius: radii.lg,
-    backgroundColor: colors.brandSoft,
+    backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 13,
+    fontSize: 14,
   },
   editHintActions: {
     marginLeft: "auto",
@@ -487,11 +471,11 @@ const s = stylex.create({
     gap: 6,
   },
   tray: {
-    marginTop: 14,
-    paddingTop: 14,
-    paddingBottom: 14,
-    paddingLeft: 20,
-    paddingRight: 20,
+    marginTop: 12,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingLeft: 18,
+    paddingRight: 12,
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
@@ -499,8 +483,8 @@ const s = stylex.create({
   },
   trayLabel: {
     marginRight: 6,
-    fontSize: 13,
-    fontWeight: 600,
+    fontSize: 14,
+    fontWeight: 500,
     color: colors.fg,
   },
   dragChip: {
@@ -512,11 +496,10 @@ const s = stylex.create({
     paddingRight: 16,
     borderRadius: radii.lg,
     backgroundColor: colors.float,
-    backdropFilter: fx.blurFloat,
     boxShadow: colors.shadowFloat,
     color: colors.fg,
-    fontSize: 13.5,
-    fontWeight: 600,
+    fontSize: 14,
+    fontWeight: 500,
     cursor: "grabbing",
   },
   subLink: {
@@ -534,7 +517,7 @@ const s = stylex.create({
   },
   subLinkDanger: {
     color: colors.dangerText,
-    fontWeight: 550,
+    fontWeight: 500,
     textDecorationColor: colors.dangerSoft,
   },
   spin: {
@@ -581,7 +564,7 @@ function BoardWidget({
       data-size={slot.size}
       aria-label={title}
       {...stylex.props(
-        ui.pane,
+        ui.frame,
         s.widget,
         spanStyle,
         editing && s.widgetEditing,
@@ -782,7 +765,7 @@ export default function OverviewPage() {
               </div>
             </div>
 
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               <div {...stylex.props(s.calStrip)} role="group" aria-label="Next 7 days">
                 {sevenDays.map((d) => {
                   const active = selectedDay === d.key;
@@ -872,7 +855,7 @@ export default function OverviewPage() {
               />
             </div>
 
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               {inboxTab === "updates" ? (
                 list.length === 0 ? (
                   <div {...stylex.props(ui.empty)}>No recent updates.</div>
@@ -951,7 +934,7 @@ export default function OverviewPage() {
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               {unreadBriefs.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>All caught up.</div>
               ) : (
@@ -986,7 +969,7 @@ export default function OverviewPage() {
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               {marked.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>No grades yet.</div>
               ) : (
@@ -1020,7 +1003,7 @@ export default function OverviewPage() {
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody)} style={{ padding: 14 }}>
+            <div {...stylex.props(w.body)} style={{ padding: 14 }}>
               <ActivityChart days={data.activity.stats.daily7d} compact />
             </div>
           </>
@@ -1038,7 +1021,7 @@ export default function OverviewPage() {
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               {!user || user.items.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>Nothing saved yet.</div>
               ) : (
@@ -1066,7 +1049,7 @@ export default function OverviewPage() {
                 <ArrowUpRight size={12} />
               </Link>
             </div>
-            <div {...stylex.props(s.wBody)}>
+            <div {...stylex.props(w.body)}>
               {list.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>No agent calls yet.</div>
               ) : (
@@ -1217,7 +1200,7 @@ export default function OverviewPage() {
       </DndContext>
 
       {editing ? (
-        <div {...stylex.props(ui.pane, s.tray)}>
+        <div {...stylex.props(ui.frame, s.tray)}>
           <span {...stylex.props(s.trayLabel)}>Hidden widgets</span>
           {hiddenIds.length === 0 ? (
             <span {...stylex.props(ui.muted, ui.small)}>None. Every widget is on your Overview.</span>

@@ -1,22 +1,24 @@
 import * as stylex from "@stylexjs/stylex";
-import { colors, fonts, fx, radii } from "./tokens.stylex";
+import { colors, fonts, radii } from "./tokens.stylex";
 
 export const ui = stylex.create({
-  // A pane of glass: translucent fill, blurred backdrop, a lit top edge and a soft drop.
-  // Overview widgets and any block that stands on the wash by itself use it.
-  pane: {
+  // A frame is a grey tray. It holds a title row and one white inset, and nothing else.
+  frame: {
     minWidth: 0,
     borderRadius: radii.xl,
-    backgroundColor: colors.pane,
-    backgroundImage: colors.sheen,
-    backdropFilter: fx.blurPane,
-    boxShadow: `${colors.shadowPane}, inset 0 1px 0 ${colors.edge}`,
+    backgroundColor: colors.frame,
   },
-  // What floats above the page (menus, dialogs, toasts): denser glass, deeper shadow.
+  // The white sheet inside a frame; its radius is the frame's minus the 6px gap.
+  inset: {
+    minWidth: 0,
+    borderRadius: radii.lg,
+    backgroundColor: colors.inset,
+    boxShadow: colors.shadowCard,
+  },
+  // What floats above the page (menus, dialogs, toasts): the page colour and a deeper shadow.
   float: {
     backgroundColor: colors.float,
-    backdropFilter: fx.blurFloat,
-    boxShadow: `${colors.shadowFloat}, inset 0 1px 0 ${colors.edge}`,
+    boxShadow: colors.shadowFloat,
   },
   // Inside a sheet, a section is a heading, a hairline and its content. The sheet is the
   // container; sections do not get boxes of their own.
@@ -45,10 +47,10 @@ export const ui = stylex.create({
   },
   cardTitle: {
     margin: 0,
-    fontSize: 13.5,
-    lineHeight: "20px",
-    fontWeight: 560,
-    letterSpacing: "-0.008em",
+    fontSize: 15,
+    lineHeight: "22px",
+    fontWeight: 600,
+    letterSpacing: "-0.02em",
     color: colors.fg,
   },
   cardSub: {
@@ -64,17 +66,17 @@ export const ui = stylex.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    height: 30,
-    paddingLeft: 12,
-    paddingRight: 12,
+    height: 32,
+    paddingLeft: 13,
+    paddingRight: 13,
     borderWidth: 0,
-    borderRadius: radii.sm,
+    borderRadius: radii.md,
     backgroundColor: {
       default: colors.accent,
       ":hover": colors.accentHover,
     },
     color: colors.accentFg,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: 500,
     whiteSpace: "nowrap",
     cursor: "pointer",
@@ -91,13 +93,12 @@ export const ui = stylex.create({
       ":disabled": 0.5,
     },
   },
-  // A lit tile of glass: the standard button for anything that is not the page's one filled action.
+  // A grey chip: the standard button for anything that is not the page's one filled action.
   btnSecondary: {
     backgroundColor: {
-      default: colors.surface,
-      ":hover": colors.segActive,
+      default: colors.control,
+      ":hover": colors.controlHover,
     },
-    boxShadow: `${colors.shadowCard}, inset 0 1px 0 ${colors.edge}`,
     color: colors.fg,
   },
   btnGhost: {
@@ -121,7 +122,8 @@ export const ui = stylex.create({
     height: 28,
     paddingLeft: 10,
     paddingRight: 10,
-    fontSize: 12.5,
+    borderRadius: radii.sm,
+    fontSize: 13,
   },
   btnIcon: {
     width: 28,
@@ -139,7 +141,7 @@ export const ui = stylex.create({
     paddingLeft: 8,
     paddingRight: 8,
     borderRadius: radii.pill,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 500,
     lineHeight: 1,
     whiteSpace: "nowrap",
@@ -175,19 +177,19 @@ export const ui = stylex.create({
     color: colors.opalText,
   },
 
-  // Fields are wells pressed into the glass: a quiet fill, a ring that lights up on focus.
+  // Fields are white with a hairline; focus darkens the line and adds a soft ring.
   input: {
     width: "100%",
-    height: 32,
-    paddingLeft: 10,
-    paddingRight: 10,
+    height: 34,
+    paddingLeft: 11,
+    paddingRight: 11,
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: {
       default: colors.border,
       ":focus": colors.brand,
     },
-    borderRadius: radii.sm,
+    borderRadius: radii.md,
     backgroundColor: colors.surface,
     color: colors.fg,
     outline: "none",
@@ -219,7 +221,7 @@ export const ui = stylex.create({
       default: colors.border,
       ":focus": colors.brand,
     },
-    borderRadius: radii.sm,
+    borderRadius: radii.md,
     backgroundColor: colors.surface,
     color: colors.fg,
     outline: "none",
@@ -308,11 +310,10 @@ export const ui = stylex.create({
   progressFill: {
     display: "block",
     height: "100%",
-    backgroundImage: colors.iris,
+    backgroundColor: colors.fg,
     borderRadius: radii.pill,
   },
   progressFillDone: {
-    backgroundImage: "none",
     backgroundColor: colors.success,
   },
 
@@ -328,7 +329,7 @@ export const ui = stylex.create({
     backgroundColor: colors.surface2,
     color: colors.muted,
     fontFamily: fonts.sans,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: 500,
     borderWidth: 1,
     borderStyle: "solid",

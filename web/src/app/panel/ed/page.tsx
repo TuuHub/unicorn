@@ -29,7 +29,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     flexWrap: "wrap",
-    fontSize: 13.5,
+    fontSize: 14,
   },
   body: {
     whiteSpace: "pre-wrap",

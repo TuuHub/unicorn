@@ -99,7 +99,7 @@ const s = stylex.create({
   },
   srcName: {
     margin: 0,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: 600,
     color: colors.fg,
     lineHeight: "18px",
@@ -124,7 +124,7 @@ const s = stylex.create({
   },
   srcDesc: {
     margin: 0,
-    fontSize: 12.5,
+    fontSize: 13,
     lineHeight: "18px",
     color: colors.muted,
   },
@@ -202,7 +202,7 @@ const s = stylex.create({
   },
   hint: {
     margin: 0,
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: "16px",
     color: colors.muted,
   },
@@ -336,7 +336,7 @@ const s = stylex.create({
   },
   prefLabel: {
     fontSize: 13,
-    fontWeight: 540,
+    fontWeight: 500,
     color: colors.fg,
   },
   prefControl: {
@@ -355,7 +355,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
     color: colors.fg,
-    fontSize: 12.5,
+    fontSize: 13,
     outline: "none",
   },
   bandRow: {
@@ -679,7 +679,7 @@ function SettingsContent() {
                           <SourceDot hue={src.hue} size={8} />
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 13.5, fontWeight: 560 }}>{src.label}</div>
+                          <div style={{ fontSize: 14, fontWeight: 500 }}>{src.label}</div>
                           <div {...stylex.props(ui.muted, ui.small)}>{src.description}</div>
                         </div>
                         {src.shown ? (
@@ -708,7 +708,7 @@ function SettingsContent() {
                       <div {...stylex.props(s.catalogRow)} style={{ flexDirection: "column", alignItems: "stretch" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 560 }}>Custom source manifest</div>
+                            <div style={{ fontSize: 13, fontWeight: 500 }}>Custom source manifest</div>
                             <div {...stylex.props(ui.muted, ui.small)}>Add an RSS feed, HTTPS JSON endpoint, or MCP tool manifest.</div>
                           </div>
                         </div>

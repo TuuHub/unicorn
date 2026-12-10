@@ -214,8 +214,15 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
 .bare>.brand{margin:0 0 24px -8px}
 .bare .sub{margin-bottom:24px}
-.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh}
-.door-night{position:relative;overflow:hidden;background:#030304;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;min-height:100vh;min-height:100dvh;isolation:isolate}
+/* The door: the horn hangs in a black figure, like a picture in a frame, and the form sits beside
+   it on the plain page. Ink on white (or white on near-black), no tinted backgrounds; the only
+   colour on the page is the artwork. */
+.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh;background:var(--bg);
+--bg:#fff;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.12);--separator:rgb(0 0 0/.07);
+--accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);
+--paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted)}
+@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#141414;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.13);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c}}
+.door-night{position:relative;overflow:hidden;margin:12px;border-radius:22px;background:#030304;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;min-height:calc(100vh - 24px);min-height:calc(100dvh - 24px);isolation:isolate;box-shadow:0 1px 2px rgb(0 0 0/.06),0 18px 40px -18px rgb(0 0 0/.35)}
 .door-night canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 1.4s cubic-bezier(.32,.72,0,1);cursor:grab;touch-action:pan-y;z-index:-2}
 .door-night canvas:active{cursor:grabbing}
 .door-night.is-live canvas{opacity:1}
@@ -224,16 +231,23 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .horn-mark{width:min(52%,300px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:18px clamp(24px,4vw,40px) 22px;color:rgb(255 255 255/.42);font-size:12.5px}
-.door-foot a{color:rgb(255 255 255/.62);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
+.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:18px 24px 20px;color:rgb(255 255 255/.5);font-size:13px}
+.door-foot a{color:rgb(255 255 255/.7);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
 .door-foot a:hover{color:#fff}
 .door-foot .i{width:13px;height:13px}
 .door-links{display:inline-flex;gap:16px}
-.door-form{display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px)}
-.door-form>.inner{width:100%;max-width:380px;margin:0 auto}
-.door-form h1{font-size:24px;line-height:32px}
-.door-form .sub{margin-bottom:24px}
-@media (max-width:900px){.door{display:block}.door-night{min-height:min(52vh,460px)}}
+.door-form{display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px);color:var(--fg)}
+.door-form>.inner{width:100%;max-width:400px;margin:0 auto}
+.door-form h1{font-size:clamp(36px,3.6vw,48px);line-height:1.02;font-weight:600;letter-spacing:-.045em}
+.door-form .sub{margin:14px 0 32px;font-size:16px;line-height:25px;color:var(--muted)}
+.door-form label.field{font-size:14px;font-weight:500;margin-bottom:8px}
+.door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:44px;padding:0 14px;border-radius:10px;font-size:15px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
+.door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
+.door-form .hint{color:var(--muted)}
+.door-form code{background:var(--default);color:var(--fg-2)}
+.door-form button,.door-form .button{border-radius:10px}
+.door-form button.lg,.door-form .button.lg{height:44px;font-size:15px;font-weight:500}
+@media (max-width:900px){.door{display:block}.door-night{margin:10px;min-height:min(42vh,360px);border-radius:20px}.door-form{padding:28px 20px 36px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}

@@ -36,8 +36,13 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 13.5,
+    fontSize: 14,
     outline: "none",
+  },
+  // The counts give way to the search field on a phone.
+  searchMeta: {
+    whiteSpace: "nowrap",
+    display: { default: "inline", "@media (max-width: 560px)": "none" },
   },
   layout: {
     display: "grid",
@@ -103,7 +108,7 @@ const s = stylex.create({
   },
   entryStale: {},
   entryText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: "20px",
     color: colors.fg,
     whiteSpace: "pre-wrap",
@@ -146,7 +151,7 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 4,
     paddingBottom: 6,
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.faint,
   },
   topicHead: {
@@ -163,7 +168,7 @@ const s = stylex.create({
   topicTitle: {
     margin: 0,
     fontSize: 13,
-    fontWeight: 550,
+    fontWeight: 500,
     color: colors.fg,
     flexShrink: 0,
   },
@@ -195,7 +200,7 @@ const s = stylex.create({
     flexWrap: "wrap",
     paddingTop: 8,
     paddingBottom: 10,
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.muted,
   },
   meta: {
@@ -294,7 +299,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: "20px",
     outline: "none",
     resize: "none",
@@ -304,7 +309,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 12.5,
+    fontSize: 13,
   },
   fieldInput: {
     height: 26,
@@ -314,7 +319,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 12.5,
+    fontSize: 13,
     fontVariantNumeric: "tabular-nums",
   },
   pastList: {
@@ -360,12 +365,12 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
   },
   importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
   importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
-  importanceHint: { fontSize: 11.5, color: colors.muted },
+  importanceHint: { fontSize: 12, color: colors.muted },
   linked: {
     backgroundColor: colors.surface2,
   },
@@ -1150,7 +1155,7 @@ export default function MemoryPage() {
             <X size={14} />
           </button>
         ) : null}
-        <span {...stylex.props(ui.muted, ui.small, ui.tabular)} style={{ whiteSpace: "nowrap" }}>
+        <span {...stylex.props(ui.muted, ui.small, ui.tabular, s.searchMeta)}>
           {entryCount} entr{entryCount === 1 ? "y" : "ies"}
           {memory.atStart !== undefined && atStartCount < entryCount ? (
             <span title="Agents start every session with these. They find the rest by searching memory."> · {atStartCount} seen at session start</span>
@@ -1211,7 +1216,7 @@ export default function MemoryPage() {
                       <span {...stylex.props(s.scoreBar)}>
                         <span style={{ display: "block", height: "100%", width: `${pct}%`, backgroundColor: "currentColor", borderRadius: 3 }} />
                       </span>
-                      <strong style={{ fontSize: 12.5, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
+                      <strong style={{ fontSize: 13, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
                     </div>
                   </div>
                 );

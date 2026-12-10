@@ -26,15 +26,11 @@ import { SPRING_SNAPPY } from "@/lib/motion";
 import { shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
-import { colors, fx, radii } from "@/styles/tokens.stylex";
+import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 import { BrandBadge, Wordmark } from "./BrandMark";
 
 const MOBILE = "@media (max-width: 780px)";
-
-// Fine film grain, so the glass reads as a material and the gradients never band.
-const GRAIN =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E\")";
 
 const s = stylex.create({
   root: {
@@ -42,7 +38,7 @@ const s = stylex.create({
     isolation: "isolate",
     display: "grid",
     gridTemplateColumns: {
-      default: "232px minmax(0, 1fr)",
+      default: "252px minmax(0, 1fr)",
       [MOBILE]: "minmax(0, 1fr)",
     },
     // On a phone the bar is its own row and must not share a short page's spare height.
@@ -54,43 +50,26 @@ const s = stylex.create({
     backgroundColor: colors.bg,
     color: colors.fg,
   },
-  // The wash behind every pane: fixed, so glass slides over it as the page scrolls.
-  aurora: {
-    position: "fixed",
-    inset: 0,
-    zIndex: -2,
-    pointerEvents: "none",
-    backgroundImage: colors.aurora,
-  },
-  grain: {
-    position: "fixed",
-    inset: 0,
-    zIndex: -1,
-    pointerEvents: "none",
-    backgroundImage: GRAIN,
-    opacity: colors.grain,
-    mixBlendMode: "overlay",
-  },
   sidebar: {
     position: "sticky",
     top: {
-      default: 10,
+      default: 12,
       [MOBILE]: 0,
     },
     height: {
-      default: "calc(100dvh - 20px)",
+      default: "calc(100dvh - 24px)",
       [MOBILE]: "auto",
     },
     marginTop: {
-      default: 10,
+      default: 12,
       [MOBILE]: 0,
     },
     marginBottom: {
-      default: 10,
+      default: 12,
       [MOBILE]: 0,
     },
     marginLeft: {
-      default: 10,
+      default: 12,
       [MOBILE]: 0,
     },
     zIndex: 30,
@@ -135,14 +114,13 @@ const s = stylex.create({
       default: colors.rail,
       [MOBILE]: colors.glassBar,
     },
-    backgroundImage: {
-      default: colors.sheen,
-      [MOBILE]: "none",
+    backdropFilter: {
+      default: "none",
+      [MOBILE]: "blur(14px)",
     },
-    backdropFilter: fx.blurRail,
     boxShadow: {
-      default: `${colors.shadowPane}, inset 0 1px 0 ${colors.edge}`,
-      [MOBILE]: `0 1px 0 ${colors.border}`,
+      default: colors.shadowPane,
+      [MOBILE]: `0 1px 0 ${colors.separator}`,
     },
   },
   brandRow: {
@@ -166,7 +144,7 @@ const s = stylex.create({
     flex: 1,
   },
   brandTag: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: 500,
     color: colors.muted,
     backgroundColor: colors.control,
@@ -183,11 +161,11 @@ const s = stylex.create({
     },
     alignItems: "center",
     gap: 7,
-    height: 32,
-    marginTop: 4,
-    marginBottom: 6,
-    paddingLeft: 9,
-    paddingRight: 6,
+    height: 34,
+    marginTop: 6,
+    marginBottom: 8,
+    paddingLeft: 10,
+    paddingRight: 7,
     borderWidth: 0,
     borderRadius: radii.md,
     backgroundColor: {
@@ -195,7 +173,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.muted,
-    fontSize: 12.5,
+    fontSize: 14,
     cursor: "pointer",
     textAlign: "left",
     transitionProperty: "background-color, color",
@@ -241,14 +219,13 @@ const s = stylex.create({
       default: "block",
       [MOBILE]: "none",
     },
-    marginTop: 16,
+    marginTop: 18,
     marginBottom: 4,
-    marginLeft: 9,
-    marginRight: 9,
-    fontSize: 11,
-    fontWeight: 500,
-    letterSpacing: "0.01em",
-    color: colors.muted,
+    marginLeft: 10,
+    marginRight: 10,
+    fontSize: 12,
+    fontWeight: 400,
+    color: colors.faint,
   },
   navGroupFirst: {
     marginTop: 2,
@@ -257,21 +234,19 @@ const s = stylex.create({
     position: "relative",
     display: "flex",
     alignItems: "center",
-    gap: 9,
-    height: 30,
-    paddingLeft: 9,
-    paddingRight: 9,
+    gap: 10,
+    height: 32,
+    paddingLeft: 10,
+    paddingRight: 10,
     borderRadius: radii.md,
     color: {
-      default: colors.fg2,
+      default: colors.muted,
       ":hover": colors.fg,
     },
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.control,
-    },
-    fontSize: 13,
-    fontWeight: 450,
+    backgroundColor: "transparent",
+    fontSize: 14,
+    fontWeight: 400,
+    letterSpacing: "-0.006em",
     whiteSpace: "nowrap",
     flexShrink: 0,
     transitionProperty: "color, background-color",
@@ -280,30 +255,29 @@ const s = stylex.create({
   },
   navItemActive: {
     color: colors.fg,
-    fontWeight: 550,
-    backgroundColor: "transparent",
+    fontWeight: 500,
   },
-  // The page you are on is a lit tile of glass on the rail.
+  // The page you are on: a grey tile that slides between items.
   navPill: {
     position: "absolute",
     inset: 0,
     borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    boxShadow: `${colors.shadowCard}, inset 0 1px 0 ${colors.edge}`,
+    backgroundColor: colors.control,
     zIndex: -1,
   },
   navIcon: {
     display: "grid",
     placeItems: "center",
-    color: colors.muted,
+    color: "inherit",
+    opacity: 0.8,
     flexShrink: 0,
   },
   navIconActive: {
-    color: colors.brand,
+    opacity: 1,
   },
   navCount: {
     marginLeft: "auto",
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 500,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
@@ -339,11 +313,11 @@ const s = stylex.create({
   footLink: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
     width: "100%",
-    height: 30,
-    paddingLeft: 9,
-    paddingRight: 9,
+    height: 32,
+    paddingLeft: 10,
+    paddingRight: 10,
     borderWidth: 0,
     borderRadius: radii.md,
     backgroundColor: {
@@ -354,7 +328,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     textAlign: "left",
   },
@@ -406,8 +380,8 @@ const s = stylex.create({
     maxWidth: 1280,
   },
 
-  // The page header sits straight on the wash: a title you can read from across the room,
-  // one line saying what the page is, and the page's actions at the trailing edge.
+  // The page header sits straight on the page: a large, tight title, one line saying what the
+  // page is, and the page's actions at the trailing edge.
   pageHead: {
     display: "flex",
     alignItems: "flex-end",
@@ -416,12 +390,12 @@ const s = stylex.create({
     flexWrap: "wrap",
     minHeight: 64,
     paddingTop: {
-      default: 16,
-      [MOBILE]: 12,
+      default: 22,
+      [MOBILE]: 14,
     },
     paddingBottom: {
-      default: 18,
-      [MOBILE]: 12,
+      default: 20,
+      [MOBILE]: 14,
     },
     paddingLeft: 4,
     paddingRight: 4,
@@ -435,18 +409,21 @@ const s = stylex.create({
   topTitle: {
     margin: 0,
     fontSize: {
-      default: 24,
-      [MOBILE]: 21,
+      default: 28,
+      [MOBILE]: 24,
     },
-    lineHeight: "30px",
-    fontWeight: 620,
-    letterSpacing: "-0.024em",
+    lineHeight: {
+      default: "34px",
+      [MOBILE]: "30px",
+    },
+    fontWeight: 600,
+    letterSpacing: "-0.04em",
     color: colors.fg,
   },
   topSub: {
     margin: 0,
-    fontSize: 13,
-    lineHeight: "19px",
+    fontSize: 14,
+    lineHeight: "21px",
     color: colors.muted,
   },
   topActions: {
@@ -455,16 +432,15 @@ const s = stylex.create({
     gap: 8,
     flexWrap: "wrap",
   },
-  // One sheet of glass holds a page's content. Overview lays out its own panes instead.
+  // One white panel, lifted by a soft shadow, holds a page's content. Overview lays out its
+  // own frames instead.
   sheet: {
     borderRadius: {
       default: radii.xl,
       [MOBILE]: radii.lg,
     },
     backgroundColor: colors.sheet,
-    backgroundImage: colors.sheen,
-    backdropFilter: fx.blurPane,
-    boxShadow: `${colors.shadowPane}, inset 0 1px 0 ${colors.edge}`,
+    boxShadow: colors.shadowPane,
     paddingTop: {
       default: 22,
       [MOBILE]: 14,
@@ -527,7 +503,7 @@ function SyncStatus() {
     <Link href="/panel/settings/" title={detail} {...stylex.props(s.footLink)}>
       <span aria-hidden {...stylex.props(s.syncDot, tone)} />
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 11.5, opacity: 0.8 }}>Hourly off</span> : null}
+      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 12, opacity: 0.8 }}>Hourly off</span> : null}
     </Link>
   );
 }
@@ -596,8 +572,6 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
   return (
     <MotionConfig reducedMotion="user">
       <div {...stylex.props(themeClass, s.root)}>
-        <div aria-hidden="true" {...stylex.props(s.aurora)} />
-        <div aria-hidden="true" {...stylex.props(s.grain)} />
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
             <BrandBadge size={20} />
@@ -703,7 +677,7 @@ export function PageFrame({
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;
   wide?: boolean;
-  /** The page lays out its own panes of glass (Overview); skip the shared sheet. */
+  /** The page lays out its own frames (Overview); skip the shared sheet. */
   bare?: boolean;
   hero?: boolean;
   borderless?: boolean;

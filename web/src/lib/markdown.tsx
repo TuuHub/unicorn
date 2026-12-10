@@ -35,7 +35,7 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 12.5,
+    fontSize: 13,
     backgroundColor: colors.control,
     borderRadius: 6,
     paddingTop: 1,

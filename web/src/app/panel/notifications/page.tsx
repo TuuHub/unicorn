@@ -249,7 +249,7 @@ export default function NotificationsPage() {
                     <h2 {...stylex.props(ui.cardTitle)}>{ch.name}</h2>
                     <p {...stylex.props(ui.cardSub)}>{ch.blurb}</p>
                   </div>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, whiteSpace: "nowrap" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, whiteSpace: "nowrap" }}>
                     <span
                       {...stylex.props(s.statusDot)}
                       style={{
@@ -363,7 +363,7 @@ export default function NotificationsPage() {
               ).map(([key, title, desc], idx) => (
                 <div key={key} onClick={() => setPrefs((p) => (p ? { ...p, [key]: !p[key] } : p))} {...stylex.props(s.toggleRow, idx === 0 && s.toggleRowFirst)}>
                   <div>
-                    <div style={{ fontWeight: 500, fontSize: 13.5 }}>{title}</div>
+                    <div style={{ fontWeight: 500, fontSize: 14 }}>{title}</div>
                     <div {...stylex.props(ui.muted, ui.small)}>{desc}</div>
                   </div>
                   <div onClick={(e) => e.stopPropagation()}>
@@ -466,7 +466,7 @@ export default function NotificationsPage() {
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 500, fontSize: 13.5 }}>{msg.title}</div>
+                      <div style={{ fontWeight: 500, fontSize: 14 }}>{msg.title}</div>
                       <div {...stylex.props(ui.muted, ui.small)}>
                         {msg.channel} · {relativeTime(msg.sent_at ?? msg.created_at, nowMs)}
                       </div>

@@ -85,7 +85,7 @@ const s = stylex.create({
   dotRead: { backgroundColor: "transparent" },
   itemTitle: { fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   itemTitleRead: { fontWeight: 400, color: colors.fg2 },
-  itemTime: { fontSize: 11.5, color: colors.muted, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
+  itemTime: { fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
   itemKind: { gridColumn: "2 / 4", fontSize: 12, color: colors.muted, marginTop: 1 },
   reader: { minWidth: 0 },
   readerHead: {
@@ -103,7 +103,7 @@ const s = stylex.create({
     borderBottomColor: colors.separator,
   },
   readerTitle: { margin: 0, fontSize: 17, lineHeight: "24px", fontWeight: 600, letterSpacing: "-0.012em", color: colors.fg, textWrap: "balance" },
-  readerMeta: { marginTop: 3, marginBottom: 0, fontSize: 12.5, color: colors.muted },
+  readerMeta: { marginTop: 3, marginBottom: 0, fontSize: 13, color: colors.muted },
   readerTools: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 },
   // Reading measure: a brief is prose, so it gets a line length made for reading.
   readerBody: {

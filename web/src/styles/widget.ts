@@ -1,5 +1,5 @@
 import * as stylex from "@stylexjs/stylex";
-import { colors } from "./tokens.stylex";
+import { colors, radii } from "./tokens.stylex";
 
 /** The header strip every Overview widget shares, so a widget that lives in its own file still lines up. */
 export const widget = stylex.create({
@@ -13,14 +13,30 @@ export const widget = stylex.create({
     opacity: 0.45,
     pointerEvents: "none",
   },
-  // Inside a pane the edge is the container, so the header needs no rule under it.
+  // The title row sits on the frame's grey tray; the content sits in the white inset below it.
   head: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    minHeight: 32,
-    marginBottom: 4,
+    minHeight: 40,
+    paddingTop: 2,
+    paddingBottom: 4,
+    paddingLeft: 12,
+    paddingRight: 4,
+  },
+  body: {
+    flex: 1,
+    display: "flex",
+    flexDirection: "column",
+    minWidth: 0,
+    paddingTop: 4,
+    paddingBottom: 6,
+    paddingLeft: 14,
+    paddingRight: 14,
+    borderRadius: radii.lg,
+    backgroundColor: colors.inset,
+    boxShadow: colors.shadowCard,
   },
   titleRow: {
     display: "flex",
@@ -32,12 +48,12 @@ export const widget = stylex.create({
     margin: 0,
     fontSize: 14,
     lineHeight: "20px",
-    fontWeight: 620,
-    letterSpacing: "-0.012em",
+    fontWeight: 500,
+    letterSpacing: "-0.011em",
     color: colors.fg,
   },
   meta: {
-    fontSize: 12,
+    fontSize: 13,
     color: colors.muted,
     whiteSpace: "nowrap",
     overflow: "hidden",

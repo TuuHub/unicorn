@@ -47,7 +47,7 @@ const s = stylex.create({
     },
   },
   when: {
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.muted,
     textAlign: {
       default: "right",

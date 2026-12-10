@@ -46,7 +46,7 @@ const s = stylex.create({
     marginBottom: 2,
     paddingBottom: 6,
     fontSize: 12,
-    fontWeight: 560,
+    fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
@@ -85,7 +85,7 @@ const s = stylex.create({
   what: {
     width: 132,
     flexShrink: 0,
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.fg2,
     whiteSpace: "nowrap",
     overflow: "hidden",

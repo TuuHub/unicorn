@@ -97,8 +97,8 @@ export function EventGlyph({ type, size = 14 }: { type: string; size?: number })
     return (
       <svg width={size} height={size} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }} role="img" aria-label={label}>
         <title>{label}</title>
-        <rect x="2.2" y="2.8" width="11.6" height="9" rx="2.4" stroke="#5e6ad2" strokeWidth="1.35" fill="rgba(94,106,210,0.08)" />
-        <path d="M5.2 6.5h5.6M5.2 9h3.4" stroke="#5e6ad2" strokeWidth="1.3" strokeLinecap="round" />
+        <rect x="2.2" y="2.8" width="11.6" height="9" rx="2.4" stroke="currentColor" strokeWidth="1.35" fill="none" />
+        <path d="M5.2 6.5h5.6M5.2 9h3.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
       </svg>
     );
   }
@@ -106,7 +106,7 @@ export function EventGlyph({ type, size = 14 }: { type: string; size?: number })
     return (
       <svg width={size} height={size} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }} role="img" aria-label={label}>
         <title>{label}</title>
-        <path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z" stroke="#5e6ad2" strokeWidth="1.35" strokeLinejoin="round" fill="rgba(94,106,210,0.10)" />
+        <path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" fill="none" />
       </svg>
     );
   }

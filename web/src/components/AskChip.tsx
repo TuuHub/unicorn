@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Sparkles } from "lucide-react";
 import { ClientLogo } from "@/components/BrandMark";
 import { EASE_OUT } from "@/lib/motion";
-import { colors, fx, radii } from "@/styles/tokens.stylex";
+import { colors, radii } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   wrap: {
@@ -25,13 +25,12 @@ const s = stylex.create({
     borderWidth: 0,
     borderRadius: radii.sm,
     backgroundColor: {
-      default: colors.surface,
-      ":hover": colors.segActive,
+      default: colors.control,
+      ":hover": colors.controlHover,
     },
-    boxShadow: `${colors.shadowCard}, inset 0 1px 0 ${colors.edge}`,
     color: colors.fg2,
     fontSize: 12,
-    fontWeight: 480,
+    fontWeight: 500,
     cursor: "pointer",
     maxWidth: "100%",
     transitionProperty: "background-color, border-color, color, transform",
@@ -42,7 +41,7 @@ const s = stylex.create({
     },
   },
   triggerOpen: {
-    backgroundColor: colors.segActive,
+    backgroundColor: colors.controlHover,
     color: colors.fg,
   },
   label: {
@@ -59,7 +58,6 @@ const s = stylex.create({
     padding: 4,
     borderRadius: radii.md,
     backgroundColor: colors.float,
-    backdropFilter: fx.blurFloat,
     boxShadow: colors.shadowFloat,
     display: "flex",
     flexDirection: "column",
@@ -80,7 +78,7 @@ const s = stylex.create({
       ":hover": colors.control,
     },
     color: colors.fg,
-    fontSize: 12.5,
+    fontSize: 13,
     textAlign: "left",
     cursor: "pointer",
     transitionProperty: "background-color",

@@ -23,7 +23,7 @@ const NARROW = "@media (max-width: 760px)";
 const s = stylex.create({
   mutedRange: {
     color: colors.muted,
-    fontWeight: 450,
+    fontWeight: 400,
     marginLeft: 6,
   },
   // Every plan stays one click away above the page instead of in a side rail.
@@ -47,7 +47,7 @@ const s = stylex.create({
     borderColor: colors.border,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg2,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     whiteSpace: "nowrap",
     transitionProperty: "background-color, border-color",
@@ -111,7 +111,7 @@ const s = stylex.create({
     marginTop: 20,
     marginBottom: 2,
     fontSize: 12,
-    fontWeight: 560,
+    fontWeight: 500,
     color: colors.muted,
   },
   groupHeadingFirst: { marginTop: 8 },
@@ -156,7 +156,7 @@ const s = stylex.create({
   taskText: {
     flex: 1,
     minWidth: 0,
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: "20px",
     color: colors.fg,
     overflowWrap: "anywhere",
@@ -181,7 +181,7 @@ const s = stylex.create({
   },
   doingTag: {
     marginLeft: 8,
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.warningText,
     lineHeight: "20px",
   },
@@ -245,14 +245,14 @@ const s = stylex.create({
     paddingRight: 8,
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
-    fontSize: 12.5,
+    fontSize: 13,
     lineHeight: "17px",
   },
   cellMeta: {
     display: "block",
     marginTop: 2,
     fontFamily: fonts.mono,
-    fontSize: 10.5,
+    fontSize: 11,
     color: colors.muted,
   },
   anytime: {
@@ -410,7 +410,7 @@ function WeekCell({ plan, task, landed, onLanded }: { plan: SerializedPlan; task
       >
         <StatusGlyph status={shown} pop={finishing} />
       </button>
-      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)} style={{ fontSize: 12.5, lineHeight: "17px" }}>
+      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)} style={{ fontSize: 13, lineHeight: "17px" }}>
         {task.label}
         {task.course ? <span {...stylex.props(s.cellMeta)}>{task.course}</span> : null}
       </span>

@@ -28,7 +28,7 @@ import {
 import { EASE_OUT } from "@/lib/motion";
 import { formatWeekRange, internalHref, labelForIsoWeek } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
-import { colors, fx, radii } from "@/styles/tokens.stylex";
+import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 
 const s = stylex.create({
@@ -53,7 +53,6 @@ const s = stylex.create({
     flexDirection: "column",
     borderRadius: radii.xl,
     backgroundColor: colors.float,
-    backdropFilter: fx.blurFloat,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
     overflow: "hidden",
@@ -94,7 +93,7 @@ const s = stylex.create({
     paddingBottom: 4,
     paddingLeft: 10,
     paddingRight: 10,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -110,7 +109,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 13.5,
+    fontSize: 14,
     textAlign: "left",
     cursor: "pointer",
     transitionProperty: "background-color",
@@ -195,10 +194,9 @@ const s = stylex.create({
     paddingRight: 12,
     borderRadius: radii.pill,
     backgroundColor: colors.float,
-    backdropFilter: fx.blurFloat,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: 500,
   },
   iconMuted: {

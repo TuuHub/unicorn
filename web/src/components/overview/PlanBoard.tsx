@@ -87,24 +87,28 @@ const s = stylex.create({
     // Three columns when the widget is wide enough, stacked when it is not; no breakpoint to keep in sync.
     gridTemplateColumns: "repeat(auto-fit, minmax(224px, 1fr))",
     alignItems: "stretch",
-    gap: 10,
-    padding: 12,
+    gap: 6,
   },
+  // Each column is its own white inset on the widget's grey tray.
   column: {
     display: "flex",
     flexDirection: "column",
-    gap: 6,
+    gap: 4,
     minWidth: 0,
     minHeight: 168,
+    paddingTop: 10,
     paddingBottom: 8,
-    borderRadius: radii.md,
-    backgroundColor: "transparent",
-    transitionProperty: "background-color",
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderRadius: radii.lg,
+    backgroundColor: colors.inset,
+    boxShadow: colors.shadowCard,
+    transitionProperty: "box-shadow",
     transitionDuration: "150ms",
   },
-  // While a card is over a column, the column shows faintly where it will land.
+  // While a card is over a column, the column's edge darkens to show where it will land.
   columnOver: {
-    backgroundColor: colors.control,
+    boxShadow: `0 0 0 1.5px ${colors.fg}`,
   },
   columnHead: {
     display: "flex",
@@ -119,13 +123,13 @@ const s = stylex.create({
   },
   columnTitle: {
     margin: 0,
-    fontSize: 12.5,
-    fontWeight: 560,
+    fontSize: 13,
+    fontWeight: 500,
     color: colors.fg,
   },
   count: {
     fontFamily: fonts.mono,
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -217,7 +221,7 @@ const s = stylex.create({
     gap: 6,
     marginTop: 3,
     marginBottom: 0,
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -467,7 +471,7 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
         </Link>
       </div>
       {!plan ? (
-        <div {...stylex.props(s.empty)}>
+        <div {...stylex.props(widget.body, s.empty)}>
           <p {...stylex.props(s.emptyText)}>No plan for this week yet. Ask your agent to write one from your deadlines.</p>
           <AskChip align="center" line="Plan my week." />
         </div>

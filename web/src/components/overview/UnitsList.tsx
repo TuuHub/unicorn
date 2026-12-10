@@ -65,7 +65,7 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
@@ -99,7 +99,7 @@ const s = stylex.create({
   avg: {
     textAlign: "right",
     whiteSpace: "nowrap",
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -131,7 +131,7 @@ const s = stylex.create({
   sectionTitle: {
     marginTop: 0,
     marginBottom: 6,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -221,6 +221,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
         </Link>
       </div>
 
+      <div {...stylex.props(widget.body)}>
       {data.units.length === 0 ? (
         <p {...stylex.props(s.empty)}>Your units appear after the first sync.</p>
       ) : (
@@ -324,6 +325,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
           })}
         </Accordion.Root>
       )}
+      </div>
     </div>
   );
 }

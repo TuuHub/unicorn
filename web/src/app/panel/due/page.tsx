@@ -34,7 +34,7 @@ const s = stylex.create({
     paddingBottom: 6,
     marginBottom: 2,
     fontSize: 12,
-    fontWeight: 560,
+    fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
@@ -119,7 +119,7 @@ const s = stylex.create({
     flexShrink: 0,
   },
   rel: {
-    fontSize: 12.5,
+    fontSize: 13,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -158,7 +158,7 @@ const s = stylex.create({
       ":hover": colors.fg,
     },
     fontSize: 12,
-    fontWeight: 560,
+    fontWeight: 500,
     cursor: "pointer",
   },
   chevron: {

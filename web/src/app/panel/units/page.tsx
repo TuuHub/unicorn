@@ -25,7 +25,7 @@ const s = stylex.create({
     width: "100%",
     borderCollapse: "separate",
     borderSpacing: 0,
-    fontSize: 13.5,
+    fontSize: 14,
   },
   th: {
     textAlign: "left",
@@ -138,7 +138,7 @@ const s = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: colors.border,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 500,
   },
 });
