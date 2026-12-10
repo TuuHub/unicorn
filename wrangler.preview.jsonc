@@ -1,0 +1,78 @@
+// The panel preview: the branch under review, on the demo's data. It shares the demo's D1 and KV
+// because the free D1 plan allows 100,000 row writes a day across the account and every demo
+// database reseeds ~4,800 rows a day; a second database would double that. Both Workers reseed
+// it when the semester is a day old, whichever runs first. Deployed by
+// .github/workflows/preview.yml, or by hand: npm run web:build && wrangler deploy -c wrangler.preview.jsonc
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "unicorn-preview",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-12",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/*",
+      "!/_next/static/*",
+      "!/icon.svg",
+      "!/panel/*.txt",
+      "!/panel/*/*.txt"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCHEDULER",
+        "class_name": "Scheduler"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Scheduler"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "AgentSession"
+      ]
+    },
+    {
+      "tag": "v3",
+      "deleted_classes": [
+        "AgentSession"
+      ]
+    }
+  ],
+  "vars": {
+    "MOODLE_BASE_URL": "https://learning.monash.edu",
+    "UNICORN_DEMO": "1"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "1efdc075859b4bd39a9bbea3af20cab1"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "unicorn-demo",
+      "database_id": "31e270de-720d-4298-9ef9-a443fbfae8a0",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+name: preview
+
+# Deploys the panel preview (Worker unicorn-preview, wrangler.preview.jsonc) so it stays up
+# without a dev machine or a tunnel. It needs the repository secrets CLOUDFLARE_API_TOKEN
+# (Workers Scripts edit) and CLOUDFLARE_ACCOUNT_ID; without them the job says so and stops.
+#
+# The preview runs on the demo's D1 and KV. It does not apply migrations: that database also
+# serves the demo, so a schema change there is applied by hand
+# (wrangler d1 migrations apply unicorn-demo --remote -c wrangler.demo.jsonc).
+
+on:
+  push:
+    branches: [claude/project-thread-vpo3da]
+    paths-ignore: ["**.md", "evals/**", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check for the Cloudflare secrets
+        id: secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID under Settings → Secrets and variables → Actions to deploy the preview."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci && npm --prefix web ci
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm run web:build
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Deploy
+        run: npx wrangler deploy -c wrangler.preview.jsonc
