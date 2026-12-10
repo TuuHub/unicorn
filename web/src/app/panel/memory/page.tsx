@@ -854,6 +854,13 @@ function MemoryEntryRow({
     );
   }
   if (item.expiresAt) parts.push(<span key="e">Until {dayMonth(item.expiresAt)}</span>);
+  if (item.inSnapshot === false) {
+    parts.push(
+      <span key="s" title="Too many notes to show every agent at the start of a session. Agents find this one when they search memory.">
+        Found by search
+      </span>,
+    );
+  }
   if (item.useCount > 0) parts.push(<span key="u" title="Times an agent's search surfaced it">Used {item.useCount}×</span>);
   if (history > 1) {
     parts.push(
@@ -988,6 +995,7 @@ export default function MemoryPage() {
   const { memory } = data;
   // Count what the topics below show. TERM lines are the unit headings, not entries.
   const entryCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.length, 0);
+  const atStartCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.filter((i) => i.inSnapshot !== false).length, 0);
   const shownChanges = showAllChanges ? memory.changes : memory.changes.slice(0, 6);
 
   return (
@@ -1014,6 +1022,9 @@ export default function MemoryPage() {
         ) : null}
         <span {...stylex.props(ui.muted, ui.small, ui.tabular)} style={{ whiteSpace: "nowrap" }}>
           {entryCount} entr{entryCount === 1 ? "y" : "ies"}
+          {memory.atStart !== undefined && atStartCount < entryCount ? (
+            <span title="Agents start every session with these. They find the rest by searching memory."> · {atStartCount} seen at session start</span>
+          ) : null}
         </span>
         {memory.stale ? (
           <button

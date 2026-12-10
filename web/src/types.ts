@@ -148,6 +148,8 @@ export interface MemoryItemView {
   author: string;
   actor: string | null;
   stale: { at: string; title: string; type: string } | null;
+  /** In the snapshot agents read when a session starts; false means only memory search finds it. */
+  inSnapshot?: boolean;
 }
 
 export interface MemoryStoreView {
@@ -180,6 +182,8 @@ export interface MemoryState {
   changes: MemoryChangeView[];
   total: number;
   stale: number;
+  /** Entries every new agent session starts with. */
+  atStart?: number;
 }
 
 export interface PlaybookView {

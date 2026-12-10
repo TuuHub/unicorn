@@ -381,7 +381,9 @@ async function applyFromPanel(
       const sideHtml = renderChanges(changes, csrf, now);
       const total = views.reduce((sum, view) => sum + view.items.length, 0);
       const stale = views.reduce((sum, view) => sum + view.items.filter((item) => item.stale).length, 0);
-      const memory = buildStructuredMemory(views, changes, now);
+      const upcoming = await runtime.repo.upcoming({ days: 7, includeOverdue: false, now }).catch(() => []);
+      const focus = [...new Set(upcoming.map((item) => item.course).filter((code): code is string => Boolean(code)))];
+      const memory = buildStructuredMemory(views, changes, now, focus);
       return Response.json(
         { ok: true, saved: done, message: DONE[done] ?? "Saved.", target, storesHtml, sideHtml, total, stale, memory },
         { headers: { "cache-control": "no-store" } },
