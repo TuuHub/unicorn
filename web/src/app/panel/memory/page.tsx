@@ -1,0 +1,1317 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import * as stylex from "@stylexjs/stylex";
+import { AlertTriangle, Check, ChevronDown, Clock, History, Pencil, Search, X } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
+import { AskChip } from "@/components/AskChip";
+import { ClientBadge } from "@/components/BrandMark";
+import { PageFrame } from "@/components/Shell";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { Suggestions } from "@/components/Suggestions";
+import { dayMonth, shortAgo } from "@/lib/date";
+import { usePanel } from "@/store/PanelProvider";
+import { ui } from "@/styles/primitives";
+import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import type { MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
+
+const SPLIT_BREAK = "@media (max-width: 1080px)";
+
+const s = stylex.create({
+  searchBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 9,
+    height: 36,
+    paddingLeft: 11,
+    paddingRight: 11,
+    borderRadius: radii.sm,
+    backgroundColor: colors.control,
+    marginBottom: 28,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: colors.fg,
+    fontSize: 14,
+    outline: "none",
+  },
+  // The counts give way to the search field on a phone.
+  searchMeta: {
+    whiteSpace: "nowrap",
+    display: { default: "inline", "@media (max-width: 560px)": "none" },
+  },
+  layout: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr) minmax(300px, 360px)",
+      [SPLIT_BREAK]: "minmax(0, 1fr)",
+    },
+    gap: 20,
+    alignItems: "start",
+  },
+  stores: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 18,
+    minWidth: 0,
+  },
+  side: {
+    position: {
+      default: "sticky",
+      [SPLIT_BREAK]: "static",
+    },
+    top: 20,
+    maxHeight: {
+      default: "calc(100dvh - 48px)",
+      [SPLIT_BREAK]: "none",
+    },
+    display: "flex",
+    flexDirection: "column",
+  },
+  sideBody: {
+    overflowY: "auto",
+    minHeight: 0,
+  },
+  entryRow: {
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  entryRowFirst: {
+    borderTopWidth: 0,
+  },
+  entryBtn: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 10,
+    width: "100%",
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingLeft: 10,
+    paddingRight: 10,
+    marginLeft: -10,
+    marginRight: -10,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.surface2,
+    },
+    textAlign: "left",
+    cursor: "pointer",
+    transitionProperty: "background-color",
+    transitionDuration: "120ms",
+  },
+  entryStale: {},
+  entryText: {
+    fontSize: 14,
+    lineHeight: "20px",
+    color: colors.fg,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+  },
+  topicBar: {
+    overflowX: "auto",
+  },
+  addTop: {
+    marginTop: 12,
+  },
+  topic: {
+    paddingTop: 28,
+  },
+  unitGroup: {
+    paddingTop: 14,
+  },
+  unitHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 10,
+    paddingBottom: 2,
+  },
+  unitCode: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    fontWeight: 500,
+    color: { default: colors.fg, ":hover": colors.brand },
+    textDecorationLine: "none",
+  },
+  unitName: {
+    fontSize: 12,
+    color: colors.muted,
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  unitEmpty: {
+    margin: 0,
+    paddingTop: 4,
+    paddingBottom: 6,
+    fontSize: 13,
+    color: colors.faint,
+  },
+  topicHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 8,
+    paddingBottom: 8,
+    marginBottom: 2,
+    minWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+  },
+  topicTitle: {
+    margin: 0,
+    fontSize: 13,
+    fontWeight: 500,
+    color: colors.fg,
+    flexShrink: 0,
+  },
+  topicCount: {
+    fontSize: 12,
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  },
+  topicHint: {
+    fontSize: 12,
+    color: colors.muted,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+  },
+  topicWhen: {
+    marginLeft: "auto",
+    fontSize: 12,
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  },
+  topicEmpty: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    flexWrap: "wrap",
+    paddingTop: 8,
+    paddingBottom: 10,
+    fontSize: 13,
+    color: colors.muted,
+  },
+  meta: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 6,
+    rowGap: 2,
+    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: colors.muted,
+  },
+  metaDot: {
+    color: colors.faint,
+  },
+  metaStrong: {
+    color: colors.fg,
+  },
+  metaLink: {
+    color: { default: colors.muted, ":hover": colors.fg },
+    textDecorationLine: "none",
+    fontVariantNumeric: "tabular-nums",
+  },
+  chips: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 5,
+  },
+  chip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    height: 18,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surface2,
+    color: colors.muted,
+    fontSize: 11,
+  },
+  staleActions: { display: "inline-flex", gap: 4, flexShrink: 0, marginTop: -3 },
+  staleNote: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 6,
+    marginTop: -4,
+    paddingBottom: 10,
+    paddingRight: 8,
+    fontSize: 12,
+    lineHeight: "17px",
+    color: colors.muted,
+  },
+  staleIcon: { flexShrink: 0, marginTop: 1.5, color: colors.warning },
+  staleJump: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
+    height: 24,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: colors.warningSoft, ":hover": colors.control },
+    color: colors.warningText,
+    fontSize: 12,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+  },
+  editBox: {
+    paddingTop: 8,
+    paddingBottom: 10,
+  },
+  // One framed surface: the text and its controls read as a single object being edited.
+  editor: {
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    boxShadow: {
+      default: `0 0 0 1px ${colors.border}`,
+      ":focus-within": `0 0 0 1px ${colors.faint}, 0 0 0 4px ${colors.control}`,
+    },
+    transitionProperty: "box-shadow",
+    transitionDuration: "150ms",
+  },
+  editText: {
+    display: "block",
+    width: "100%",
+    minHeight: 60,
+    margin: 0,
+    paddingTop: 10,
+    paddingBottom: 6,
+    paddingLeft: 12,
+    paddingRight: 12,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: colors.fg,
+    fontSize: 14,
+    lineHeight: "20px",
+    outline: "none",
+    resize: "none",
+    fieldSizing: "content",
+  },
+  field: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    fontSize: 13,
+  },
+  fieldInput: {
+    height: 26,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: radii.xs,
+    backgroundColor: colors.control,
+    color: colors.fg,
+    fontSize: 13,
+    fontVariantNumeric: "tabular-nums",
+  },
+  pastList: {
+    listStyle: "none",
+    margin: 0,
+    paddingTop: 6,
+    paddingBottom: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    fontSize: 12,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  pastWas: {
+    display: "block",
+    color: colors.fg2,
+  },
+  editBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 8,
+    paddingRight: 6,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  importanceBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 26,
+    paddingLeft: 8,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+    color: colors.fg,
+    fontSize: 13,
+    cursor: "pointer",
+  },
+  importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
+  importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
+  importanceHint: { fontSize: 12, color: colors.muted },
+  linked: {
+    backgroundColor: colors.surface2,
+  },
+  historyLink: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    height: 18,
+    paddingLeft: 0,
+    paddingRight: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: { default: colors.muted, ":hover": colors.fg },
+    fontSize: 11,
+    cursor: "pointer",
+    textDecorationLine: { default: "none", ":hover": "underline" },
+    textUnderlineOffset: 3,
+  },
+  deleteBtn: {
+    color: { default: colors.muted, ":hover": colors.dangerText },
+    backgroundColor: { default: "transparent", ":hover": colors.dangerSoft },
+    borderColor: "transparent",
+  },
+  deleteArmed: {
+    color: colors.accentFg,
+    backgroundColor: { default: colors.danger, ":hover": colors.danger },
+  },
+  saveHint: {
+    marginLeft: 6,
+    fontSize: 11,
+    opacity: 0.6,
+  },
+  addRow: {
+    display: "flex",
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  changeItem: {
+    paddingTop: 12,
+    paddingBottom: 12,
+    marginLeft: -10,
+    marginRight: -10,
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderRadius: radii.md,
+    transitionProperty: "background-color",
+    transitionDuration: "150ms",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+  },
+  changeLit: {
+    backgroundColor: colors.surface2,
+  },
+  changeFirst: {
+    borderTopWidth: 0,
+    paddingTop: 0,
+  },
+  changeHead: {
+    display: "flex",
+    alignItems: "center",
+    gap: 9,
+    fontSize: 13,
+  },
+  diffList: {
+    listStyle: "none",
+    margin: 0,
+    paddingLeft: 31,
+    display: "flex",
+    flexDirection: "column",
+    gap: 3,
+    fontSize: 13,
+  },
+  diffDel: {
+    color: colors.muted,
+    textDecoration: "line-through",
+    textDecorationColor: colors.faint,
+  },
+  resultRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingTop: 9,
+    paddingBottom: 9,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  resultFirst: {
+    borderTopWidth: 0,
+    paddingTop: 2,
+  },
+  scoreBar: {
+    width: 36,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surface2,
+    overflow: "hidden",
+  },
+});
+
+const IMPORTANCE_LABELS: Record<number, string> = {
+  1: "Trivia",
+  2: "Low",
+  3: "Normal",
+  4: "High",
+  5: "Never forget",
+};
+
+const IMPORTANCE_HINTS: Record<number, string> = {
+  1: "First to go when memory is tidied",
+  2: "Mostly found by search",
+  3: "At session start when there is room",
+  4: "Usually at session start",
+  5: "First in line at session start",
+};
+// You and Rules are short and always sent whole, so importance only orders them.
+const ALWAYS_HINT = "Always in your agent's context. Importance only decides the order.";
+
+/** How hard your agent holds on to an entry, said in words with what each level does. */
+function ImportancePicker({ value, onChange, always = false }: { value: number; onChange: (v: number) => void; always?: boolean }) {
+  return (
+    <Menu>
+      <MenuTrigger {...stylex.props(s.importanceBtn)} aria-label={`Importance: ${IMPORTANCE_LABELS[value]}`} title={always ? ALWAYS_HINT : undefined}>
+        <span {...stylex.props(ui.muted)}>Importance</span>
+        <span>{IMPORTANCE_LABELS[value]}</span>
+        <ChevronDown size={13} {...stylex.props(ui.muted)} />
+      </MenuTrigger>
+      <MenuPopup align="start" side="top">
+        {[5, 4, 3, 2, 1].map((v) => (
+          <MenuItem key={v} onClick={() => onChange(v)}>
+            <span {...stylex.props(s.importanceCheck)}>{v === value ? <Check size={13} /> : null}</span>
+            <span {...stylex.props(s.importanceOpt)}>
+              <span>{IMPORTANCE_LABELS[v]}</span>
+              {always ? null : <span {...stylex.props(s.importanceHint)}>{IMPORTANCE_HINTS[v]}</span>}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/** Ties an entry to the change log by its text: added and removed lines carry the entry's words. */
+function memKey(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function changeTouches(ch: MemoryChangeView, key: string, id?: string | null): boolean {
+  // Newer changes carry the ids they touched; text matching is only for rows logged before that.
+  if (id && ch.ids?.length) return ch.ids.includes(id);
+  if (!key) return false;
+  return [...ch.added, ...ch.removed].some((line) => {
+    const k = memKey(line);
+    return k === key || k.includes(key) || key.includes(k);
+  });
+}
+
+
+/** Hovering an entry lights its changes on the right, and the other way round. */
+interface LinkState {
+  key: string | null;
+  ids: string[];
+  from: "entry" | "change" | null;
+  set: (key: string | null, from: "entry" | "change" | null, ids?: string[]) => void;
+  changes: MemoryChangeView[];
+  reveal: (key: string, id: string) => void;
+}
+const LinkContext = React.createContext<LinkState>({ key: null, ids: [], from: null, set: () => undefined, changes: [], reveal: () => undefined });
+
+// Memory is atomic: one fact per entry. The panel files entries by what a student would look
+// for, not by store: You (the profile), Rules (standing instructions), Units (everything tied to
+// one unit, under that unit) and Notes (the rest). The stores stay as they are underneath.
+type Topic = MemoryStoreView["target"];
+type TopicId = "you" | "rules" | "units" | "notes";
+const TOPICS: Array<{ id: TopicId; label: string; hint: string }> = [
+  { id: "you", label: "You", hint: "Who you are, your goals, how you like to work." },
+  { id: "rules", label: "Rules", hint: "Standing instructions your agent always follows." },
+  { id: "units", label: "Units", hint: "What your agent knows about each unit." },
+  { id: "notes", label: "Notes", hint: "Follow-ups and decisions not tied to one unit." },
+];
+const TOPIC_LABEL: Record<Topic, string> = { user: "You", corrections: "Rules", notes: "Notes", term: "Units" };
+
+const EMPTY: Record<TopicId, [string, string]> = {
+  you: ["Nothing yet. Your agent writes this as it gets to know you.", "Get to know me."],
+  rules: ["No rules yet. Tell your agent when it gets something wrong.", "Remember that I never want reminders on Sundays."],
+  units: ["Filled after the first sync.", ""],
+  notes: ["No follow-ups or decisions yet.", "What should you keep track of for me this week?"],
+};
+
+interface UnitGroup {
+  code: string;
+  name: string | null;
+  items: MemoryItemView[];
+}
+
+// TERM lines read "FIT2004 — Algorithms and data structures (Ed, Moodle)".
+function parseTermLine(text: string): { code: string; name: string } | null {
+  const m = text.match(/^([A-Z]{2,5}\d{3,5}[A-Z]?)\s+[—-]\s+(.+?)(?:\s+\([^)]*\))?$/);
+  return m ? { code: m[1]!, name: m[2]! } : null;
+}
+
+function MemoryTopics({
+  stores,
+  nowMs,
+  editingId,
+  setEditingId,
+}: {
+  stores: MemoryStoreView[];
+  nowMs: number;
+  editingId: string | null;
+  setEditingId: (id: string | null) => void;
+}) {
+  const { mutateMemory } = usePanel();
+  const [topic, setTopic] = useState<"all" | TopicId>("all");
+  const [addTo, setAddTo] = useState<string>("notes");
+  const [newText, setNewText] = useState("");
+  const [savingAdd, setSavingAdd] = useState(false);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("unicorn.memory.view");
+    if (saved === "all" || TOPICS.some((t) => t.id === saved)) setTopic(saved as "all" | TopicId);
+  }, []);
+
+  // A search hit or a "to check" jump can name an entry the current topic filters away.
+  useEffect(() => {
+    if (!editingId) return;
+    if (!document.getElementById(editingId)) setTopic("all");
+    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  }, [editingId]);
+
+  const byTarget = new Map(stores.map((store) => [store.target, store]));
+  const items = (t: Topic) => byTarget.get(t)?.items ?? [];
+  const term = byTarget.get("term");
+  const termLines = items("term").map((item) => parseTermLine(item.text)).filter((x): x is { code: string; name: string } => x !== null);
+  const notes = items("notes");
+  const codes = [...new Set([...termLines.map((t) => t.code), ...notes.map((n) => n.course?.toUpperCase()).filter((c): c is string => Boolean(c))])];
+  const units: UnitGroup[] = codes.map((code) => ({
+    code,
+    name: termLines.find((t) => t.code === code)?.name ?? null,
+    items: notes.filter((n) => n.course?.toUpperCase() === code),
+  }));
+  const loose = notes.filter((n) => !n.course);
+  const counts: Record<TopicId, number> = {
+    you: items("user").length,
+    rules: items("corrections").length,
+    units: units.reduce((n, u) => n + u.items.length, 0),
+    notes: loose.length,
+  };
+  const total = counts.you + counts.rules + counts.units + counts.notes;
+  const termSummary = items("term").find((item) => !parseTermLine(item.text))?.text.replace(/^\(auto[^)]*\)\s*/, "") ?? null;
+
+  const choose = (next: "all" | TopicId) => {
+    setTopic(next);
+    window.localStorage.setItem("unicorn.memory.view", next);
+    if (next === "you" || next === "rules" || next === "notes") setAddTo(next);
+    if (next === "units" && !addTo.startsWith("unit:") && codes[0]) setAddTo(`unit:${codes[0]}`);
+  };
+
+  const destLabel = addTo === "you" ? "You" : addTo === "rules" ? "Rules" : addTo === "notes" ? "Notes" : addTo.slice(5);
+  const onAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const content = newText.trim();
+    if (!content) return;
+    setSavingAdd(true);
+    const ok =
+      addTo === "you"
+        ? await mutateMemory("user", { op: "add", content })
+        : addTo === "rules"
+          ? await mutateMemory("corrections", { op: "add", content })
+          : addTo.startsWith("unit:")
+            ? await mutateMemory("notes", { op: "add", content, course: addTo.slice(5) })
+            : await mutateMemory("notes", { op: "add", content });
+    setSavingAdd(false);
+    if (ok) setNewText("");
+  };
+  const destinations = [
+    ...(topic === "all" || topic === "you" ? ["you"] : []),
+    ...(topic === "all" || topic === "rules" ? ["rules"] : []),
+    ...(topic === "all" || topic === "notes" ? ["notes"] : []),
+    ...(topic === "all" || topic === "units" ? codes.map((c) => `unit:${c}`) : []),
+  ];
+
+  const rows = (list: MemoryItemView[], target: Topic, inUnit = false) =>
+    list.map((item, idx) => (
+      <MemoryEntryRow
+        key={item.id}
+        hideCourse={inUnit}
+        target={target}
+        writable={Boolean(byTarget.get(target)?.writable)}
+        item={item}
+        first={idx === 0}
+        nowMs={nowMs}
+        isEditing={editingId === item.id}
+        onOpen={() => setEditingId(item.id)}
+        onClose={() => setEditingId(null)}
+      />
+    ));
+  const empty = (id: TopicId) => (
+    <div {...stylex.props(s.topicEmpty)}>
+      <span>{EMPTY[id][0]}</span>
+      {EMPTY[id][1] ? <AskChip line={EMPTY[id][1]} /> : null}
+    </div>
+  );
+  const head = (id: TopicId, extra?: React.ReactNode) => {
+    const t = TOPICS.find((x) => x.id === id)!;
+    return (
+      <header {...stylex.props(s.topicHead)}>
+        <h2 {...stylex.props(s.topicTitle)}>{t.label}</h2>
+        <span {...stylex.props(s.topicCount)}>{counts[id]}</span>
+        <span {...stylex.props(s.topicHint)}>{t.hint}</span>
+        {extra}
+      </header>
+    );
+  };
+
+  return (
+    <section aria-label="Memory" {...stylex.props(ui.card)}>
+      <div {...stylex.props(s.topicBar)}>
+        <SegmentedControl
+          layoutKey="memory-topic"
+          value={topic}
+          onChange={choose}
+          ariaLabel="Memory topic"
+          options={[{ value: "all", label: `All ${total}` }, ...TOPICS.map((t) => ({ value: t.id, label: `${t.label} ${counts[t.id]}` }))]}
+        />
+      </div>
+
+      <form onSubmit={(e) => void onAdd(e)} {...stylex.props(s.addRow, s.addTop)}>
+        <input
+          type="text"
+          value={newText}
+          onChange={(e) => setNewText(e.target.value)}
+          maxLength={1000}
+          placeholder={addTo === "rules" ? "Add a rule for your agent…" : addTo === "you" ? "Add something about you…" : addTo === "notes" ? "Add a follow-up or decision…" : `Add something about ${destLabel}…`}
+          aria-label={`New entry in ${destLabel}`}
+          {...stylex.props(ui.input, ui.inputInset)}
+          style={{ flex: 1 }}
+        />
+        {destinations.length > 1 ? (
+          <Menu>
+            <MenuTrigger aria-label="Where the new entry goes" {...stylex.props(ui.btn, ui.btnGhost)}>
+              {destLabel}
+              <ChevronDown size={13} strokeWidth={1.75} />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {destinations.map((d) => (
+                <MenuItem key={d} onClick={() => setAddTo(d)}>
+                  {d === addTo ? <Check size={14} /> : <span style={{ width: 14 }} />}
+                  {d === "you" ? "You" : d === "rules" ? "Rules" : d === "notes" ? "Notes" : d.slice(5)}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
+        <button type="submit" disabled={savingAdd || !newText.trim()} {...stylex.props(ui.btn, ui.btnSecondary)}>
+          {savingAdd ? "Adding…" : "Add"}
+        </button>
+      </form>
+
+      {topic === "all" || topic === "you" ? (
+        <section aria-label="You" {...stylex.props(s.topic)}>
+          {head("you")}
+          {counts.you ? rows(items("user"), "user") : empty("you")}
+        </section>
+      ) : null}
+      {topic === "all" || topic === "rules" ? (
+        <section aria-label="Rules" {...stylex.props(s.topic)}>
+          {head("rules")}
+          {counts.rules ? rows(items("corrections"), "corrections") : empty("rules")}
+        </section>
+      ) : null}
+      {topic === "all" || topic === "units" ? (
+        <section aria-label="Units" {...stylex.props(s.topic)}>
+          {head("units", termSummary ? <span {...stylex.props(s.topicWhen)} title={term?.updatedAt ? `Synced ${shortAgo(term.updatedAt, nowMs)} ago` : undefined}>{termSummary}</span> : null)}
+          {units.length === 0
+            ? empty("units")
+            : units.map((unit) => (
+                <div key={unit.code} {...stylex.props(s.unitGroup)}>
+                  <div {...stylex.props(s.unitHead)}>
+                    <Link href={`/panel/units/?code=${encodeURIComponent(unit.code)}`} {...stylex.props(s.unitCode)}>
+                      {unit.code}
+                    </Link>
+                    {unit.name ? <span {...stylex.props(s.unitName)}>{unit.name}</span> : null}
+                    <span {...stylex.props(s.topicCount)}>{unit.items.length || ""}</span>
+                  </div>
+                  {unit.items.length ? rows(unit.items, "notes", true) : <p {...stylex.props(s.unitEmpty)}>Nothing noted yet.</p>}
+                </div>
+              ))}
+        </section>
+      ) : null}
+      {topic === "all" || topic === "notes" ? (
+        <section aria-label="Notes" {...stylex.props(s.topic)}>
+          {head("notes")}
+          {counts.notes ? rows(loose, "notes") : empty("notes")}
+        </section>
+      ) : null}
+    </section>
+  );
+}
+
+function MemoryEntryRow({
+  target,
+  writable,
+  item,
+  first,
+  nowMs,
+  isEditing,
+  onOpen,
+  onClose,
+  showTopic = false,
+  hideCourse = false,
+}: {
+  showTopic?: boolean;
+  hideCourse?: boolean;
+  target: MemoryStoreView["target"];
+  writable: boolean;
+  item: MemoryItemView;
+  first: boolean;
+  nowMs: number;
+  isEditing: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const { mutateMemory } = usePanel();
+  const link = React.useContext(LinkContext);
+  const [draft, setDraft] = useState(item.text);
+  const [importance, setImportance] = useState(item.importance);
+  const [unit, setUnit] = useState(item.course ?? "");
+  const [ends, setEnds] = useState(item.expiresAt ?? "");
+  const [busy, setBusy] = useState(false);
+  const [past, setPast] = useState<HistoryRow[] | null>(null);
+  // Deleting takes a second click on the same button, so a stray click never loses a memory.
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    setDraft(item.text);
+    setImportance(item.importance);
+    setUnit(item.course ?? "");
+    setEnds(item.expiresAt ?? "");
+    setArmed(false);
+    setPast(null);
+  }, [item.text, item.importance, item.course, item.expiresAt, isEditing]);
+
+  const unitChanged = unit.trim().toUpperCase() !== (item.course ?? "").toUpperCase();
+  const endsChanged = ends !== (item.expiresAt ?? "");
+  const loadPast = () => {
+    if (past) return setPast(null);
+    fetch(`/panel/api/memory-history?entry=${encodeURIComponent(item.id)}`, { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then((json: { ok?: boolean; history?: HistoryRow[] }) => setPast(json.ok ? (json.history ?? []) : []))
+      .catch(() => setPast([]));
+  };
+
+  const submitOp = async (op: "edit" | "remove" | "confirm") => {
+    if (target === "term") return;
+    setBusy(true);
+    const ok = await mutateMemory(target, {
+      op,
+      id: item.id,
+      old: item.content,
+      content: draft.trim(),
+      importance: String(importance),
+      // Only what the student changed is sent, so an untouched field is never rewritten.
+      ...(op === "edit" && unitChanged ? { course: unit.trim().toUpperCase() } : {}),
+      ...(op === "edit" && endsChanged ? { expires: ends } : {}),
+    });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  if (isEditing && writable && target !== "term") {
+    return (
+      <div id={item.id} {...stylex.props(s.entryRow, first && s.entryRowFirst, s.editBox)}>
+        <div {...stylex.props(s.editor)}>
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={2}
+            autoFocus
+            aria-label="Memory text"
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void submitOp("edit");
+              }
+            }}
+            {...stylex.props(s.editText)}
+          />
+          <div {...stylex.props(s.editBar)}>
+            <ImportancePicker value={importance} onChange={setImportance} always={target !== "notes"} />
+            {target === "notes" ? (
+              <label {...stylex.props(s.field)}>
+                <span {...stylex.props(ui.muted)}>Unit</span>
+                <input type="text" value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="None" maxLength={10} size={8} aria-label="Unit code, empty for none" {...stylex.props(s.fieldInput)} />
+              </label>
+            ) : null}
+            <label {...stylex.props(s.field)} title="After this day your agent stops seeing the entry. Leave empty to keep it.">
+              <span {...stylex.props(ui.muted)}>Ends</span>
+              <input type="date" value={ends} onChange={(e) => setEnds(e.target.value)} aria-label="Last day this holds, empty to keep it" {...stylex.props(s.fieldInput)} />
+            </label>
+            <button type="button" aria-expanded={past !== null} onClick={loadPast} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              <History size={12} />
+              History
+            </button>
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => (armed ? void submitOp("remove") : setArmed(true))}
+              onBlur={() => setArmed(false)}
+              {...stylex.props(ui.btn, ui.btnSm, s.deleteBtn, armed && s.deleteArmed)}
+            >
+              {armed ? "Click again to delete" : "Delete"}
+            </button>
+            {item.stale ? (
+              <button type="button" disabled={busy} onClick={() => void submitOp("confirm")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                Still true
+              </button>
+            ) : null}
+            <button type="button" onClick={onClose} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && importance === item.importance && !unitChanged && !endsChanged)}
+              onClick={() => void submitOp("edit")}
+              title="Save (⌘ Enter)"
+              {...stylex.props(ui.btn, ui.btnSm)}
+            >
+              {busy ? "Saving…" : "Save"}
+            </button>
+          </div>
+          {past !== null ? (
+            <ol {...stylex.props(s.pastList)}>
+              {past.length === 0 ? <li>No earlier versions.</li> : null}
+              {past.map((row) => (
+                <li key={row.seq}>
+                  <span {...stylex.props(ui.muted)}>
+                    {shortAgo(row.at, nowMs)} ago · {row.actor ?? (row.author === "user" ? "You" : row.author)} {PAST_VERB[row.op] ?? row.op}
+                  </span>
+                  {row.before?.content && row.before.content !== row.after?.content ? <span {...stylex.props(s.pastWas)}>Was: {row.before.content}</span> : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  const k = memKey(item.text);
+  const history = link.changes.filter((ch) => changeTouches(ch, k, item.id)).length;
+  const lit = link.from === "change" && (link.ids.length ? link.ids.includes(item.id) : link.key !== null && link.key !== "" && (link.key === k || k.includes(link.key) || link.key.includes(k)));
+  // One quiet line of facts. Who wrote it lives in Changes and the entry's history, not here.
+  const parts: React.ReactNode[] = [];
+  if (showTopic) parts.push(<span key="t">{TOPIC_LABEL[target]}</span>);
+  if (item.course && !hideCourse) {
+    parts.push(
+      <Link key="c" href={`/panel/units/?code=${encodeURIComponent(item.course)}`} onClick={(e) => e.stopPropagation()} {...stylex.props(s.metaLink)}>
+        {item.course}
+      </Link>,
+    );
+  }
+  if (item.importance !== 3) {
+    parts.push(
+      <span key="i" title={IMPORTANCE_HINTS[item.importance]} {...stylex.props(item.importance >= 4 && s.metaStrong)}>
+        {IMPORTANCE_LABELS[item.importance]}
+      </span>,
+    );
+  }
+  if (item.expiresAt && item.expired) {
+    parts.push(
+      <span key="e" title="Its end date has passed. It stays here until you delete it or change the date." {...stylex.props(s.metaStrong)}>
+        Ended {dayMonth(item.expiresAt)}, agents no longer see it
+      </span>,
+    );
+  } else if (item.expiresAt) parts.push(<span key="e">Until {dayMonth(item.expiresAt)}</span>);
+  if (item.evidences?.length) {
+    parts.push(
+      <span key="src" title={`If one of these changes, this entry is flagged to check:\n${item.evidences.join("\n")}`}>
+        Based on {item.evidences.length} synced item{item.evidences.length === 1 ? "" : "s"}
+      </span>,
+    );
+  }
+  if (item.inSnapshot === false && !item.expired) {
+    parts.push(
+      <span key="s" title="Too many notes to show every agent at the start of a session. Agents find this one when they search memory.">
+        Found by search
+      </span>,
+    );
+  }
+  if (item.useCount > 0) parts.push(<span key="u" title="Times an agent's search surfaced it">Used {item.useCount}×</span>);
+  if (history > 1) {
+    parts.push(
+      <span
+        key="h"
+        role="link"
+        tabIndex={0}
+        onClick={(e) => {
+          e.stopPropagation();
+          link.reveal(k, item.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.stopPropagation();
+            e.preventDefault();
+            link.reveal(k, item.id);
+          }
+        }}
+        {...stylex.props(s.historyLink)}
+      >
+        <History size={11} />
+        {history} changes
+      </span>,
+    );
+  }
+  const meta = parts.flatMap((part, i) => (i === 0 ? [part] : [<span key={`d${i}`} aria-hidden {...stylex.props(s.metaDot)}>·</span>, part]));
+  return (
+    <div
+      id={item.id}
+      onMouseEnter={() => link.set(k, "entry", [item.id])}
+      onMouseLeave={() => link.set(null, null)}
+      onFocus={() => link.set(k, "entry", [item.id])}
+      onBlur={() => link.set(null, null)}
+      data-stale={item.stale ? "1" : undefined}
+      {...stylex.props(s.entryRow, first && s.entryRowFirst)}
+    >
+      <button
+        type="button"
+        disabled={!writable}
+        onClick={writable ? onOpen : undefined}
+        {...stylex.props(s.entryBtn, item.stale && s.entryStale, lit && s.linked)}
+        style={!writable ? { cursor: "default" } : undefined}
+      >
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div {...stylex.props(s.entryText)}>{item.text}</div>
+          {meta.length > 0 ? <div {...stylex.props(s.meta)}>{meta}</div> : null}
+        </div>
+        {writable ? <Pencil size={13} aria-label="Edit" style={{ opacity: 0.35, flexShrink: 0, marginTop: 3 }} /> : null}
+      </button>
+      {item.stale ? (
+        // The source moved under this fact. Say what moved and offer both answers right here,
+        // so checking it is one click and not a trip into the editor.
+        <div {...stylex.props(s.staleNote)}>
+          <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {STALE_WHAT[item.stale.type] ?? "Its source changed"} {shortAgo(item.stale.at, nowMs)} ago: {item.stale.title}. Is this still true?
+          </span>
+          {writable ? (
+            <span {...stylex.props(s.staleActions)}>
+              <button type="button" disabled={busy} onClick={() => void submitOp("confirm")} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+                Still true
+              </button>
+              <button type="button" onClick={onOpen} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                Update
+              </button>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface HistoryRow {
+  seq: number;
+  op: string;
+  at: string;
+  author: string;
+  actor: string | null;
+  before: { content?: string } | null;
+  after: { content?: string } | null;
+}
+
+const PAST_VERB: Record<string, string> = {
+  add: "added it",
+  edit: "edited it",
+  delete: "deleted it",
+  restore: "brought it back",
+  supersede: "replaced it",
+};
+
+const STALE_WHAT: Record<string, string> = {
+  "deadline.changed": "The deadline moved",
+  "grade.changed": "A grade changed",
+  "content.changed": "The page was edited",
+  "state.changed": "Its status changed",
+  "item.archived": "It was removed from the unit",
+};
+
+interface SearchHit {
+  score: number;
+  item: { id: string; storeTitle: string; text: string; course: string | null };
+}
+
+export default function MemoryPage() {
+  const { data, undoMemoryChange } = usePanel();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchHits, setSearchHits] = useState<SearchHit[] | null>(null);
+  const [undoingId, setUndoingId] = useState<number | null>(null);
+  const [showAllChanges, setShowAllChanges] = useState(false);
+  const [linkKey, setLinkKey] = useState<string | null>(null);
+  const [linkFrom, setLinkFrom] = useState<"entry" | "change" | null>(null);
+  const [linkIds, setLinkIds] = useState<string[]>([]);
+  const setLink = React.useCallback((key: string | null, from: "entry" | "change" | null, ids: string[] = []) => {
+    setLinkKey(key);
+    setLinkFrom(from);
+    setLinkIds(ids);
+  }, []);
+  const reveal = React.useCallback((key: string, id: string) => {
+    const changes = data?.memory.changes ?? [];
+    const hit = changes.find((ch) => changeTouches(ch, key, id));
+    if (!hit) return;
+    // An older change may be folded away; open the list before scrolling to it.
+    setShowAllChanges(true);
+    requestAnimationFrame(() => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    setLinkKey(key);
+    setLinkFrom("entry");
+    setLinkIds([id]);
+  }, [data?.memory.changes]);
+
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (!q) {
+      setSearchHits(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`/panel/api/memory-search?q=${encodeURIComponent(q)}`, { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((json: { ok?: boolean; results?: SearchHit[] }) => {
+          if (!cancelled && json.ok) setSearchHits(json.results ?? []);
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQ]);
+
+  if (!data) return null;
+  const nowMs = Date.parse(data.meta.now);
+  const { memory } = data;
+  // Count what the topics below show. TERM lines are the unit headings, not entries.
+  const entryCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.length, 0);
+  const atStartCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.filter((i) => i.inSnapshot !== false).length, 0);
+  const shownChanges = showAllChanges ? memory.changes : memory.changes.slice(0, 6);
+
+  return (
+    <PageFrame
+      title="Memory"
+      subtitle="What your agents know about you"
+      wide
+    >
+      <div {...stylex.props(s.searchBar)}>
+        <Search size={15} style={{ opacity: 0.55 }} />
+        <input
+          type="search"
+          value={searchQ}
+          onChange={(e) => setSearchQ(e.target.value)}
+          placeholder="Search memory the way agents do…"
+          aria-label="Search memory"
+          data-mem-search-input
+          {...stylex.props(s.searchInput)}
+        />
+        {searchQ ? (
+          <button type="button" onClick={() => setSearchQ("")} aria-label="Clear search" {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}>
+            <X size={14} />
+          </button>
+        ) : null}
+        <span {...stylex.props(ui.muted, ui.small, ui.tabular, s.searchMeta)}>
+          {entryCount} entr{entryCount === 1 ? "y" : "ies"}
+          {memory.atStart !== undefined && atStartCount < entryCount ? (
+            <span title="Agents start every session with these. They find the rest by searching memory."> · {atStartCount} seen at session start</span>
+          ) : null}
+        </span>
+        {memory.stale ? (
+          <button
+            type="button"
+            onClick={() => {
+              const el = document.querySelector<HTMLElement>("[data-stale]");
+              el?.scrollIntoView({ block: "center", behavior: "smooth" });
+              el?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+            }}
+            title="Show the first entry whose source changed"
+            {...stylex.props(s.staleJump)}
+          >
+            <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
+            {memory.stale} to check
+          </button>
+        ) : null}
+      </div>
+
+      {searchHits === null ? <Suggestions items={data.suggestions ?? []} /> : null}
+
+      {searchHits !== null ? (
+        <section {...stylex.props(ui.card)} style={{ marginBottom: 18 }} data-mem-results>
+          <div {...stylex.props(ui.cardHeadRow)}>
+            <h2 {...stylex.props(ui.cardTitle)}>
+              {searchHits.length} ranked match{searchHits.length === 1 ? "" : "es"} for “{searchQ.trim()}”
+            </h2>
+          </div>
+          <div {...stylex.props(ui.cardBody)}>
+            {searchHits.length === 0 ? (
+              <div {...stylex.props(ui.empty)}>No memory entries match.</div>
+            ) : (
+              searchHits.map((hit, idx) => {
+                const pct = Math.max(4, Math.min(100, Math.round(hit.score * 100)));
+                return (
+                  <div key={hit.item.id} {...stylex.props(s.resultRow, idx === 0 && s.resultFirst)} data-mem-result>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <a
+                        href={`#${hit.item.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setSearchQ("");
+                          setEditingId(hit.item.id);
+                        }}
+                        style={{ fontWeight: 500 }}
+                      >
+                        {hit.item.text}
+                      </a>
+                      <div {...stylex.props(s.chips)}>
+                        <span {...stylex.props(s.chip)}>{hit.item.storeTitle}</span>
+                        {hit.item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{hit.item.course}</span> : null}
+                      </div>
+                    </div>
+                    <div {...stylex.props(ui.tabular)} style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                      <span {...stylex.props(s.scoreBar)}>
+                        <span style={{ display: "block", height: "100%", width: `${pct}%`, backgroundColor: "currentColor", borderRadius: 3 }} />
+                      </span>
+                      <strong style={{ fontSize: 13, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      <LinkContext.Provider value={{ key: linkKey, ids: linkIds, from: linkFrom, set: setLink, changes: memory.changes, reveal }}>
+      <div {...stylex.props(s.layout)}>
+        <div {...stylex.props(s.stores)}>
+          <MemoryTopics stores={memory.stores} nowMs={nowMs} editingId={editingId} setEditingId={setEditingId} />
+        </div>
+
+        <aside {...stylex.props(ui.card, s.side)}>
+          <div {...stylex.props(ui.cardHead)}>
+            <h2 {...stylex.props(ui.cardTitle)}>Changes</h2>
+            <p {...stylex.props(ui.cardSub)}>Who changed what. Undo puts it back, and agents won’t redo it.</p>
+          </div>
+          <div {...stylex.props(ui.cardBody, s.sideBody)}>
+            {memory.changes.length === 0 ? (
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+                When an agent adds, edits or removes an entry, it shows up here.
+              </p>
+            ) : (
+              shownChanges.map((ch, idx) => (
+                <div
+                  key={ch.id}
+                  id={`mem-change-${ch.id}`}
+                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ch.meta?.[0]?.entry ?? ""), "change", ch.ids ?? [])}
+                  onMouseLeave={() => setLink(null, null)}
+                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey, linkIds[0]) && s.changeLit)}
+                >
+                  <div {...stylex.props(s.changeHead)}>
+                    <ClientBadge actorId={ch.actorId} name={ch.actorName} size="sm" />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <strong>{ch.actorName}</strong> <span {...stylex.props(ui.muted)}>{ch.verb}</span>
+                    </span>
+                    <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
+                      {shortAgo(ch.at, nowMs)}
+                    </span>
+                  </div>
+                  <ul {...stylex.props(s.diffList)}>
+                    {ch.removed.map((line, i) => (
+                      <li key={`d-${i}`} {...stylex.props(s.diffDel)}>
+                        − {line}
+                      </li>
+                    ))}
+                    {ch.added.map((line, i) => (
+                      <li key={`a-${i}`}>+ {line}</li>
+                    ))}
+                    {(ch.meta ?? []).map((m, i) => (
+                      <li key={`m-${i}`}>
+                        {m.entry} <span {...stylex.props(ui.muted)}>({m.what})</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {ch.reason ? (
+                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
+                      {ch.reason}
+                    </span>
+                  ) : null}
+                  {ch.canUndo ? (
+                    <div style={{ paddingLeft: 21 }}>
+                      <button
+                        type="button"
+                        disabled={undoingId === ch.id}
+                        onClick={async () => {
+                          setUndoingId(ch.id);
+                          await undoMemoryChange(ch.id);
+                          setUndoingId(null);
+                        }}
+                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+                      >
+                        {undoingId === ch.id ? "Undoing…" : "Undo"}
+                      </button>
+                    </div>
+                  ) : ch.undone ? (
+                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
+                      Undone
+                    </span>
+                  ) : null}
+                </div>
+              ))
+            )}
+            {memory.changes.length > 6 ? (
+              <button type="button" onClick={() => setShowAllChanges((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ marginTop: 8 }}>
+                {showAllChanges ? "Show fewer" : `Show ${memory.changes.length - 6} older`}
+              </button>
+            ) : null}
+          </div>
+        </aside>
+      </div>
+      </LinkContext.Provider>
+    </PageFrame>
+  );
+}

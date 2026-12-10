@@ -16,6 +16,8 @@ import { D1ItemStore } from "../kernel/d1-item-store";
 import { Kernel } from "../kernel/kernel";
 import type { Facet, ItemInput } from "../kernel/types";
 import { D1MemoryStore } from "../memory";
+import { saveDeadlineMark } from "../deadline-marks";
+import { detectDeadlineHabits, proposeCandidate } from "../memory-candidates";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -36,7 +38,11 @@ export const DEMO_TABLES = [
   "memory_stores",
   "notification_outbox",
   "notification_marks",
+  "memory_candidates",
 ];
+
+// Settings rows the demo owns besides its marker.
+const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks"];
 
 interface Unit {
   code: string;
@@ -72,6 +78,12 @@ const ASSESSMENTS: Assessment[] = [
   { id: 512, unit: 1, name: "Assignment 3 (Weight: 20%)", due: -6, appears: 35, submittedAgo: 7 },
   { id: 513, unit: 1, name: "Final assessment (eExam)", due: 9, appears: 55 },
   { id: 514, unit: 1, name: "Weekly quiz 10", due: 3, appears: 6 },
+  // Attendance check-ins the LMS dates like deadlines. The student hid the first three, so the
+  // panel suggests hiding the series (ADR-0058); the fourth is still on the list until they agree.
+  { id: 516, unit: 1, name: "Week 8 attendance check-in", due: -16, appears: 20 },
+  { id: 517, unit: 1, name: "Week 9 attendance check-in", due: -9, appears: 13 },
+  { id: 518, unit: 1, name: "Week 10 attendance check-in", due: -2, appears: 6 },
+  { id: 519, unit: 1, name: "Week 11 attendance check-in", due: 5, appears: 2 },
   { id: 521, unit: 2, name: "Assignment 1: Relational model", due: -41, appears: 70, submittedAgo: 42 },
   { id: 522, unit: 2, name: "Assignment 2: Creating, populating and querying", due: -9, appears: 40, submittedAgo: 10 },
   { id: 523, unit: 2, name: "Assignment 3: Transactions", due: 16, appears: 12, moved: { ago: 3, from: 13 } },
@@ -164,6 +176,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   for (const table of DEMO_TABLES) {
     await db.prepare(`DELETE FROM ${table}`).run().catch(() => undefined);
   }
+  await db.prepare("DELETE FROM settings WHERE key = 'deadline_marks'").run();
 
   // --- items, through a series of syncs -----------------------------------------------------
   const syncs = [70, 60, 50, 42, 35, 30, 24, 16, 12, 9, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.05];
@@ -412,6 +425,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   await memory.touch(used.slice(0, 2));
   await new D1MemoryStore(db, () => ago(0.1)).touch(used.slice(0, 1));
 
+  await seedHabits(db, ago, NOW);
   await orderActivityByTime(db);
 
   const seededAt = now.toISOString();
@@ -423,6 +437,46 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
     .prepare("SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM changes) AS changes, (SELECT count(*) FROM memory_items WHERE deleted_at IS NULL) AS memory")
     .first<{ items: number; changes: number; memory: number }>();
   return { items: counts?.items ?? 0, changes: counts?.changes ?? 0, memory: counts?.memory ?? 0, seededAt };
+}
+
+// What the student did in the panel, so the demo shows habits being learnt: three attendance
+// check-ins hidden over three weeks (unicorn's own count turns them into a suggestion), and one
+// habit an agent proposed from the learn-habits playbook.
+async function seedHabits(db: D1Database, ago: (days: number) => Date, now: number): Promise<void> {
+  try {
+    const hides: Array<[number, number, string]> = [
+      [516, 15.6, "Week 8 attendance check-in"],
+      [517, 8.4, "Week 9 attendance check-in"],
+      [518, 1.7, "Week 10 attendance check-in"],
+    ];
+    for (const [id, daysAgo, title] of hides) {
+      const at = ago(daysAgo);
+      await saveDeadlineMark(db, "campus-moodle", `assessment:${id}`, "ignored", at);
+      await new D1ActivityLog(db, () => at).record({
+        kind: "action",
+        name: "deadline.mark",
+        status: "ok",
+        via: "panel",
+        detail: { source: "campus-moodle", itemId: `assessment:${id}`, mark: "ignored", title, course: "FIT2086", kind: "assessment" },
+      });
+    }
+    await detectDeadlineHabits(db, ago(1.7));
+    await proposeCandidate(
+      db,
+      {
+        ruleKey: "agent:demo-plan-lead",
+        kind: "agent",
+        target: "user",
+        content: "Starts an assignment plan about four days before it is due (4 of the last 5 assignments).",
+        evidences: ["campus-moodle:assessment:502", "campus-moodle:assessment:512", "campus-moodle:assessment:522", "campus-moodle:assessment:523"],
+        count: 4,
+        proposedBy: "Claude",
+      },
+      new Date(now - 0.9 * DAY),
+    );
+  } catch {
+    // A database without migration 0022 has nowhere to keep suggestions; the rest of the demo stands.
+  }
 }
 
 // The seed writes memory history after the tool calls, with earlier clocks; real rows arrive in
@@ -491,9 +545,15 @@ const COPY_CHUNK_CHARS = 60_000;
 export async function copyDemo(scratch: D1Database, target: D1Database): Promise<void> {
   // Deletes first, children before parents; the copy then refills parents before children.
   const statements: D1PreparedStatement[] = [target.prepare("PRAGMA defer_foreign_keys = on")];
-  for (const table of DEMO_TABLES) statements.push(target.prepare(`DELETE FROM "${table}"`));
-  statements.push(target.prepare("DELETE FROM settings WHERE key = 'demo_seeded_at'"));
-  const sources: Array<[string, string]> = [...[...DEMO_TABLES].reverse().map((table): [string, string] => [table, `SELECT * FROM "${table}"`]), ["settings", "SELECT * FROM settings WHERE key = 'demo_seeded_at'"]];
+  // A table a newer migration adds is skipped until that migration reaches the target.
+  const present = new Set(
+    (await target.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()).results.map((row) => row.name),
+  );
+  const tables = DEMO_TABLES.filter((table) => present.has(table));
+  const settingKeys = DEMO_SETTINGS.map((key) => `'${key}'`).join(", ");
+  for (const table of tables) statements.push(target.prepare(`DELETE FROM "${table}"`));
+  statements.push(target.prepare(`DELETE FROM settings WHERE key IN (${settingKeys})`));
+  const sources: Array<[string, string]> = [...[...tables].reverse().map((table): [string, string] => [table, `SELECT * FROM "${table}"`]), ["settings", `SELECT * FROM settings WHERE key IN (${settingKeys})`]];
   for (const [table, query] of sources) {
     const rows = await scratch.prepare(query).all<Record<string, unknown>>();
     if (rows.results.length === 0) continue;

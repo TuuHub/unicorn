@@ -8,14 +8,18 @@ const PLAN = ["## This week", "", "- [x] Review lecture 8 slides", "- [ ] Draft 
 describe("listChecklistItems", () => {
   it("finds every task line with its line index and checked state", () => {
     expect(listChecklistItems(PLAN)).toEqual([
-      { line: 2, checked: true, text: "Review lecture 8 slides" },
-      { line: 3, checked: false, text: "Draft outline" },
-      { line: 4, checked: false, text: "Submit peer review" },
+      { line: 2, checked: true, status: "done", text: "Review lecture 8 slides" },
+      { line: 3, checked: false, status: "todo", text: "Draft outline" },
+      { line: 4, checked: false, status: "todo", text: "Submit peer review" },
     ]);
   });
 
+  it("reads a [/] task as started, not checked", () => {
+    expect(listChecklistItems("- [/] Draft outline")).toEqual([{ line: 0, checked: false, status: "doing", text: "Draft outline" }]);
+  });
+
   it("ignores a bullet that is not a task item", () => {
-    expect(listChecklistItems("- plain bullet\n- [ ] a task")).toEqual([{ line: 1, checked: false, text: "a task" }]);
+    expect(listChecklistItems("- plain bullet\n- [ ] a task")).toEqual([{ line: 1, checked: false, status: "todo", text: "a task" }]);
   });
 });
 

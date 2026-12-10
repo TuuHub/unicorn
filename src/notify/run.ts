@@ -3,6 +3,7 @@
 // reminder marks and the cursor commit in one batch, so a cycle that dies halfway either did all
 // of it or none of it; the outbox's idempotency key makes a rerun a no-op.
 
+import { studentDeadlines } from "../deadline-marks";
 import { isHandedIn } from "../panel-kit";
 import { D1DoorRepository } from "../mcp/door-repository";
 import { sendToChannel, type ChannelConfigs, type ChannelId, type NotificationMessage } from "./channels";
@@ -105,7 +106,12 @@ export async function runNotifications(input: NotifyInput): Promise<NotifyOutcom
   }));
   const to = changes.length ? changes[changes.length - 1].seq : from;
 
-  const upcoming = await new D1DoorRepository(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
+  const synced = await new D1DoorRepository(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
+  // What the student hid, marked done, or covered with a habit they kept is not reminded about:
+  // the panel and the reminders read the same list.
+  const upcoming = await studentDeadlines(db, synced, now)
+    .then((view) => view.shown)
+    .catch(() => synced);
   const deadlines: DeadlineInput[] = upcoming
     .filter((item) => item.dueAt)
     .map((item) => ({ source: item.source, itemId: item.itemId, kind: item.kind, title: item.title, course: item.course, dueAt: item.dueAt!, handedIn: isHandedIn(item.state) }));
