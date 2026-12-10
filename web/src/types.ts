@@ -1,5 +1,33 @@
-export type WidgetSize = "s" | "m" | "l";
-export type WidgetId = "due" | "changes" | "units" | "briefs" | "plan" | "grades" | "agents" | "profile" | "calls";
+export type WidgetSize = "xs" | "s" | "m" | "l";
+export type WidgetId =
+  | "due"
+  | "changes"
+  | "units"
+  | "briefs"
+  | "plan"
+  | "grades"
+  | "agents"
+  | "profile"
+  | "calls"
+  | "clock"
+  | "week"
+  | "calendar"
+  | "notes";
+
+/** When the semester's week 1 starts, and who said so. */
+export interface TermSetting {
+  start: string | null;
+  source: "you" | "moodle" | null;
+  weeks: number;
+  breakAfter: number | null;
+  name: string | null;
+}
+
+export interface WidgetState {
+  notes: string;
+  notesUpdatedAt: string | null;
+  term: TermSetting;
+}
 
 export interface BoardSlot {
   id: WidgetId;
@@ -270,6 +298,7 @@ export interface PanelBootstrap {
   overview: {
     boardLayout: BoardSlot[];
     widgetsMeta: Record<WidgetId, string>;
+    widgets: WidgetState;
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];

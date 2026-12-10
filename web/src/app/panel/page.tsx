@@ -1,21 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  TouchSensor,
-  closestCenter,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
 import { motion } from "motion/react";
 import {
   ArrowDown,
@@ -37,14 +25,16 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { UnitsList } from "@/components/overview/UnitsList";
 import { PlanBoard } from "@/components/overview/PlanBoard";
+import { CalendarWidget, ClockWidget, NotesWidget, WeekWidget } from "@/components/overview/SmallWidgets";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { SPRING_GENTLE } from "@/lib/motion";
+import { usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
-import type { BoardSlot, WidgetId, WidgetSize } from "@/types";
+import type { BoardSlot, WidgetId, WidgetSize, WidgetState } from "@/types";
 
 const TABLET = "@media (max-width: 1060px)";
 const MOBILE = "@media (max-width: 680px)";
@@ -86,6 +76,12 @@ const s = stylex.create({
   },
   widgetLifted: {
     opacity: 0.35,
+  },
+  spanXS: {
+    gridColumn: {
+      default: "span 4",
+      [TABLET]: "span 1",
+    },
   },
   spanS: {
     gridColumn: {
@@ -419,8 +415,9 @@ const s = stylex.create({
     marginLeft: "auto",
     display: "inline-flex",
     alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
+    gap: 4,
+    // The tools move to their own line as one group rather than breaking apart.
+    flexWrap: "nowrap",
   },
   sizeGroup: {
     display: "inline-flex",
@@ -487,6 +484,14 @@ const s = stylex.create({
     fontWeight: 500,
     color: colors.fg,
   },
+  dragGhost: {
+    position: "fixed",
+    left: 0,
+    top: 0,
+    zIndex: 80,
+    pointerEvents: "none",
+    willChange: "transform",
+  },
   dragChip: {
     display: "inline-flex",
     alignItems: "center",
@@ -528,59 +533,64 @@ const s = stylex.create({
   },
 });
 
-const ALL_WIDGET_IDS: WidgetId[] = ["due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
-const SIZES: WidgetSize[] = ["s", "m", "l"];
-const SIZE_LABEL: Record<WidgetSize, string> = { s: "Narrow", m: "Wide", l: "Full" };
+const ALL_WIDGET_IDS: WidgetId[] = ["clock", "week", "notes", "calendar", "due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
+const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];
+const SIZE_LABEL: Record<WidgetSize, string> = { xs: "Compact", s: "Narrow", m: "Wide", l: "Full" };
+// The size a widget comes back at when it is added from Hidden widgets.
+const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", notes: "xs", calendar: "s", units: "m", due: "m" };
+const NO_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: { start: null, source: null, weeks: 12, breakAfter: null, name: null } };
 
-/** One pane on the board. In Customize it is both the thing you drag and a place to drop. */
+interface BoardDrag {
+  lift: (id: WidgetId, lift: DragLift) => void;
+  move: (point: DragPoint) => void;
+  drop: (point: DragPoint) => void;
+  cancel: () => void;
+}
+
+/** One pane on the board. In Customize its name is the handle you drag, and the pane is a place to drop. */
 function BoardWidget({
   slot,
   title,
   editing,
-  dragging,
+  lifted,
+  target,
+  drag,
   bar,
   children,
 }: {
   slot: BoardSlot;
   title: string;
   editing: boolean;
-  dragging: boolean;
+  lifted: boolean;
+  target: boolean;
+  drag: BoardDrag;
   bar: (handle: React.ReactNode) => React.ReactNode;
   children: React.ReactNode;
 }) {
-  const drag = useDraggable({ id: slot.id, disabled: !editing });
-  const drop = useDroppable({ id: slot.id, disabled: !editing });
-  const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : s.spanS;
-  const setRef = (node: HTMLElement | null) => {
-    drag.setNodeRef(node);
-    drop.setNodeRef(node);
-  };
+  const handleRef = usePointerDrag<HTMLButtonElement>(
+    { onLift: (l) => drag.lift(slot.id, l), onMove: drag.move, onDrop: drag.drop, onCancel: drag.cancel },
+    // The handle is itself a button, so only the bar's other buttons are kept from starting a drag.
+    { disabled: !editing, ignore: "[data-no-drag]", touchDelay: 160 },
+  );
+  const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : slot.size === "xs" ? s.spanXS : s.spanS;
   return (
     <motion.section
-      ref={setRef}
       layout
       transition={SPRING_GENTLE}
       data-widget={slot.id}
       data-size={slot.size}
+      data-board-slot={editing ? slot.id : undefined}
       aria-label={title}
-      {...stylex.props(
-        ui.frame,
-        s.widget,
-        spanStyle,
-        editing && s.widgetEditing,
-        editing && dragging && drop.isOver && !drag.isDragging && s.widgetTarget,
-        drag.isDragging && s.widgetLifted,
-      )}
+      {...stylex.props(ui.frame, s.widget, spanStyle, editing && s.widgetEditing, target && s.widgetTarget, lifted && s.widgetLifted)}
     >
       {editing
         ? bar(
             <button
+              ref={handleRef}
               type="button"
               data-drag-handle
               aria-label={`Drag to move ${title}`}
               title="Drag to move"
-              {...drag.listeners}
-              {...drag.attributes}
               {...stylex.props(s.handle)}
             >
               <GripVertical size={14} strokeWidth={1.8} {...stylex.props(s.handleGrip)} />
@@ -613,12 +623,10 @@ export default function OverviewPage() {
   const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
-  // A short pull starts a drag, so a click on the handle is still a click; a touch waits a beat
-  // so the page can still scroll under the finger.
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 6 } }),
-  );
+  const [overId, setOverId] = useState<WidgetId | null>(null);
+  const overRef = useRef<WidgetId | null>(null);
+  const chip = useRef<HTMLDivElement | null>(null);
+  const chipAt = useRef<DragPoint>({ x: 0, y: 0 });
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -641,6 +649,7 @@ export default function OverviewPage() {
   const allDue = [...overdue, ...ahead];
   const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
   const unreadBriefs = data.briefs.filter((b) => !b.readAt);
+  const widgets = data.overview.widgets ?? NO_WIDGETS;
 
   // Build 7-day interactive calendar strip starting today
   const sevenDays = Array.from({ length: 7 }, (_, i) => {
@@ -683,22 +692,47 @@ export default function OverviewPage() {
     </>
   );
 
-  const onDragStart = (e: DragStartEvent) => setDragId(e.active.id as WidgetId);
-  const onDragEnd = (e: DragEndEvent) => {
-    setDragId(null);
-    const from = e.active.id;
-    const to = e.over?.id;
-    if (!to || from === to) return;
-    setDraft((cur) => {
-      if (!cur) return cur;
-      const a = cur.findIndex((x) => x.id === from);
-      const b = cur.findIndex((x) => x.id === to);
-      if (a < 0 || b < 0) return cur;
-      const copy = [...cur];
-      const [moved] = copy.splice(a, 1);
-      copy.splice(b, 0, moved);
-      return copy;
-    });
+  // A chip with the widget's name follows the pointer; the pane under it is outlined as the place it lands.
+  const placeChip = (point: DragPoint) => {
+    chipAt.current = point;
+    if (chip.current) chip.current.style.transform = `translate3d(${point.x + 12}px, ${point.y + 12}px, 0)`;
+  };
+  const setOver = (id: WidgetId | null) => {
+    overRef.current = id;
+    setOverId(id);
+  };
+  const boardDrag: BoardDrag = {
+    lift: (id, l) => {
+      setDragId(id);
+      setOver(null);
+      placeChip(l);
+    },
+    move: (point) => {
+      placeChip(point);
+      const zone = zoneAt(point, "data-board-slot", chip.current) as WidgetId | null;
+      if (zone !== overRef.current) setOver(zone);
+    },
+    drop: (point) => {
+      const from = dragId;
+      const to = (zoneAt(point, "data-board-slot", chip.current) as WidgetId | null) ?? overRef.current;
+      setDragId(null);
+      setOver(null);
+      if (!from || !to || from === to) return;
+      setDraft((cur) => {
+        if (!cur) return cur;
+        const a = cur.findIndex((x) => x.id === from);
+        const b = cur.findIndex((x) => x.id === to);
+        if (a < 0 || b < 0) return cur;
+        const copy = [...cur];
+        const [moved] = copy.splice(a, 1);
+        copy.splice(b, 0, moved);
+        return copy;
+      });
+    },
+    cancel: () => {
+      setDragId(null);
+      setOver(null);
+    },
   };
 
   const startEdit = () => {
@@ -1038,6 +1072,14 @@ export default function OverviewPage() {
         );
       }
 
+      case "clock":
+        return <ClockWidget zone={zone} title={data.overview.widgetsMeta.clock} />;
+      case "week":
+        return <WeekWidget term={widgets.term} today={todayKey} title={data.overview.widgetsMeta.week} />;
+      case "calendar":
+        return <CalendarWidget items={data.deadlines} zone={zone} nowIso={data.meta.now} term={widgets.term} title={data.overview.widgetsMeta.calendar} />;
+      case "notes":
+        return <NotesWidget notes={widgets.notes} title={data.overview.widgetsMeta.notes} />;
       case "calls": {
         const list = data.overview.recentActivity.slice(0, 5);
         return (
@@ -1122,7 +1164,7 @@ export default function OverviewPage() {
         </div>
       ) : null}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+      <>
         <div {...stylex.props(s.board)} data-board data-editing={editing ? "1" : undefined}>
           {slots.map((slot, index) => {
             const title = data.overview.widgetsMeta[slot.id] ?? slot.id;
@@ -1132,7 +1174,9 @@ export default function OverviewPage() {
                 slot={slot}
                 title={title}
                 editing={editing}
-                dragging={dragId !== null}
+                lifted={dragId === slot.id}
+                target={dragId !== null && overId === slot.id && dragId !== slot.id}
+                drag={boardDrag}
                 bar={(handle) => (
                   <div {...stylex.props(s.editBar)}>
                     {handle}
@@ -1189,15 +1233,25 @@ export default function OverviewPage() {
             );
           })}
         </div>
-        <DragOverlay dropAnimation={null}>
-          {dragId ? (
-            <div {...stylex.props(s.dragChip)}>
-              <GripVertical size={14} strokeWidth={1.8} />
-              <span>{data.overview.widgetsMeta[dragId] ?? dragId}</span>
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+        {dragId && typeof document !== "undefined"
+          ? createPortal(
+              <div
+                ref={(node) => {
+                  chip.current = node;
+                  if (node) node.style.transform = `translate3d(${chipAt.current.x + 12}px, ${chipAt.current.y + 12}px, 0)`;
+                }}
+                aria-hidden="true"
+                {...stylex.props(s.dragGhost)}
+              >
+                <div {...stylex.props(s.dragChip)}>
+                  <GripVertical size={14} strokeWidth={1.8} />
+                  <span>{data.overview.widgetsMeta[dragId] ?? dragId}</span>
+                </div>
+              </div>,
+              document.querySelector("[data-panel-root]") ?? document.body,
+            )
+          : null}
+      </>
 
       {editing ? (
         <div {...stylex.props(ui.frame, s.tray)}>
@@ -1209,7 +1263,7 @@ export default function OverviewPage() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: id === "units" || id === "due" ? "m" : "s" }])}
+                onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: ADD_SIZE[id] ?? "s" }])}
                 {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
               >
                 <Plus size={12.5} />

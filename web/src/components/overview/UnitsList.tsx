@@ -13,11 +13,14 @@ import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
 import type { PanelBootstrap } from "@/types";
 
-const NARROW = "@media (max-width: 640px)";
+// Narrow is the widget's width, not the screen's: a Wide Units widget beside another drops the
+// next-deadline column the same way a phone does.
+const NARROW = "@container (max-width: 700px)";
 const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 const s = stylex.create({
   list: {
+    containerType: "inline-size",
     display: "flex",
     flexDirection: "column",
     paddingTop: 4,

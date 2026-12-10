@@ -577,7 +577,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
 
   return (
     <MotionConfig reducedMotion="user">
-      <div {...stylex.props(themeClass, s.root)}>
+      <div data-panel-root="" {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
             <BrandBadge size={20} />

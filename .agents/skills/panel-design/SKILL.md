@@ -122,8 +122,17 @@ Geist at three weights only: 400 for text, 500 for emphasis and controls, 600 fo
 ### Overview and Customize
 
 - A widget's heading is the name it has in Customize and in "Hidden widgets" (`WIDGETS` in `src/panel-board.ts`). One name per widget, everywhere.
-- "Customize" is a labelled button in the page header. In Customize each frame grows a bar: its name is the drag handle (grip icon, grab cursor), then Narrow / Wide / Full, Move earlier / later for the keyboard, and Hide. A line above the board says what to do and holds Reset, Cancel and Save layout.
+- "Customize" is a labelled button in the page header. In Customize each frame grows a bar: its name is the drag handle (grip icon, grab cursor), then Compact / Narrow / Wide / Full (4, 5, 7 and 12 of 12 columns), Move earlier / later for the keyboard, and Hide. A line above the board says what to do and holds Reset, Cancel and Save layout.
 - While a widget is dragged, the frame it will land on is outlined and a chip with the widget's name follows the pointer. Nothing is saved until "Save layout".
+- The glance widgets (Clock, Semester week, Notes) are Compact and sit three to a row. Semester week counts from the Monday of week 1: the student's date if they set one, otherwise the date most of this term's Moodle units start on ("from Moodle"). Notes save as the student types and are never shown to an agent; the header says so.
+
+## Drag and drop
+
+Every drag in the panel goes through `web/src/lib/pointer-drag.ts` (Pointer Events, no library). Safari is the browser to design for: it cancels a pointer drag on any text selection, native HTML5 drag, iOS callout or page pan.
+
+- A mouse lifts after a 4px pull, so a click is still a click. A finger lifts after a short hold, so a swipe still scrolls; while lifted the page does not pan and scrolls by itself near the top and bottom edge.
+- Every drag has a way to do the same thing without dragging. A plan card opens its status menu on click or tap (and through its ⋯ button); a widget has Move earlier / later.
+- The thing being dragged leaves a hole of its own size, and the column or frame under the pointer is outlined with a slot where it will land. Escape puts it back.
 
 ### Sign-in
 

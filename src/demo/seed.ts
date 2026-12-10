@@ -42,7 +42,7 @@ export const DEMO_TABLES = [
 ];
 
 // Settings rows the demo owns besides its marker.
-const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks"];
+const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks", "overview_widgets"];
 
 interface Unit {
   code: string;
@@ -172,17 +172,26 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
     local.setUTCHours(23, 55, 0, 0);
     return new Date(local.getTime() - ZONE_OFFSET_HOURS * HOUR).toISOString();
   };
+  // Moodle units start on the Monday of week 1 (midnight Melbourne); nine weeks back makes today week 10.
+  const termStart = (() => {
+    const local = new Date(NOW + ZONE_OFFSET_HOURS * HOUR);
+    const dow = (local.getUTCDay() + 6) % 7;
+    local.setUTCHours(0, 0, 0, 0);
+    return new Date(local.getTime() - (dow + 63) * DAY - ZONE_OFFSET_HOURS * HOUR).toISOString();
+  })();
 
   for (const table of DEMO_TABLES) {
     await db.prepare(`DELETE FROM ${table}`).run().catch(() => undefined);
   }
   await db.prepare("DELETE FROM settings WHERE key = 'deadline_marks'").run();
+  // Visitors' notes and term dates do not outlive the day's demo.
+  await db.prepare("DELETE FROM settings WHERE key = 'overview_widgets'").run();
 
   // --- items, through a series of syncs -----------------------------------------------------
   const syncs = [70, 60, 50, 42, 35, 30, 24, 16, 12, 9, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.05];
   const store = new D1ItemStore(db);
   for (const syncAgo of syncs) {
-    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit), edCourse(unit)])];
+    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit, termStart), edCourse(unit)])];
     for (const a of ASSESSMENTS) {
       if (a.appears < syncAgo) continue;
       const due = a.moved && a.moved.ago < syncAgo ? a.moved.from : a.due;
@@ -577,13 +586,13 @@ export async function copyDemo(scratch: D1Database, target: D1Database): Promise
   await target.batch(statements);
 }
 
-function moodleCourse(unit: Unit): ItemInput {
+function moodleCourse(unit: Unit, startsAt: string): ItemInput {
   return {
     id: `course:${unit.moodle}`,
     source: "campus-moodle",
     kind: "course",
     title: `${unit.code} ${unit.name} - S2 2026`,
-    timestamp: "2026-07-27T00:00:00.000Z",
+    timestamp: startsAt,
     url: `https://learning.monash.edu/course/view.php?id=${unit.moodle}`,
     raw: { id: unit.moodle, shortname: `${unit.code}_S2_2026` },
     facets: [

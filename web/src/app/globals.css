@@ -93,3 +93,16 @@
 
 /* The unit row's chevron follows its panel; Base UI marks the open trigger. */
 [data-panel-open] > [data-chevron] { transform: rotate(180deg); }
+
+/* While a card is dragged, the whole page shows the grabbing hand and nothing can be selected. */
+html[data-dragging],
+html[data-dragging] * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* A held press on a card must not open the iOS callout or the magnifier. */
+[data-task-card] {
+  -webkit-touch-callout: none;
+}
