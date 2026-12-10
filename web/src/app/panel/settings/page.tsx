@@ -430,6 +430,7 @@ function SettingsContent() {
   const tab: "sources" | "preferences" = params.get("tab") === "preferences" ? "preferences" : "sources";
   const [showCatalog, setShowCatalog] = useState<boolean>(() => params.get("add") === "1");
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [moodleMethod, setMoodleMethod] = useState<"okta" | "cookie">("okta");
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [cardResults, setCardResults] = useState<Record<string, { ok: boolean; text: string }>>({});
@@ -826,6 +827,20 @@ function SettingsContent() {
                                   </p>
 
                                   {src.id === "moodle" && src.usesOkta ? (
+                                    // Two ways in. Show one form at a time so the page asks one question.
+                                    <SegmentedControl
+                                      layoutKey="moodle-method"
+                                      value={moodleMethod}
+                                      onChange={setMoodleMethod}
+                                      ariaLabel="How to sign in to Moodle"
+                                      options={[
+                                        { value: "okta", label: "Sign in with Okta" },
+                                        { value: "cookie", label: "Paste a session cookie" },
+                                      ]}
+                                    />
+                                  ) : null}
+
+                                  {src.id === "moodle" && src.usesOkta && moodleMethod === "okta" ? (
                                     <form
                                       onSubmit={async (e) => {
                                         e.preventDefault();
@@ -866,6 +881,7 @@ function SettingsContent() {
                                     </form>
                                   ) : null}
 
+                                  {src.id === "moodle" && src.usesOkta && moodleMethod === "okta" ? null : (
                                   <form
                                     onSubmit={async (e) => {
                                       e.preventDefault();
@@ -904,6 +920,7 @@ function SettingsContent() {
                                       </button>
                                     </div>
                                   </form>
+                                  )}
                                 </div>
                               ) : null}
                             </>

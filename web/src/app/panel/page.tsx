@@ -592,6 +592,7 @@ export default function OverviewPage() {
                       key={d.key}
                       type="button"
                       aria-pressed={active}
+                      title={`${d.count === 0 ? "Nothing due" : `${d.count} due`}${d.hasOverdueHere ? ", one overdue" : ""}. ${active ? "Show all days" : "Show only this day"}`}
                       onClick={() => setSelectedDay(active ? null : d.key)}
                       {...stylex.props(s.calDay, d.isToday && !active && s.calDayToday, active && s.calDayActive)}
                     >

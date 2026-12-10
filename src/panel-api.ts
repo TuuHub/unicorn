@@ -29,6 +29,8 @@ const CORRECTION_PREFIX = /^- \[\d{4}-\d{2}-\d{2}\] /;
 const PLAYBOOK_COPY: Record<string, { ask: string; does: string }> = {
   "catch-up": { ask: "I was sick last week, catch me up.", does: "Every change since you were away, ranked into act now, read soon and background, with a 7-day recovery plan." },
   "decompose-assignment": { ask: "Break FIT2004 Assignment 3 into daily tasks.", does: "Reads the assessment and everything filed under it, then saves a dated task list as an assignment plan." },
+  consolidate: { ask: "Tidy up your memory of me.", does: "Merges entries that say the same thing, retires finished follow-ups, and asks you about facts whose source changed. Every change can be undone." },
+  "learn-habits": { ask: "Learn from how I work.", does: "Looks at what you do in the panel, such as deadlines you hide or tasks you tick, and suggests habits for you to keep or turn down. Nothing is saved without your yes." },
   "exam-prep": { ask: "Help me prep for the FIT2004 exam.", does: "Collects exam notices, staff hints and assessments for one unit and builds a revision plan up to the exam." },
   "forum-brief": { ask: "What did staff post on the forums today?", does: "Staff notices and answers since the last forum brief, per unit." },
   onboard: { ask: "Get to know me.", does: "Reads your units, asks a few questions, and writes your profile and first notes to memory." },

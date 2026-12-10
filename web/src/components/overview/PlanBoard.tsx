@@ -42,7 +42,7 @@ export interface Task {
 
 const COLUMNS: Array<{ status: PlanTaskStatus; title: string; hint: string }> = [
   { status: "todo", title: "Planned", hint: "Drag a task here to put it back." },
-  { status: "doing", title: "Achieving", hint: "Drag what you're working on now here." },
+  { status: "doing", title: "In progress", hint: "Drag what you’re working on now here." },
   { status: "done", title: "Completed", hint: "Finished tasks land here." },
 ];
 
@@ -217,8 +217,7 @@ const s = stylex.create({
     gap: 6,
     marginTop: 3,
     marginBottom: 0,
-    fontFamily: fonts.mono,
-    fontSize: 11,
+    fontSize: 11.5,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -396,7 +395,7 @@ const collide: CollisionDetection = (args) => {
   return hits.length ? hits : rectIntersection(args);
 };
 
-/** This week's plan as three columns: Planned, Achieving, Completed. Drag a card, or use its menu. */
+/** This week's plan as three columns: Planned, In progress, Completed. Drag a card, or use its menu. */
 export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | null; editing?: boolean }) {
   const { setPlanTaskStatus } = usePanel();
   const [active, setActive] = useState<Task | null>(null);

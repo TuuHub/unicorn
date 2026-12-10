@@ -126,7 +126,14 @@ export function AskChip({ line, align = "left" }: { line: string; align?: "left"
 
   return (
     <div ref={ref} {...stylex.props(s.wrap)}>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} {...stylex.props(s.trigger, open && s.triggerOpen)}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title="Ask your agent this in Claude or ChatGPT, or copy it"
+        {...stylex.props(s.trigger, open && s.triggerOpen)}
+      >
         <Sparkles size={12} strokeWidth={1.7} {...stylex.props(s.iconMuted)} />
         <span {...stylex.props(s.label)}>{line}</span>
       </button>

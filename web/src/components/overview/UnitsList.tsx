@@ -37,8 +37,8 @@ const s = stylex.create({
   trigger: {
     display: "grid",
     gridTemplateColumns: {
-      default: "4.75rem minmax(0, 0.9fr) minmax(0, 1.3fr) 3rem 16px",
-      [NARROW]: "4.75rem minmax(0, 1fr) 3rem",
+      default: "4.75rem minmax(0, 0.9fr) minmax(0, 1.3fr) 4.5rem 16px",
+      [NARROW]: "4.75rem minmax(0, 1fr) 4.5rem",
     },
     alignItems: "center",
     columnGap: 12,
@@ -90,8 +90,7 @@ const s = stylex.create({
   },
   when: {
     flexShrink: 0,
-    fontFamily: fonts.mono,
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -99,8 +98,9 @@ const s = stylex.create({
   quiet: { color: colors.muted },
   avg: {
     textAlign: "right",
-    fontFamily: fonts.mono,
+    whiteSpace: "nowrap",
     fontSize: 12.5,
+    color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
   chevron: {
@@ -256,7 +256,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                       )}
                     </span>
                     <span {...stylex.props(s.avg)} title="Average of marks released so far">
-                      {stats?.avg != null ? `${stats.avg}%` : <span {...stylex.props(s.quiet)}>—</span>}
+                      {stats?.avg != null ? `avg ${stats.avg}%` : <span {...stylex.props(s.quiet)}>No marks</span>}
                     </span>
                     <ChevronDown size={15} aria-hidden="true" data-chevron="" {...stylex.props(s.chevron)} />
                   </Accordion.Trigger>

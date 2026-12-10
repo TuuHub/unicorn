@@ -2,83 +2,119 @@
 
 import React, { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Activity, AlertCircle, Search } from "lucide-react";
+import { AlertCircle, Search } from "lucide-react";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ClientBadge, SourceDot } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { shortAgo } from "@/lib/date";
+import { formatIn, dayKey, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors } from "@/styles/tokens.stylex";
+import type { SerializedActivity } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 960px)";
 
+// What a tool call did, in the words a student would use. The tool's own name stays one click
+// away under Details, for anyone debugging a client.
+const TOOL_SAYS: Record<string, string> = {
+  status: "checked what's due and what's new",
+  upcoming: "read your upcoming deadlines",
+  changes_since: "read what changed in your units",
+  course: "read a unit",
+  search_items: "searched your units",
+  label_items: "filed unit items",
+  get_briefs: "read your briefs",
+  ack_briefs: "marked briefs as read",
+  write_brief: "wrote you a brief",
+  get_plan: "read your plan",
+  save_plan: "updated your plan",
+  get_memory: "read its memory of you",
+  memory_search: "searched its memory",
+  memory: "changed its memory",
+  remember: "saved something to memory",
+  run_playbook: "ran a playbook",
+  life: "read your timetable",
+};
+
+const ACTION_SAYS: Record<string, string> = {
+  "deadline.mark": "marked a deadline",
+  "suggestion.accept": "kept a suggestion",
+  "suggestion.reject": "turned down a suggestion",
+};
+
+const STORE_SAYS: Record<string, string> = {
+  user: "edited your profile",
+  corrections: "edited Rules",
+  notes: "edited Notes",
+  term: "edited Units",
+};
+
+function says(e: SerializedActivity): string {
+  if (e.kind === "tool") return TOOL_SAYS[e.name] ?? `used ${e.name.replace(/_/g, " ")}`;
+  if (e.kind === "memory") return STORE_SAYS[e.name] ?? "edited memory";
+  if (e.kind === "action") return ACTION_SAYS[e.name] ?? e.name.replace(/[._]/g, " ");
+  return e.name;
+}
+
+/** One line of the feed: a single entry, or a run of syncs folded into one. */
+type Line =
+  | { type: "one"; entry: SerializedActivity }
+  | { type: "syncs"; id: number; at: string; first: string; entries: SerializedActivity[] };
+
+// Hourly syncs are most of the log and say the same thing each time. Fold every run of
+// successful syncs into one line, and keep each failed sync on its own so it stays visible.
+function fold(entries: SerializedActivity[]): Line[] {
+  const out: Line[] = [];
+  for (const e of entries) {
+    const prev = out[out.length - 1];
+    if (e.kind === "sync" && e.status === "ok") {
+      if (prev?.type === "syncs") {
+        prev.entries.push(e);
+        prev.first = e.at;
+        continue;
+      }
+      out.push({ type: "syncs", id: e.id, at: e.at, first: e.at, entries: [e] });
+      continue;
+    }
+    out.push({ type: "one", entry: e });
+  }
+  return out;
+}
+
 const s = stylex.create({
-  statsGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))",
-    gap: 12,
-    marginBottom: 16,
-  },
-  stat: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    padding: 14,
-  },
-  statLabel: {
-    fontSize: 12.5,
-    fontWeight: 500,
+  summary: {
+    margin: 0,
+    marginBottom: 22,
+    fontSize: 14,
+    lineHeight: "22px",
     color: colors.muted,
+    maxWidth: 760,
   },
-  statVal: {
-    marginTop: 6,
-    fontSize: 23,
-    lineHeight: "30px",
-    fontWeight: 600,
-    letterSpacing: "-0.02em",
-    fontVariantNumeric: "tabular-nums",
-  },
+  strong: { color: colors.fg, fontWeight: 560, fontVariantNumeric: "tabular-nums" },
+  bad: { color: colors.dangerText, fontWeight: 560 },
+  clients: { display: "inline-flex", alignItems: "center", gap: 4, verticalAlign: "-3px", marginLeft: 4 },
   weekGrid: {
     display: "grid",
     gridTemplateColumns: {
       default: "minmax(0, 3fr) minmax(0, 2fr)",
       [SPLIT_BREAK]: "minmax(0, 1fr)",
     },
-    gap: 14,
-    marginBottom: 16,
+    columnGap: 48,
+    rowGap: 28,
+    marginBottom: 36,
   },
-  rankList: {
-    listStyle: "none",
-    margin: 0,
-    padding: 0,
-    display: "flex",
-    flexDirection: "column",
-    gap: 5,
-  },
+  rankList: { listStyle: "none", margin: 0, padding: 0 },
   rankRow: {
-    position: "relative",
     display: "flex",
-    alignItems: "center",
+    alignItems: "baseline",
     gap: 10,
-    height: 32,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderRadius: radii.md,
-    overflow: "hidden",
-    fontSize: 12.5,
-  },
-  rankBar: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: colors.control,
-    borderRadius: radii.md,
-    zIndex: 0,
+    paddingTop: 7,
+    paddingBottom: 7,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+    fontSize: 13,
   },
   toolbar: {
     display: "flex",
@@ -86,50 +122,50 @@ const s = stylex.create({
     justifyContent: "space-between",
     gap: 10,
     flexWrap: "wrap",
-    marginBottom: 14,
+    marginBottom: 6,
   },
-  tableWrap: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    overflowX: "auto",
-  },
-  table: {
-    width: "100%",
-    borderCollapse: "separate",
-    borderSpacing: 0,
-    fontSize: 13.5,
-  },
-  th: {
-    textAlign: "left",
-    fontWeight: 500,
-    color: colors.muted,
+  day: {
+    marginTop: 22,
+    marginBottom: 2,
+    paddingBottom: 6,
     fontSize: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 14,
-    paddingRight: 14,
-    whiteSpace: "nowrap",
+    fontWeight: 560,
+    color: colors.muted,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
   },
-  td: {
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 14,
-    paddingRight: 14,
-    backgroundColor: colors.surface,
+  list: { listStyle: "none", margin: 0, padding: 0 },
+  row: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 40,
+    paddingTop: 6,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    verticalAlign: "middle",
+    fontSize: 13.5,
   },
+  rowText: { flex: 1, minWidth: 0 },
+  who: { fontWeight: 560 },
+  tech: {
+    fontFamily: "var(--font-paper-mono), ui-monospace, monospace",
+    fontSize: 11.5,
+    color: colors.faint,
+    whiteSpace: "nowrap",
+  },
+  err: { display: "block", fontSize: 12, color: colors.dangerText, marginTop: 2 },
+  when: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" },
+  syncIcon: { display: "inline-flex", gap: 4, alignItems: "center", verticalAlign: "top" },
 });
 
 export default function ActivityPage() {
   const { data } = usePanel();
-  const [kind, setKind] = useState<"" | "tool" | "sync" | "memory">("");
+  const [kind, setKind] = useState<"" | "tool" | "sync" | "memory" | "action">("");
   const [errorsOnly, setErrorsOnly] = useState(false);
+  const [details, setDetails] = useState(false);
   const [q, setQ] = useState("");
 
   const filtered = useMemo(() => {
@@ -138,74 +174,94 @@ export default function ActivityPage() {
     return data.activity.entries.filter((e) => {
       if (kind && e.kind !== kind) return false;
       if (errorsOnly && e.status === "ok") return false;
-      if (needle && !`${e.actorName} ${e.name} ${e.kind} ${e.status}`.toLowerCase().includes(needle)) return false;
+      if (needle && !`${e.actorName} ${says(e)} ${e.name} ${e.sourceName ?? ""} ${e.status}`.toLowerCase().includes(needle)) return false;
       return true;
     });
   }, [data, errorsOnly, kind, q]);
 
   if (!data) return null;
   const { stats } = data.activity;
+  const tz = data.meta.timezone;
   const topTools = stats.topTools7d ?? [];
   const clients7d = stats.clients7d ?? [];
   const nowMs = Date.parse(data.meta.now);
-  const maxTool = Math.max(...topTools.map((t) => t.calls), 1);
+  // Logos for the clients of the week, matched by name from the entries that carry their id.
+  const idByName = new Map(data.activity.entries.map((e) => [e.actorName.toLowerCase(), e.actorId]));
+  const todayKey = dayKey(data.meta.now, tz);
+  const yesterdayKey = dayKey(new Date(nowMs - 86_400_000).toISOString(), tz);
+  const dayLabel = (iso: string) => {
+    const k = dayKey(iso, tz);
+    if (k === todayKey) return "Today";
+    if (k === yesterdayKey) return "Yesterday";
+    return formatIn(iso, tz, { weekday: "long", day: "numeric", month: "short" });
+  };
+
+  const lines = fold(filtered);
+  const groups: Array<{ label: string; lines: Line[] }> = [];
+  for (const line of lines) {
+    const at = line.type === "one" ? line.entry.at : line.at;
+    const label = dayLabel(at);
+    const g = groups[groups.length - 1];
+    if (g && g.label === label) g.lines.push(line);
+    else groups.push({ label, lines: [line] });
+  }
 
   return (
-    <PageFrame title="Activity" subtitle="Tool calls, memory edits and syncs" wide>
-      <div {...stylex.props(s.statsGrid)}>
-        <div {...stylex.props(s.stat)}>
-          <div {...stylex.props(s.statLabel)}>Agent calls · 24h</div>
-          <div {...stylex.props(s.statVal)}>{stats.toolCalls24h}</div>
-        </div>
-        <div {...stylex.props(s.stat)}>
-          <div {...stylex.props(s.statLabel)}>Syncs · 24h</div>
-          <div {...stylex.props(s.statVal)}>{stats.syncs24h}</div>
-        </div>
-        <div {...stylex.props(s.stat)}>
-          <div {...stylex.props(s.statLabel)}>Errors · 24h</div>
-          <div {...stylex.props(s.statVal, stats.errors24h > 0 && ui.dangerText)}>
-            {stats.errors24h}
-          </div>
-        </div>
-        <div {...stylex.props(s.stat)}>
-          <div {...stylex.props(s.statLabel)}>Active clients · 7d</div>
-          <div {...stylex.props(s.statVal)}>{clients7d.length}</div>
-        </div>
-      </div>
+    <PageFrame title="Activity" subtitle="What your agents and unicorn did, newest first" wide>
+      <p {...stylex.props(s.summary)}>
+        In the last 24 hours your agents made <span {...stylex.props(s.strong)}>{stats.toolCalls24h}</span> request
+        {stats.toolCalls24h === 1 ? "" : "s"} and unicorn synced <span {...stylex.props(s.strong)}>{stats.syncs24h}</span> time
+        {stats.syncs24h === 1 ? "" : "s"}.{" "}
+        {stats.errors24h > 0 ? (
+          <button type="button" onClick={() => setErrorsOnly(true)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ display: "inline-flex", verticalAlign: "baseline" }}>
+            <span {...stylex.props(s.bad)}>
+              {stats.errors24h} failed. Show them
+            </span>
+          </button>
+        ) : (
+          "Nothing failed."
+        )}{" "}
+        {clients7d.length > 0 ? (
+          <>
+            This week: <span {...stylex.props(s.strong)}>{clients7d.map((c) => c.actor).join(", ")}</span>
+            <span {...stylex.props(s.clients)} aria-hidden>
+              {clients7d.map((c) => (
+                <ClientBadge key={c.actor} actorId={idByName.get(c.actor.toLowerCase()) ?? c.actor} name={c.actor} size="sm" />
+              ))}
+            </span>
+          </>
+        ) : (
+          "No agent has connected this week."
+        )}
+      </p>
 
       <div {...stylex.props(s.weekGrid)}>
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardHeadRow)}>
-            <h2 {...stylex.props(ui.cardTitle)}>Calls · last 7 days</h2>
-          </div>
-          <div {...stylex.props(ui.cardBody)}>
+        <section aria-label="Requests in the last 7 days">
+          <header {...stylex.props(ui.cardHeadRow)}>
+            <h2 {...stylex.props(ui.cardTitle)}>Requests, last 7 days</h2>
+          </header>
+          <div style={{ paddingTop: 12 }}>
             <ActivityChart days={stats.daily7d} />
           </div>
         </section>
-
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardHeadRow)}>
-            <h2 {...stylex.props(ui.cardTitle)}>Top tools</h2>
-          </div>
-          <div {...stylex.props(ui.cardBody)}>
-            {topTools.length === 0 ? (
-              <div {...stylex.props(ui.empty)}>No tool calls yet.</div>
-            ) : (
-              <ul {...stylex.props(s.rankList)}>
-                {topTools.slice(0, 6).map((t) => (
-                  <li key={t.name} {...stylex.props(s.rankRow)}>
-                    <span {...stylex.props(s.rankBar)} style={{ width: `${(t.calls / maxTool) * 100}%` }} />
-                    <span {...stylex.props(ui.mono, ui.truncate)} style={{ position: "relative", flex: 1 }}>
-                      {t.name}
-                    </span>
-                    <span {...stylex.props(ui.tabular)} style={{ position: "relative", fontWeight: 550 }}>
-                      {t.calls}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        <section aria-label="What agents asked for most">
+          <header {...stylex.props(ui.cardHeadRow)}>
+            <h2 {...stylex.props(ui.cardTitle)}>Asked for most</h2>
+          </header>
+          {topTools.length === 0 ? (
+            <p {...stylex.props(ui.muted, ui.small)}>Nothing yet. Connect an agent and ask it what’s due.</p>
+          ) : (
+            <ul {...stylex.props(s.rankList)}>
+              {topTools.slice(0, 6).map((t) => (
+                <li key={t.name} {...stylex.props(s.rankRow)} title={t.name}>
+                  <span style={{ flex: 1, minWidth: 0 }} {...stylex.props(ui.truncate)}>
+                    {(TOOL_SAYS[t.name] ?? t.name).replace(/^./, (c) => c.toUpperCase())}
+                  </span>
+                  <span {...stylex.props(ui.muted, ui.tabular)}>{t.calls}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
 
@@ -215,32 +271,30 @@ export default function ActivityPage() {
             layoutKey="act-kind"
             value={kind}
             onChange={setKind}
-            ariaLabel="Filter activity kind"
+            ariaLabel="Show"
             options={[
-              { value: "", label: "All" },
-              { value: "tool", label: "Tools" },
-              { value: "sync", label: "Sync" },
+              { value: "", label: "Everything" },
+              { value: "tool", label: "Agents" },
               { value: "memory", label: "Memory" },
+              { value: "action", label: "You" },
+              { value: "sync", label: "Syncs" },
             ]}
           />
-          <button
-            type="button"
-            aria-pressed={errorsOnly}
-            onClick={() => setErrorsOnly((v) => !v)}
-            {...stylex.props(ui.btn, errorsOnly ? undefined : ui.btnSecondary, ui.btnSm)}
-          >
+          <button type="button" aria-pressed={errorsOnly} onClick={() => setErrorsOnly((v) => !v)} {...stylex.props(ui.btn, errorsOnly ? undefined : ui.btnGhost, ui.btnSm)}>
             <AlertCircle size={13} />
-            <span>Errors only</span>
+            <span>Only failures</span>
+          </button>
+          <button type="button" aria-pressed={details} onClick={() => setDetails((v) => !v)} {...stylex.props(ui.btn, details ? undefined : ui.btnGhost, ui.btnSm)} title="Show tool names and timings">
+            Details
           </button>
         </div>
-
         <div style={{ position: "relative", width: 220 }}>
           <Search size={14} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", opacity: 0.55, pointerEvents: "none" }} />
           <input
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Filter activity…"
+            placeholder="Filter, e.g. Claude or memory"
             aria-label="Filter activity"
             {...stylex.props(ui.input)}
             style={{ paddingLeft: 30, height: 30 }}
@@ -248,64 +302,86 @@ export default function ActivityPage() {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardBody, ui.empty)}>
-            <Activity size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-            <span>No matching activity.</span>
-          </div>
-        </section>
-      ) : (
-        <div {...stylex.props(s.tableWrap)}>
-          <table {...stylex.props(s.table)}>
-            <thead>
-              <tr>
-                <th {...stylex.props(s.th)}>Who</th>
-                <th {...stylex.props(s.th)}>Action</th>
-                <th {...stylex.props(s.th)}>Status</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Time</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>When</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((entry) => (
-                <tr key={entry.id}>
-                  <td {...stylex.props(s.td)}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <ClientBadge actorId={entry.actorId} name={entry.actorName} size="sm" />
-                      <span>{entry.actorName}</span>
-                    </span>
-                  </td>
-                  <td {...stylex.props(s.td)}>
-                    {entry.kind === "sync" && entry.sourceHue ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                        <SourceDot hue={entry.sourceHue} size={7} />
-                        <span>{entry.sourceName ?? entry.name}</span>
-                      </span>
-                    ) : (
-                      <code {...stylex.props(ui.mono)} style={{ fontSize: 12.5 }}>
-                        {entry.name}
-                      </code>
-                    )}
-                  </td>
-                  <td {...stylex.props(s.td)}>
-                    {entry.status === "ok" ? (
-                      <span {...stylex.props(ui.muted, ui.small)}>ok</span>
-                    ) : (
-                      <span {...stylex.props(ui.badge, ui.badgeDanger)}>{entry.status}</span>
-                    )}
-                  </td>
-                  <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
-                    {entry.durationMs !== null ? `${entry.durationMs}ms` : "—"}
-                  </td>
-                  <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
-                    {shortAgo(entry.at, nowMs)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {groups.length === 0 ? (
+        <div {...stylex.props(ui.empty)}>
+          <span>{errorsOnly ? "Nothing failed." : q ? `Nothing matches “${q.trim()}”.` : "Nothing here yet."}</span>
+          {errorsOnly || q || kind ? (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorsOnly(false);
+                setQ("");
+                setKind("");
+              }}
+              {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+            >
+              Show everything
+            </button>
+          ) : null}
         </div>
+      ) : (
+        groups.map((g) => (
+          <section key={g.label} aria-label={g.label}>
+            <h3 {...stylex.props(s.day)}>{g.label}</h3>
+            <ul {...stylex.props(s.list)}>
+              {g.lines.map((line) => {
+                if (line.type === "syncs") {
+                  const sources = [...new Map(line.entries.map((e) => [e.sourceName ?? e.name, e.sourceHue])).entries()];
+                  const runs = Math.ceil(line.entries.length / Math.max(sources.length, 1));
+                  return (
+                    <li key={`s${line.id}`} {...stylex.props(s.row)}>
+                      <ClientBadge actorId={line.entries[0]!.actorId} name="unicorn" size="sm" />
+                      <span {...stylex.props(s.rowText)}>
+                        Synced{" "}
+                        {sources.map(([name, hue], i) => (
+                          <React.Fragment key={name}>
+                            {i > 0 ? (i === sources.length - 1 ? " and " : ", ") : null}
+                            <span {...stylex.props(s.syncIcon)}>
+                              {hue ? <SourceDot hue={hue} size={6} /> : null}
+                              {name}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                        {runs > 1 ? <span {...stylex.props(ui.muted)}> · {runs} times since {formatIn(line.first, tz, { hour: "numeric", minute: "2-digit" })}</span> : null}
+                      </span>
+                      <span {...stylex.props(s.when)}>{shortAgo(line.at, nowMs)}</span>
+                    </li>
+                  );
+                }
+                const e = line.entry;
+                const failed = e.status !== "ok";
+                const message = typeof e.detail?.error === "string" ? e.detail.error : null;
+                return (
+                  <li key={e.id} {...stylex.props(s.row)}>
+                    <ClientBadge actorId={e.actorId} name={e.actorName} size="sm" />
+                    <span {...stylex.props(s.rowText)}>
+                      {e.kind === "sync" ? (
+                        <>
+                          <span {...stylex.props(s.bad)}>{e.sourceName ?? e.name} didn’t sync</span>
+                        </>
+                      ) : (
+                        <>
+                          <span {...stylex.props(s.who)}>{e.actorName}</span> {says(e)}
+                          {failed ? <span {...stylex.props(s.bad)}>, and it failed</span> : null}
+                        </>
+                      )}
+                      {failed && message ? <span {...stylex.props(s.err)}>{message}</span> : null}
+                    </span>
+                    {details ? (
+                      <span {...stylex.props(s.tech)}>
+                        {e.name}
+                        {e.durationMs !== null ? ` · ${e.durationMs} ms` : ""}
+                      </span>
+                    ) : null}
+                    <span {...stylex.props(s.when)} title={formatIn(e.at, tz, { dateStyle: "medium", timeStyle: "short" })}>
+                      {shortAgo(e.at, nowMs)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))
       )}
     </PageFrame>
   );

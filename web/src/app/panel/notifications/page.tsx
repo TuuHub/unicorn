@@ -210,6 +210,8 @@ export default function NotificationsPage() {
   };
 
   const quietEnabled = prefs.quietStart !== null && prefs.quietEnd !== null;
+  // The switches only take effect once saved, so say when there is something to save.
+  const dirty = JSON.stringify(prefs) !== JSON.stringify(data.notifications.prefs);
 
   return (
     <PageFrame title="Settings" wide={false}>
@@ -431,10 +433,11 @@ export default function NotificationsPage() {
                 </div>
               </div>
 
-              <div style={{ marginTop: 16 }}>
-                <button type="submit" disabled={savingPrefs} {...stylex.props(ui.btn)}>
-                  {savingPrefs ? "Saving…" : "Save preferences"}
+              <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 10 }}>
+                <button type="submit" disabled={savingPrefs || !dirty} {...stylex.props(ui.btn, !dirty && ui.btnSecondary)}>
+                  {savingPrefs ? "Saving…" : dirty ? "Save changes" : "Saved"}
                 </button>
+                {dirty && !savingPrefs ? <span {...stylex.props(ui.muted, ui.small)} role="status">You have unsaved changes.</span> : null}
               </div>
             </form>
           </section>

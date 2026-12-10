@@ -95,7 +95,7 @@ export type PlanBlock =
   | { type: "prose"; markdown: string }
   | { type: "tasks"; items: Array<{ line: number; checked: boolean; status?: PlanTaskStatus; text: string }> };
 
-/** "[ ]" planned, "[/]" started (Achieving on the Overview board), "[x]" done. */
+/** "[ ]" planned, "[/]" started (In progress on the Overview board), "[x]" done. */
 export type PlanTaskStatus = "todo" | "doing" | "done";
 
 export interface SerializedPlan {

@@ -23,6 +23,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "@/lib/motion";
+import { shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii } from "@/styles/tokens.stylex";
@@ -307,6 +308,18 @@ const s = stylex.create({
     cursor: "pointer",
     textAlign: "left",
   },
+  syncDot: {
+    width: 7,
+    height: 7,
+    marginLeft: 3,
+    marginRight: 3,
+    borderRadius: "50%",
+    flexShrink: 0,
+  },
+  syncOk: { backgroundColor: colors.success },
+  syncIdle: { backgroundColor: colors.warning },
+  syncBad: { backgroundColor: colors.danger },
+  syncBusy: { backgroundColor: colors.faint },
   footLinkActive: {
     backgroundColor: colors.control,
     color: colors.fg,
@@ -412,6 +425,41 @@ interface NavDef {
   hard?: boolean;
   badge?: number;
   alert?: boolean;
+}
+
+// Whether the data agents read is fresh, on every page: the last sync, whether hourly sync runs,
+// and the first source that failed. It opens Settings, where each of those is fixed.
+function SyncStatus() {
+  const { data, syncing } = usePanel();
+  if (!data) return null;
+  const { lastCycle, schedulerRunning, now } = data.meta;
+  const nowMs = Date.parse(now);
+  const failed = Object.entries(lastCycle.byPlugin).find(([, v]) => v.lastError);
+  const last = lastCycle.at;
+  const ageH = last ? (nowMs - Date.parse(last)) / 3_600_000 : Infinity;
+  const name = failed ? failed[0].charAt(0).toUpperCase() + failed[0].slice(1) : "";
+  const label = syncing
+    ? "Syncing…"
+    : failed
+      ? `${name} didn’t sync`
+      : last
+        ? shortAgo(last, nowMs) === "now"
+          ? "Synced just now"
+          : `Synced ${shortAgo(last, nowMs)} ago`
+        : "Not synced yet";
+  const tone = syncing ? s.syncBusy : failed || !last ? s.syncBad : !schedulerRunning || ageH > 6 ? s.syncIdle : s.syncOk;
+  const detail = failed
+    ? `${name}: ${failed[1].lastError}`
+    : schedulerRunning
+      ? "Hourly sync is on"
+      : "Hourly sync is off. Turn it on in Settings.";
+  return (
+    <Link href="/panel/settings/" title={detail} {...stylex.props(s.footLink)}>
+      <span aria-hidden {...stylex.props(s.syncDot, tone)} />
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 11.5, opacity: 0.8 }}>Hourly off</span> : null}
+    </Link>
+  );
 }
 
 export function Shell({ children, overlays }: { children: React.ReactNode; overlays?: React.ReactNode }) {
@@ -535,6 +583,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           </button>
 
           <div {...stylex.props(s.sideFoot)}>
+            <SyncStatus />
             <Link href="/panel/settings/" aria-current={settingsActive ? "page" : undefined} {...stylex.props(s.footLink, settingsActive && s.footLinkActive)}>
               <Settings size={13} strokeWidth={1.65} />
               <span>Settings</span>

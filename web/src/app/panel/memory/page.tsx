@@ -239,16 +239,34 @@ const s = stylex.create({
     color: colors.muted,
     fontSize: 11,
   },
+  staleActions: { display: "inline-flex", gap: 4, flexShrink: 0, marginTop: -3 },
   staleNote: {
     display: "flex",
     alignItems: "flex-start",
     gap: 6,
-    marginTop: 6,
+    marginTop: -4,
+    paddingBottom: 10,
+    paddingRight: 8,
     fontSize: 12,
     lineHeight: "17px",
     color: colors.muted,
   },
   staleIcon: { flexShrink: 0, marginTop: 1.5, color: colors.warning },
+  staleJump: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
+    height: 24,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: colors.warningSoft, ":hover": colors.control },
+    color: colors.warningText,
+    fontSize: 12,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+  },
   editBox: {
     paddingTop: 8,
     paddingBottom: 10,
@@ -869,6 +887,7 @@ function MemoryEntryRow({
       onMouseLeave={() => link.set(null, null)}
       onFocus={() => link.set(k, "entry")}
       onBlur={() => link.set(null, null)}
+      data-stale={item.stale ? "1" : undefined}
       {...stylex.props(s.entryRow, first && s.entryRowFirst)}
     >
       <button
@@ -881,20 +900,40 @@ function MemoryEntryRow({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div {...stylex.props(s.entryText)}>{item.text}</div>
           {meta.length > 0 ? <div {...stylex.props(s.meta)}>{meta}</div> : null}
-          {item.stale ? (
-            <div {...stylex.props(s.staleNote)}>
-              <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
-              <span>
-                Source changed {shortAgo(item.stale.at, nowMs)}: {item.stale.title} ({item.stale.type.replace(".", " ")}). Still true?
-              </span>
-            </div>
+        </div>
+        {writable ? <Pencil size={13} aria-label="Edit" style={{ opacity: 0.35, flexShrink: 0, marginTop: 3 }} /> : null}
+      </button>
+      {item.stale ? (
+        // The source moved under this fact. Say what moved and offer both answers right here,
+        // so checking it is one click and not a trip into the editor.
+        <div {...stylex.props(s.staleNote)}>
+          <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {STALE_WHAT[item.stale.type] ?? "Its source changed"} {shortAgo(item.stale.at, nowMs)} ago: {item.stale.title}. Is this still true?
+          </span>
+          {writable ? (
+            <span {...stylex.props(s.staleActions)}>
+              <button type="button" disabled={busy} onClick={() => void submitOp("confirm")} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+                Still true
+              </button>
+              <button type="button" onClick={onOpen} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+                Update
+              </button>
+            </span>
           ) : null}
         </div>
-        {writable ? <Pencil size={13} style={{ opacity: 0.35, flexShrink: 0, marginTop: 3 }} /> : null}
-      </button>
+      ) : null}
     </div>
   );
 }
+
+const STALE_WHAT: Record<string, string> = {
+  "deadline.changed": "The deadline moved",
+  "grade.changed": "A grade changed",
+  "content.changed": "The page was edited",
+  "state.changed": "Its status changed",
+  "item.archived": "It was removed from the unit",
+};
 
 interface SearchHit {
   score: number;
@@ -907,6 +946,7 @@ export default function MemoryPage() {
   const [searchQ, setSearchQ] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[] | null>(null);
   const [undoingId, setUndoingId] = useState<number | null>(null);
+  const [showAllChanges, setShowAllChanges] = useState(false);
   const [linkKey, setLinkKey] = useState<string | null>(null);
   const [linkFrom, setLinkFrom] = useState<"entry" | "change" | null>(null);
   const setLink = React.useCallback((key: string | null, from: "entry" | "change" | null) => {
@@ -946,6 +986,9 @@ export default function MemoryPage() {
   if (!data) return null;
   const nowMs = Date.parse(data.meta.now);
   const { memory } = data;
+  // Count what the topics below show. TERM lines are the unit headings, not entries.
+  const entryCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.length, 0);
+  const shownChanges = showAllChanges ? memory.changes : memory.changes.slice(0, 6);
 
   return (
     <PageFrame
@@ -970,9 +1013,23 @@ export default function MemoryPage() {
           </button>
         ) : null}
         <span {...stylex.props(ui.muted, ui.small, ui.tabular)} style={{ whiteSpace: "nowrap" }}>
-          {memory.total} entr{memory.total === 1 ? "y" : "ies"}
-          {memory.stale ? ` · ${memory.stale} may be stale` : ""}
+          {entryCount} entr{entryCount === 1 ? "y" : "ies"}
         </span>
+        {memory.stale ? (
+          <button
+            type="button"
+            onClick={() => {
+              const el = document.querySelector<HTMLElement>("[data-stale]");
+              el?.scrollIntoView({ block: "center", behavior: "smooth" });
+              el?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+            }}
+            title="Show the first entry whose source changed"
+            {...stylex.props(s.staleJump)}
+          >
+            <AlertTriangle size={12} {...stylex.props(s.staleIcon)} />
+            {memory.stale} to check
+          </button>
+        ) : null}
       </div>
 
       {searchHits === null ? <Suggestions items={data.suggestions ?? []} /> : null}
@@ -1032,7 +1089,7 @@ export default function MemoryPage() {
                 When an agent adds, edits or removes an entry, it shows up here.
               </p>
             ) : (
-              memory.changes.map((ch, idx) => (
+              shownChanges.map((ch, idx) => (
                 <div
                   key={ch.id}
                   id={`mem-change-${ch.id}`}
@@ -1087,6 +1144,11 @@ export default function MemoryPage() {
                 </div>
               ))
             )}
+            {memory.changes.length > 6 ? (
+              <button type="button" onClick={() => setShowAllChanges((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ marginTop: 8 }}>
+                {showAllChanges ? "Show fewer" : `Show ${memory.changes.length - 6} older`}
+              </button>
+            ) : null}
           </div>
         </aside>
       </div>

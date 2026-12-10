@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { GraduationCap, Search } from "lucide-react";
@@ -15,13 +16,10 @@ import { colors, radii } from "@/styles/tokens.stylex";
 const SPLIT_BREAK = "@media (max-width: 1020px)";
 
 const s = stylex.create({
+  // Open table: rows sit on the page with hairlines, like every other list in the panel.
   tableWrap: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
     overflowX: "auto",
+    marginInline: -8,
   },
   table: {
     width: "100%",
@@ -34,28 +32,39 @@ const s = stylex.create({
     fontWeight: 500,
     color: colors.muted,
     fontSize: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 14,
-    paddingRight: 14,
+    paddingTop: 0,
+    paddingBottom: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
     whiteSpace: "nowrap",
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
   },
   tr: {
     cursor: "pointer",
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.control,
+      ":focus-within": colors.control,
+    },
   },
   td: {
     paddingTop: 12,
     paddingBottom: 12,
-    paddingLeft: 14,
-    paddingRight: 14,
-    backgroundColor: {
-      default: colors.surface,
-      ":hover": colors.surface2,
-    },
+    paddingLeft: 8,
+    paddingRight: 8,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
     verticalAlign: "middle",
+  },
+  unitLink: {
+    display: "flex",
+    flexDirection: "column",
+    color: "inherit",
+    textDecoration: "none",
+    outline: "none",
   },
   split: {
     display: "grid",
@@ -175,61 +184,58 @@ function UnitsContent() {
             <thead>
               <tr>
                 <th {...stylex.props(s.th)}>Unit</th>
-                <th {...stylex.props(s.th)}>Sources</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Items</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Changed · 7d</th>
-                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Due · 30d</th>
                 <th {...stylex.props(s.th)}>Next deadline</th>
+                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>Due in 30 days</th>
+                <th {...stylex.props(s.th)} style={{ textAlign: "right" }}>New this week</th>
+                <th {...stylex.props(s.th)}>From</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((u) => (
-                <tr
-                  key={u.code}
-                  onClick={() => router.push(`/panel/units/?code=${encodeURIComponent(u.code)}`)}
-                  {...stylex.props(s.tr)}
-                >
-                  <td {...stylex.props(s.td)}>
-                    <div style={{ display: "flex", flexDirection: "column" }}>
-                      <strong style={{ fontWeight: 600 }}>{u.code}</strong>
-                      {u.shortName ? <span {...stylex.props(ui.muted, ui.small)}>{u.shortName}</span> : null}
-                    </div>
-                  </td>
-                  <td {...stylex.props(s.td)}>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {u.sources.map((src) => (
-                        <span key={src.id} {...stylex.props(ui.badge)}>
-                          <SourceDot hue={src.hue} size={6} />
-                          {src.name}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
-                    {u.itemCount}
-                  </td>
-                  <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
-                    {u.changed7d}
-                  </td>
-                  <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
-                    {u.due30d}
-                  </td>
-                  <td {...stylex.props(s.td)}>
-                    {u.nextDue ? (
-                      <div style={{ display: "flex", flexDirection: "column", maxWidth: 260 }}>
-                        <span {...stylex.props(ui.truncate)} style={{ fontWeight: 500 }}>
-                          {u.nextDue.title}
-                        </span>
-                        <span {...stylex.props(ui.muted, ui.small)}>
-                          {u.nextDue.dueAt ? relativeTime(u.nextDue.dueAt, nowMs) : ""}
-                        </span>
-                      </div>
-                    ) : (
-                      <span {...stylex.props(ui.muted, ui.small)}>None</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {rows.map((u) => {
+                const href = `/panel/units/?code=${encodeURIComponent(u.code)}`;
+                return (
+                  <tr key={u.code} onClick={() => router.push(href)} {...stylex.props(s.tr)}>
+                    <td {...stylex.props(s.td)}>
+                      <Link href={href} onClick={(e) => e.stopPropagation()} {...stylex.props(s.unitLink)}>
+                        <strong style={{ fontWeight: 600 }}>{u.code}</strong>
+                        {u.shortName ? <span {...stylex.props(ui.muted, ui.small)}>{u.shortName}</span> : null}
+                      </Link>
+                    </td>
+                    <td {...stylex.props(s.td)}>
+                      {u.nextDue ? (
+                        <div style={{ display: "flex", flexDirection: "column", maxWidth: 300 }}>
+                          <span {...stylex.props(ui.truncate)} title={u.nextDue.title}>
+                            {u.nextDue.title}
+                          </span>
+                          {u.nextDue.dueAt && Date.parse(u.nextDue.dueAt) < nowMs ? (
+                            <span {...stylex.props(ui.small, ui.dangerText)}>Overdue by {relativeTime(u.nextDue.dueAt, nowMs).replace(/ ago$/, "")}</span>
+                          ) : (
+                            <span {...stylex.props(ui.muted, ui.small)}>{u.nextDue.dueAt ? relativeTime(u.nextDue.dueAt, nowMs) : ""}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span {...stylex.props(ui.muted, ui.small)}>Nothing due</span>
+                      )}
+                    </td>
+                    <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }}>
+                      {u.due30d}
+                    </td>
+                    <td {...stylex.props(s.td, ui.muted, ui.tabular)} style={{ textAlign: "right" }} title={`${u.itemCount} items in this unit`}>
+                      {u.changed7d}
+                    </td>
+                    <td {...stylex.props(s.td, ui.muted, ui.small)}>
+                      <span style={{ display: "inline-flex", gap: 10, flexWrap: "wrap" }}>
+                        {u.sources.map((src) => (
+                          <span key={src.id} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <SourceDot hue={src.hue} size={6} />
+                            {src.name}
+                          </span>
+                        ))}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

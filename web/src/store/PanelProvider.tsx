@@ -331,7 +331,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [flushPlanBatch, pushToast],
   );
 
-  // Moves one task between Planned, Achieving and Completed. Optimistic: the card lands at once,
+  // Moves one task between Planned, In progress and Completed. Optimistic: the card lands at once,
   // and goes back with a toast if the server refuses (an agent rewrote the line meanwhile).
   const setPlanTaskStatus = useCallback(
     (planKey: string, line: number, text: string, status: PlanTaskStatus) => {

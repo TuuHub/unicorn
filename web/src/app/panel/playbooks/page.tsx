@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Check, Copy } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { PageFrame } from "@/components/Shell";
 import { relativeTime } from "@/lib/date";
@@ -60,29 +59,22 @@ const s = stylex.create({
 
 export default function PlaybooksPage() {
   const { data } = usePanel();
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   if (!data) return null;
 
   const nowMs = Date.parse(data.meta.now);
 
-  const copyPrompt = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
-    });
-  };
 
   return (
     <PageFrame
       title="Playbooks"
-      subtitle="Procedures your agent follows"
+      subtitle="Routines your agent can run. Ask in your own words, or use the line below."
       wide
     >
       <section {...stylex.props(ui.card)}>
         <ul {...stylex.props(s.list)}>
           <li {...stylex.props(s.row, s.head)}>
             <span>Playbook</span>
-            <span>What it does · what to say</span>
+            <span>What it does</span>
             <span {...stylex.props(s.when)}>Runs</span>
           </li>
           {data.playbooks.map((pb) => (
@@ -94,23 +86,17 @@ export default function PlaybooksPage() {
               <div>
                 <p style={{ margin: "0 0 10px", fontSize: 14, maxWidth: "60ch" }}>{pb.does}</p>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span {...stylex.props(ui.muted, ui.small)}>Say</span>
                   <AskChip line={pb.ask} />
-                  <button
-                    type="button"
-                    onClick={() => copyPrompt(pb.id, pb.ask)}
-                    {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
-                  >
-                    {copiedId === pb.id ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedId === pb.id ? "Copied" : "Copy"}</span>
-                  </button>
                 </div>
-                <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "8px 0 0" }}>
-                  Prompt <code {...stylex.props(ui.mono)}>{pb.id}</code>
-                  {pb.lastRunAt ? ` · last brief ${relativeTime(pb.lastRunAt, nowMs)}, ${pb.runCount} filed` : ""}
-                </p>
+                {pb.lastRunAt ? (
+                  <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "8px 0 0" }}>
+                    Last ran {relativeTime(pb.lastRunAt, nowMs)} · {pb.runCount} brief{pb.runCount === 1 ? "" : "s"} so far
+                  </p>
+                ) : null}
               </div>
               <div {...stylex.props(s.when)}>
-                {pb.schedule.length > 0 ? pb.schedule.map((line, i) => <div key={i}>{line}</div>) : "When you ask"}
+                {pb.schedule.length > 0 ? pb.schedule.map((line, i) => <div key={i}>{line.replace(/^./, (c) => c.toUpperCase())}</div>) : "When you ask"}
               </div>
             </li>
           ))}

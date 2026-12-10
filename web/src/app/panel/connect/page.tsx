@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Check, Copy, Plug } from "lucide-react";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
+import { ClientBadge } from "@/components/BrandMark";
+import { shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { usePanel } from "@/store/PanelProvider";
@@ -57,8 +59,10 @@ const s = stylex.create({
   },
 });
 
-function CopyLine({ value, prefix }: { value: string; prefix?: string }) {
+function CopyLine({ value, prefix, secret = false, label }: { value: string; prefix?: string; secret?: boolean; label?: string }) {
   const [copied, setCopied] = useState(false);
+  // A token stays hidden until asked for, so it never ends up in a screenshot or a screen share.
+  const [shown, setShown] = useState(!secret);
   const copy = () => {
     navigator.clipboard?.writeText(value).then(() => {
       setCopied(true);
@@ -67,15 +71,35 @@ function CopyLine({ value, prefix }: { value: string; prefix?: string }) {
   };
   return (
     <div {...stylex.props(s.cmd)}>
-      <code {...stylex.props(s.cmdCode)}>
+      <code {...stylex.props(s.cmdCode)} aria-label={label}>
         {prefix ? <span style={{ opacity: 0.5 }}>{prefix}</span> : null}
-        {value}
+        {shown ? value : "•".repeat(Math.min(28, value.length))}
       </code>
-      <button type="button" onClick={copy} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+      {secret ? (
+        <button type="button" onClick={() => setShown((v) => !v)} aria-pressed={shown} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+          {shown ? <EyeOff size={13} /> : <Eye size={13} />}
+          <span>{shown ? "Hide" : "Show"}</span>
+        </button>
+      ) : null}
+      <button type="button" onClick={copy} aria-label={label ? `Copy ${label.toLowerCase()}` : "Copy"} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
         {copied ? <Check size={13} /> : <Copy size={13} />}
         <span>{copied ? "Copied" : "Copy"}</span>
       </button>
     </div>
+  );
+}
+
+// Disconnecting signs that app out of unicorn. It takes a second click, like deleting a memory.
+function RevokeButton({ csrf, grantId, name }: { csrf: string; grantId: string; name: string }) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <form method="post" action="/panel/connect/revoke" style={{ margin: 0 }} onSubmit={(e) => { if (!armed) { e.preventDefault(); setArmed(true); } }}>
+      <input type="hidden" name="csrf" value={csrf} />
+      <input type="hidden" name="grantId" value={grantId} />
+      <button type="submit" onBlur={() => setArmed(false)} aria-label={`Disconnect ${name}`} {...stylex.props(ui.btn, armed ? ui.btnDanger : ui.btnGhost, ui.btnSm)}>
+        {armed ? "Click again to disconnect" : "Disconnect"}
+      </button>
+    </form>
   );
 }
 
@@ -113,36 +137,24 @@ export default function ConnectPage() {
     2,
   );
 
+  const needsToken = Boolean(info?.bearerToken);
+  const tokenSteps = client === "claude-code" || client === "gemini-cli" || client === "cursor" || client === "cherrystudio" || client === "mcp";
+  const nowMs = data ? Date.parse(data.meta.now) : Date.now();
+  const recent = data?.activity.stats.clients7d ?? [];
+  const idByName = new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId]));
+
   return (
-    <PageFrame
-      title="Connect your AI"
-      subtitle="Use unicorn from Claude, ChatGPT, Gemini or any MCP client"
-      wide={false}
-    >
-      <section {...stylex.props(ui.card)} style={{ marginBottom: 16 }}>
-        <div {...stylex.props(ui.cardHead)}>
-          <h2 {...stylex.props(ui.cardTitle)}>Door address</h2>
-          <p {...stylex.props(ui.cardSub)}>Every client connects to this MCP endpoint.</p>
+    <PageFrame title="Connect your AI" subtitle="Let Claude, ChatGPT, Gemini or any MCP app read your units" wide={false}>
+      <section {...stylex.props(ui.card)} style={{ marginBottom: 28 }}>
+        <div {...stylex.props(ui.cardHeadRow)}>
+          <h2 {...stylex.props(ui.cardTitle)}>1. Pick your app</h2>
         </div>
         <div {...stylex.props(ui.cardBody)}>
-          <CopyLine value={doorUrl} />
-          {info?.bearerToken ? (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>{info.bearerLabel}</div>
-              <CopyLine value={info.bearerToken} />
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      <section {...stylex.props(ui.card)} style={{ marginBottom: 16 }}>
-        <div {...stylex.props(ui.cardHeadRow)}>
-          <h2 {...stylex.props(ui.cardTitle)}>Setup guide</h2>
           <SegmentedControl
             layoutKey="connect-client"
             value={client}
             onChange={setClient}
-            ariaLabel="AI client"
+            ariaLabel="Your app"
             options={[
               { value: "claude", label: "Claude" },
               { value: "chatgpt", label: "ChatGPT" },
@@ -150,103 +162,119 @@ export default function ConnectPage() {
               { value: "gemini-cli", label: "Gemini CLI" },
               { value: "cursor", label: "Cursor" },
               { value: "cherrystudio", label: "Cherry Studio" },
-              { value: "mcp", label: "JSON" },
+              { value: "mcp", label: "Other (JSON)" },
             ]}
           />
         </div>
+      </section>
+
+      <section {...stylex.props(ui.card)} style={{ marginBottom: 28 }}>
+        <div {...stylex.props(ui.cardHeadRow)}>
+          <h2 {...stylex.props(ui.cardTitle)}>2. Add unicorn to it</h2>
+        </div>
         <div {...stylex.props(ui.cardBody)}>
-          {client === "claude" ? (
-            <ol {...stylex.props(s.steps)}>
-              <li>Open Claude Settings → Connectors → Add custom connector.</li>
-              <li>Paste your Door address above and click Connect.</li>
-              <li>Sign in once on the consent screen — Claude automatically discovers all tools and playbooks.</li>
-            </ol>
-          ) : client === "chatgpt" ? (
-            <ol {...stylex.props(s.steps)}>
-              <li>Open ChatGPT Settings → Apps & Connectors → Create.</li>
-              <li>Paste your Door address above with OAuth authentication.</li>
-              <li>Start a chat and ask: “Catch me up.”</li>
-            </ol>
-          ) : client === "claude-code" ? (
+          {client === "claude" || client === "chatgpt" ? (
             <>
-              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "0 0 6px" }}>
-                Run once in your terminal:
-              </p>
-              <CopyLine
-                prefix="$ "
-                value={`claude mcp add --transport http unicorn ${doorUrl}${info?.bearerToken ? ` --header "Authorization: Bearer ${token}"` : ""}`}
-              />
+              <ol {...stylex.props(s.steps)}>
+                {client === "claude" ? (
+                  <>
+                    <li>In Claude, open Settings, then Connectors, then Add custom connector.</li>
+                    <li>Paste this address and select Connect.</li>
+                    <li>Sign in once on the screen that opens. Claude finds every tool and playbook by itself.</li>
+                  </>
+                ) : (
+                  <>
+                    <li>In ChatGPT, open Settings, then Apps &amp; Connectors, then Create.</li>
+                    <li>Paste this address and choose OAuth.</li>
+                    <li>Start a chat and ask: “Catch me up.”</li>
+                  </>
+                )}
+              </ol>
+              <CopyLine value={doorUrl} label="Server address" />
             </>
-          ) : client === "gemini-cli" ? (
+          ) : client === "claude-code" || client === "gemini-cli" ? (
             <>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "0 0 6px" }}>
-                Run once in your terminal:
+                Run this once in your terminal:
               </p>
               <CopyLine
                 prefix="$ "
-                value={`gemini mcp add --transport http unicorn ${doorUrl}${info?.bearerToken ? ` --header "Authorization: Bearer ${token}"` : ""}`}
+                label="Command"
+                value={`${client === "claude-code" ? "claude" : "gemini"} mcp add --transport http unicorn ${doorUrl}${needsToken ? ` --header "Authorization: Bearer ${token}"` : ""}`}
               />
             </>
           ) : client === "cherrystudio" ? (
-            <ol {...stylex.props(s.steps)}>
-              <li>Open Settings → MCP Servers → Add server, type Streamable HTTP.</li>
-              <li>Paste your Door address above{info?.bearerToken ? " and add the header Authorization: Bearer <your token>" : ""}.</li>
-              <li>Turn the server on in a chat with DeepSeek, Qwen, Kimi or any model that can call tools.</li>
-            </ol>
-          ) : client === "cursor" ? (
             <>
-              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
-                Add to <code>~/.cursor/mcp.json</code>:
-              </p>
-              <pre {...stylex.props(s.pre)}>{mcpSnippet}</pre>
+              <ol {...stylex.props(s.steps)}>
+                <li>Open Settings, then MCP Servers, then Add server, and pick Streamable HTTP.</li>
+                <li>Paste this address{needsToken ? " and add the header Authorization: Bearer, followed by the access token below" : ""}.</li>
+                <li>Turn the server on in a chat with DeepSeek, Qwen, Kimi or any model that can call tools.</li>
+              </ol>
+              <CopyLine value={doorUrl} label="Server address" />
             </>
           ) : (
-            <pre {...stylex.props(s.pre)}>{mcpSnippet}</pre>
+            <>
+              {client === "cursor" ? (
+                <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+                  Add this to <code>~/.cursor/mcp.json</code>:
+                </p>
+              ) : (
+                <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+                  For any app that reads an MCP config file:
+                </p>
+              )}
+              <pre {...stylex.props(s.pre)}>{mcpSnippet}</pre>
+            </>
           )}
+          {needsToken && tokenSteps && info?.bearerToken ? (
+            <div style={{ marginTop: 14 }}>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>Access token</div>
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 0" }}>
+                Already in the command above. Anyone with it can read your units, so keep it private.
+              </p>
+              <CopyLine value={info.bearerToken} secret label="Access token" />
+            </div>
+          ) : null}
         </div>
       </section>
 
       <section {...stylex.props(ui.card)}>
         <div {...stylex.props(ui.cardHeadRow)}>
-          <h2 {...stylex.props(ui.cardTitle)}>Connected apps</h2>
-          <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
-            {info ? info.grants.length : "—"}
-          </span>
+          <h2 {...stylex.props(ui.cardTitle)}>3. Check it worked</h2>
         </div>
         <div {...stylex.props(ui.cardBody)}>
-          {!info ? (
-            <div {...stylex.props(ui.empty)}>Loading connected apps…</div>
-          ) : info.grants.length === 0 ? (
-            <div {...stylex.props(ui.empty)}>
-              <Plug size={20} strokeWidth={1.6} style={{ opacity: 0.45 }} />
-              <span>No OAuth apps connected yet. Connect Claude or ChatGPT above.</span>
-            </div>
+          {recent.length === 0 && (!info || info.grants.length === 0) ? (
+            <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+              Nothing has connected yet. Once your app reads from unicorn, it shows up here with when it last asked.
+            </p>
           ) : (
-            info.grants.map((g, idx) => (
-              <div
-                key={g.id}
-                {...stylex.props(idx > 0 && ui.sepTop)}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "10px 0",
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 550 }}>{g.clientName ?? g.clientId}</div>
-                  <div {...stylex.props(ui.muted, ui.small)}>{g.scope.join(", ") || "mcp"}</div>
-                </div>
-                <form method="post" action="/panel/connect/revoke" style={{ margin: 0 }}>
-                  <input type="hidden" name="csrf" value={info.csrf} />
-                  <input type="hidden" name="grantId" value={g.id} />
-                  <button type="submit" {...stylex.props(ui.btn, ui.btnDanger, ui.btnSm)}>
-                    Revoke
-                  </button>
-                </form>
-              </div>
-            ))
+            <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+              {recent.map((c, idx) => (
+                <li key={c.actor} {...stylex.props(idx > 0 && ui.sepTop)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0" }}>
+                  <ClientBadge actorId={idByName.get(c.actor.toLowerCase()) ?? c.actor} name={c.actor} size="sm" />
+                  <span style={{ flex: 1, fontWeight: 520 }}>{c.actor}</span>
+                  <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
+                    {c.calls} request{c.calls === 1 ? "" : "s"} this week · last {shortAgo(c.lastAt, nowMs) === "now" ? "just now" : `${shortAgo(c.lastAt, nowMs)} ago`}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
+          {info && info.grants.length > 0 ? (
+            <>
+              <h3 style={{ margin: "18px 0 2px", fontSize: 12.5, fontWeight: 560 }}>Signed in with OAuth</h3>
+              {info.grants.map((g, idx) => (
+                <div
+                  key={g.id}
+                  {...stylex.props(idx > 0 && ui.sepTop)}
+                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 0" }}
+                >
+                  <span style={{ fontWeight: 520 }}>{g.clientName ?? g.clientId}</span>
+                  <RevokeButton csrf={info.csrf} grantId={g.id} name={g.clientName ?? g.clientId} />
+                </div>
+              ))}
+            </>
+          ) : null}
         </div>
       </section>
     </PageFrame>
