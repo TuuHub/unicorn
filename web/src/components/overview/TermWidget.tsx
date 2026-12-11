@@ -9,6 +9,7 @@ import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
+import { atLeast, useFit } from "@/lib/widget-fit";
 import type { TermSetting } from "@/types";
 
 const s = stylex.create({
@@ -74,10 +75,82 @@ const s = stylex.create({
     backgroundColor: colors.fg,
     boxShadow: `0 0 0 2px ${colors.inset}, 0 0 0 3px ${colors.fg}`,
   },
-  scale: {
+  // Wide: where today is on the left, what comes next on the right.
+  split: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+    alignItems: "start",
+    gap: 24,
+  },
+  splitL: {
+    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.4fr)",
+  },
+  ahead: {
+    margin: 0,
+    padding: 0,
+    listStyle: "none",
     display: "flex",
-    justifyContent: "space-between",
-    marginTop: 8,
+    flexDirection: "column",
+  },
+  aheadRow: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    alignItems: "baseline",
+    columnGap: 10,
+    paddingTop: 7,
+    paddingBottom: 7,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+  },
+  aheadWhat: {
+    fontSize: 13,
+    lineHeight: "18px",
+    color: colors.fg,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  aheadWhen: {
+    fontSize: 12,
+    lineHeight: "16px",
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+  },
+  aheadIn: {
+    color: colors.fg2,
+    fontWeight: 500,
+  },
+  // Numbered bar: each teaching week carries its number under it.
+  barNumbered: {
+    alignItems: "flex-start",
+    height: "auto",
+  },
+  cell: {
+    flex: 1,
+    minWidth: 3,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 6,
+  },
+  segmentInCell: {
+    flex: "none",
+  },
+  cellGap: {
+    flex: "none",
+  },
+  num: {
+    fontSize: 11,
+    lineHeight: "12px",
+    textAlign: "center",
+    color: colors.faint,
+    fontVariantNumeric: "tabular-nums",
+  },
+  numNow: {
+    color: colors.fg,
+    fontWeight: 600,
   },
   breaks: {
     gridColumn: "1 / -1",
@@ -218,8 +291,31 @@ function slotTitle(slot: Slot, monday: string): string {
   return `Exams · ${when}`;
 }
 
+/** What is still ahead this semester: breaks, the last teaching week, SWOT vac, exams, the end. */
+function milestones(today: string, dates: TermDates): { what: string; day: string; days: number }[] {
+  const out: { what: string; day: string; days: number }[] = [];
+  const add = (what: string, day: string | null) => {
+    if (!day) return;
+    const days = daysBetween(today, day);
+    if (days > 0) out.push({ what, day, days });
+  };
+  for (const b of dates.breaks) {
+    add(b.weeks > 1 ? `Break, ${b.weeks} weeks` : "Mid-semester break", slotStart(dates, (x) => x.kind === "break" && x.after === b.after && x.index === 1));
+  }
+  add("Last teaching week", slotStart(dates, (x) => x.kind === "teaching" && x.week === dates.weeks));
+  if (dates.swotWeeks) add("SWOT vac", slotStart(dates, (x) => x.kind === "swot" && x.index === 1));
+  if (dates.examWeeks) add("Exams", slotStart(dates, (x) => x.kind === "exams" && x.index === 1));
+  return out.sort((a, b) => a.days - b.days);
+}
+
+function inDays(days: number): string {
+  if (days === 1) return "tomorrow";
+  if (days < 14) return `in ${days} days`;
+  return `in ${Math.round(days / 7)} weeks`;
+}
+
 /** Every week of the semester: teaching weeks as segments, breaks and SWOT vac as dots, exams as outlines. */
-function TermBar({ dates, today, aria }: { dates: TermDates; today: string; aria: string }) {
+function TermBar({ dates, today, aria, numbered = false }: { dates: TermDates; today: string; aria: string; numbered?: boolean }) {
   const slots = schedule(dates);
   const start = mondayOf(dates.start);
   const elapsed = daysBetween(start, today);
@@ -232,10 +328,22 @@ function TermBar({ dates, today, aria }: { dates: TermDates; today: string; aria
     if (slot.kind === "teaching" || slot.kind === "exams") {
       const fill = fillOf(i);
       const exam = slot.kind === "exams";
-      parts.push(
-        <span key={i} title={slotTitle(slot, addDays(start, i * 7))} {...stylex.props(s.segment, exam && s.segmentExam)}>
+      const seg = (
+        <span key={i} title={slotTitle(slot, addDays(start, i * 7))} {...stylex.props(s.segment, exam && s.segmentExam, numbered && s.segmentInCell)}>
           {fill > 0 ? <span style={{ width: `${Math.round(fill * 100)}%` }} {...stylex.props(s.fill, exam && s.fillExam)} /> : null}
-        </span>,
+        </span>
+      );
+      parts.push(
+        numbered ? (
+          <span key={i} {...stylex.props(s.cell)}>
+            {seg}
+            <span {...stylex.props(s.num, i === index && s.numNow)} aria-hidden="true">
+              {slot.kind === "teaching" ? slot.week : "E"}
+            </span>
+          </span>
+        ) : (
+          seg
+        ),
       );
       i++;
       continue;
@@ -243,7 +351,7 @@ function TermBar({ dates, today, aria }: { dates: TermDates; today: string; aria
     // A run of break or SWOT weeks becomes one gap.
     const from = i;
     while (i < slots.length && slots[i]!.kind === slot.kind && (slot.kind !== "break" || (slots[i] as { after: number }).after === slot.after)) i++;
-    parts.push(
+    const dots = (
       <span key={from} {...stylex.props(s.gap)}>
         {Array.from({ length: i - from }, (_, k) => {
           const at = from + k;
@@ -255,11 +363,23 @@ function TermBar({ dates, today, aria }: { dates: TermDates; today: string; aria
             />
           );
         })}
-      </span>,
+      </span>
+    );
+    parts.push(
+      numbered ? (
+        <span key={from} {...stylex.props(s.cell, s.cellGap)} style={{ height: 24 }}>
+          <span style={{ height: 6, display: "flex", alignItems: "center" }}>{dots}</span>
+          <span {...stylex.props(s.num)} aria-hidden="true">
+            {slot.kind === "swot" ? "S" : ""}
+          </span>
+        </span>
+      ) : (
+        dots
+      ),
     );
   }
   return (
-    <div {...stylex.props(s.bar)} role="img" aria-label={aria}>
+    <div {...stylex.props(s.bar, numbered && s.barNumbered)} role="img" aria-label={aria}>
       {parts}
     </div>
   );
@@ -445,6 +565,49 @@ function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
 }
 
 /** Which week of the semester it is, what comes next, and where the dates came from. */
+/** The week, laid out for the room it has: a readout and bar, or beside them what is still ahead. */
+function TermView({ dates, today, view }: { dates: TermDates; today: string; view: ReturnType<typeof describe> }) {
+  const fit = useFit();
+  const wide = atLeast(fit, "m");
+  const ahead = wide ? milestones(today, dates).slice(0, fit === "l" ? 4 : 3) : [];
+  const readout = (
+    <div {...stylex.props(g.readout)}>
+      <p {...stylex.props(g.big)}>{view.headline}</p>
+      <p {...stylex.props(g.line)}>{view.line}</p>
+      {view.hint && !(wide && ahead.length) ? <p {...stylex.props(g.meta)}>{view.hint}</p> : null}
+    </div>
+  );
+  if (!wide || ahead.length === 0) {
+    return (
+      <div {...stylex.props(s.week)}>
+        {readout}
+        <TermBar dates={dates} today={today} aria={view.aria} numbered={fit === "l"} />
+      </div>
+    );
+  }
+  const list = (
+    <ul {...stylex.props(s.ahead)}>
+      {ahead.map((m) => (
+        <li key={m.what} {...stylex.props(s.aheadRow)}>
+          <span {...stylex.props(s.aheadWhat)}>{m.what}</span>
+          <span {...stylex.props(s.aheadWhen)}>
+            {shortDay(m.day)} · <span {...stylex.props(s.aheadIn)}>{inDays(m.days)}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div {...stylex.props(s.week)}>
+      <div {...stylex.props(s.split, fit === "l" && s.splitL)}>
+        {readout}
+        {list}
+      </div>
+      <TermBar dates={dates} today={today} aria={view.aria} numbered={fit === "l"} />
+    </div>
+  );
+}
+
 export function WeekWidget({ term, today, title }: { term: TermSetting; today: string; title: string }) {
   const [editing, setEditing] = useState(false);
   const dates = termDates(term);
@@ -475,22 +638,7 @@ export function WeekWidget({ term, today, title }: { term: TermSetting; today: s
             <TermForm term={term} onDone={() => setEditing(false)} />
           </>
         ) : (
-          <div {...stylex.props(s.week)}>
-            <div {...stylex.props(g.readout)}>
-              <p {...stylex.props(g.big)}>{view!.headline}</p>
-              <p {...stylex.props(g.line)}>{view!.line}</p>
-              {view!.hint ? <p {...stylex.props(g.meta)}>{view!.hint}</p> : null}
-            </div>
-            <div>
-              <TermBar dates={dates!} today={today} aria={view!.aria} />
-              <div {...stylex.props(s.scale)}>
-                <span {...stylex.props(g.meta)}>
-                  Week 1 · {shortDay(mondayOf(dates!.start))}
-                </span>
-                {term.source ? <span {...stylex.props(g.meta)}>{SOURCE[term.source]}</span> : null}
-              </div>
-            </div>
-          </div>
+          <TermView dates={dates!} today={today} view={view!} />
         )}
       </div>
     </>

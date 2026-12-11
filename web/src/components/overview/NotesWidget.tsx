@@ -6,13 +6,15 @@ import * as stylex from "@stylexjs/stylex";
 import { ArrowRight, ArrowUp, Bot } from "lucide-react";
 import { NoteMeta, noteHeading } from "@/components/notes/note-kit";
 import { useNow } from "@/lib/use-now";
+import { useFit, type Fit } from "@/lib/widget-fit";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { Note } from "@/types";
 
-const SHOWN = 4;
+// How many of the latest notes fit at each width (widget-fit tiers).
+const SHOWN: Record<Fit, number> = { xs: 3, s: 4, m: 6, l: 8 };
 
 const s = stylex.create({
   body: { paddingTop: 10, paddingBottom: 8, gap: 6 },
@@ -111,7 +113,7 @@ const s = stylex.create({
 
 /**
  * The notebook on the Overview: jot a note in one line, or leave one for your agent, and see the
- * latest few. The whole notebook is on the Notes page.
+ * latest few (more as the widget gets wider). The whole notebook is on the Notes page.
  */
 export function NotesWidget({ title }: { title: string }) {
   const { data, saveNote } = usePanel();
@@ -123,6 +125,7 @@ export function NotesWidget({ title }: { title: string }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const notes: Note[] = (data?.overview.notebook?.notes ?? []).filter((note) => !note.archivedAt);
   const open = data?.overview.notebook?.openForAgent ?? 0;
+  const fit = useFit();
 
   const submit = async () => {
     const body = draft.trim();
@@ -202,7 +205,7 @@ export function NotesWidget({ title }: { title: string }) {
         ) : null}
         {notes.length ? (
           <div {...stylex.props(s.list)}>
-            {notes.slice(0, SHOWN).map((note) => (
+            {notes.slice(0, SHOWN[fit]).map((note) => (
               <Link key={note.id} href={`/panel/notes/?id=${note.id}`} {...stylex.props(s.row)}>
                 <span {...stylex.props(s.rowTitle)}>{noteHeading(note)}</span>
                 <NoteMeta note={note} nowMs={now.getTime()} />
