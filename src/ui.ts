@@ -165,7 +165,7 @@ code,pre,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas
 .side{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:12px;padding:12px;box-shadow:inset -1px 0 0 rgb(0 0 0/.08);overflow-y:auto;scrollbar-width:none}
 @media (prefers-color-scheme:dark){.side{box-shadow:inset -1px 0 0 rgb(255 255 255/.06)}}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:12px}
-.brand-mark{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--horn);color:#17161c;flex:none}
+.brand-mark{display:grid;place-items:center;color:var(--fg);flex:none}
 .brand-mark .i{width:18px;height:18px}
 .brand-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .brand-name{font-weight:600;font-size:14px}
@@ -216,7 +216,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 @media (max-width:640px){
   .shell{display:block}
   .side{position:sticky;z-index:20;height:auto;flex-direction:row;align-items:center;gap:6px;padding:8px 10px;box-shadow:inset 0 -1px 0 rgb(0 0 0/.08);background:color-mix(in srgb,var(--bg) 88%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.6);backdrop-filter:blur(16px) saturate(1.6)}
-  .brand{padding:0}.brand-text{display:none}.brand-mark{width:30px;height:30px}
+  .brand{padding:0}.brand-text{display:none}
   .nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;flex:1;mask-image:linear-gradient(90deg,#000 88%,transparent)}
   .nav::-webkit-scrollbar{display:none}
   .nav a{height:32px;padding:0 10px;white-space:nowrap;gap:6px}
@@ -506,7 +506,10 @@ const ext = icon("external", "i ext");
 
 // The panel's own icon (web/src/app/icon.svg), inlined so Worker pages such as sign-in have a
 // tab icon even when no asset bundle is attached.
-const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="s" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff5c4f"/><stop offset="0.3" stop-color="#ffa833"/><stop offset="0.55" stop-color="#5cdb78"/><stop offset="0.8" stop-color="#4a9eff"/><stop offset="1" stop-color="#a875ff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#030304"/><g fill="none" stroke="url(#s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z"/><path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5"/></g></svg>`)}`;
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.75 21 21" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><style>g{stroke:#0a0a0a}@media (prefers-color-scheme:dark){g{stroke:#ffffff}}</style><g><path d="M12 2.5 17.5 20a5.5 2 0 0 1-11 0Z"/><path d="M8.4 14.4q3.6 1.9 7.4-.6M10.1 9q2.2 1.2 4.3-.4"/></g></svg>`)}`;
+// The link card and touch icon are the brand's own, hosted with the landing page so every
+// instance, self-hosted ones included, shares one copy.
+const BRAND_ASSETS = "https://unicorn.tuuhub.com/brand/unicorn";
 
 function head(title: string, includePanelCss = false): string {
   return `<!doctype html>
@@ -519,6 +522,13 @@ function head(title: string, includePanelCss = false): string {
   <meta name="robots" content="noindex">
   <title>${title}</title>
   <link rel="icon" type="image/svg+xml" href="${FAVICON}">
+  <link rel="apple-touch-icon" href="${BRAND_ASSETS}/apple-icon.png">
+  <meta property="og:title" content="Unicorn">
+  <meta property="og:description" content="Deadlines, what your agents remember, and every call they made.">
+  <meta property="og:image" content="${BRAND_ASSETS}/panel-card.jpg">
+  <meta property="og:image:width" content="1800">
+  <meta property="og:image:height" content="945">
+  <meta name="twitter:card" content="summary_large_image">
   <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
@@ -541,8 +551,10 @@ export function renderPage(options: PageOptions): string {
     })();
   </script>`;
   if (layout === "bare") {
+    // The sprite carries the app marks (Claude, ChatGPT…) that the OAuth consent page shows.
     return `${head(options.title)}
 <body>
+  ${MARKS_SPRITE}
   <main class="bare">
     ${brand("/")}
     <h1>${options.heading}</h1>

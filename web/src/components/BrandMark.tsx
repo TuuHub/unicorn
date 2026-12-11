@@ -32,6 +32,12 @@ const s = stylex.create({
     color: colors.muted,
   },
   monogramMd: { fontSize: 13 },
+  badge: {
+    display: "block",
+    flexShrink: 0,
+    color: colors.fg,
+    lineHeight: 0,
+  },
   wordmark: {
     fontWeight: 600,
     fontSize: 14,
@@ -51,26 +57,15 @@ export function UnicornHorn({ size = 16 }: { size?: number }) {
   );
 }
 
-/** Official Unicorn app icon — exact copy of unicorn-landing-page/src/app/icon.svg. */
-export function BrandBadge({ size = 20 }: { size?: number }) {
-  const gradId = useId().replace(/:/g, "");
+/**
+ * The Unicorn mark beside the wordmark: the same line horn as the favicon, in ink. Pass `xstyle`
+ * to shift it so its foot sits on the wordmark's baseline.
+ */
+export function BrandBadge({ size = 18, xstyle }: { size?: number; xstyle?: stylex.StyleXStyles }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width={size} height={size} style={{ flexShrink: 0, display: "block" }} aria-hidden="true">
-      <defs>
-        <linearGradient id={`uh-${gradId}`} x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0" stopColor="#ff5c4f" />
-          <stop offset="0.3" stopColor="#ffa833" />
-          <stop offset="0.55" stopColor="#5cdb78" />
-          <stop offset="0.8" stopColor="#4a9eff" />
-          <stop offset="1" stopColor="#a875ff" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="#030304" />
-      <g fill="none" stroke={`url(#uh-${gradId})`} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z" />
-        <path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5" />
-      </g>
-    </svg>
+    <span {...stylex.props(s.badge, xstyle)} aria-hidden="true">
+      <UnicornHorn size={size} />
+    </span>
   );
 }
 
