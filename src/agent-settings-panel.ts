@@ -1,6 +1,6 @@
 // ADR-0060 sections for what the Overview keeps beside its board: the semester's weeks, the class
-// timetable, and each widget's options. Notes stay out: they are the student's own scratchpad and
-// are never shown to an agent.
+// timetable, and each widget's options. Notes are not settings: agents reach them through the
+// notebook tools (ADR-0061).
 
 import { z } from "zod";
 

@@ -1320,6 +1320,29 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 - The student can say "use Shanghai time, pause Canvas, stop grade notifications, put the plan first" to any connected agent.
 - The door has 19 tools. Two more was preferred over one tool with a mode, so read-only calls stay auto-approvable in clients.
 - Hosted mode gets the same tools through `handleDoor`, per tenant.
-- The Overview's own settings are sections too (`src/agent-settings-panel.ts`): `term` (week 1, teaching weeks, breaks, SWOT and exam weeks), `timetable` (a calendar `link`, fetched and checked when the plan is made; the link carries a private token, so it is never read back, only its host and a four-character fingerprint) and `widgets` (each widget's options, defaults kept in step with the panel by a test). The Notes pad is not a setting and stays out of agents' reach.
+- The Overview's own settings are sections too (`src/agent-settings-panel.ts`): `term` (week 1, teaching weeks, breaks, SWOT and exam weeks), `timetable` (a calendar `link`, fetched and checked when the plan is made; the link carries a private token, so it is never read back, only its host and a four-character fingerprint) and `widgets` (each widget's options, defaults kept in step with the panel by a test). The Notes pad is not a setting; ADR-0061 turns it into the shared notebook.
 - To do: the CLI's `/mcp/admin` `get_settings` / `update_settings` should be rebuilt on this registry so both faces share one set of checks.
+
+---
+
+## ADR-0061 — A notebook the student and their agents share, and messages left for the agent
+
+**Status:** Accepted (2026-12-11). Replaces the Notes widget's single private scratchpad.
+
+**Context.** The Overview's Notes widget held one scratchpad that agents never saw. Lucian wants notes to work like a notebook (many notes, sticky notes, drafts), readable and writable by the student's agent, and a way to leave the agent a message. He also asked whether unicorn can call the agent by itself. It cannot through MCP: since the 2026-07-28 revision the protocol is stateless and a server may ask the client something only while answering one of its requests, so there is no channel to start a conversation. Most students use unicorn from claude.ai, chatgpt.com and similar apps, whose code sandboxes are recycled, so nothing can live on the agent's side either.
+
+**Decision.**
+
+1. **The notebook** is a table (`notebook`, migration 0023): many notes, each with a title, a body (up to 20,000 characters), pinned, the author (`you` or the agent's name) and timestamps; notes are archived, not lost, and deleted only by the student. The first read turns the old scratchpad into the first note.
+2. **A message for the agent** is a note marked `forAgent`. It is open until an agent replies; the reply sits under the note on the panel, and "Ask again" reopens it.
+3. **The agent learns about messages without being told to look.** Every new door session's instructions list the open ones (up to five, then a count), and `get_briefs` repeats the count for clients that cut the instructions short. State lives only in unicorn, so a fresh chat or a recycled sandbox starts with everything.
+4. **Two door tools.** `notebook` reads (list, search, one note). `write_note` writes: `add` a note of its own, `append` to any note (signed with its name and date), `reply` to a message, `edit` and `archive` only notes it wrote, `pin`/`unpin`. An agent never rewrites or removes what the student wrote.
+5. **The panel** gets a Notes page (list with search and All / For your agent / Archived, an editor that saves as you type, the reply under the note) and a Notes widget for quick capture: one line, Enter to save, a "For my agent" switch, the latest four notes. The sidebar's Notes item counts messages waiting for the agent.
+
+**Not yet.** Waking the agent when a message is left. The plan is a generic outbound webhook (a JSON POST with the message and a reply link), with Claude Code Routines' API trigger as one preset, plus a push through the existing notification channels for apps that nothing outside can start (claude.ai, chatgpt.com). The webhook secret is entered on the panel only.
+
+**Consequences.**
+- The door has 21 tools.
+- Notes are no longer private from agents. The widget no longer says "Only you see these"; a note is shown to any agent the student connected.
+- A CLI in a recycled sandbox is not the path for these apps; the MCP connector is, because it lives in the student's account, not in the sandbox.
 

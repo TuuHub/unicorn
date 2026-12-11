@@ -96,7 +96,7 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("unicorn door MCP server", () => {
-  it("exposes exactly the nineteen door tools", async () => {
+  it("exposes exactly the twenty-one door tools", async () => {
     const client = await connectClient(fakeDeps());
 
     const { tools } = await client.listTools();
@@ -114,6 +114,7 @@ describe("unicorn door MCP server", () => {
         "life",
         "memory",
         "memory_search",
+        "notebook",
         "remember",
         "run_playbook",
         "save_plan",
@@ -122,6 +123,7 @@ describe("unicorn door MCP server", () => {
         "upcoming",
         "update_settings",
         "write_brief",
+        "write_note",
       ].sort(),
     );
   });

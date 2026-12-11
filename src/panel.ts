@@ -11,6 +11,7 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
 import type { GradeScaleId } from "./grade-scale";
@@ -158,6 +159,7 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
         ),
       );
     }
+    if (path === "/panel/notes") return handleNotesPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
     if (path === "/panel/timetable") {
       return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
     }

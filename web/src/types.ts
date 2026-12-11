@@ -52,9 +52,27 @@ export interface Timetable {
   classes: TimetableClass[];
 }
 
+/** One note in the notebook the student shares with their agents (ADR-0061). */
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  /** "you", or the agent that wrote it. */
+  author: string;
+  authorId: string;
+  /** A message the student left for their agent; open until it has a reply. */
+  forAgent: boolean;
+  reply: string | null;
+  repliedBy: string | null;
+  repliedById: string | null;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+}
+
 export interface WidgetState {
-  notes: string;
-  notesUpdatedAt: string | null;
   term: TermSetting;
   /** Each widget's display options, by widget id. */
   prefs?: Record<string, Record<string, string | number | boolean>>;
@@ -331,6 +349,7 @@ export interface PanelBootstrap {
     widgetsMeta: Record<WidgetId, string>;
     widgets: WidgetState;
     timetable?: Timetable | null;
+    notebook?: { notes: Note[]; openForAgent: number };
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];

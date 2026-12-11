@@ -14,7 +14,8 @@ import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "
 import type { ChannelId } from "./notify/channels";
 import type { PanelRuntime } from "./panel";
 import { type BoardSlot, loadBoard, WIDGETS } from "./panel-board";
-import { loadWidgetState, resolveTerm } from "./panel-widgets";
+import { loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
+import { loadNotebookForPanel } from "./notebook";
 import { loadTimetable, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
 import { loadGrades, type GradeRow } from "./panel-grades";
@@ -433,6 +434,11 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     loadWidgetState(runtime.db),
     loadTimetable(runtime.db),
   ]);
+  const notebook = await loadNotebookForPanel(
+    runtime.db,
+    { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt, clear: () => saveWidgetState(runtime.db, { ...widgetState, notes: "", notesUpdatedAt: null }, now) },
+    () => now,
+  );
   const termView = await resolveTerm(runtime.db, widgetState, timetable, zone, now, courses.find((course) => course.term)?.term ?? null);
 
   const termCodes = new Set(courses.map((c) => c.code));
@@ -549,12 +555,18 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       boardLayout,
       widgetsMeta: WIDGETS,
       widgets: {
-        notes: widgetState.notes,
-        notesUpdatedAt: widgetState.notesUpdatedAt,
         term: termView,
         prefs: widgetState.prefs,
       },
       timetable: timetableView(timetable, now),
+      notebook: {
+        openForAgent: notebook.openForAgent,
+        notes: notebook.notes.map((note) => ({
+          ...note,
+          authorId: note.author === "you" ? "unicorn" : clientMark(note.author).id,
+          repliedById: note.repliedBy ? clientMark(note.repliedBy).id : null,
+        })),
+      },
       asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0)),
       overdue: overdue.map(serializeItem),
       ahead: ahead.map(serializeItem),
