@@ -1,7 +1,7 @@
 // Consolidated panel stylesheet emitted once in <head> for the app shell.
 // Keeping all panel page styles in <head> avoids re-sending ~45 KB of CSS per soft
 // navigation and prevents style-recalculation flashes when swapping <main> fragments.
-// Every motion curve, duration, and press scale follows docs/DESIGN.md and better-ui.
+// Every motion curve, duration, and press scale follows DESIGN.md in unicorn-internal and better-ui.
 
 // Kept as a plain literal list to avoid a circular import with panel-board.ts -> ui.ts -> panel-styles.ts.
 const WIDGET_IDS = ["due", "changes", "units", "briefs", "plan", "grades", "agents", "profile", "calls"] as const;
