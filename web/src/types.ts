@@ -232,6 +232,7 @@ export interface MemoryItemView {
   tags?: string[];
   /** In the snapshot agents read when a session starts; false means only memory search finds it. */
   inSnapshot?: boolean;
+  updatedAt?: string | null;
 }
 
 export interface MemoryStoreView {
@@ -503,4 +504,49 @@ export interface SerializedSuggestion {
   proposedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0062). */
+export interface ImportEntryView {
+  id: string;
+  target: "user" | "notes" | "corrections" | "instructions";
+  content: string;
+  source: string;
+  batch: string;
+  kind: string;
+  course: string | null;
+  date: string | null;
+  expires: string | null;
+  confidence: "stated" | "inferred";
+  issues: Array<{ code: string; level: "block" | "warn" | "info"; message: string }>;
+  selected: boolean;
+  duplicateOf: string | null;
+  createdAt: string;
+}
+
+export interface ImportApiView {
+  staffSeen: number;
+  prompts: { questions: string; export: string };
+  questions: string[];
+  maxChars: number;
+  pending: ImportEntryView[];
+}
+
+export interface ImportPasteResult {
+  ok: boolean;
+  error?: string;
+  source: string | null;
+  mode: "json" | "lines" | "none";
+  problems: Array<{ code: string; message: string }>;
+  dropped: Array<{ index: number; reason: string; text: string | null }>;
+  staged: number;
+  alreadyKept: number;
+  blocked: Array<{ text: string; issues: Array<{ code: string; message: string }> }>;
+  repairPrompt: string | null;
+  pending: ImportEntryView[];
+}
+
+export interface InstructionsView {
+  text: string;
+  updatedAt: string | null;
 }

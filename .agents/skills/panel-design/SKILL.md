@@ -155,10 +155,14 @@ Memory is atomic: one fact per entry, with an importance, an optional unit, expi
 
 | Topic | Store underneath | Shown as |
 | --- | --- | --- |
-| You | USER PROFILE | Who you are, your goals, how you like to work |
+| Instructions | `settings.agent_instructions` (not memory) | The student's own custom instructions, put word for word into the system prompt |
+| Profile | USER PROFILE | Who you are, your goals, how you like to work |
 | Rules | CORRECTIONS | Standing instructions your agent always follows |
-| Units | NOTES with a unit, headed by TERM lines | What your agent knows about each unit |
-| Notes | NOTES without a unit | Follow-ups and decisions |
+| One line per unit | NOTES with a unit, headed by TERM lines | What your agent knows about each unit |
+| Teaching staff | NOTES tagged "teaching staff" | Who teaches each unit and how to reach them |
+| Follow-ups | NOTES without a unit | Follow-ups and decisions |
+
+- The Memory page is a list of these topics, one line each (name, first entry, count and last change, chevron), opened in place, after Claude's memory page. No topic filter bar. A topic with an entry to check starts open.
 
 - Counts on the page agree with each other. TERM lines are unit headings, not entries.
 - An entry's evidence going stale is shown on the entry with "Still true" (`confirm`) and "Update" (opens the editor).
