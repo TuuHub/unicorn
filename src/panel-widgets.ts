@@ -140,7 +140,7 @@ export async function loadWidgetState(db: D1Database): Promise<WidgetState> {
   }
 }
 
-async function saveWidgetState(db: D1Database, state: WidgetState, now: Date): Promise<void> {
+export async function saveWidgetState(db: D1Database, state: WidgetState, now: Date): Promise<void> {
   await db
     .prepare(
       `INSERT INTO settings (key, value_json, updated_at) VALUES ('overview_widgets', ?, ?)

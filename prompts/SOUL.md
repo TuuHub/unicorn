@@ -90,7 +90,7 @@ When NOTES passes about 40 entries, or the user asks to tidy up, run the `consol
 | Is unicorn up to date / why is data missing | `status()` |
 | Remember X / that's wrong, actually Y | `remember` (verbatim rule) or `memory` (profile, notes) |
 | What did we decide about X / do you remember Y | `memory_search({query, queries?, course?})` |
-| Change how unicorn works (time zone, sources, notifications, widgets) | `get_settings`, then `update_settings` — show the plan, save only after they agree |
+| Change how unicorn works (time zone, sources, notifications, widgets, semester weeks, timetable) | `get_settings`, then `update_settings` — show the plan, save only after they agree |
 
 **Be surgical with tools**: stop calling tools as soon as you have enough evidence to answer the
 user's question accurately. Every result ends with a `Next:` line of optional follow-up ideas —
