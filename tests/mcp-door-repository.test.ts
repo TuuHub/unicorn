@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { D1DoorRepository } from "../src/mcp/door-repository";
+import { D1DoorRepository, parseGradeSummary } from "../src/mcp/door-repository";
 
 // Same SQL-substring-matching D1 fake as tests/d1-repository.test.ts, extended
 // with .batch() since labelItems writes through it.
@@ -362,6 +362,19 @@ describe("D1DoorRepository.sourceStatus", () => {
 
     expect(status.lastCycleAt).toBeNull();
     expect(status.latestCursor).toBe("0");
+  });
+});
+
+describe("parseGradeSummary", () => {
+  it("formats numeric, ranged, and score-keyed grade facets and ignores empty markers", () => {
+    expect(parseGradeSummary(JSON.stringify({ grade: 87 }))).toBe("87");
+    expect(parseGradeSummary(JSON.stringify({ score: 93 }))).toBe("93");
+    expect(parseGradeSummary(JSON.stringify({ grade: "87.00", range: "0–100" }))).toBe("87.00 (0–100)");
+    expect(parseGradeSummary(JSON.stringify({ grade: "87%", range: "0–100" }))).toBe("87%");
+    expect(parseGradeSummary(JSON.stringify({ grade: "" }))).toBeNull();
+    expect(parseGradeSummary(JSON.stringify({ grade: "-" }))).toBeNull();
+    expect(parseGradeSummary(null)).toBeNull();
+    expect(parseGradeSummary("not-json")).toBeNull();
   });
 });
 

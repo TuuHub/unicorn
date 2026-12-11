@@ -1,6 +1,6 @@
 {
   "name": "unicorn",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,10 +9,10 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.1.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
-    "edstem-cli": "^0.8.5",
+    "edstem-cli": "^0.9.0",
     "fast-xml-parser": "^5.10.0",
-    "moodle-cli": "^0.13.1",
-    "okta-auth-cli": "^0.3.1",
+    "moodle-cli": "^0.14.0",
+    "okta-auth-cli": "^0.4.0",
     "zod": "^4.4.3"
   },
   "scripts": {
@@ -28,8 +28,12 @@
     "server:build": "node scripts/build-server.mjs",
     "server:start": "node dist/server.mjs",
     "server:dev": "npm run server:build && UNICORN_PUBLIC_URL=http://localhost:8787 UNICORN_SECRET=dev-secret-dev-secret-dev-secret-0000 node dist/server.mjs",
+    "web:build": "npm --prefix web run build",
+    "deploy:demo": "npm run web:build && wrangler deploy -c wrangler.demo.jsonc",
     "seed:local": "esbuild scripts/seed-local.ts --bundle --platform=node --format=esm --packages=external --log-level=warning --outfile=.wrangler/seed-local.mjs && TZ=Australia/Melbourne node .wrangler/seed-local.mjs",
     "eval": "vitest run --config vitest.eval.config.ts evals/door.eval.ts",
+    "eval:memory": "vitest run --config vitest.eval.config.ts evals/memory.eval.ts",
+    "bench:memory": "node evals/memory/run-bench.mjs",
     "eval:agent": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts"
   },
   "devDependencies": {

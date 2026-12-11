@@ -165,7 +165,7 @@ export function createOAuthProvider<Env extends OAuthServerEnv>(
     // what the 401 challenge on /mcp names and what RFC 9728 clients read as required — the
     // library does not accept an S256-downgrade knob for this, only for PKCE (`allowPlainPKCE`,
     // which this config never sets, so PKCE stays S256-only).
-    resourceMetadata: { resource, resource_name: "unicorn", scopes_supported: [OAUTH_SCOPE] },
+    resourceMetadata: { resource, resource_name: "Unicorn", scopes_supported: [OAUTH_SCOPE] },
     // Local Claude Code / dev keeps using the static MCP_TOKEN bearer (ADR-0035): the provider
     // checks its own KV-issued tokens against the door route first, and only calls this when
     // that lookup misses, so a real OAuth token is never routed through here. Compared in
@@ -225,7 +225,7 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
       <div class="card-body">
         <ul class="rows">
           <li class="consent-row">${icon("memory")}<div><span class="consent-label">Access requested</span><span class="consent-scope">${escapeHtml(OAUTH_SCOPE_DESCRIPTION)}</span></div></li>
-          <li class="consent-row">${icon("check")}<div><span class="consent-label">Read-only on your sources</span><span class="consent-scope">unicorn never posts, submits or replies anywhere. Every call is listed under Activity.</span></div></li>
+          <li class="consent-row">${icon("check")}<div><span class="consent-label">Read-only on your sources</span><span class="consent-scope">Unicorn never posts, submits or replies anywhere. Every call is listed under Activity.</span></div></li>
         </ul>
         <form method="post" action="${AUTHORIZE_PATH}">
           <input type="hidden" name="handle" value="${escapeHtml(handle)}">
@@ -250,7 +250,7 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
       .actions button{flex:1}
     </style>`;
   return renderPage({
-    title: "unicorn — connect an app",
+    title: "Unicorn — connect an app",
     active: "/settings",
     heading: "Connect an app",
     subtitle: `${clientName} is requesting access to your unicorn memory.`,
@@ -261,7 +261,7 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
 
 function renderAuthorizeError(message: string): string {
   return renderPage({
-    title: "unicorn — connect an app",
+    title: "Unicorn — connect an app",
     active: "/settings",
     heading: "Couldn't start this connection",
     subtitle: "Ask the client to start the connection again.",

@@ -96,7 +96,7 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("unicorn door MCP server", () => {
-  it("exposes exactly the sixteen door tools", async () => {
+  it("exposes exactly the twenty-two door tools", async () => {
     const client = await connectClient(fakeDeps());
 
     const { tools } = await client.listTools();
@@ -109,16 +109,22 @@ describe("unicorn door MCP server", () => {
         "get_briefs",
         "get_memory",
         "get_plan",
+        "get_settings",
+        "import_memory",
         "label_items",
         "life",
         "memory",
+        "memory_search",
+        "notebook",
         "remember",
         "run_playbook",
         "save_plan",
         "search_items",
         "status",
         "upcoming",
+        "update_settings",
         "write_brief",
+        "write_note",
       ].sort(),
     );
   });
@@ -155,16 +161,18 @@ describe("unicorn door MCP server", () => {
     expect(resources.map((resource) => resource.uri).sort()).toEqual(Object.values(WIDGET_URIS).sort());
   });
 
-  it("lists the seven playbooks as prompts, with their door-contracts arguments", async () => {
+  it("lists the nine playbooks as prompts, with their door-contracts arguments", async () => {
     const client = await connectClient(fakeDeps());
 
     const { prompts } = await client.listPrompts();
 
     expect(prompts.map((prompt) => prompt.name).sort()).toEqual([
       "catch-up",
+      "consolidate",
       "decompose-assignment",
       "exam-prep",
       "forum-brief",
+      "learn-habits",
       "onboard",
       "triage",
       "weekly-plan",
@@ -383,7 +391,8 @@ describe("unicorn door MCP server", () => {
 
       const text = textOf(result);
       expect(text).toContain("Lab report 4");
-      expect(text).toContain("2026-09-24T23:55:00.000Z");
+      expect(text).toContain("2026-09-24");
+      expect(text).toContain("09:55");
       expect(text).toContain("Unlabeled (1)");
       expect(text).toContain("label_items(");
     });
@@ -444,7 +453,8 @@ describe("unicorn door MCP server", () => {
       expect(result.structuredContent).toEqual(list);
       const text = textOf(result);
       expect(text).toContain("Lab report 4");
-      expect(text).toContain("2026-09-24T23:55:00.000Z");
+      expect(text).toContain("2026-09-24");
+      expect(text).toContain("09:55");
       expect(text).toContain('run_playbook({name:"decompose-assignment"})');
     });
 
@@ -471,7 +481,7 @@ describe("unicorn door MCP server", () => {
       expect(textOf(result)).toContain("save_plan(");
     });
 
-    it("save_plan echoes the full saved content and suggests get_plan", async () => {
+    it("save_plan returns a concise confirmation without echoing the full body and suggests get_plan", async () => {
       const savePlan = vi.fn().mockResolvedValue({ kind: "weekly", subject: "2026-W39", content: "- [ ] task", updatedAt: "2026-09-26T00:00:00.000Z" });
       const repo = fakeRepo({ savePlan });
       const client = await connectClient(fakeDeps({ repo }));
@@ -479,7 +489,9 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "save_plan", arguments: { kind: "weekly", subject: "2026-W39", content: "- [ ] task" } });
 
       expect(savePlan).toHaveBeenCalledWith("weekly", "2026-W39", "- [ ] task");
-      expect(textOf(result)).toContain("- [ ] task");
+      expect(textOf(result)).toContain('Saved weekly plan for "2026-W39" (10 chars, 1 line, updated 2026-09-26T00:00:00.000Z).');
+      expect(textOf(result)).not.toContain("- [ ] task");
+      expect((result.structuredContent as PlanResult).plan?.content).toBe("- [ ] task");
       expect(textOf(result)).toContain("get_plan(");
     });
   });
@@ -626,7 +638,7 @@ describe("unicorn door MCP server", () => {
 
       const result = await client.callTool({ name: "run_playbook", arguments: { name: "forum-brief" } });
 
-      expect(changesSince).toHaveBeenCalledWith({ cursor: "300", limit: 200 });
+      expect(changesSince).toHaveBeenCalledWith({ cursor: "300", limit: 200, types: ["notice.posted", "content.changed"] });
       const structured = result.structuredContent as { data: { cursor: string; nextCursor: string } };
       expect(structured.data.cursor).toBe("300");
       expect(structured.data.nextCursor).toBe("305");
@@ -639,7 +651,7 @@ describe("unicorn door MCP server", () => {
 
       await client.callTool({ name: "run_playbook", arguments: { name: "forum-brief" } });
 
-      expect(changesSince).toHaveBeenCalledWith({ cursor: "0", limit: 200 });
+      expect(changesSince).toHaveBeenCalledWith({ cursor: "0", limit: 200, types: ["notice.posted", "content.changed"] });
     });
 
     it("triage prefetches unlabeled items and known course codes", async () => {

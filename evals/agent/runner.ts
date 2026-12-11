@@ -5,7 +5,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AgentScenario } from "../cases/agent";
 import { textOf } from "../support/door";
-import { buildWorld, type MemorySeed, type World } from "../support/world";
+import { buildWorld, WORLD_NOW, type MemorySeed, type World } from "../support/world";
 import {
   C3_WRAPUP_PROMPT,
   parseCondition,
@@ -21,7 +21,9 @@ export interface AgentConfig {
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   /** Model turns allowed per user turn before the run is cut off. */
   maxSteps: number;
-  /** Ablation condition (C0 default). */
+  /** Optional ablation mode: "without-memory" forces an empty memory baseline to measure memory ROI. */
+  ablation?: "default" | "without-memory";
+  /** Memory-write ablation condition (C0 default). */
   condition?: EvalCondition;
 }
 
@@ -59,6 +61,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AgentConfig
     model: env.EVAL_MODEL || "claude-opus-5-5",
     effort: (env.EVAL_EFFORT as AgentConfig["effort"]) || "medium",
     maxSteps: Number(env.EVAL_MAX_STEPS || 12),
+    ablation: env.EVAL_ABLATION === "1" || env.EVAL_ABLATION === "without-memory" ? "without-memory" : "default",
     condition: parseCondition(env.EVAL_CONDITION),
   };
 }
@@ -91,7 +94,8 @@ export async function runScenario<T>(
   options: { memorySeed?: MemorySeed } = {},
 ): Promise<T> {
   const condition = config.condition ?? "C0";
-  const world = await buildWorld({ profile: scenario.profile ?? "known", memorySeed: options.memorySeed });
+  const profile = config.ablation === "without-memory" ? "memoryless" : (scenario.profile ?? "known");
+  const world = await buildWorld({ profile, memorySeed: options.memorySeed });
   const started = Date.now();
   const transcript: Transcript = {
     scenario: scenario.id,
@@ -103,69 +107,82 @@ export async function runScenario<T>(
     durationMs: 0,
   };
 
+  const baseSessions = scenario.sessions?.length ? scenario.sessions : [{ turns: scenario.turns }];
+  // C3 adds a wrap-up turn at the end of the last session (a simulated SessionEnd hook).
+  const sessions = condition === "C3"
+    ? baseSessions.map((spec, index) => index === baseSessions.length - 1 ? { ...spec, turns: [...spec.turns, C3_WRAPUP_PROMPT] } : spec)
+    : baseSessions;
+  let currentClock = WORLD_NOW;
+  let globalTurnIndex = 0;
+
   try {
-    const rawTools = (await world.client.listTools()).tools;
-    const tools = toAnthropicTools(transformTools(rawTools, condition));
-    const systemPrompt = transformInstructions(world.instructions, condition);
-    const effectiveTurns = condition === "C3" ? [...scenario.turns, C3_WRAPUP_PROMPT] : scenario.turns;
-    const messages: Anthropic.MessageParam[] = [];
-
-    turns: for (const [turnIndex, userTurn] of effectiveTurns.entries()) {
-      messages.push({ role: "user", content: userTurn });
-      for (let step = 0; step < config.maxSteps; step += 1) {
-        const response = await client.messages.create({
-          model: config.model,
-          max_tokens: 16000,
-          ...(systemPrompt ? { system: systemPrompt } : {}),
-          tools,
-          messages,
-          output_config: { effort: config.effort },
-          // SOUL.md and the tool list are the same on every request: cache them.
-          cache_control: { type: "ephemeral" },
-        });
-        transcript.usage.inputTokens += response.usage.input_tokens;
-        transcript.usage.outputTokens += response.usage.output_tokens;
-        transcript.usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
-        transcript.usage.cacheWriteTokens += response.usage.cache_creation_input_tokens ?? 0;
-        transcript.stopReason = response.stop_reason ?? "unknown";
-        // Thinking blocks go back unchanged with the rest of the turn.
-        messages.push({ role: "assistant", content: response.content });
-
-        if (response.stop_reason === "pause_turn") {
-          continue;
+    sessionsLoop: for (const [sessionIndex, sessionSpec] of sessions.entries()) {
+      if (sessionIndex > 0) {
+        if (sessionSpec.advanceDays) {
+          currentClock = new Date(currentClock.getTime() + sessionSpec.advanceDays * 86_400_000);
         }
-        if (response.stop_reason !== "tool_use") {
-          transcript.answers.push(finalText(response.content));
-          if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
-            break turns;
-          }
-          continue turns;
-        }
-
-        const toolUses = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
-        const results: Anthropic.ToolResultBlockParam[] = [];
-        for (const use of toolUses) {
-          const input = (use.input ?? {}) as Record<string, unknown>;
-          let text: string;
-          let isError: boolean;
-          try {
-            const result = await world.client.callTool({ name: use.name, arguments: input });
-            const rawText = textOf(result) || "(no text content)";
-            text = shouldStripNudge(condition) ? stripMemoryNudge(rawText) : rawText;
-            isError = result.isError === true;
-          } catch (error) {
-            text = `Error: ${error instanceof Error ? error.message : String(error)}`;
-            isError = true;
-          }
-          transcript.calls.push({ turn: turnIndex, name: use.name, input, isError, preview: text.slice(0, 400) });
-          results.push({ type: "tool_result", tool_use_id: use.id, content: text, is_error: isError });
-        }
-        // All results of one assistant turn go back in a single user message.
-        messages.push({ role: "user", content: results });
+        await world.reconnect(currentClock);
       }
-      transcript.answers.push("");
-      transcript.stopReason = "max_steps";
-      break;
+      const tools = toAnthropicTools(transformTools((await world.client.listTools()).tools, condition));
+      const systemPrompt = transformInstructions(world.instructions, condition);
+      const messages: Anthropic.MessageParam[] = [];
+
+      turns: for (const userTurn of sessionSpec.turns) {
+        const turnIndex = globalTurnIndex++;
+        messages.push({ role: "user", content: userTurn });
+        for (let step = 0; step < config.maxSteps; step += 1) {
+          const response = await client.messages.create({
+            model: config.model,
+            max_tokens: 16000,
+            ...(systemPrompt ? { system: systemPrompt } : {}),
+            tools,
+            messages,
+            output_config: { effort: config.effort },
+            // SOUL.md and the tool list are the same on every request: cache them.
+            cache_control: { type: "ephemeral" },
+          });
+          transcript.usage.inputTokens += response.usage.input_tokens;
+          transcript.usage.outputTokens += response.usage.output_tokens;
+          transcript.usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
+          transcript.usage.cacheWriteTokens += response.usage.cache_creation_input_tokens ?? 0;
+          transcript.stopReason = response.stop_reason ?? "unknown";
+          messages.push({ role: "assistant", content: response.content });
+
+          if (response.stop_reason === "pause_turn") {
+            continue;
+          }
+          if (response.stop_reason !== "tool_use") {
+            transcript.answers.push(finalText(response.content));
+            if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
+              break sessionsLoop;
+            }
+            continue turns;
+          }
+
+          const toolUses = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
+          const results: Anthropic.ToolResultBlockParam[] = [];
+          for (const use of toolUses) {
+            const input = (use.input ?? {}) as Record<string, unknown>;
+            let text: string;
+            let isError: boolean;
+            try {
+              const result = await world.client.callTool({ name: use.name, arguments: input });
+              const rawText = textOf(result) || "(no text content)";
+              text = shouldStripNudge(condition) ? stripMemoryNudge(rawText) : rawText;
+              isError = result.isError === true;
+            } catch (error) {
+              text = `Error: ${error instanceof Error ? error.message : String(error)}`;
+              isError = true;
+            }
+            transcript.calls.push({ turn: turnIndex, name: use.name, input, isError, preview: text.slice(0, 400) });
+            results.push({ type: "tool_result", tool_use_id: use.id, content: text, is_error: isError });
+          }
+          messages.push({ role: "user", content: results });
+        }
+        transcript.answers.push("");
+        transcript.stopReason = "max_steps";
+        break sessionsLoop;
+      }
     }
   } catch (error) {
     transcript.error = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

@@ -25,7 +25,74 @@ describe("migrations", () => {
     const triggers = await db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
       .all<{ name: string }>();
-    expect(triggers.results.map((row) => row.name)).toEqual(["items_fts_delete", "items_fts_insert", "items_fts_update"]);
+    expect(triggers.results.map((row) => row.name)).toEqual([
+      "items_fts_delete",
+      "items_fts_insert",
+      "items_fts_update",
+    ]);
+  });
+
+  it("0019 splits memory v2 notes into entries with ids, keeping order and authorship", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const before = files.slice(0, files.findIndex((file) => file.includes("0019_memory_items")));
+    for (const file of before) applyMigrationFile(sqlite, file);
+    const insert = sqlite.prepare("INSERT INTO agent_notes (domain, content, updated_at) VALUES (?, ?, ?)");
+    insert.run("user", "Second-year IT student\n§\nPrefers replies in 中文\nand short ones", "2026-11-01T00:00:00.000Z");
+    insert.run("corrections", "- [2026-10-01] Quizzes don't count\n- [2026-10-02] No reminders on Sundays", "2026-10-02T00:00:00.000Z");
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0019_memory_items"))!);
+    const db = wrapSqliteD1(sqlite);
+
+    const rows = await db.prepare("SELECT id, store, content, author, position FROM memory_items ORDER BY store, position").all<{ id: string; store: string; content: string; author: string; position: number }>();
+    expect(rows.results.map((row) => [row.store, row.content, row.author])).toEqual([
+      ["corrections", "- [2026-10-01] Quizzes don't count", "user"],
+      ["corrections", "- [2026-10-02] No reminders on Sundays", "user"],
+      ["user", "Second-year IT student", "agent"],
+      ["user", "Prefers replies in 中文\nand short ones", "agent"],
+    ]);
+    expect(rows.results.every((row) => /^m_[0-9a-f]{8}$/.test(row.id))).toBe(true);
+    const history = await db.prepare("SELECT COUNT(*) AS n FROM memory_history WHERE op = 'add'").first<{ n: number }>();
+    expect(history?.n).toBe(4);
+    const hit = await db.prepare("SELECT m.content FROM memory_items_fts JOIN memory_items m ON m.rowid = memory_items_fts.rowid WHERE memory_items_fts MATCH ?").bind('"Sunday"').all<{ content: string }>();
+    expect(hit.results).toHaveLength(1);
+  });
+
+  it("0020 and 0021 upgrade a database that already applied the shipped 0019, keeping ids, evidence and history", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const upTo0019 = files.slice(0, files.findIndex((file) => file.includes("0020_memory_v4")));
+    for (const file of upTo0019) applyMigrationFile(sqlite, file);
+    sqlite.exec(`
+      INSERT INTO memory_items (id, store, content, course, importance, evidence, position, author, created_at, updated_at)
+      VALUES ('m_00000001', 'notes', 'FIT2004 A2 due Friday', 'FIT2004', 4, 'campus-moodle:assessment:7', 0, 'agent', '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z');
+      INSERT INTO memory_items (id, store, content, position, author, created_at, updated_at, deleted_at)
+      VALUES ('m_00000002', 'notes', 'Old follow-up', 1, 'agent', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+      INSERT INTO memory_history (item_id, store, op, after_json, author, at)
+      VALUES ('m_00000001', 'notes', 'add', '{}', 'agent', '2026-12-01T00:00:00.000Z');
+    `);
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0020_memory_v4"))!);
+    // 0020 rebuilt the FTS index with tags; 0021 drops it and the unused embeddings table.
+    sqlite.exec("UPDATE memory_items SET tags_json = '[\"deadline\"]' WHERE id = 'm_00000001'");
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0021_memory_search_in_worker"))!);
+    sqlite.exec("UPDATE memory_items SET content = 'FIT2004 A2 due Monday' WHERE id = 'm_00000001'");
+    const db = wrapSqliteD1(sqlite);
+
+    const live = await db.prepare("SELECT id, tags_json, content_verified_at, valid_from, valid_to FROM memory_items ORDER BY id").all<{ id: string; tags_json: string; content_verified_at: string; valid_from: string; valid_to: string | null }>();
+    expect(live.results).toEqual([
+      { id: "m_00000001", tags_json: '["deadline"]', content_verified_at: "2026-12-02T00:00:00.000Z", valid_from: "2026-12-01T00:00:00.000Z", valid_to: null },
+      { id: "m_00000002", tags_json: "[]", content_verified_at: "2026-11-01T00:00:00.000Z", valid_from: "2026-11-01T00:00:00.000Z", valid_to: "2026-11-20T00:00:00.000Z" },
+    ]);
+    const evidence = await db.prepare("SELECT memory_id, source, item_id FROM memory_evidence").all();
+    expect(evidence.results).toEqual([{ memory_id: "m_00000001", source: "campus-moodle", item_id: "assessment:7" }]);
+
+    const history = await db.prepare("SELECT seq, item_id, op FROM memory_history").all();
+    expect(history.results).toEqual([{ seq: 1, item_id: "m_00000001", op: "add" }]);
+    sqlite.exec("INSERT INTO memory_history (item_id, store, op, author, at) VALUES ('m_00000002', 'notes', 'supersede', 'agent', '2026-12-03T00:00:00.000Z')");
+    const next = await db.prepare("SELECT seq FROM memory_history WHERE op = 'supersede'").first<{ seq: number }>();
+    expect(next?.seq).toBe(2);
+
+    const dropped = await db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'memory_items_fts%' OR name = 'memory_embeddings'").all();
+    expect(dropped.results).toEqual([]);
   });
 
   it("0012 copies existing v1 events into v2 changes, preserving old type names and item state", async () => {

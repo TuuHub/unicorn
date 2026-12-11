@@ -42,10 +42,12 @@ describe("memory page", () => {
 
     const log = await activity.list({ kind: "memory" });
     expect(log.map((entry) => entry.detail)).toEqual([
-      { added: [], removed: ["Studies with Alex on Wednesdays"] },
-      { added: ["Studies with Alex on Wednesdays"], removed: ["Studies with Alex on Tuesdays"] },
-      { added: ["Studies with Alex on Tuesdays"], removed: [] },
+      { added: [], removed: ["Studies with Alex on Wednesdays"], removedIds: [expect.stringMatching(/^m_/)] },
+      { added: ["Studies with Alex on Wednesdays"], removed: ["Studies with Alex on Tuesdays"], ids: [expect.stringMatching(/^m_/)] },
+      { added: ["Studies with Alex on Tuesdays"], removed: [], ids: [expect.stringMatching(/^m_/)] },
     ]);
+    // An edit keeps the entry's id.
+    expect(log[1]!.detail.ids).toEqual(log[2]!.detail.ids);
     expect(log[0]).toMatchObject({ via: "panel", actor: null });
   });
 
@@ -74,7 +76,7 @@ describe("memory page", () => {
     );
 
     const page = await (await handlePanel(new Request(`${ORIGIN}/panel/memory`), runtime)).text();
-    expect(page).toContain("<strong>Claude</strong> <span class=\"muted\">edited User profile</span>");
+    expect(page).toContain("<strong>Claude</strong> <span class=\"muted\">edited your profile</span>");
     expect(page).toContain("Year 3 IT");
     expect(page).not.toContain('role="meter"');
     const [change] = await activity.list({ kind: "memory" });
@@ -84,7 +86,7 @@ describe("memory page", () => {
     expect(await entries(memory, "user")).toEqual(["Year 2 IT"]);
 
     const after = await (await handlePanel(new Request(`${ORIGIN}/panel/memory`), runtime)).text();
-    expect(after).toContain("undid a change to User profile");
+    expect(after).toContain("undid a change to your profile");
     expect(after).toContain("Undone</span>");
   });
 });

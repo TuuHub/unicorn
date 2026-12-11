@@ -37,6 +37,9 @@ export interface BriefInput {
 export interface BriefListQuery {
   unreadOnly?: boolean;
   limit?: number;
+  kind?: string;
+  subject?: string;
+  summaryOnly?: boolean;
 }
 
 export interface BriefStore {
@@ -53,9 +56,9 @@ export interface BriefStore {
   // Cheap existence check used by the scheduler to skip re-running a playbook whose
   // brief id already exists, without paying for a full row fetch.
   exists(id: string): Promise<boolean>;
-  // Most recent brief of a kind — used by the forum-brief trigger to find the
-  // window's start (the previous brief's timestamp).
-  latestByKind(kind: BriefKind): Promise<Brief | null>;
+  // Most recent brief of a kind (optionally scoped to a subject, case-insensitively)
+  // — used by the forum-brief trigger to find the window's start cursor per scope.
+  latestByKind(kind: BriefKind, subject?: string): Promise<Brief | null>;
 }
 
 interface BriefRow {
@@ -95,12 +98,25 @@ export class D1BriefStore implements BriefStore {
   async list(query: BriefListQuery = {}): Promise<Brief[]> {
     const unreadOnly = query.unreadOnly ?? true;
     const limit = query.limit ?? 20;
-    const rows = unreadOnly
-      ? await this.db
-          .prepare("SELECT * FROM briefs WHERE read_at IS NULL ORDER BY created_at DESC LIMIT ?")
-          .bind(limit)
-          .all<BriefRow>()
-      : await this.db.prepare("SELECT * FROM briefs ORDER BY created_at DESC LIMIT ?").bind(limit).all<BriefRow>();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (unreadOnly) {
+      conditions.push("read_at IS NULL");
+    }
+    if (query.kind) {
+      conditions.push("kind = ?");
+      values.push(query.kind);
+    }
+    if (query.subject) {
+      conditions.push(`${NORMALIZED_SUBJECT_EXPR} = ?`);
+      values.push(normalizeBriefSubject(query.subject));
+    }
+    const where = conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
+    const columns = query.summaryOnly ? "id, kind, subject, title, '' AS body, created_at, read_at" : "*";
+    const rows = await this.db
+      .prepare(`SELECT ${columns} FROM briefs${where} ORDER BY created_at DESC LIMIT ?`)
+      .bind(...values, limit)
+      .all<BriefRow>();
     return rows.results.map(parseBrief);
   }
 
@@ -164,13 +180,31 @@ export class D1BriefStore implements BriefStore {
     return row !== null;
   }
 
-  async latestByKind(kind: BriefKind): Promise<Brief | null> {
+  async latestByKind(kind: BriefKind, subject?: string): Promise<Brief | null> {
+    if (subject === undefined) {
+      const row = await this.db
+        .prepare("SELECT * FROM briefs WHERE kind = ? ORDER BY created_at DESC LIMIT 1")
+        .bind(kind)
+        .first<BriefRow>();
+      return row ? parseBrief(row) : null;
+    }
+    // Normalize case/whitespace/punctuation only, keeping offering qualifiers
+    // (e.g. FIT2004_S1_2026 vs FIT2004_S2_2026 vs FIT2004) strictly distinct so
+    // different offerings maintain independent cursors.
     const row = await this.db
-      .prepare("SELECT * FROM briefs WHERE kind = ? ORDER BY created_at DESC LIMIT 1")
-      .bind(kind)
+      .prepare(
+        `SELECT * FROM briefs WHERE kind = ? AND ${NORMALIZED_SUBJECT_EXPR} = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .bind(kind, normalizeBriefSubject(subject))
       .first<BriefRow>();
     return row ? parseBrief(row) : null;
   }
+}
+
+const NORMALIZED_SUBJECT_EXPR = "REPLACE(REPLACE(REPLACE(LOWER(TRIM(subject)), ' ', ''), '-', ''), '_', '')";
+
+function normalizeBriefSubject(subject: string): string {
+  return subject.trim().toLowerCase().replace(/[\s_-]+/g, "");
 }
 
 function parseBrief(row: BriefRow): Brief {

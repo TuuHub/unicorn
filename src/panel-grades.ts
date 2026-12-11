@@ -1,7 +1,7 @@
 // Grades from each unit's Moodle gradebook (moodle-cli reads them; the Moodle plugin stores one
 // `grade` item per activity). The overview shows the latest marks; /panel/grades shows every unit.
 
-import { BAND_STYLE, bandFor, percentOf, type GradeScaleId } from "./grade-scale";
+import { bandFor, percentOf, type GradeScaleId } from "./grade-scale";
 import { icon } from "./marks";
 import type { PanelRuntime } from "./panel";
 import { empty, PANEL_SCRIPT, PANEL_STYLE } from "./panel-kit";
@@ -84,11 +84,11 @@ export function renderGradesWidget(rows: GradeRow[], scale: GradeScaleId): strin
         <span class="end">${scoreHtml(row, scale)}</span>
       </li>`,
     )
-    .join("")}</ul>${GRADES_STYLE}${BAND_STYLE}`;
+    .join("")}</ul>`;
 }
 
-export async function renderGrades(runtime: PanelRuntime): Promise<string> {
-  const rows = await loadGrades(runtime.db).catch((): GradeRow[] => []);
+export async function renderGrades(runtime: PanelRuntime, preloaded?: { rows?: GradeRow[] }): Promise<string> {
+  const rows = preloaded?.rows ?? (await loadGrades(runtime.db).catch((): GradeRow[] => []));
   const units = new Map<string, GradeRow[]>();
   for (const row of rows) {
     const key = row.course ?? "Other";
@@ -113,18 +113,13 @@ export async function renderGrades(runtime: PanelRuntime): Promise<string> {
     })
     .join("");
   return renderPage({
-    title: "unicorn — grades",
+    title: "Unicorn — grades",
     active: "/panel/grades",
     heading: "Grades",
-    body: `${cards || `<section class="card">${empty("check", "No grades yet. Connect Moodle on Sources; they show up after its next sync.")}</section>`}${PANEL_STYLE}${GRADES_STYLE}${BAND_STYLE}${PANEL_SCRIPT}`,
+    body: `${cards || `<section class="card">${empty("check", "No grades yet. Connect Moodle on Sources; they show up after its next sync.")}</section>`}${PANEL_STYLE}${PANEL_SCRIPT}`,
     actions: `<a class="button secondary" href="/panel/changes?type=grades">${icon("changes")}Grade changes</a>`,
+    preloadEnabled: !runtime.hosted,
   });
 }
 
-const GRADES_STYLE = `<style>
-.score{font-weight:600;color:var(--fg)}
-.score .faint,.end .faint{font-weight:400;color:var(--faint)}
-.list.grades li.unmarked .grade-text{color:var(--fg-2)}
-.grade-text{display:flex;flex-direction:column;gap:2px;min-width:0}
-.grade-feedback{font-size:12px;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-</style>`;
+// Grade styles live once in <head> (src/panel-styles.ts).

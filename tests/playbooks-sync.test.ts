@@ -4,14 +4,14 @@ import { describe, expect, it } from "vitest";
 import { PLAYBOOKS } from "../src/playbooks";
 import { SOUL } from "../src/soul.generated";
 
-// src/playbooks.ts and claude-plugin/skills/*/SKILL.md are both generated
+// src/playbooks.ts and plugin/skills/*/SKILL.md are both generated
 // (npm run playbooks:build) from the markdown files in playbooks/*.md — see
 // scripts/build-playbooks.mjs for why. This test re-parses the markdown
 // independently and fails `npm run check` if someone edited the markdown, or a
 // generated file, without regenerating.
 
 const PLAYBOOKS_DIR = path.resolve(__dirname, "../playbooks");
-const SKILLS_DIR = path.resolve(__dirname, "../claude-plugin/skills");
+const SKILLS_DIR = path.resolve(__dirname, "../plugin/skills");
 const FILES = readdirSync(PLAYBOOKS_DIR)
   .filter((file) => file.endsWith(".md"))
   .sort();
@@ -118,9 +118,9 @@ function calledTools(procedure: string): string[] {
 }
 
 describe("playbooks.ts sync with playbooks/*.md", () => {
-  it("has exactly the seven door playbooks", () => {
+  it("has exactly the nine door playbooks", () => {
     expect(PLAYBOOKS.map((playbook) => playbook.id).sort()).toEqual(
-      ["catch-up", "decompose-assignment", "exam-prep", "forum-brief", "onboard", "triage", "weekly-plan"],
+      ["catch-up", "consolidate", "decompose-assignment", "exam-prep", "forum-brief", "learn-habits", "onboard", "triage", "weekly-plan"],
     );
   });
 

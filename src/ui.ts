@@ -2,13 +2,16 @@
 // and the hosted server's sign-in. Plain HTML+CSS strings by design (ADR-0026): zero framework,
 // zero client state, nothing loaded from anywhere else.
 //
-// The look is unicorn's own "Pearl & Ink" system (docs/DESIGN.md): pearl neutrals, ink controls,
+// The look is unicorn's own "Pearl & Ink" system (DESIGN.md in unicorn-internal): pearl neutrals, ink controls,
 // colour reserved for meaning. Source hues stay the landing page's spectrum; the sign-in keeps
 // its hero horn.
 
+import { buildChip } from "./build-info";
 import { HORN_FALLBACK, HORN_SCRIPT } from "./horn";
 import { Hash128 } from "./kernel/item-fields";
-import { icon } from "./marks";
+import { icon, MARKS_SPRITE } from "./marks";
+import { PANEL_SHELL_SCRIPT } from "./panel-client";
+import { PANEL_HEAD_CSS } from "./panel-styles";
 
 interface NavLink {
   path: string;
@@ -43,6 +46,26 @@ const NAV_GROUPS: Array<{ label: string; links: NavLink[] }> = [
 const SITE = "https://unicorn.tuuhub.com";
 const DOCS = `${SITE}/docs/unicorn`;
 const GITHUB = "https://github.com/TuuHub/unicorn";
+// The sign-in footer says whether this Worker is healthy (public /health) and where agents connect.
+const DOOR_STATUS_SCRIPT = `<script>(function () {
+  var el = document.querySelector("[data-door-status]"); if (!el) return;
+  fetch("/health", { headers: { accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (h) {
+    var ok = h.status === "ready";
+    el.setAttribute("data-state", ok ? "ready" : "degraded");
+    el.querySelector("[data-status-text]").textContent = ok ? "Online" : "Degraded";
+    el.title = (ok ? "This Worker and its database are answering" : "The database is not answering") + "; hourly sync is " + (h.scheduler === "running" ? "on" : "off") + ".";
+    el.hidden = false;
+    // Once /health reports the product version, the status line shows that, and the build moves to the hover.
+    var ver = document.querySelector(".door-ver"), v = h.version;
+    if (ver && typeof v === "string" && /^[0-9A-Za-z.+-]{1,32}$/.test(v)) { ver.title = ver.textContent ? "Build " + ver.textContent : "The version of Unicorn this Worker is running"; ver.textContent = "v" + v; }
+  }, function () { /* no answer (or a page whose CSP blocks fetch): say nothing rather than guess */ });
+})();</script>`;
+/** The running build and when it went out, as the status line's quiet right-hand end. */
+function doorBuild(): string {
+  const build = buildChip();
+  // always present, so the status script has somewhere to put the version /health reports
+  return `<span class="door-ver" title="The build this Worker is running">${build ? escapeHtml(build.when ? `${build.name} · ${build.when}` : build.name) : ""}</span>`;
+}
 
 // The hosted server (ADR-0046) adds its account links once at startup; a self-deployed Worker
 // never calls this. Module-level on purpose: one process serves one deployment mode.
@@ -84,10 +107,13 @@ export interface PageOptions {
   // Optional non-secret per-account scope tag stamped onto <main> so soft navigation
   // refuses to swap prefetched HTML across an account/session switch.
   sessionScope?: string;
+  // Single-tenant deployments opt into idle background preloading of core panel views
+  // into a client-side SWR fragment cache for 0ms Linear-like tab switching.
+  preloadEnabled?: boolean;
 }
 
 const CSS = `
-/* unicorn's design system, "Pearl & Ink" (docs/DESIGN.md). Cool pearl neutrals, ink for every
+/* unicorn's design system, "Pearl & Ink" (DESIGN.md in unicorn-internal). Cool pearl neutrals, ink for every
    primary control, and colour only where it means something: opal for "changed", flare for
    overdue or failed, lamp for due soon, moss for done. The horn gradient is the brand mark and
    nothing else. */
@@ -209,26 +235,54 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 .bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
 .bare>.brand{margin:0 0 24px -8px}
 .bare .sub{margin-bottom:24px}
-.door{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh}
-.door-night{position:relative;overflow:hidden;background:#030304;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;min-height:100vh;min-height:100dvh;isolation:isolate}
-.door-night canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 1.4s cubic-bezier(.32,.72,0,1);cursor:grab;touch-action:pan-y;z-index:-2}
-.door-night canvas:active{cursor:grabbing}
-.door-night.is-live canvas{opacity:1}
-.horn-fallback{position:absolute;inset:0 0 60px 0;display:grid;place-items:center;transition:opacity .9s ease-out;z-index:-1;pointer-events:none}
-.door-night.is-live .horn-fallback{opacity:0}
-.horn-mark{width:min(52%,300px);height:auto;overflow:visible}
+/* The door (sign-in): one frame, one subject. A top bar (name, two links) and a status line
+   (is it up, which build) frame the page; between them the horn stands on the left and the
+   sign-in card on the right. src/horn.ts draws the horn in ASCII and the light its tip throws on
+   one fixed canvas behind everything, so the light passes behind the card, whose edge catches
+   it (--lit*). Neutral paper and ink; the only colour on the page is that light. */
+.door{position:relative;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
+--bg:#f6f6f6;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.1);--separator:rgb(0 0 0/.07);
+--accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);--card-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0/.04),0 18px 44px -16px rgb(0 0 0/.14);
+--paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted);
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#131313;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.11);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c;--card-shadow:0 0 0 1px var(--border),0 24px 60px -20px rgb(0 0 0/.7)}}
+.door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
+.door.is-live .door-field{opacity:1}
+.door-top{position:relative;z-index:1;grid-column:1/-1;grid-row:1;display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 28px}
+.door-name{display:inline-flex;align-items:center;gap:7px;color:var(--fg);font-size:15px;font-weight:600;letter-spacing:-.015em}
+.door-name .i{width:17px;height:17px}
+.door-links{display:flex;gap:2px;margin-right:-10px}
+.door-links a{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:500;transition:color .15s ease-out,background-color .15s ease-out}
+.door-links a:hover{color:var(--fg);background:var(--default)}
+.door-links .i{width:15px;height:15px}
+.door-art{position:relative;z-index:1;grid-column:1;grid-row:2;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.door-art:active{cursor:grabbing}
+.horn-fallback{position:absolute;inset:0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
+.door.is-live .horn-fallback{opacity:0}
+.horn-mark{width:min(46%,280px);height:auto;overflow:visible}
 .horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
 @keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:18px clamp(24px,4vw,40px) 22px;color:rgb(255 255 255/.42);font-size:12.5px}
-.door-foot a{color:rgb(255 255 255/.62);display:inline-flex;align-items:center;gap:3px;transition:color .15s ease-out}
-.door-foot a:hover{color:#fff}
-.door-foot .i{width:13px;height:13px}
-.door-links{display:inline-flex;gap:16px}
-.door-form{display:flex;flex-direction:column;justify-content:center;padding:48px clamp(20px,5vw,72px)}
-.door-form>.inner{width:100%;max-width:380px;margin:0 auto}
-.door-form h1{font-size:24px;line-height:32px}
-.door-form .sub{margin-bottom:24px}
-@media (max-width:900px){.door{display:block}.door-night{min-height:min(52vh,460px)}}
+.door-form{position:relative;z-index:1;grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;padding:24px clamp(20px,4vw,64px);color:var(--fg)}
+.door-form>.inner{position:relative;width:100%;max-width:400px;padding:32px;border-radius:18px;background:var(--surface);box-shadow:var(--card-shadow)}
+.door-form>.inner::before{content:"";position:absolute;inset:-1px;padding:1.5px;border-radius:19px;pointer-events:none;background:radial-gradient(280px circle at var(--lit-x,0px) var(--lit-y,50%),var(--lit-c,#ff7a70),transparent 72%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:var(--lit,0);transition:opacity .3s ease-out}
+.door-form h1{margin-bottom:24px;font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
+.door-form .sub{margin:-16px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
+.door-form label.field{font-size:13px;font-weight:500;margin-bottom:7px}
+.door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:40px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
+.door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
+.door-form .hint{font-size:12.5px;line-height:18px;color:var(--muted)}
+.door-form code{background:var(--default);color:var(--fg-2)}
+.door-form button,.door-form .button{border-radius:10px}
+.door-form button.lg,.door-form .button.lg{height:40px;font-size:14px;font-weight:500}
+.door-foot{position:relative;z-index:1;grid-column:1/-1;grid-row:3;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-height:52px;padding:8px 28px 14px;font-size:12.5px;line-height:18px;color:var(--muted)}
+.door-status{display:inline-flex;align-items:center;gap:7px;color:var(--fg-2);font-weight:500}
+.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.16)}
+.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.16)}
+.door-status:not([hidden])+.door-meta:not(:empty)::before{content:"";display:inline-block;width:1px;height:11px;margin-right:14px;background:var(--border);vertical-align:-1px}
+.door-ver{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{margin-top:auto;padding:8px 20px max(18px,env(safe-area-inset-bottom))}}
+@media (max-width:420px){.door-links span{display:none}.door-links a{padding:0 8px}}
 
 /* --- buttons ------------------------------------------------------------------------- */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
@@ -445,12 +499,16 @@ function renderNav(active: string): string {
 }
 
 function brand(href: string, withInstance = false): string {
-  return `<a class="brand" href="${href}" translate="no"><span class="brand-mark">${icon("horn")}</span><span class="brand-text"><span class="brand-name">unicorn</span>${withInstance ? `<span class="brand-sub">${instanceLabel}</span>` : ""}</span></a>`;
+  return `<a class="brand" href="${href}" translate="no"><span class="brand-mark">${icon("horn")}</span><span class="brand-text"><span class="brand-name">Unicorn</span>${withInstance ? `<span class="brand-sub">${instanceLabel}</span>` : ""}</span></a>`;
 }
 
 const ext = icon("external", "i ext");
 
-function head(title: string): string {
+// The panel's own icon (web/src/app/icon.svg), inlined so Worker pages such as sign-in have a
+// tab icon even when no asset bundle is attached.
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="s" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff5c4f"/><stop offset="0.3" stop-color="#ffa833"/><stop offset="0.55" stop-color="#5cdb78"/><stop offset="0.8" stop-color="#4a9eff"/><stop offset="1" stop-color="#a875ff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#030304"/><g fill="none" stroke="url(#s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z"/><path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5"/></g></svg>`)}`;
+
+function head(title: string, includePanelCss = false): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -460,7 +518,8 @@ function head(title: string): string {
   <meta name="theme-color" content="#060607" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex">
   <title>${title}</title>
-  <style>${CSS}</style>
+  <link rel="icon" type="image/svg+xml" href="${FAVICON}">
+  <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
 
@@ -498,21 +557,30 @@ export function renderPage(options: PageOptions): string {
     return `${head(options.title)}
 <body>
   <div class="door">
-    <section class="door-night" data-horn aria-label="About unicorn">
-      <canvas aria-hidden="true"></canvas>
+    <canvas class="door-field" aria-hidden="true"></canvas>
+    <header class="door-top">
+      <a class="door-name" href="${SITE}" target="_blank" rel="noopener" title="How Unicorn works">${icon("horn")}Unicorn</a>
+      <nav class="door-links" aria-label="About Unicorn">
+        <a href="${DOCS}" target="_blank" rel="noopener" aria-label="Docs">${icon("docs")}<span>Docs</span></a>
+        <a href="${GITHUB}" target="_blank" rel="noopener" aria-label="GitHub">${icon("github")}<span>GitHub</span></a>
+      </nav>
+    </header>
+    <section class="door-art" data-horn aria-hidden="true">
       <div class="horn-fallback">${HORN_FALLBACK}</div>
-      <div class="door-foot">
-        <span>${options.actions ?? ""}</span>
-        <span class="door-links"><a href="${SITE}" target="_blank" rel="noopener">How it works${icon("external")}</a><a href="${DOCS}" target="_blank" rel="noopener">Docs${icon("external")}</a></span>
-      </div>
     </section>
     <main class="door-form"><div class="inner">
       <h1>${options.heading}</h1>
-      <p class="sub">${options.subtitle ?? ""}</p>
+      ${options.subtitle ? `<p class="sub">${options.subtitle}</p>` : ""}
       ${options.body}
     </div></main>
+    <footer class="door-foot">
+      <span class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
+      <span class="door-meta">${options.actions ?? ""}</span>
+      ${doorBuild()}
+    </footer>
   </div>
   ${HORN_SCRIPT}
+  ${DOOR_STATUS_SCRIPT}
   ${authBroadcastScript}
 </body>
 </html>`;
@@ -520,255 +588,7 @@ export function renderPage(options: PageOptions): string {
   const enableShell = options.connectSelf ?? (options.active === "/panel" || options.active.startsWith("/panel/"));
   const shellScripts = enableShell
     ? `<script type="speculationrules">{"prefetch":[{"where":{"and":[{"or":[{"href_matches":"/panel"},{"href_matches":"/panel/*"}]},{"not":{"href_matches":"/panel/connect"}},{"not":{"href_matches":"/panel/plans"}},{"not":{"href_matches":"/panel/plans?*"}},{"not":{"href_matches":"/panel/export"}},{"not":{"href_matches":"/panel/due.ics"}},{"not":{"href_matches":"/panel/notifications"}},{"not":{"href_matches":"/panel/ed/*"}}]},"eagerness":"moderate"}]}</script>
-      <script data-shell>
-        (function () {
-          if (window.__unicornShellBound) return;
-          window.__unicornShellBound = true;
-          function cleanFlash(href) {
-            var u = new URL(href, location.href), flags = ["saved", "synced", "schedulerStarted", "signedIn", "disconnected", "removed", "revoked", "marked", "moved", "unread", "error"];
-            var hit = flags.filter(function (f) { return u.searchParams.has(f); });
-            if (!hit.length) return;
-            hit.forEach(function (f) { u.searchParams.delete(f); });
-            history.replaceState(null, "", u.pathname + u.search + u.hash);
-          }
-          cleanFlash(location.href);
-
-          function isSoftPath(p) {
-            if (p !== "/panel" && !p.startsWith("/panel/")) return false;
-            return p !== "/panel/connect" && p !== "/panel/export" && p !== "/panel/due.ics" && p !== "/panel/notifications";
-          }
-          function isPrefetchablePath(p) {
-            return isSoftPath(p) && p !== "/panel/plans" && !p.startsWith("/panel/ed/");
-          }
-
-          // Instant "/" search shortcut when not typing in a field.
-          document.addEventListener("keydown", function (event) {
-            if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-            var el = document.activeElement;
-            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
-            var input = document.querySelector(".search-big input[type=search], .side-search input[type=search]");
-            if (!input) return;
-            event.preventDefault();
-            input.focus();
-            input.select();
-          });
-
-          // Zero-latency client-side filtering for long lists/tables (<1ms per keystroke).
-          function applyQuickFilter(input) {
-            var selector = input.getAttribute("data-filter-target");
-            if (!selector) return;
-            var q = (input.value || "").trim().toLowerCase();
-            var rows = document.querySelectorAll(selector);
-            var shown = 0;
-            for (var i = 0; i < rows.length; i++) {
-              var row = rows[i];
-              if (row.__ft === undefined) row.__ft = (row.textContent || "").toLowerCase();
-              var match = !q || row.__ft.indexOf(q) !== -1;
-              row.hidden = !match;
-              if (match) shown++;
-            }
-            var groupSel = input.getAttribute("data-filter-group");
-            if (groupSel) {
-              var groups = document.querySelectorAll(groupSel);
-              for (var g = 0; g < groups.length; g++) {
-                var grp = groups[g];
-                grp.hidden = Boolean(q) && !grp.querySelector(selector + ":not([hidden])");
-              }
-            }
-            var wrap = input.closest(".quick-filter-wrap");
-            var badge = wrap && wrap.querySelector(".quick-filter-count");
-            if (badge) badge.textContent = q ? shown + "/" + rows.length : "";
-          }
-          document.addEventListener("input", function (event) {
-            var el = event.target;
-            if (el && el.matches && el.matches("input.quick-filter[data-filter-target]")) applyQuickFilter(el);
-          });
-          document.addEventListener("keydown", function (event) {
-            var el = event.target;
-            if (event.key === "Escape" && el && el.matches && el.matches("input.quick-filter[data-filter-target]") && el.value) {
-              el.value = "";
-              applyQuickFilter(el);
-            }
-          });
-
-          // Hover/focus server + HTTP cache warmup + live-revalidating SPA soft navigation for /panel/* tabs.
-          // Never cache HTML in JS memory across clicks: every soft navigation revalidates the live
-          // session cookie against the server (304 Not Modified via ETag on same account; immediate
-          // scope mismatch -> full reload on any account/cookie switch, even without blur/storage events).
-          var warmedAt = new Map();
-          var authEpoch = 0;
-          var AUTH_KEY = "unicorn:auth-epoch";
-          var WARM_COOLDOWN = 5000;
-          var WARM_MAX = 16;
-          var saveData = navigator.connection && navigator.connection.saveData;
-          var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          function clearWarm() {
-            authEpoch++;
-            warmedAt.clear();
-          }
-          function broadcastAuthChange() {
-            try { localStorage.setItem(AUTH_KEY, String(Date.now()) + ":" + Math.random().toString(36).slice(2)); } catch (_) {}
-          }
-          document.addEventListener("submit", function (event) {
-            clearWarm();
-            var form = event.target && event.target.closest ? event.target.closest("form") : null;
-            if (form) {
-              try {
-                var ap = new URL(form.getAttribute("action") || location.href, location.href).pathname;
-                if (ap === "/logout" || ap === "/login" || ap === "/signup" || ap === "/account/delete") broadcastAuthChange();
-              } catch (_) {}
-            }
-          }, true);
-          document.addEventListener("visibilitychange", clearWarm);
-          window.addEventListener("focus", clearWarm);
-          window.addEventListener("blur", clearWarm);
-          window.addEventListener("pageshow", clearWarm);
-          window.addEventListener("storage", function (event) {
-            if (!event || !event.key || event.key === AUTH_KEY) clearWarm();
-          });
-
-          function warmPage(key, pathname) {
-            if (!isPrefetchablePath(pathname)) return;
-            var prev = warmedAt.get(key);
-            if (prev && Date.now() - prev < WARM_COOLDOWN) return;
-            if (warmedAt.size >= WARM_MAX) {
-              var oldest = warmedAt.keys().next().value;
-              if (oldest !== undefined) warmedAt.delete(oldest);
-            }
-            warmedAt.set(key, Date.now());
-            // Warm server tenant HTML cache + browser conditional HTTP cache (ETag / Vary: Cookie).
-            fetch(key, { credentials: "same-origin" }).then(function (res) {
-              return res.ok ? res.text() : "";
-            }).catch(function () {
-              warmedAt.delete(key);
-            });
-          }
-          function fetchPage(key, pathname) {
-            var allowConditional = !pathname || isPrefetchablePath(pathname);
-            var fetchOpts = allowConditional ? { credentials: "same-origin" } : { credentials: "same-origin", cache: "no-store" };
-            return fetch(key, fetchOpts).then(function (res) {
-              if (!res.ok) throw new Error("HTTP " + res.status);
-              var ct = res.headers.get("content-type") || "";
-              if (ct.indexOf("text/html") === -1) throw new Error("non-html");
-              var scope = res.headers.get("x-unicorn-session-scope") || "";
-              return res.text().then(function (html) { return { url: res.url, html: html, scope: scope }; });
-            });
-          }
-
-          if (!saveData && typeof fetch === "function") {
-            var warm = function (event) {
-              var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-              if (!link || link.target || link.hasAttribute("download") || link.hasAttribute("data-no-soft")) return;
-              var target;
-              try { target = new URL(link.href, location.href); } catch (_) { return; }
-              if (target.origin !== location.origin || !isPrefetchablePath(target.pathname)) return;
-              var key = target.pathname + target.search;
-              if (key === location.pathname + location.search) return;
-              warmPage(key, target.pathname);
-            };
-            document.addEventListener("pointerenter", warm, true);
-            document.addEventListener("focusin", warm, true);
-          }
-
-          function syncNav(pathname) {
-            var normalized = pathname || "/panel";
-            while (normalized.length > 1 && normalized.endsWith("/")) normalized = normalized.slice(0, -1);
-            var match = normalized.startsWith("/panel/units/") ? "/panel/units" : normalized;
-            document.querySelectorAll(".nav a").forEach(function (a) {
-              if (a.getAttribute("href") === match) a.setAttribute("aria-current", "page");
-              else a.removeAttribute("aria-current");
-            });
-          }
-
-          var navSeq = 0;
-          function softNavigate(href, push) {
-            var seq = ++navSeq;
-            var navEpoch = authEpoch;
-            var target = new URL(href, location.href);
-            var key = target.pathname + target.search;
-            return fetchPage(key, target.pathname).then(function (page) {
-              if (seq !== navSeq) return;
-              if (navEpoch !== authEpoch) {
-                clearWarm();
-                location.assign(href);
-                return;
-              }
-              var finalUrl = new URL(page.url || target.href, location.href);
-              if (finalUrl.origin !== location.origin || !isSoftPath(finalUrl.pathname)) {
-                location.assign(finalUrl.href);
-                return;
-              }
-              var doc = new DOMParser().parseFromString(page.html, "text/html");
-              var nextMain = doc.querySelector("main.main");
-              var curMain = document.querySelector("main.main");
-              if (!nextMain || !curMain) { location.assign(href); return; }
-              var curScope = curMain.getAttribute("data-session-scope") || "";
-              var nextScope = page.scope || nextMain.getAttribute("data-session-scope") || "";
-              if ((curScope || nextScope) && curScope !== nextScope) {
-                clearWarm();
-                location.assign(finalUrl.href);
-                return;
-              }
-              var useVt = !reducedMotion && typeof document.startViewTransition === "function";
-              var swap = function () {
-                curMain.className = nextMain.className + (useVt ? " is-soft-nav" : "");
-                if (nextScope) curMain.setAttribute("data-session-scope", nextScope);
-                curMain.innerHTML = nextMain.innerHTML;
-                document.title = doc.title || document.title;
-                syncNav(finalUrl.pathname);
-                curMain.querySelectorAll("script").forEach(function (oldScript) {
-                  if (oldScript.hasAttribute("data-shell") || oldScript.type === "speculationrules") return;
-                  var fresh = document.createElement("script");
-                  if (oldScript.type) fresh.type = oldScript.type;
-                  fresh.textContent = oldScript.textContent;
-                  oldScript.replaceWith(fresh);
-                });
-                if (push) history.pushState({ soft: 1 }, "", finalUrl.pathname + finalUrl.search + target.hash);
-                cleanFlash(location.href);
-                if (target.hash) {
-                  var anchor = document.getElementById(target.hash.slice(1));
-                  if (anchor) anchor.scrollIntoView();
-                } else {
-                  window.scrollTo(0, 0);
-                }
-                var focusEl = curMain.querySelector("[autofocus]");
-                if (focusEl && focusEl.focus) focusEl.focus();
-              };
-              if (useVt) {
-                curMain.classList.add("is-soft-nav");
-                var vt = document.startViewTransition(swap);
-                if (vt && vt.finished) {
-                  vt.finished.finally(function () { curMain.classList.remove("is-soft-nav"); });
-                } else {
-                  curMain.classList.remove("is-soft-nav");
-                }
-              } else {
-                swap();
-              }
-            }).catch(function () {
-              if (seq === navSeq) location.assign(href);
-            });
-          }
-
-          if (typeof fetch === "function" && typeof DOMParser === "function" && history.pushState) {
-            document.addEventListener("click", function (event) {
-              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-              if (!link || link.target || link.hasAttribute("download") || link.hasAttribute("data-no-soft")) return;
-              var target;
-              try { target = new URL(link.href, location.href); } catch (_) { return; }
-              if (target.origin !== location.origin || !isSoftPath(target.pathname)) return;
-              if (target.pathname === location.pathname && target.search === location.search && target.hash) return;
-              event.preventDefault();
-              softNavigate(target.href, true);
-            });
-            window.addEventListener("popstate", function () {
-              if (isSoftPath(location.pathname)) softNavigate(location.href, false);
-              else location.reload();
-            });
-          }
-        })();
-      </script>`
+      ${PANEL_SHELL_SCRIPT}`
     : `<script>
         // A confirmation shows once: drop its flag from the address so a reload doesn't repeat it.
         (function () {
@@ -780,12 +600,16 @@ export function renderPage(options: PageOptions): string {
         })();
       </script>${authBroadcastScript}`;
   const scopeAttr = options.sessionScope ? ` data-session-scope="${escapeHtml(options.sessionScope)}"` : "";
-  return `${head(options.title)}
+  const preloadAttr = options.preloadEnabled ? ' data-preload="1"' : "";
+  const activeAttr = ` data-active="${escapeHtml(options.active)}"`;
+  const shellAttr = enableShell ? ' data-has-shell="1"' : "";
+  return `${head(options.title, true)}
 <body>
+  ${MARKS_SPRITE}
   <div class="shell">
     <aside class="side">
       ${brand(brandHref, true)}
-      <form class="side-search" method="get" action="/panel/search" role="search">${icon("search")}<input type="search" name="q" placeholder="Search everything" title="Press / to search" aria-label="Search everything"></form>
+      <form class="side-search" method="get" action="/panel/search" role="search">${icon("search")}<input type="search" name="q" placeholder="Search everything" title="Press / to search" aria-label="Search everything">${enableShell ? '<kbd class="side-kbd" data-open-cmd role="button" tabindex="0" title="Command palette (⌘K)">⌘K</kbd>' : ""}</form>
       <nav class="nav" aria-label="Dashboard">${renderNav(options.active)}</nav>
       <a class="search-m" href="/panel/search" aria-label="Search">${icon("search")}</a>
       <div class="side-foot">
@@ -794,7 +618,7 @@ export function renderPage(options: PageOptions): string {
         <form method="post" action="/logout"><button type="submit" title="Sign out">${icon("signout")}<span>Sign out</span></button></form>
       </div>
     </aside>
-    <main class="main${options.wide ? " wide" : ""}"${scopeAttr}><div class="inner">
+    <main class="main${options.wide ? " wide" : ""}"${activeAttr}${scopeAttr}${preloadAttr}${shellAttr}><div class="inner">
       <header class="page-head">
         <div><h1>${options.heading}</h1>${options.subtitle ? `<p class="sub">${options.subtitle ?? ""}</p>` : ""}</div>
         ${options.actions ? `<div class="page-actions">${options.actions}</div>` : ""}
@@ -839,7 +663,7 @@ export function htmlResponse(body: string, status = 200, allow: { connectSelf?: 
       // enhancement (copy buttons, timezone auto-detect) is the only script on
       // any page, and CSS-var theming needs style-src unsafe-inline too.
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
         (allow.connectSelf ? "; connect-src 'self'" : "") +
         (allow.workerSelf ? "; worker-src 'self'" : ""),
       // "same-origin", not "no-referrer": since Chrome 85 the Origin header on
@@ -874,11 +698,46 @@ function stampSessionScope(html: string, scope: string): string {
   return html.replace(/<main class="main([^"]*)"/, `<main class="main$1" data-session-scope="${escapeHtml(scope)}"`);
 }
 
+export interface PanelFragment {
+  title: string;
+  active: string;
+  mainClass: string;
+  sessionScope: string;
+  innerHtml: string;
+}
+
+/** Extracts the <main> fragment and metadata from a full renderPage() HTML document. */
+export function extractPanelFragment(html: string, sessionScope = ""): PanelFragment {
+  const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+  const mainMatch = html.match(/<main\b([^>]*)>([\s\S]*?)<\/main>/i);
+  const attrs = mainMatch?.[1] ?? "";
+  const classMatch = attrs.match(/\bclass="([^"]*)"/i);
+  const activeMatch = attrs.match(/\bdata-active="([^"]*)"/i);
+  const scopeMatch = attrs.match(/\bdata-session-scope="([^"]*)"/i);
+  const rawInner = mainMatch?.[2] ?? html;
+  const innerHtml = rawInner
+    .replace(/<script\s+type="speculationrules">[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\s+data-shell>[\s\S]*?<\/script>/gi, "");
+  const title = (titleMatch?.[1] ?? "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"');
+  return {
+    title,
+    active: activeMatch?.[1] ?? "",
+    mainClass: classMatch?.[1] ?? "main",
+    sessionScope: sessionScope || scopeMatch?.[1] || "",
+    innerHtml,
+  };
+}
+
 /**
- * Authenticated panel HTML response with weak ETag + conditional 304 Not Modified.
- * Uses `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization` so shared
- * proxies never store user data while repeat browser navigations transfer 0 bytes when
- * unchanged and hover-prefetch warms the browser cache cleanly.
+ * Authenticated panel HTML (or compact JSON fragment when `X-Unicorn-Fragment: 1` is sent)
+ * with weak ETag + conditional 304 Not Modified.
+ * Uses `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization, X-Unicorn-Fragment`
+ * so shared proxies never store user data while repeat navigations transfer 0 bytes when
+ * unchanged and soft navigations skip ~65 KB of repeated <head> CSS and shell JS.
  */
 export function panelHtmlResponse(
   request: Request,
@@ -887,19 +746,22 @@ export function panelHtmlResponse(
   allow: { connectSelf?: boolean; workerSelf?: boolean; sessionScope?: string } = {},
 ): Response {
   const scopedBody = allow.sessionScope ? stampSessionScope(body, allow.sessionScope) : body;
-  const response = htmlResponse(scopedBody, status, { ...allow, connectSelf: true });
+  const response = htmlResponse(scopedBody, status, { ...allow, connectSelf: true, workerSelf: true });
   if (status !== 200) return response;
-  const etag = weakEtag(scopedBody);
+  const wantsFragment = request.headers.get("x-unicorn-fragment") === "1";
+  const payload = wantsFragment ? JSON.stringify(extractPanelFragment(scopedBody, allow.sessionScope ?? "")) : scopedBody;
+  const etag = weakEtag(payload);
   const headers = new Headers(response.headers);
+  if (wantsFragment) headers.set("content-type", "application/json; charset=utf-8");
   headers.set("cache-control", "private, no-cache");
   headers.set("etag", etag);
-  headers.set("vary", "Cookie, Authorization");
+  headers.set("vary", "Cookie, Authorization, X-Unicorn-Fragment");
   if (allow.sessionScope) headers.set("x-unicorn-session-scope", allow.sessionScope);
   if (etagMatches(request.headers.get("if-none-match"), etag)) {
     headers.delete("content-type");
     return new Response(null, { status: 304, headers });
   }
-  return new Response(scopedBody, { status, headers });
+  return new Response(payload, { status, headers });
 }
 
 export function escapeHtml(value: string): string {

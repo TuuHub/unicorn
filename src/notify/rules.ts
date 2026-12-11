@@ -151,7 +151,7 @@ export function renderNotification(lines: NotificationLine[]): { title: string; 
   if (lines.length === 1) {
     const [first] = lines;
     const split = first.text.indexOf(": ");
-    return split > 0 ? { title: first.text.slice(0, split), body: first.text.slice(split + 2) } : { title: "unicorn", body: first.text };
+    return split > 0 ? { title: first.text.slice(0, split), body: first.text.slice(split + 2) } : { title: "Unicorn", body: first.text };
   }
   const shown = lines.slice(0, MAX_LINES).map((line) => `• ${line.text}`);
   if (lines.length > MAX_LINES) shown.push(`…and ${lines.length - MAX_LINES} more in the panel.`);

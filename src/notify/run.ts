@@ -3,6 +3,7 @@
 // reminder marks and the cursor commit in one batch, so a cycle that dies halfway either did all
 // of it or none of it; the outbox's idempotency key makes a rerun a no-op.
 
+import { studentDeadlines } from "../deadline-marks";
 import { isHandedIn } from "../panel-kit";
 import { D1DoorRepository } from "../mcp/door-repository";
 import { sendToChannel, type ChannelConfigs, type ChannelId, type NotificationMessage } from "./channels";
@@ -105,7 +106,12 @@ export async function runNotifications(input: NotifyInput): Promise<NotifyOutcom
   }));
   const to = changes.length ? changes[changes.length - 1].seq : from;
 
-  const upcoming = await new D1DoorRepository(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
+  const synced = await new D1DoorRepository(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
+  // What the student hid, marked done, or covered with a habit they kept is not reminded about:
+  // the panel and the reminders read the same list.
+  const upcoming = await studentDeadlines(db, synced, now)
+    .then((view) => view.shown)
+    .catch(() => synced);
   const deadlines: DeadlineInput[] = upcoming
     .filter((item) => item.dueAt)
     .map((item) => ({ source: item.source, itemId: item.itemId, kind: item.kind, title: item.title, course: item.course, dueAt: item.dueAt!, handedIn: isHandedIn(item.state) }));
@@ -243,4 +249,37 @@ export async function sendTest(store: NotificationStore, channel: ChannelId, pan
     url: panelUrl ? new URL("/panel/notifications", panelUrl).toString() : null,
   };
   await sendToChannel(channel, context.configs, message, context);
+}
+
+// ADR-0063: a message that cannot wait for the next cycle, such as an agent's reply to a note.
+// It goes through the outbox like every other message (one row per channel, the same retries), is
+// held during quiet hours, and is otherwise delivered now. `key` makes a repeat a no-op.
+export async function notifyNow(input: {
+  db: D1Database;
+  adminToken: string;
+  timeZone: string;
+  now: Date;
+  key: string;
+  message: { title: string; body: string; path: string };
+  fetcher?: typeof fetch;
+}): Promise<"off" | "held" | "sent"> {
+  const { db, now } = input;
+  const store = new NotificationStore(db, input.adminToken, () => now);
+  const [prefs, channels] = await Promise.all([store.prefs(), store.enabledChannels()]);
+  if (!prefs.agentNote || channels.length === 0) return "off";
+  const at = now.toISOString();
+  const url = prefs.panelUrl ? new URL(input.message.path, prefs.panelUrl).toString() : null;
+  await db.batch(
+    channels.map((channel) =>
+      db
+        .prepare(
+          `INSERT INTO notification_outbox (id, channel, title, body, url, next_attempt_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        )
+        .bind(`${input.key}:${channel}`, channel, input.message.title, input.message.body, url, at, at),
+    ),
+  );
+  if (inQuietHours(prefs, now, input.timeZone)) return "held";
+  await deliverOutbox(db, store, prefs, now, input.fetcher);
+  return "sent";
 }
