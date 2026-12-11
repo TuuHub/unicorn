@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan } from "@/types";
+import type { BoardSlot, MemoryState, Note, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -47,6 +47,12 @@ interface PanelContextValue {
   markAllBriefsRead: () => void;
   saveBoardLayout: (slots: BoardSlot[]) => Promise<void>;
   resetBoardLayout: () => Promise<void>;
+  /** Saves the Overview's small widgets (notes, term dates). Resolves to the saved state, or null. */
+  saveWidgets: (fields: Record<string, string>) => Promise<WidgetState | null>;
+  /** Imports, refreshes or removes the class timetable; an error is the message to show. */
+  saveTimetable: (fields: Record<string, string>) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Creates, changes or deletes a note (`action` create, update, ask-again, delete). */
+  saveNote: (fields: Record<string, string>) => Promise<{ ok: true; note: Note | null } | { ok: false; error: string }>;
   mutateMemory: (target: "user" | "notes" | "corrections", formFields: Record<string, string>) => Promise<boolean>;
   undoMemoryChange: (changeId: number) => Promise<boolean>;
   saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
@@ -618,6 +624,79 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
+  const saveWidgets = useCallback(async (fields: Record<string, string>): Promise<WidgetState | null> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/widgets", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; widgets?: WidgetState } | null;
+      if (!res.ok || !json?.ok || !json.widgets) return null;
+      const saved = json.widgets;
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, widgets: saved } } : prev));
+      return saved;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const saveTimetable = useCallback(async (fields: Record<string, string>): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/timetable", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; timetable?: Timetable | null } | null;
+      if (!json?.ok) return { ok: false, error: json?.error ?? "Couldn't import the timetable. Try again." };
+      const timetable = json.timetable ?? null;
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, timetable } } : prev));
+      // The term may now come from the timetable: ask for it again.
+      void saveWidgets({});
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Couldn't reach Unicorn. Check your connection and try again." };
+    }
+  }, [saveWidgets]);
+
+  const saveNote = useCallback(async (fields: Record<string, string>): Promise<{ ok: true; note: Note | null } | { ok: false; error: string }> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/notes", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; note?: Omit<Note, "authorId" | "repliedById"> } | null;
+      if (!json?.ok) return { ok: false, error: json?.error ?? "Couldn't save the note. Try again." };
+      const raw = json.note ?? null;
+      setData((prev) => {
+        if (!prev) return prev;
+        const book = prev.overview.notebook ?? { notes: [], openForAgent: 0 };
+        let notes = book.notes;
+        if (fields.action === "delete") notes = notes.filter((n) => n.id !== fields.id);
+        else if (raw) {
+          const old = notes.find((n) => n.id === raw.id);
+          const note: Note = { ...raw, authorId: old?.authorId ?? "unicorn", repliedById: raw.repliedBy ? (old?.repliedById ?? null) : null };
+          notes = old ? notes.map((n) => (n.id === raw.id ? note : n)) : [note, ...notes];
+        }
+        notes = [...notes].sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+        return { ...prev, overview: { ...prev.overview, notebook: { notes, openForAgent: notes.filter((n) => !n.archivedAt && n.forAgent && !n.reply).length } } };
+      });
+      return { ok: true, note: raw ? ({ ...raw, authorId: "unicorn", repliedById: null } as Note) : null };
+    } catch {
+      return { ok: false, error: "Couldn't reach Unicorn. Check your connection and try again." };
+    }
+  }, []);
+
   const mutateMemory = useCallback(
     async (target: "user" | "notes" | "corrections", fields: Record<string, string>): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -683,10 +762,11 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       setData((prev) => (prev ? { ...prev, notifications: { ...prev.notifications, prefs } } : prev));
       const body = new URLSearchParams({ csrf });
       if (prefs.newDeadline) body.set("newDeadline", "1");
-      if (prefs.deadlineMoved) body.set("deadlineMoved", "1");
-      if (prefs.gradeChanged) body.set("gradeChanged", "1");
-      if (prefs.staffPost) body.set("staffPost", "1");
+      if (prefs.deadlineChanged) body.set("deadlineChanged", "1");
+      if (prefs.grade) body.set("grade", "1");
+      if (prefs.notice) body.set("notice", "1");
       if (prefs.syncProblem) body.set("syncProblem", "1");
+      if (prefs.agentNote) body.set("agentNote", "1");
       for (const h of prefs.remindHours) body.append("remindHours", String(h));
       if (prefs.quietStart !== null && prefs.quietEnd !== null) {
         body.set("quiet", "1");
@@ -787,6 +867,9 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       markAllBriefsRead,
       saveBoardLayout,
       resetBoardLayout,
+      saveWidgets,
+      saveTimetable,
+      saveNote,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,
@@ -813,6 +896,9 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       markAllBriefsRead,
       saveBoardLayout,
       resetBoardLayout,
+      saveWidgets,
+      saveTimetable,
+      saveNote,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,

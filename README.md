@@ -86,7 +86,7 @@ Your agent also keeps a small memory in unicorn: who you are, what you are follo
 - [Troubleshooting](https://unicorn.tuuhub.com/docs/unicorn/troubleshooting)
 - [Tool reference](https://unicorn.tuuhub.com/docs/unicorn/reference/tools)
 
-Working on unicorn itself? The design notes and decision records are in [docs/](docs/).
+Working on unicorn itself? Run `npm ci && npm run check`; see [AGENTS.md](AGENTS.md).
 
 ## 🦄 Part of unicorn
 

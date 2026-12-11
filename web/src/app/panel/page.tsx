@@ -1,21 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  TouchSensor,
-  closestCenter,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
 import { motion } from "motion/react";
 import {
   ArrowDown,
@@ -31,20 +19,30 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { ActivityChart } from "@/components/ActivityChart";
+import { Onboarding } from "@/components/Onboarding";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { UnitsList } from "@/components/overview/UnitsList";
 import { PlanBoard } from "@/components/overview/PlanBoard";
+import { ClassesWidget } from "@/components/overview/ClassesWidget";
+import { FocusWidget } from "@/components/overview/FocusWidget";
+import { ClockWidget } from "@/components/overview/ClockWidget";
+import { termDates, termWeek } from "@/lib/term-week";
+import { FitSwitch, WidgetFit, type Fit } from "@/lib/widget-fit";
+import { CalendarWidget } from "@/components/overview/SmallWidgets";
+import { NotesWidget } from "@/components/overview/NotesWidget";
+import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { SPRING_GENTLE } from "@/lib/motion";
+import { usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
-import type { BoardSlot, WidgetId, WidgetSize } from "@/types";
+import type { BoardSlot, SerializedItem, WidgetId, WidgetSize, WidgetState } from "@/types";
 
 const TABLET = "@media (max-width: 1060px)";
 const MOBILE = "@media (max-width: 680px)";
@@ -71,11 +69,11 @@ const s = stylex.create({
     overflow: "hidden",
   },
   widgetEditingBody: {
+    flex: 1,
     display: "flex",
     flexDirection: "column",
-    maxHeight: 180,
-    overflow: "hidden",
-    maskImage: "linear-gradient(to bottom, black 50%, transparent)",
+    minWidth: 0,
+    userSelect: "none",
   },
   // While another widget is dragged over this one, it lights up as the place the drop lands.
   widgetTarget: {
@@ -86,6 +84,12 @@ const s = stylex.create({
   },
   widgetLifted: {
     opacity: 0.35,
+  },
+  spanXS: {
+    gridColumn: {
+      default: "span 4",
+      [TABLET]: "span 1",
+    },
   },
   spanS: {
     gridColumn: {
@@ -110,11 +114,6 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     minWidth: 0,
-  },
-  wBodyDim: {
-    opacity: 0.5,
-    pointerEvents: "none",
-    userSelect: "none",
   },
 
   // Widget 1: Interactive 7-day calendar strip
@@ -256,6 +255,130 @@ const s = stylex.create({
     fontWeight: 500,
   },
   rowDueFaint: {
+    color: colors.faint,
+  },
+  // Compact rows: the title on its own line, its unit and date under it.
+  rowText: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
+  rowSub: {
+    fontSize: 12,
+    lineHeight: "16px",
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  rowStacked: {
+    alignItems: "flex-start",
+  },
+  // Long one-line facts wrap to two lines instead of cutting off mid-word.
+  rowClamp: {
+    whiteSpace: "normal",
+    display: "-webkit-box",
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: "vertical",
+  },
+  listCols: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    columnGap: 16,
+  },
+  // Full width: the next seven days side by side, each with what is due on it.
+  weekBoard: {
+    display: "grid",
+    gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+    gap: 0,
+    marginLeft: -14,
+    marginRight: -14,
+    marginTop: -4,
+    marginBottom: -6,
+    flex: 1,
+  },
+  weekCol: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    minWidth: 0,
+    minHeight: 180,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: { default: colors.separator, ":first-child": "transparent" },
+  },
+  weekColToday: {
+    backgroundColor: colors.surface2,
+  },
+  weekColHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 6,
+    paddingLeft: 4,
+    paddingBottom: 6,
+  },
+  weekColDow: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  weekColNum: {
+    fontSize: 15,
+    fontWeight: 600,
+    letterSpacing: "-0.02em",
+    color: colors.fg,
+    fontVariantNumeric: "tabular-nums",
+  },
+  weekItem: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 6,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderRadius: radii.sm,
+    color: colors.fg,
+    textDecoration: "none",
+    backgroundColor: { default: "transparent", ":hover": colors.control },
+  },
+  weekItemText: {
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: 1,
+  },
+  weekItemTitle: {
+    fontSize: 13,
+    lineHeight: "17px",
+    display: "-webkit-box",
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: "vertical",
+    overflow: "hidden",
+  },
+  // Full width "What changed": a column per unit.
+  groupBoard: {
+    display: "grid",
+    gap: 16,
+  },
+  groupCol: {
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
+  groupHead: {
+    display: "flex",
+    paddingTop: 4,
+    paddingBottom: 2,
+  },
+  weekEmpty: {
+    paddingLeft: 4,
+    fontSize: 12,
     color: colors.faint,
   },
 
@@ -419,8 +542,9 @@ const s = stylex.create({
     marginLeft: "auto",
     display: "inline-flex",
     alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
+    gap: 4,
+    // The tools move to their own line as one group rather than breaking apart.
+    flexWrap: "nowrap",
   },
   sizeGroup: {
     display: "inline-flex",
@@ -487,6 +611,14 @@ const s = stylex.create({
     fontWeight: 500,
     color: colors.fg,
   },
+  dragGhost: {
+    position: "fixed",
+    left: 0,
+    top: 0,
+    zIndex: 80,
+    pointerEvents: "none",
+    willChange: "transform",
+  },
   dragChip: {
     display: "inline-flex",
     alignItems: "center",
@@ -502,23 +634,74 @@ const s = stylex.create({
     fontWeight: 500,
     cursor: "grabbing",
   },
-  subLink: {
-    color: "inherit",
-    textDecorationLine: "underline",
-    textDecorationColor: colors.border,
-    textUnderlineOffset: 3,
-    textDecorationThickness: 1,
-    transitionProperty: "color, text-decoration-color",
-    transitionDuration: "120ms",
-    ":hover": {
-      color: colors.fg,
-      textDecorationColor: colors.fg,
-    },
+  // The header's summary: the day (and the semester week), then what needs attention as chips.
+  summary: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: 10,
+    rowGap: 6,
+    marginTop: 4,
   },
-  subLinkDanger: {
-    color: colors.dangerText,
+  summaryDay: {
+    fontSize: 14,
+    lineHeight: "24px",
     fontWeight: 500,
-    textDecorationColor: colors.dangerSoft,
+    color: colors.fg2,
+    fontVariantNumeric: "tabular-nums",
+  },
+  summaryWeek: {
+    color: colors.muted,
+    fontWeight: 400,
+  },
+  summaryRule: {
+    width: 1,
+    height: 14,
+    backgroundColor: colors.border,
+  },
+  chips: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+  },
+  chip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 24,
+    paddingLeft: 9,
+    paddingRight: 7,
+    borderRadius: radii.pill,
+    backgroundColor: { default: colors.control, ":hover": colors.controlHover },
+    color: colors.fg2,
+    fontSize: 13,
+    fontWeight: 500,
+    fontVariantNumeric: "tabular-nums",
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+    transitionProperty: "background-color, color",
+    transitionDuration: "120ms",
+    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
+    outlineOffset: 2,
+  },
+  chipDanger: {
+    backgroundColor: { default: colors.dangerSoft, ":hover": colors.dangerSoft },
+    color: colors.dangerText,
+  },
+  chipQuiet: {
+    backgroundColor: "transparent",
+    paddingLeft: 0,
+    color: colors.muted,
+    fontWeight: 400,
+  },
+  chipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.danger,
+  },
+  chipArrow: {
+    opacity: 0.55,
   },
   spin: {
     animationName: "spin",
@@ -528,59 +711,75 @@ const s = stylex.create({
   },
 });
 
-const ALL_WIDGET_IDS: WidgetId[] = ["due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
-const SIZES: WidgetSize[] = ["s", "m", "l"];
-const SIZE_LABEL: Record<WidgetSize, string> = { s: "Narrow", m: "Wide", l: "Full" };
+const ALL_WIDGET_IDS: WidgetId[] = ["clock", "week", "classes", "focus", "notes", "calendar", "due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
+const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];
+const SIZE_LABEL: Record<WidgetSize, string> = { xs: "Compact", s: "Narrow", m: "Wide", l: "Full" };
+// The size a widget comes back at when it is added from Hidden widgets.
+const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", focus: "xs", classes: "m", notes: "s", calendar: "s", units: "m", due: "m" };
+const NO_WIDGETS: WidgetState = {
+  term: {
+    start: null,
+    source: null,
+    weeks: 12,
+    breaks: [],
+    swotWeeks: 1,
+    examWeeks: 3,
+    set: { start: false, weeks: false, breaks: false, swotWeeks: false, examWeeks: false },
+    name: null,
+  },
+};
 
-/** One pane on the board. In Customize it is both the thing you drag and a place to drop. */
+interface BoardDrag {
+  lift: (id: WidgetId, lift: DragLift) => void;
+  move: (point: DragPoint) => void;
+  drop: (point: DragPoint) => void;
+  cancel: () => void;
+}
+
+/** One pane on the board. In Customize its name is the handle you drag, and the pane is a place to drop. */
 function BoardWidget({
   slot,
   title,
   editing,
-  dragging,
+  lifted,
+  target,
+  drag,
   bar,
   children,
 }: {
   slot: BoardSlot;
   title: string;
   editing: boolean;
-  dragging: boolean;
+  lifted: boolean;
+  target: boolean;
+  drag: BoardDrag;
   bar: (handle: React.ReactNode) => React.ReactNode;
   children: React.ReactNode;
 }) {
-  const drag = useDraggable({ id: slot.id, disabled: !editing });
-  const drop = useDroppable({ id: slot.id, disabled: !editing });
-  const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : s.spanS;
-  const setRef = (node: HTMLElement | null) => {
-    drag.setNodeRef(node);
-    drop.setNodeRef(node);
-  };
+  const handleRef = usePointerDrag<HTMLButtonElement>(
+    { onLift: (l) => drag.lift(slot.id, l), onMove: drag.move, onDrop: drag.drop, onCancel: drag.cancel },
+    // The handle is itself a button, so only the bar's other buttons are kept from starting a drag.
+    { disabled: !editing, ignore: "[data-no-drag]", touchDelay: 160 },
+  );
+  const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : slot.size === "xs" ? s.spanXS : s.spanS;
   return (
     <motion.section
-      ref={setRef}
       layout
       transition={SPRING_GENTLE}
       data-widget={slot.id}
       data-size={slot.size}
+      data-board-slot={editing ? slot.id : undefined}
       aria-label={title}
-      {...stylex.props(
-        ui.frame,
-        s.widget,
-        spanStyle,
-        editing && s.widgetEditing,
-        editing && dragging && drop.isOver && !drag.isDragging && s.widgetTarget,
-        drag.isDragging && s.widgetLifted,
-      )}
+      {...stylex.props(ui.frame, s.widget, spanStyle, editing && s.widgetEditing, target && s.widgetTarget, lifted && s.widgetLifted)}
     >
       {editing
         ? bar(
             <button
+              ref={handleRef}
               type="button"
               data-drag-handle
               aria-label={`Drag to move ${title}`}
               title="Drag to move"
-              {...drag.listeners}
-              {...drag.attributes}
               {...stylex.props(s.handle)}
             >
               <GripVertical size={14} strokeWidth={1.8} {...stylex.props(s.handleGrip)} />
@@ -588,13 +787,16 @@ function BoardWidget({
             </button>,
           )
         : null}
-      {editing ? (
-        <div aria-hidden="true" inert {...stylex.props(s.widgetEditingBody, s.wBodyDim)}>
-          {children}
-        </div>
-      ) : (
-        children
-      )}
+      <WidgetFit initial={slot.size}>
+        {editing ? (
+          // The real widget, live at the size being tried; inert so a click lands on nothing.
+          <div inert {...stylex.props(s.widgetEditingBody)}>
+            {children}
+          </div>
+        ) : (
+          children
+        )}
+      </WidgetFit>
     </motion.section>
   );
 }
@@ -603,9 +805,12 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
   if (!dueAt) return "";
   const ms = Date.parse(dueAt);
   if (ms < nowMs) return `${relativeTime(dueAt, nowMs).replace(/ ago$/, "")} late`;
+  // Within the hour the minutes are what matter; today and tomorrow need the time, not just the day.
+  if (ms - nowMs < 3_600_000) return `in ${Math.max(1, Math.round((ms - nowMs) / 60_000))} min`;
   const dk = dayKey(dueAt, zone);
-  if (dk === todayKey) return `Today ${formatIn(dueAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  if (dk === tomorrowKey) return "Tomorrow";
+  const at = formatIn(dueAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (dk === todayKey) return `Today ${at}`;
+  if (dk === tomorrowKey) return `Tomorrow ${at}`;
   return formatIn(dueAt, zone, { weekday: "short", day: "numeric" });
 }
 
@@ -613,12 +818,10 @@ export default function OverviewPage() {
   const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
-  // A short pull starts a drag, so a click on the handle is still a click; a touch waits a beat
-  // so the page can still scroll under the finger.
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 6 } }),
-  );
+  const [overId, setOverId] = useState<WidgetId | null>(null);
+  const overRef = useRef<WidgetId | null>(null);
+  const chip = useRef<HTMLDivElement | null>(null);
+  const chipAt = useRef<DragPoint>({ x: 0, y: 0 });
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -641,6 +844,7 @@ export default function OverviewPage() {
   const allDue = [...overdue, ...ahead];
   const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
   const unreadBriefs = data.briefs.filter((b) => !b.readAt);
+  const widgets = data.overview.widgets ?? NO_WIDGETS;
 
   // Build 7-day interactive calendar strip starting today
   const sevenDays = Array.from({ length: 7 }, (_, i) => {
@@ -658,47 +862,86 @@ export default function OverviewPage() {
     };
   });
 
-  // The page's one-line answer to "anything I should worry about?". The overdue count is the
-  // way to the overdue items, so it is a link.
+  // The page's one-line answer to "anything I should worry about?": the day and the semester
+  // week, then a chip for what is overdue and one for what is coming, each a way to the list.
   const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
+  const termNow = (() => {
+    const dates = termDates(widgets.term);
+    const at = dates ? termWeek(todayKey, dates) : null;
+    if (!at || at.phase !== "in") return null;
+    const slot = at.slot;
+    if (slot.kind === "teaching") return `Week ${slot.week}`;
+    if (slot.kind === "break") return "Mid-semester break";
+    return slot.kind === "swot" ? "SWOT vac" : "Exams";
+  })();
   const subtitleSummary = (
-    <>
-      {today}
-      {" · "}
-      {overdue.length > 0 ? (
-        <>
-          <Link href="/panel/due/" {...stylex.props(s.subLink, s.subLinkDanger)}>
+    <div {...stylex.props(s.summary)}>
+      <span {...stylex.props(s.summaryDay)}>
+        {today}
+        {termNow ? <span {...stylex.props(s.summaryWeek)}> · {termNow}</span> : null}
+      </span>
+      <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
+      <span {...stylex.props(s.chips)}>
+        {overdue.length > 0 ? (
+          <Link href="/panel/due/" {...stylex.props(s.chip, s.chipDanger)}>
+            <span aria-hidden="true" {...stylex.props(s.chipDot)} />
             {overdue.length} overdue
+            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
           </Link>
-          {" · "}
-        </>
-      ) : null}
-      {ahead.length > 0 ? (
-        <Link href="/panel/due/" {...stylex.props(s.subLink)}>
-          {ahead.length} due in the next 14 days
-        </Link>
-      ) : overdue.length === 0 ? (
-        "nothing due in the next 14 days"
-      ) : null}
-    </>
+        ) : null}
+        {ahead.length > 0 ? (
+          <Link href="/panel/due/" {...stylex.props(s.chip)}>
+            {ahead.length} due in 14 days
+            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
+          </Link>
+        ) : overdue.length === 0 ? (
+          <span {...stylex.props(s.chip, s.chipQuiet)}>Nothing due in the next 14 days</span>
+        ) : null}
+      </span>
+    </div>
   );
 
-  const onDragStart = (e: DragStartEvent) => setDragId(e.active.id as WidgetId);
-  const onDragEnd = (e: DragEndEvent) => {
-    setDragId(null);
-    const from = e.active.id;
-    const to = e.over?.id;
-    if (!to || from === to) return;
-    setDraft((cur) => {
-      if (!cur) return cur;
-      const a = cur.findIndex((x) => x.id === from);
-      const b = cur.findIndex((x) => x.id === to);
-      if (a < 0 || b < 0) return cur;
-      const copy = [...cur];
-      const [moved] = copy.splice(a, 1);
-      copy.splice(b, 0, moved);
-      return copy;
-    });
+  // A chip with the widget's name follows the pointer; the pane under it is outlined as the place it lands.
+  const placeChip = (point: DragPoint) => {
+    chipAt.current = point;
+    if (chip.current) chip.current.style.transform = `translate3d(${point.x + 12}px, ${point.y + 12}px, 0)`;
+  };
+  const setOver = (id: WidgetId | null) => {
+    overRef.current = id;
+    setOverId(id);
+  };
+  const boardDrag: BoardDrag = {
+    lift: (id, l) => {
+      setDragId(id);
+      setOver(null);
+      placeChip(l);
+    },
+    move: (point) => {
+      placeChip(point);
+      const zone = zoneAt(point, "data-board-slot", chip.current) as WidgetId | null;
+      if (zone !== overRef.current) setOver(zone);
+    },
+    drop: (point) => {
+      const from = dragId;
+      const to = (zoneAt(point, "data-board-slot", chip.current) as WidgetId | null) ?? overRef.current;
+      setDragId(null);
+      setOver(null);
+      if (!from || !to || from === to) return;
+      setDraft((cur) => {
+        if (!cur) return cur;
+        const a = cur.findIndex((x) => x.id === from);
+        const b = cur.findIndex((x) => x.id === to);
+        if (a < 0 || b < 0) return cur;
+        const copy = [...cur];
+        const [moved] = copy.splice(a, 1);
+        copy.splice(b, 0, moved);
+        return copy;
+      });
+    },
+    cancel: () => {
+      setDragId(null);
+      setOver(null);
+    },
   };
 
   const startEdit = () => {
@@ -734,16 +977,274 @@ export default function OverviewPage() {
     }
   };
 
-  const renderWidget = (slot: BoardSlot) => {
-    switch (slot.id) {
-      case "due": {
+  type Change = (typeof data.overview.recentChanges)[number];
+  const changeLink = (ch: Change, style: ReturnType<typeof stylex.props>, inner: React.ReactNode) => {
+    const target = internalHref(ch.href);
+    if (target && ch.external)
+      return (
+        <a href={target} target="_blank" rel="noopener noreferrer" {...style}>
+          {inner}
+        </a>
+      );
+    if (target)
+      return (
+        <Link href={target} {...style}>
+          {inner}
+        </Link>
+      );
+    return <div {...style}>{inner}</div>;
+  };
+  const changeRow = (ch: Change, stacked: boolean, showCourse = true) => {
+    const ago = shortAgo(ch.createdAt, nowMs);
+    const inner = stacked ? (
+      <>
+        <span style={{ paddingTop: 3 }}>
+          <EventGlyph type={ch.type} size={14} />
+        </span>
+        <span {...stylex.props(s.rowText)}>
+          <span {...stylex.props(s.rowTitle)}>{ch.title}</span>
+          <span {...stylex.props(s.rowSub)}>
+            {showCourse && ch.course ? `${ch.course} · ` : ""}
+            {ago}
+          </span>
+        </span>
+      </>
+    ) : (
+      <>
+        <EventGlyph type={ch.type} size={14} />
+        <span {...stylex.props(s.rowTitle)}>{ch.title}</span>
+        {showCourse && ch.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{ch.course}</span> : null}
+        <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{ago}</span>
+      </>
+    );
+    return (
+      <li key={ch.seq} {...stylex.props(s.row, stacked && s.rowStacked)}>
+        {changeLink(ch, stylex.props(s.rowLink, stacked && s.rowStacked), inner)}
+      </li>
+    );
+  };
+
+  const renderGrades = (fit: Fit) => {
+    const all = data.grades.filter((g) => g.grade).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.order - a.order);
+    const marked = all.slice(0, 5);
+    const mark = (g: (typeof all)[number]) => (g.percent !== null ? `${g.percent}%` : g.grade);
+    // Full width: a column per unit, its average on top.
+    const units: { course: string; items: typeof all; avg: number | null }[] = [];
+    if (fit === "l") {
+      for (const g of all) {
+        const key = g.course || "Other";
+        let u = units.find((x) => x.course === key);
+        if (!u) {
+          if (units.length >= 4) continue;
+          u = { course: key, items: [], avg: null };
+          units.push(u);
+        }
+        u.items.push(g);
+      }
+      for (const u of units) {
+        const pcts = u.items.map((g) => g.percent).filter((p): p is number => p !== null);
+        u.avg = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
+      }
+    }
+    return (
+      <>
+        <div {...stylex.props(w.head)}>
+          <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.grades}</h2>
+          <Link href="/panel/grades/" {...stylex.props(ui.moreLink)}>
+            <span>All</span>
+            <ArrowUpRight size={12} />
+          </Link>
+        </div>
+        <div {...stylex.props(w.body)}>
+          {marked.length === 0 ? (
+            <div {...stylex.props(ui.empty)}>No grades yet.</div>
+          ) : fit === "l" && units.length > 1 ? (
+            <div {...stylex.props(s.groupBoard)} style={{ gridTemplateColumns: `repeat(${units.length}, minmax(0, 1fr))` }}>
+              {units.map((u) => (
+                <section key={u.course} {...stylex.props(s.groupCol)}>
+                  <div {...stylex.props(s.groupHead)} style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+                    <span {...stylex.props(ui.badge, ui.badgeCourse)}>{u.course}</span>
+                    {u.avg !== null ? <span {...stylex.props(s.rowSub)}>avg {u.avg}%</span> : null}
+                  </div>
+                  <ul {...stylex.props(s.listPad)}>
+                    {u.items.slice(0, 4).map((g) => (
+                      <li key={`${g.course}-${g.itemId}`} {...stylex.props(s.row)}>
+                        <span {...stylex.props(s.rowTitle)}>{g.title}</span>
+                        <strong {...stylex.props(s.rowDue, ui.fgText)}>{mark(g)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <ul {...stylex.props(s.listPad)}>
+              {marked.map((g) => (
+                <li key={`${g.course}-${g.itemId}`} {...stylex.props(s.row, fit === "xs" && s.rowStacked)}>
+                  {fit === "xs" ? (
+                    <>
+                      <span style={{ paddingTop: 3 }}>
+                        <EventGlyph type="grade.changed" size={14} />
+                      </span>
+                      <span {...stylex.props(s.rowText)}>
+                        <span {...stylex.props(s.rowTitle)}>{g.title}</span>
+                        {g.course ? <span {...stylex.props(s.rowSub)}>{g.course}</span> : null}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <EventGlyph type="grade.changed" size={14} />
+                      <span {...stylex.props(s.rowTitle)}>{g.title}</span>
+                      {g.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{g.course}</span> : null}
+                    </>
+                  )}
+                  <strong {...stylex.props(s.rowDue, ui.fgText)}>{mark(g)}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const renderChanges = (fit: Fit) => {
+    const all = data.overview.recentChanges;
+    // Full width: one column per unit, newest unit first, so a busy unit
+    // does not push the others off the card.
+    const groups: { course: string; items: Change[] }[] = [];
+    if (fit === "l") {
+      for (const ch of all.slice(0, 16)) {
+        const key = ch.course || "Other";
+        let g = groups.find((x) => x.course === key);
+        if (!g) {
+          if (groups.length >= 4) continue;
+          g = { course: key, items: [] };
+          groups.push(g);
+        }
+        if (g.items.length < 4) g.items.push(ch);
+      }
+    }
+    const list = all.slice(0, fit === "xs" ? 5 : 6);
+    return (
+      <>
+        <div {...stylex.props(w.head)}>
+          <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.changes}</h2>
+          <SegmentedControl
+            layoutKey="ov-inbox"
+            value={inboxTab}
+            onChange={setInboxTab}
+            ariaLabel="Inbox feed"
+            options={[
+              { value: "updates", label: "Updates" },
+              { value: "briefs", label: "Briefs", count: unreadBriefs.length || undefined },
+            ]}
+          />
+        </div>
+
+        <div {...stylex.props(w.body)}>
+          {inboxTab === "updates" ? (
+            all.length === 0 ? (
+              <div {...stylex.props(ui.empty)}>No recent updates.</div>
+            ) : fit === "l" && groups.length > 1 ? (
+              <div {...stylex.props(s.groupBoard)} style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>
+                {groups.map((g) => (
+                  <section key={g.course} {...stylex.props(s.groupCol)}>
+                    <div {...stylex.props(s.groupHead)}>
+                      <span {...stylex.props(ui.badge, ui.badgeCourse)}>{g.course}</span>
+                    </div>
+                    <ul {...stylex.props(s.listPad)}>{g.items.map((ch) => changeRow(ch, true, false))}</ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <ul {...stylex.props(s.listPad)}>{list.map((ch) => changeRow(ch, fit === "xs"))}</ul>
+            )
+          ) : unreadBriefs.length === 0 ? (
+            <div {...stylex.props(ui.empty)}>
+              <CheckCircle2 size={18} strokeWidth={1.6} style={{ opacity: 0.45 }} />
+              <span>All briefs read.</span>
+            </div>
+          ) : (
+            <ul {...stylex.props(s.listPad)}>
+              {unreadBriefs.slice(0, 5).map((b) => (
+                <li key={b.id} {...stylex.props(s.row)}>
+                  <Link href="/panel/briefs/" {...stylex.props(s.rowLink)}>
+                    <EventGlyph type="brief" size={14} />
+                    <span {...stylex.props(s.rowTitle)}>{b.title}</span>
+                    <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(b.createdAt, nowMs)}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => markBriefRead(b.id)}
+                    title="Mark read"
+                    aria-label={`Mark ${b.title} read`}
+                    {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}
+                  >
+                    <Check size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const dueRow = (item: SerializedItem, stacked: boolean) => {
+    const st = dueStatus(item.dueAt, item.handedIn, nowMs);
+    const href = internalHref(item.href);
+    const dueText = compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey);
+    const rowInner = stacked ? (
+      <>
+        <span style={{ paddingTop: 3 }}>
+          <StatusRing status={st} size={14} />
+        </span>
+        <span {...stylex.props(s.rowText)}>
+          <span {...stylex.props(s.rowTitle, item.handedIn && s.rowTitleDone)}>{item.title}</span>
+          <span {...stylex.props(s.rowSub)}>
+            {item.course ? `${item.course} · ` : ""}
+            <span {...stylex.props(st === "overdue" && s.rowDueLate)}>{dueText}</span>
+          </span>
+        </span>
+      </>
+    ) : (
+      <>
+        <StatusRing status={st} size={14} />
+        <span {...stylex.props(s.rowTitle, item.handedIn && s.rowTitleDone)}>{item.title}</span>
+        {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
+        <span {...stylex.props(s.rowDue, st === "overdue" && s.rowDueLate)}>{dueText}</span>
+      </>
+    );
+    const linkStyle = stylex.props(s.rowLink, stacked && s.rowStacked);
+    return (
+      <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.row, stacked && s.rowStacked)}>
+        {href && item.external ? (
+          <a href={href} target="_blank" rel="noopener noreferrer" {...linkStyle}>
+            {rowInner}
+          </a>
+        ) : href ? (
+          <Link href={href} {...linkStyle}>
+            {rowInner}
+          </Link>
+        ) : (
+          <div {...linkStyle}>{rowInner}</div>
+        )}
+      </li>
+    );
+  };
+
+  // Due soon, laid out for the room it has: a list when compact, the day strip and a list in
+  // between, and at full width the seven days side by side.
+  const renderDue = (fit: Fit) => {
         const visibleItems = selectedDay
           ? allDue.filter((it) => {
               if (!it.dueAt) return false;
               const dk = dayKey(it.dueAt, zone);
               return dk === selectedDay || (selectedDay === todayKey && Date.parse(it.dueAt) < nowMs && !it.handedIn);
             })
-          : allDue.slice(0, 6);
+          : allDue.slice(0, fit === "xs" ? 5 : 6);
 
         return (
           <>
@@ -765,7 +1266,48 @@ export default function OverviewPage() {
               </div>
             </div>
 
+            {fit === "l" ? (
+              <div {...stylex.props(w.body)}>
+                <div {...stylex.props(s.weekBoard)} role="list" aria-label="Next 7 days">
+                  {sevenDays.map((d) => {
+                    const items = allDue.filter((it) => {
+                      if (!it.dueAt) return false;
+                      const dk = dayKey(it.dueAt, zone);
+                      return dk === d.key || (d.isToday && Date.parse(it.dueAt) < nowMs && !it.handedIn);
+                    });
+                    return (
+                      <div key={d.key} role="listitem" {...stylex.props(s.weekCol, d.isToday && s.weekColToday)}>
+                        <div {...stylex.props(s.weekColHead)}>
+                          <span {...stylex.props(s.weekColNum)}>{d.dom}</span>
+                          <span {...stylex.props(s.weekColDow)}>{d.isToday ? "Today" : d.dow}</span>
+                        </div>
+                        {items.length === 0 ? <span {...stylex.props(s.weekEmpty)}>—</span> : null}
+                        {items.map((item) => {
+                          const st = dueStatus(item.dueAt, item.handedIn, nowMs);
+                          const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
+                          return (
+                            <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.weekItem)}>
+                              <span style={{ paddingTop: 2 }}>
+                                <StatusRing status={st} size={13} />
+                              </span>
+                              <span {...stylex.props(s.weekItemText)}>
+                                <span {...stylex.props(s.weekItemTitle, item.handedIn && s.rowTitleDone)}>{item.title}</span>
+                                <span {...stylex.props(s.rowSub, st === "overdue" && s.rowDueLate)}>
+                                  {item.course ?? ""}
+                                  {st === "overdue" ? ` · ${compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey)}` : ""}
+                                </span>
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
             <div {...stylex.props(w.body)}>
+              {fit !== "xs" ? (
               <div {...stylex.props(s.calStrip)} role="group" aria-label="Next 7 days">
                 {sevenDays.map((d) => {
                   const active = selectedDay === d.key;
@@ -789,6 +1331,7 @@ export default function OverviewPage() {
                   );
                 })}
               </div>
+              ) : null}
 
               {visibleItems.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>
@@ -796,40 +1339,19 @@ export default function OverviewPage() {
                 </div>
               ) : (
                 <ul {...stylex.props(s.listPad)}>
-                  {visibleItems.map((item) => {
-                    const st = dueStatus(item.dueAt, item.handedIn, nowMs);
-                    const href = internalHref(item.href);
-                    const dueText = compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey);
-                    const rowInner = (
-                      <>
-                        <StatusRing status={st} size={14} />
-                        <span {...stylex.props(s.rowTitle, item.handedIn && s.rowTitleDone)}>{item.title}</span>
-                        {item.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{item.course}</span> : null}
-                        <span {...stylex.props(s.rowDue, st === "overdue" && s.rowDueLate)}>{dueText}</span>
-                      </>
-                    );
-                    return (
-                      <li key={`${item.source}:${item.itemId}`} {...stylex.props(s.row)}>
-                        {href && item.external ? (
-                          <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.rowLink)}>
-                            {rowInner}
-                          </a>
-                        ) : href ? (
-                          <Link href={href} {...stylex.props(s.rowLink)}>
-                            {rowInner}
-                          </Link>
-                        ) : (
-                          <div {...stylex.props(s.rowLink)}>{rowInner}</div>
-                        )}
-                      </li>
-                    );
-                  })}
+                  {visibleItems.map((item) => dueRow(item, fit === "xs"))}
                 </ul>
               )}
             </div>
+            )}
           </>
         );
-      }
+  };
+
+  const renderWidget = (slot: BoardSlot) => {
+    switch (slot.id) {
+      case "due":
+        return <FitSwitch>{(fit) => renderDue(fit)}</FitSwitch>;
 
       case "plan":
         return <PlanBoard plan={thisWeekPlan} editing={false} />;
@@ -838,87 +1360,7 @@ export default function OverviewPage() {
         return <UnitsList data={data} editing={false} />;
 
       case "changes": {
-        const list = data.overview.recentChanges.slice(0, 6);
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.changes}</h2>
-              <SegmentedControl
-                layoutKey="ov-inbox"
-                value={inboxTab}
-                onChange={setInboxTab}
-                ariaLabel="Inbox feed"
-                options={[
-                  { value: "updates", label: "Updates" },
-                  { value: "briefs", label: "Briefs", count: unreadBriefs.length || undefined },
-                ]}
-              />
-            </div>
-
-            <div {...stylex.props(w.body)}>
-              {inboxTab === "updates" ? (
-                list.length === 0 ? (
-                  <div {...stylex.props(ui.empty)}>No recent updates.</div>
-                ) : (
-                  <ul {...stylex.props(s.listPad)}>
-                    {list.map((ch) => {
-                      const target = internalHref(ch.href);
-                      const inner = (
-                        <>
-                          <EventGlyph type={ch.type} size={14} />
-                          <span {...stylex.props(s.rowTitle)}>{ch.title}</span>
-                          {ch.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{ch.course}</span> : null}
-                          <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(ch.createdAt, nowMs)}</span>
-                        </>
-                      );
-                      return (
-                        <li key={ch.seq} {...stylex.props(s.row)}>
-                          {target && ch.external ? (
-                            <a href={target} target="_blank" rel="noopener noreferrer" {...stylex.props(s.rowLink)}>
-                              {inner}
-                            </a>
-                          ) : target ? (
-                            <Link href={target} {...stylex.props(s.rowLink)}>
-                              {inner}
-                            </Link>
-                          ) : (
-                            <div {...stylex.props(s.rowLink)}>{inner}</div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )
-              ) : unreadBriefs.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>
-                  <CheckCircle2 size={18} strokeWidth={1.6} style={{ opacity: 0.45 }} />
-                  <span>All briefs read.</span>
-                </div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {unreadBriefs.slice(0, 5).map((b) => (
-                    <li key={b.id} {...stylex.props(s.row)}>
-                      <Link href="/panel/briefs/" {...stylex.props(s.rowLink)}>
-                        <EventGlyph type="brief" size={14} />
-                        <span {...stylex.props(s.rowTitle)}>{b.title}</span>
-                        <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(b.createdAt, nowMs)}</span>
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => markBriefRead(b.id)}
-                        title="Mark read"
-                        aria-label={`Mark ${b.title} read`}
-                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}
-                      >
-                        <Check size={13} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        );
+        return <FitSwitch>{(fit) => renderChanges(fit)}</FitSwitch>;
       }
 
       case "briefs": {
@@ -955,39 +1397,8 @@ export default function OverviewPage() {
         );
       }
 
-      case "grades": {
-        const marked = data.grades
-          .filter((g) => g.grade)
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.order - a.order)
-          .slice(0, 5);
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.grades}</h2>
-              <Link href="/panel/grades/" {...stylex.props(ui.moreLink)}>
-                <span>All</span>
-                <ArrowUpRight size={12} />
-              </Link>
-            </div>
-            <div {...stylex.props(w.body)}>
-              {marked.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>No grades yet.</div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {marked.map((g) => (
-                    <li key={`${g.course}-${g.itemId}`} {...stylex.props(s.row)}>
-                      <EventGlyph type="grade.changed" size={14} />
-                      <span {...stylex.props(s.rowTitle)}>{g.title}</span>
-                      {g.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{g.course}</span> : null}
-                      <strong {...stylex.props(s.rowDue, ui.fgText)}>{g.percent !== null ? `${g.percent}%` : g.grade}</strong>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        );
-      }
+      case "grades":
+        return <FitSwitch>{(fit) => renderGrades(fit)}</FitSwitch>;
 
       case "agents": {
         const weekCalls = data.activity.stats.daily7d.reduce((sum, d) => sum + d.calls, 0);
@@ -1025,19 +1436,44 @@ export default function OverviewPage() {
               {!user || user.items.length === 0 ? (
                 <div {...stylex.props(ui.empty)}>Nothing saved yet.</div>
               ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {user.items.slice(0, 4).map((it) => (
-                    <li key={it.id} {...stylex.props(s.row)}>
-                      <span {...stylex.props(s.rowTitle)}>{it.text}</span>
-                    </li>
-                  ))}
-                </ul>
+                <FitSwitch>
+                  {(fit) => (
+                    <ul {...stylex.props(s.listPad, fit === "l" && s.listCols)}>
+                      {user.items.slice(0, fit === "l" ? 6 : 4).map((it) => (
+                        <li key={it.id} {...stylex.props(s.row)}>
+                          <span {...stylex.props(s.rowTitle, s.rowClamp)}>{it.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </FitSwitch>
               )}
             </div>
           </>
         );
       }
 
+      case "clock":
+        return <ClockWidget zone={zone} title={data.overview.widgetsMeta.clock} classes={data.overview.timetable?.classes} />;
+      case "week":
+        return <WeekWidget term={widgets.term} today={todayKey} title={data.overview.widgetsMeta.week} />;
+      case "calendar":
+        return (
+          <CalendarWidget
+            items={data.deadlines}
+            zone={zone}
+            nowIso={data.meta.now}
+            term={widgets.term}
+            classes={data.overview.timetable?.classes ?? []}
+            title={data.overview.widgetsMeta.calendar}
+          />
+        );
+      case "notes":
+        return <NotesWidget title={data.overview.widgetsMeta.notes} />;
+      case "classes":
+        return <ClassesWidget timetable={data.overview.timetable ?? null} zone={zone} title={data.overview.widgetsMeta.classes} />;
+      case "focus":
+        return <FocusWidget zone={zone} title={data.overview.widgetsMeta.focus} />;
       case "calls": {
         const list = data.overview.recentActivity.slice(0, 5);
         return (
@@ -1102,6 +1538,7 @@ export default function OverviewPage() {
         )
       }
     >
+      {editing ? null : <Onboarding />}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />
@@ -1122,7 +1559,7 @@ export default function OverviewPage() {
         </div>
       ) : null}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+      <>
         <div {...stylex.props(s.board)} data-board data-editing={editing ? "1" : undefined}>
           {slots.map((slot, index) => {
             const title = data.overview.widgetsMeta[slot.id] ?? slot.id;
@@ -1132,7 +1569,9 @@ export default function OverviewPage() {
                 slot={slot}
                 title={title}
                 editing={editing}
-                dragging={dragId !== null}
+                lifted={dragId === slot.id}
+                target={dragId !== null && overId === slot.id && dragId !== slot.id}
+                drag={boardDrag}
                 bar={(handle) => (
                   <div {...stylex.props(s.editBar)}>
                     {handle}
@@ -1189,15 +1628,25 @@ export default function OverviewPage() {
             );
           })}
         </div>
-        <DragOverlay dropAnimation={null}>
-          {dragId ? (
-            <div {...stylex.props(s.dragChip)}>
-              <GripVertical size={14} strokeWidth={1.8} />
-              <span>{data.overview.widgetsMeta[dragId] ?? dragId}</span>
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+        {dragId && typeof document !== "undefined"
+          ? createPortal(
+              <div
+                ref={(node) => {
+                  chip.current = node;
+                  if (node) node.style.transform = `translate3d(${chipAt.current.x + 12}px, ${chipAt.current.y + 12}px, 0)`;
+                }}
+                aria-hidden="true"
+                {...stylex.props(s.dragGhost)}
+              >
+                <div {...stylex.props(s.dragChip)}>
+                  <GripVertical size={14} strokeWidth={1.8} />
+                  <span>{data.overview.widgetsMeta[dragId] ?? dragId}</span>
+                </div>
+              </div>,
+              document.querySelector("[data-panel-root]") ?? document.body,
+            )
+          : null}
+      </>
 
       {editing ? (
         <div {...stylex.props(ui.frame, s.tray)}>
@@ -1209,7 +1658,7 @@ export default function OverviewPage() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: id === "units" || id === "due" ? "m" : "s" }])}
+                onClick={() => setDraft((cur) => [...(cur ?? []), { id, size: ADD_SIZE[id] ?? "s" }])}
                 {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
               >
                 <Plus size={12.5} />

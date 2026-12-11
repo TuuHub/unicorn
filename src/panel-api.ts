@@ -14,6 +14,10 @@ import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "
 import type { ChannelId } from "./notify/channels";
 import type { PanelRuntime } from "./panel";
 import { type BoardSlot, loadBoard, WIDGETS } from "./panel-board";
+import { loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
+import { AgentHooks, type HookSummary } from "./agent-hooks";
+import { loadNotebookForPanel } from "./notebook";
+import { loadTimetable, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
 import { loadGrades, type GradeRow } from "./panel-grades";
 import { isHandedIn, itemHref, MEMORY_PURPOSE, memoryTitle, safeZone, SOURCE_NAMES } from "./panel-kit";
@@ -58,6 +62,7 @@ export interface StructuredMemoryItem {
   tags: string[];
   /** In the snapshot an agent reads when a session starts; otherwise found only by memory_search. */
   inSnapshot: boolean;
+  updatedAt: string | null;
 }
 
 export interface StructuredMemoryStore {
@@ -131,6 +136,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           evidences: item.evidences ?? (item.evidence ? [item.evidence] : []),
           tags: item.tags ?? [],
           inSnapshot: shownIds ? shownIds.has(item.id) : true,
+          updatedAt: item.updatedAt ?? null,
         };
       }),
     };
@@ -375,6 +381,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     notifSubs,
     notifOutbox,
     suggestions,
+    widgetState,
+    timetable,
   ] = await Promise.all([
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
@@ -426,7 +434,18 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       .then((r) => r.results)
       .catch(() => []),
     listCandidates(runtime.db, "pending"),
+    loadWidgetState(runtime.db),
+    loadTimetable(runtime.db),
   ]);
+  const [notebook, wakeTargets] = await Promise.all([
+    loadNotebookForPanel(
+      runtime.db,
+      { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt, clear: () => saveWidgetState(runtime.db, { ...widgetState, notes: "", notesUpdatedAt: null }, now) },
+      () => now,
+    ),
+    new AgentHooks(runtime.db, runtime.adminToken).enabledNames().catch((): string[] => []),
+  ]);
+  const termView = await resolveTerm(runtime.db, widgetState, timetable, zone, now, courses.find((course) => course.term)?.term ?? null);
 
   const termCodes = new Set(courses.map((c) => c.code));
   const cutoff14 = now.getTime() + 14 * 86_400_000;
@@ -541,6 +560,20 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     overview: {
       boardLayout,
       widgetsMeta: WIDGETS,
+      widgets: {
+        term: termView,
+        prefs: widgetState.prefs,
+      },
+      timetable: timetableView(timetable, now),
+      notebook: {
+        openForAgent: notebook.openForAgent,
+        wakeTargets,
+        notes: notebook.notes.map((note) => ({
+          ...note,
+          authorId: note.author === "you" ? "unicorn" : clientMark(note.author).id,
+          repliedById: note.repliedBy ? clientMark(note.repliedBy).id : null,
+        })),
+      },
       asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0)),
       overdue: overdue.map(serializeItem),
       ahead: ahead.map(serializeItem),
@@ -679,6 +712,7 @@ export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Pr
       hosted: runtime.hosted,
       demo: Boolean(runtime.demo),
       origin: url.origin,
+      hooks: await new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
       grants: runtime.grants.map((g) => ({
         id: g.id,
         clientId: g.clientId,

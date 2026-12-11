@@ -1,5 +1,91 @@
-export type WidgetSize = "s" | "m" | "l";
-export type WidgetId = "due" | "changes" | "units" | "briefs" | "plan" | "grades" | "agents" | "profile" | "calls";
+export type WidgetSize = "xs" | "s" | "m" | "l";
+export type WidgetId =
+  | "due"
+  | "changes"
+  | "units"
+  | "briefs"
+  | "plan"
+  | "grades"
+  | "agents"
+  | "profile"
+  | "calls"
+  | "clock"
+  | "week"
+  | "calendar"
+  | "notes"
+  | "classes"
+  | "focus";
+
+export interface TermBreak {
+  /** The break starts after this teaching week. */
+  after: number;
+  weeks: number;
+}
+
+/** The semester's shape: when week 1 starts and who said so, the breaks, SWOT vac and exams. */
+export interface TermSetting {
+  start: string | null;
+  source: "you" | "timetable" | "moodle" | null;
+  weeks: number;
+  breaks: TermBreak[];
+  swotWeeks: number;
+  examWeeks: number;
+  /** Which values the student set themselves; the rest are worked out. */
+  set: { start: boolean; weeks: boolean; breaks: boolean; swotWeeks: boolean; examWeeks: boolean };
+  name: string | null;
+}
+
+export interface TimetableClass {
+  id: string;
+  title: string;
+  unit: string | null;
+  kind: string | null;
+  start: string;
+  end: string;
+  location: string | null;
+}
+
+/** The imported class timetable; a linked feed shows only its host. */
+export interface Timetable {
+  source: { kind: "url" | "file" | "demo"; label: string };
+  importedAt: string;
+  classes: TimetableClass[];
+}
+
+/** One note in the notebook the student shares with their agents (ADR-0061). */
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  /** "you", or the agent that wrote it. */
+  author: string;
+  authorId: string;
+  /** A message the student left for their agent; open until it has a reply. */
+  forAgent: boolean;
+  reply: string | null;
+  repliedBy: string | null;
+  repliedById: string | null;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+  /** The last time unicorn woke the student's agent for this message. */
+  wake: NoteWake | null;
+}
+
+export interface NoteWake {
+  at: string;
+  ok: boolean;
+  text: string;
+  link: string | null;
+}
+
+export interface WidgetState {
+  term: TermSetting;
+  /** Each widget's display options, by widget id. */
+  prefs?: Record<string, Record<string, string | number | boolean>>;
+}
 
 export interface BoardSlot {
   id: WidgetId;
@@ -155,6 +241,7 @@ export interface MemoryItemView {
   tags?: string[];
   /** In the snapshot agents read when a session starts; false means only memory search finds it. */
   inSnapshot?: boolean;
+  updatedAt?: string | null;
 }
 
 export interface MemoryStoreView {
@@ -209,10 +296,11 @@ export interface PlaybookView {
 
 export interface NotificationPrefs {
   newDeadline: boolean;
-  deadlineMoved: boolean;
-  gradeChanged: boolean;
-  staffPost: boolean;
+  deadlineChanged: boolean;
+  grade: boolean;
+  notice: boolean;
   syncProblem: boolean;
+  agentNote: boolean;
   remindHours: number[];
   quietStart: number | null;
   quietEnd: number | null;
@@ -270,6 +358,9 @@ export interface PanelBootstrap {
   overview: {
     boardLayout: BoardSlot[];
     widgetsMeta: Record<WidgetId, string>;
+    widgets: WidgetState;
+    timetable?: Timetable | null;
+    notebook?: { notes: Note[]; openForAgent: number; wakeTargets?: string[] };
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];
@@ -410,6 +501,22 @@ export interface ConnectPayload {
     scope: string[];
     clientName: string | null;
   }>;
+  hooks?: AgentHook[];
+}
+
+/** Something unicorn calls to wake the student's agent (ADR-0063). Its secrets never reach the panel. */
+export interface AgentHook {
+  id: string;
+  kind: "routine" | "webhook";
+  name: string;
+  hint: string;
+  enabled: boolean;
+  lastAt: string | null;
+  lastOk: boolean | null;
+  lastText: string | null;
+  lastLink: string | null;
+  createdAt: string;
+  invalid?: boolean;
 }
 
 export interface SerializedSuggestion {
@@ -423,4 +530,49 @@ export interface SerializedSuggestion {
   proposedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0062). */
+export interface ImportEntryView {
+  id: string;
+  target: "user" | "notes" | "corrections" | "instructions";
+  content: string;
+  source: string;
+  batch: string;
+  kind: string;
+  course: string | null;
+  date: string | null;
+  expires: string | null;
+  confidence: "stated" | "inferred";
+  issues: Array<{ code: string; level: "block" | "warn" | "info"; message: string }>;
+  selected: boolean;
+  duplicateOf: string | null;
+  createdAt: string;
+}
+
+export interface ImportApiView {
+  staffSeen: number;
+  prompts: { questions: string; export: string };
+  questions: string[];
+  maxChars: number;
+  pending: ImportEntryView[];
+}
+
+export interface ImportPasteResult {
+  ok: boolean;
+  error?: string;
+  source: string | null;
+  mode: "json" | "lines" | "none";
+  problems: Array<{ code: string; message: string }>;
+  dropped: Array<{ index: number; reason: string; text: string | null }>;
+  staged: number;
+  alreadyKept: number;
+  blocked: Array<{ text: string; issues: Array<{ code: string; message: string }> }>;
+  repairPrompt: string | null;
+  pending: ImportEntryView[];
+}
+
+export interface InstructionsView {
+  text: string;
+  updatedAt: string | null;
 }

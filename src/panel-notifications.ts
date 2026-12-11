@@ -156,6 +156,7 @@ export async function renderNotificationsPage(
         ${check("grade", "Grades", "A mark is released or changes.")}
         ${check("notice", "Staff posts", "A lecturer or tutor posts on Ed, Moodle or Canvas.")}
         ${check("syncProblem", "Sync problems", "A source stops syncing, for example when a sign-in expires.")}
+        ${check("agentNote", "Notes from your agent", "Your agent replies to a message you left it, leaves you a note, or adds to one of yours.")}
         <p class="group">Remind me before an unsubmitted deadline</p>
         <div class="chips">${REMIND_HOURS.map((hours) => `<label class="chip"><input type="checkbox" name="remindHours" value="${hours}"${prefs.remindHours.includes(hours) ? " checked" : ""}><span>${hours >= 24 ? `${hours / 24} day${hours === 24 ? "" : "s"}` : `${hours} hours`}</span></label>`).join("")}</div>
         <p class="group">Quiet hours <span class="purpose">(${escapeHtml(zone)})</span></p>
@@ -248,6 +249,7 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
       grade: on("grade"),
       notice: on("notice"),
       syncProblem: on("syncProblem"),
+      agentNote: on("agentNote"),
       remindHours: form.getAll("remindHours").map((value) => Number(value)),
       quietStart: quiet ? Number(form.get("quietStart")) : null,
       quietEnd: quiet ? Number(form.get("quietEnd")) : null,

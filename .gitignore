@@ -11,3 +11,9 @@ next-env.d.ts
 .playwright-mcp/
 widgets-preview/
 evals/results/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Design skills linked from ../unicorn-internal (see its README)
+.claude/skills

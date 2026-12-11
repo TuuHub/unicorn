@@ -47,8 +47,29 @@ const s = stylex.create({
     userSelect: "none",
     outline: "none",
   },
+  note: {
+    paddingTop: 6,
+    paddingBottom: 8,
+    paddingLeft: 8,
+    paddingRight: 10,
+    marginBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.separator,
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    lineHeight: "16px",
+    color: colors.muted,
+    maxWidth: 260,
+  },
   itemHighlighted: {
     backgroundColor: colors.control,
+  },
+  separator: {
+    height: 1,
+    marginBlock: 4,
+    marginInline: 4,
+    backgroundColor: colors.separator,
   },
 });
 
@@ -91,5 +112,18 @@ export function MenuItem({ children, onClick }: { children: React.ReactNode; onC
     >
       {children}
     </BaseMenu.Item>
+  );
+}
+
+export function MenuSeparator() {
+  return <BaseMenu.Separator {...stylex.props(s.separator)} />;
+}
+
+/** A line of context at the top of a menu, such as where its data came from. Not an item. */
+export function MenuNote({ children }: { children: React.ReactNode }) {
+  return (
+    <div role="presentation" {...stylex.props(s.note)}>
+      {children}
+    </div>
   );
 }
