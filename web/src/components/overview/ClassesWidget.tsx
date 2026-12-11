@@ -13,8 +13,12 @@ import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { Timetable, TimetableClass } from "@/types";
+import { SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
 const MAX_FILE = 2_000_000;
+
+type ClassesPrefs = { skipAhead: boolean; rooms: boolean; ends: boolean };
+const CLASS_DEFAULTS: ClassesPrefs = { skipAhead: true, rooms: true, ends: true };
 
 const s = stylex.create({
   body: {
@@ -299,6 +303,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
   const now = useNow(30_000);
   const nowMs = now.getTime();
   const today = dayKey(now.toISOString(), zone);
+  const [prefs, setPrefs] = usePrefs("classes", CLASS_DEFAULTS);
   const [picked, setPicked] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
 
@@ -313,13 +318,13 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
 
   // Today while it has a class left; else the next day that has one.
   const auto = useMemo(() => {
-    if ((byDay.get(today) ?? []).some((c) => Date.parse(c.end) > nowMs)) return today;
+    if (!prefs.skipAhead || (byDay.get(today) ?? []).some((c) => Date.parse(c.end) > nowMs)) return today;
     for (let d = 1; d <= 21; d++) {
       const day = addDays(today, d);
       if (byDay.has(day)) return day;
     }
     return today;
-  }, [byDay, today, nowMs]);
+  }, [byDay, today, nowMs, prefs.skipAhead]);
   const day = picked ?? auto;
   const list = byDay.get(day) ?? [];
   const nextClass = timetable?.classes.find((c) => Date.parse(c.start) > nowMs) ?? null;
@@ -369,8 +374,13 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
           <button type="button" aria-label="Next day" title="Next day" onClick={() => step(1)} {...stylex.props(g.iconBtn)}>
             <ChevronRight size={15} strokeWidth={1.8} />
           </button>
+          <WidgetSettings title="Classes options">
+            <SettingSwitch label="Show the next day" hint="Once today’s classes are over" checked={prefs.skipAhead} onChange={(skipAhead) => setPrefs({ skipAhead })} />
+            <SettingSwitch label="Rooms" checked={prefs.rooms} onChange={(rooms) => setPrefs({ rooms })} />
+            <SettingSwitch label="End times" checked={prefs.ends} onChange={(ends) => setPrefs({ ends })} />
+          </WidgetSettings>
           <Menu>
-            <MenuTrigger aria-label="Timetable options" title="Timetable options" {...stylex.props(g.iconBtn)}>
+            <MenuTrigger aria-label="Timetable" title="Timetable: check, replace or remove" {...stylex.props(g.iconBtn)}>
               <Ellipsis size={15} />
             </MenuTrigger>
             <MenuPopup align="end">
@@ -410,14 +420,14 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
                 <li key={c.id} aria-current={live ? "true" : undefined} {...stylex.props(s.row, live && s.rowNow, past && day === today && s.rowPast)}>
                   <span {...stylex.props(s.times)}>
                     <span {...stylex.props(s.from)}>{timeOf(c.start, zone)}</span>
-                    <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span>
+                    {prefs.ends ? <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span> : null}
                   </span>
                   <span {...stylex.props(s.rule)} aria-hidden="true">
                     {progress > 0 ? <span style={{ height: `${Math.round(progress * 100)}%` }} {...stylex.props(s.ruleFill)} /> : null}
                   </span>
                   <span {...stylex.props(s.text)}>
                     <ClassName c={c} />
-                    {c.location ? <span {...stylex.props(s.where)}>{c.location}</span> : null}
+                    {c.location && prefs.rooms ? <span {...stylex.props(s.where)}>{c.location}</span> : null}
                   </span>
                   <span {...stylex.props(s.status, live && s.statusNow)}>{status}</span>
                 </li>

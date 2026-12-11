@@ -695,7 +695,7 @@ export function PageFrame({
       <header {...stylex.props(s.pageHead)}>
         <div {...stylex.props(s.pageHeadText)}>
           <h1 {...stylex.props(s.topTitle)}>{title}</h1>
-          {subtitle ? <p {...stylex.props(s.topSub)}>{subtitle}</p> : null}
+          {subtitle ? <div {...stylex.props(s.topSub)}>{subtitle}</div> : null}
         </div>
         {actions ? <div {...stylex.props(s.topActions)}>{actions}</div> : null}
       </header>

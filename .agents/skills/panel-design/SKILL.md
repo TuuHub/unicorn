@@ -117,7 +117,7 @@ Every page starts at the same leading edge. `PageFrame` centres one 1280px colum
 
 ### Type
 
-Geist at three weights only: 400 for text, 500 for emphasis and controls, 600 for titles. Whole-pixel sizes only: 12 (meta), 13 (controls, secondary rows), 14 (body, nav, row titles), 15 (section titles), 28 (page title). Anything 15px or larger gets tight tracking: `-0.02em` at 15, `-0.04em` at 28. Body sits at `-0.006em`. Do not introduce in-between weights (450, 560) or half-pixel sizes.
+Instrument Sans (self-hosted from `@fontsource-variable/instrument-sans`; Lucian found Geist plain) at three weights only: 400 for text, 500 for emphasis and controls, 600 for titles. Whole-pixel sizes only: 12 (meta), 13 (controls, secondary rows), 14 (body, nav, row titles), 15 (section titles), 28 (page title). Anything 15px or larger gets tight tracking: `-0.02em` at 15, `-0.04em` at 28. Body sits at `-0.006em`. Do not introduce in-between weights (450, 560) or half-pixel sizes.
 
 ### Overview and Customize
 
@@ -126,7 +126,8 @@ Geist at three weights only: 400 for text, 500 for emphasis and controls, 600 fo
 - While a widget is dragged, the frame it will land on is outlined and a chip with the widget's name follows the pointer. Nothing is saved until "Save layout".
 - The glance widgets (Clock, Semester week, Focus) are Compact and sit three to a row; Classes sits beside Calendar, Notes beside Units. Their shared styles live in `web/src/styles/glance.ts`.
 - Semester week shows the whole semester as one bar: teaching weeks as segments, breaks and SWOT vac as dots, exams as outlined segments. Each value (week 1, teaching weeks, up to two breaks of one or two weeks, SWOT vac, exams) is the student's when they set it, otherwise worked out: from the imported timetable (`src/timetable.ts`, weeks with weekday classes; gaps are breaks), then from the Monday most of this term's Moodle units start on. The form only saves what the student changed, says where the rest came from, and "Use automatic dates" forgets all of it.
-- Classes reads the imported timetable: an Allocate+ "Subscribe to your timetable" link (webcal or https, refetched twice a day by the cycle) or an .ics file. The link holds a private token: the server stores it and the panel only ever sees its host. Focus is a 25/50-minute timer kept in localStorage. Notes save as the student types and are never shown to an agent; the header says so.
+- Classes reads the imported timetable: an Allocate+ "Subscribe to your timetable" link (webcal or https, refetched twice a day by the cycle) or an .ics file. The link holds a private token: the server stores it and the panel only ever sees its host. Focus is a 25/50-minute timer kept in localStorage. Clock shows this device's time large (react-clock draws the dial, tinted in globals.css; no hand-drawn SVG) and the study zone's time under it when they differ.
+- Widget options live behind a settings button in the widget's header (`WidgetSettings.tsx`: a Base UI popover of segmented choices and switches) and are saved per widget in `settings.overview_widgets.prefs` through `usePrefs`, so they follow the student between devices. Only values that differ from the defaults are stored. Notes save as the student types and are never shown to an agent; the header says so.
 
 ## Drag and drop
 

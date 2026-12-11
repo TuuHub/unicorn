@@ -68,6 +68,6 @@ export const radii = stylex.defineVars({
 });
 
 export const fonts = stylex.defineVars({
-  sans: 'var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  sans: 'var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   mono: 'var(--font-paper-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
 });

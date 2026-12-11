@@ -6,7 +6,7 @@ import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime } from "@/lib/date";
-import { addDays, mondayOf, termDates, weekLabel } from "@/lib/term-week";
+import { addDays, mondayOf, termDates, weekday, weekLabel } from "@/lib/term-week";
 import { useNow } from "@/lib/use-now";
 import { glance as g, shortDay } from "@/styles/glance";
 import { usePanel } from "@/store/PanelProvider";
@@ -14,52 +14,10 @@ import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { SerializedItem, TermSetting, TimetableClass } from "@/types";
+import { SettingChoice, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
 const NOTES_LIMIT = 4000;
-const REDUCED = "@media (prefers-reduced-motion: reduce)";
-
-const sweep = stylex.keyframes({
-  "0%": { transform: "rotate(0deg)" },
-  "100%": { transform: "rotate(360deg)" },
-});
-
 const s = stylex.create({
-
-  // Clock
-  clock: {
-    flex: 1,
-    display: "flex",
-    alignItems: "center",
-    gap: 18,
-  },
-  face: {
-    flexShrink: 0,
-    color: colors.fg,
-  },
-  faceRing: {
-    fill: colors.surface2,
-    color: colors.border,
-  },
-  faceTick: {
-    color: colors.faint,
-  },
-  faceTickMajor: {
-    color: colors.fg2,
-  },
-  hub: {
-    fill: colors.inset,
-    color: colors.fg,
-  },
-  secondHand: {
-    color: colors.muted,
-    transformBox: "view-box",
-    transformOrigin: "50% 50%",
-    animationName: sweep,
-    animationDuration: "60s",
-    animationTimingFunction: "linear",
-    animationIterationCount: "infinite",
-    display: { default: null, [REDUCED]: "none" },
-  },
 
   // Calendar
   calBody: {
@@ -250,101 +208,10 @@ const s = stylex.create({
   },
 });
 
-function cityOf(zone: string): string {
-  return zone.split("/").pop()!.replace(/_/g, " ");
-}
-
-function zoneName(date: Date, zone: string): string {
-  try {
-    const part = new Intl.DateTimeFormat("en-AU", { timeZone: zone, timeZoneName: "short" }).formatToParts(date).find((p) => p.type === "timeZoneName");
-    return part?.value ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function parts(date: Date, zone: string): { h: number; m: number } {
-  const p = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(date);
-  const get = (type: string) => Number(p.find((x) => x.type === type)?.value ?? 0);
-  return { h: get("hour"), m: get("minute") };
-}
-
-function Face({ date, zone }: { date: Date; zone: string }) {
-  const { h, m } = parts(date, zone);
-  const minuteAngle = m * 6;
-  const hourAngle = (h % 12) * 30 + m * 0.5;
-  // The second hand runs on CSS alone; this only sets where it starts.
-  const delay = useMemo(() => `-${new Date().getSeconds() + new Date().getMilliseconds() / 1000}s`, [date]);
-  return (
-    <svg width="92" height="92" viewBox="0 0 100 100" aria-hidden="true" {...stylex.props(s.face)}>
-      <circle cx="50" cy="50" r="48.5" stroke="currentColor" strokeWidth="1" {...stylex.props(s.faceRing)} />
-      {Array.from({ length: 60 }, (_, i) => {
-        const major = i % 5 === 0;
-        const quarter = i % 15 === 0;
-        return (
-          <line
-            key={i}
-            x1="50"
-            y1="5.5"
-            x2="50"
-            y2={quarter ? 14 : major ? 11.5 : 8.5}
-            stroke="currentColor"
-            strokeWidth={quarter ? 2 : major ? 1.4 : 0.7}
-            strokeLinecap="round"
-            transform={`rotate(${i * 6} 50 50)`}
-            {...stylex.props(major ? s.faceTickMajor : s.faceTick)}
-          />
-        );
-      })}
-      {/* Tapered hands, wide at the hub and narrowing to the tip, with a short tail past it. */}
-      <path d="M47.9 56 L52.1 56 L51.1 27.5 Q50 26 48.9 27.5 Z" fill="currentColor" stroke="currentColor" strokeWidth="0.6" strokeLinejoin="round" transform={`rotate(${hourAngle} 50 50)`} />
-      <path d="M48.7 57.5 L51.3 57.5 L50.6 13.5 Q50 12.4 49.4 13.5 Z" fill="currentColor" stroke="currentColor" strokeWidth="0.5" strokeLinejoin="round" transform={`rotate(${minuteAngle} 50 50)`} />
-      <g style={{ animationDelay: delay }} {...stylex.props(s.secondHand)}>
-        <line x1="50" y1="63" x2="50" y2="10" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" />
-        <circle cx="50" cy="60.5" r="1.8" fill="currentColor" />
-      </g>
-      <circle cx="50" cy="50" r="2.4" stroke="currentColor" strokeWidth="1.2" {...stylex.props(s.hub)} />
-    </svg>
-  );
-}
-
-/** The time where the student studies, as a face and in words. */
-export function ClockWidget({ zone, title }: { zone: string; title: string }) {
-  const now = useNow();
-  const iso = now.toISOString();
-  const time = formatIn(iso, zone, { hour: "numeric", minute: "2-digit", hour12: true });
-  const [clock, half] = time.split(/\s+/);
-  const device = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : zone;
-  const elsewhere = device && device !== zone && formatIn(iso, device, { hour: "numeric", minute: "2-digit", hour12: true }) !== time;
-  return (
-    <>
-      <div {...stylex.props(w.head)}>
-        <div {...stylex.props(w.titleRow)}>
-          <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>{cityOf(zone)}</span>
-        </div>
-      </div>
-      <div {...stylex.props(w.body, g.body)}>
-        <div {...stylex.props(s.clock)}>
-          <Face date={now} zone={zone} />
-          <div {...stylex.props(g.readout)}>
-            <p {...stylex.props(g.big)} aria-live="off">
-              <time dateTime={iso}>{clock}</time>
-              <span {...stylex.props(g.bigUnit)}>{half?.toLowerCase()}</span>
-            </p>
-            <p {...stylex.props(g.line)}>{formatIn(iso, zone, { weekday: "long", day: "numeric", month: "long" })}</p>
-            <p {...stylex.props(g.meta)}>
-              {zoneName(now, zone)}
-              {elsewhere ? ` · ${formatIn(iso, device, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()} on this device` : ""}
-            </p>
-          </div>
-        </div>
-      </div>
-    </>
-  );
-}
-
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+type CalendarPrefs = { weekStart: "mon" | "sun"; weekNumbers: boolean; classes: boolean };
+const CAL_DEFAULTS: CalendarPrefs = { weekStart: "mon", weekNumbers: true, classes: true };
 
 function monthKey(day: string): string {
   return day.slice(0, 7);
@@ -377,6 +244,7 @@ export function CalendarWidget({
   const [month, setMonth] = useState(monthKey(today));
   const [selected, setSelected] = useState(today);
   const dates = termDates(term);
+  const [prefs, setPrefs] = usePrefs("calendar", CAL_DEFAULTS);
 
   const byDay = useMemo(() => {
     const map = new Map<string, SerializedItem[]>();
@@ -399,7 +267,10 @@ export function CalendarWidget({
   }, [classes, zone]);
 
   const first = `${month}-01`;
-  const gridStart = mondayOf(first);
+  // Sunday-first grids start the day before the Monday on or before the 1st.
+  const sundayFirst = prefs.weekStart === "sun";
+  const gridStart = sundayFirst ? (weekday(first) === 6 ? first : addDays(mondayOf(first), -1)) : mondayOf(first);
+  const showWeeks = Boolean(dates) && prefs.weekNumbers;
   const rows: string[][] = [];
   for (let r = 0; r < 6; r++) {
     const row = Array.from({ length: 7 }, (_, c) => addDays(gridStart, r * 7 + c));
@@ -409,7 +280,7 @@ export function CalendarWidget({
   }
   const monthLabel = formatIn(`${first}T12:00:00Z`, "UTC", { month: "long", year: "numeric" });
   const picked = byDay.get(selected) ?? [];
-  const pickedClasses = classDays.get(selected) ?? [];
+  const pickedClasses = prefs.classes ? (classDays.get(selected) ?? []) : [];
   const selectedWeek = weekLabel(selected, dates);
   const away = month !== monthKey(today);
 
@@ -449,28 +320,42 @@ export function CalendarWidget({
           <button type="button" aria-label="Next month" title="Next month" onClick={() => setMonth(shiftMonth(month, 1))} {...stylex.props(g.iconBtn)}>
             <ChevronRight size={15} strokeWidth={1.8} />
           </button>
+          <WidgetSettings title="Calendar options">
+            <SettingChoice
+              label="Week starts on"
+              value={prefs.weekStart}
+              options={[
+                { value: "mon", label: "Monday" },
+                { value: "sun", label: "Sunday" },
+              ]}
+              onChange={(weekStart) => setPrefs({ weekStart })}
+            />
+            <SettingSwitch label="Semester weeks" hint="A column of week numbers" checked={prefs.weekNumbers} onChange={(weekNumbers) => setPrefs({ weekNumbers })} />
+            <SettingSwitch label="Classes" hint="Under the selected day" checked={prefs.classes} onChange={(classes) => setPrefs({ classes })} />
+          </WidgetSettings>
         </div>
       </div>
       <div {...stylex.props(w.body, s.calBody)}>
-        <div role="grid" aria-label={monthLabel} {...stylex.props(s.grid, !dates && s.gridNoWeeks)}>
+        <div role="grid" aria-label={monthLabel} {...stylex.props(s.grid, !showWeeks && s.gridNoWeeks)}>
           <div role="row" style={{ display: "contents" }}>
-            {dates ? (
+            {showWeeks ? (
               <span role="columnheader" title="Teaching week" {...stylex.props(s.dow)}>
                 Wk
               </span>
             ) : null}
-            {DOW.map((d) => (
+            {(sundayFirst ? ["Sun", ...DOW.slice(0, 6)] : DOW).map((d) => (
               <span key={d} role="columnheader" aria-label={d} {...stylex.props(s.dow)}>
                 {d.slice(0, 1)}
               </span>
             ))}
           </div>
           {rows.map((row) => {
-            const wk = weekLabel(row[0]!, dates);
+            // The row's Monday names its teaching week.
+            const wk = weekLabel(row[sundayFirst ? 1 : 0]!, dates);
             const isNow = row.includes(today);
             return (
               <div role="row" key={row[0]} style={{ display: "contents" }}>
-                {dates ? (
+                {showWeeks ? (
                   <span role="rowheader" title={wk?.long ?? "Outside the semester"} {...stylex.props(s.wk, isNow && s.wkNow)}>
                     {wk?.short ?? ""}
                   </span>

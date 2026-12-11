@@ -27,7 +27,9 @@ import { UnitsList } from "@/components/overview/UnitsList";
 import { PlanBoard } from "@/components/overview/PlanBoard";
 import { ClassesWidget } from "@/components/overview/ClassesWidget";
 import { FocusWidget } from "@/components/overview/FocusWidget";
-import { CalendarWidget, ClockWidget, NotesWidget } from "@/components/overview/SmallWidgets";
+import { ClockWidget } from "@/components/overview/ClockWidget";
+import { termDates, termWeek } from "@/lib/term-week";
+import { CalendarWidget, NotesWidget } from "@/components/overview/SmallWidgets";
 import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
@@ -510,23 +512,74 @@ const s = stylex.create({
     fontWeight: 500,
     cursor: "grabbing",
   },
-  subLink: {
-    color: "inherit",
-    textDecorationLine: "underline",
-    textDecorationColor: colors.border,
-    textUnderlineOffset: 3,
-    textDecorationThickness: 1,
-    transitionProperty: "color, text-decoration-color",
-    transitionDuration: "120ms",
-    ":hover": {
-      color: colors.fg,
-      textDecorationColor: colors.fg,
-    },
+  // The header's summary: the day (and the semester week), then what needs attention as chips.
+  summary: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: 10,
+    rowGap: 6,
+    marginTop: 4,
   },
-  subLinkDanger: {
-    color: colors.dangerText,
+  summaryDay: {
+    fontSize: 14,
+    lineHeight: "24px",
     fontWeight: 500,
-    textDecorationColor: colors.dangerSoft,
+    color: colors.fg2,
+    fontVariantNumeric: "tabular-nums",
+  },
+  summaryWeek: {
+    color: colors.muted,
+    fontWeight: 400,
+  },
+  summaryRule: {
+    width: 1,
+    height: 14,
+    backgroundColor: colors.border,
+  },
+  chips: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+  },
+  chip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 24,
+    paddingLeft: 9,
+    paddingRight: 7,
+    borderRadius: radii.pill,
+    backgroundColor: { default: colors.control, ":hover": colors.controlHover },
+    color: colors.fg2,
+    fontSize: 13,
+    fontWeight: 500,
+    fontVariantNumeric: "tabular-nums",
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+    transitionProperty: "background-color, color",
+    transitionDuration: "120ms",
+    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
+    outlineOffset: 2,
+  },
+  chipDanger: {
+    backgroundColor: { default: colors.dangerSoft, ":hover": colors.dangerSoft },
+    color: colors.dangerText,
+  },
+  chipQuiet: {
+    backgroundColor: "transparent",
+    paddingLeft: 0,
+    color: colors.muted,
+    fontWeight: 400,
+  },
+  chipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.danger,
+  },
+  chipArrow: {
+    opacity: 0.55,
   },
   spin: {
     animationName: "spin",
@@ -683,29 +736,43 @@ export default function OverviewPage() {
     };
   });
 
-  // The page's one-line answer to "anything I should worry about?". The overdue count is the
-  // way to the overdue items, so it is a link.
+  // The page's one-line answer to "anything I should worry about?": the day and the semester
+  // week, then a chip for what is overdue and one for what is coming, each a way to the list.
   const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
+  const termNow = (() => {
+    const dates = termDates(widgets.term);
+    const at = dates ? termWeek(todayKey, dates) : null;
+    if (!at || at.phase !== "in") return null;
+    const slot = at.slot;
+    if (slot.kind === "teaching") return `Week ${slot.week}`;
+    if (slot.kind === "break") return "Mid-semester break";
+    return slot.kind === "swot" ? "SWOT vac" : "Exams";
+  })();
   const subtitleSummary = (
-    <>
-      {today}
-      {" · "}
-      {overdue.length > 0 ? (
-        <>
-          <Link href="/panel/due/" {...stylex.props(s.subLink, s.subLinkDanger)}>
+    <div {...stylex.props(s.summary)}>
+      <span {...stylex.props(s.summaryDay)}>
+        {today}
+        {termNow ? <span {...stylex.props(s.summaryWeek)}> · {termNow}</span> : null}
+      </span>
+      <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
+      <span {...stylex.props(s.chips)}>
+        {overdue.length > 0 ? (
+          <Link href="/panel/due/" {...stylex.props(s.chip, s.chipDanger)}>
+            <span aria-hidden="true" {...stylex.props(s.chipDot)} />
             {overdue.length} overdue
+            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
           </Link>
-          {" · "}
-        </>
-      ) : null}
-      {ahead.length > 0 ? (
-        <Link href="/panel/due/" {...stylex.props(s.subLink)}>
-          {ahead.length} due in the next 14 days
-        </Link>
-      ) : overdue.length === 0 ? (
-        "nothing due in the next 14 days"
-      ) : null}
-    </>
+        ) : null}
+        {ahead.length > 0 ? (
+          <Link href="/panel/due/" {...stylex.props(s.chip)}>
+            {ahead.length} due in 14 days
+            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
+          </Link>
+        ) : overdue.length === 0 ? (
+          <span {...stylex.props(s.chip, s.chipQuiet)}>Nothing due in the next 14 days</span>
+        ) : null}
+      </span>
+    </div>
   );
 
   // A chip with the widget's name follows the pointer; the pane under it is outlined as the place it lands.

@@ -552,6 +552,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
         notes: widgetState.notes,
         notesUpdatedAt: widgetState.notesUpdatedAt,
         term: termView,
+        prefs: widgetState.prefs,
       },
       timetable: timetableView(timetable, now),
       asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0)),

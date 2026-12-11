@@ -144,6 +144,19 @@ describe("inferTermStart", () => {
   });
 });
 
+describe("widget options", () => {
+  it("saves one widget's options at a time and drops anything that isn't a short flat value", async () => {
+    const db = await createTestDb();
+    await post(db, { prefsFor: "clock", prefs: JSON.stringify({ hour12: false, seconds: true }) });
+    await post(db, { prefsFor: "focus", prefs: JSON.stringify({ breakMin: 10, nested: { no: 1 }, "bad key": 1 }) });
+
+    expect((await loadWidgetState(db)).prefs).toEqual({ clock: { hour12: false, seconds: true }, focus: { breakMin: 10 } });
+    await post(db, { prefsFor: "clock", prefs: "{}" });
+    expect((await loadWidgetState(db)).prefs).toEqual({ focus: { breakMin: 10 } });
+    expect((await post(db, { prefsFor: "clock", prefs: "nope" })).status).toBe(400);
+  });
+});
+
 describe("resolveTerm", () => {
   it("prefers the timetable's weeks and breaks to Moodle's start date", async () => {
     const db = await createTestDb();

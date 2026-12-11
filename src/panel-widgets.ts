@@ -30,10 +30,14 @@ export interface TermSettings {
   examWeeks: number | null;
 }
 
+/** Per-widget display options ("hour12", "seconds"…), small and flat: the panel owns their meaning. */
+export type WidgetPrefs = Record<string, Record<string, string | number | boolean>>;
+
 export interface WidgetState {
   notes: string;
   notesUpdatedAt: string | null;
   term: TermSettings;
+  prefs: WidgetPrefs;
 }
 
 export interface TermView {
@@ -52,7 +56,32 @@ export interface TermView {
 
 const NO_TERM: TermSettings = { start: null, weeks: null, breaks: null, swotWeeks: null, examWeeks: null };
 
-export const EMPTY_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: NO_TERM };
+export const EMPTY_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: NO_TERM, prefs: {} };
+
+const PREF_KEY = /^[a-z][a-zA-Z0-9]{0,31}$/;
+
+/** Keeps one widget's options: at most 16 keys of short strings, finite numbers or booleans. */
+export function cleanPrefs(value: unknown): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [key, v] of Object.entries(value as Record<string, unknown>).slice(0, 16)) {
+    if (!PREF_KEY.test(key)) continue;
+    if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[key] = v;
+    else if (typeof v === "string" && v.length <= 40) out[key] = v;
+  }
+  return out;
+}
+
+function parsePrefs(value: unknown): WidgetPrefs {
+  const out: WidgetPrefs = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [id, prefs] of Object.entries(value as Record<string, unknown>).slice(0, 32)) {
+    if (!PREF_KEY.test(id)) continue;
+    const clean = cleanPrefs(prefs);
+    if (Object.keys(clean).length) out[id] = clean;
+  }
+  return out;
+}
 
 function validDate(value: unknown): string | null {
   if (typeof value !== "string" || !DATE_RE.test(value)) return null;
@@ -98,6 +127,7 @@ export function parseWidgetState(value: unknown): WidgetState {
     notes: typeof raw.notes === "string" ? raw.notes.slice(0, NOTES_LIMIT) : "",
     notesUpdatedAt: typeof raw.notesUpdatedAt === "string" ? raw.notesUpdatedAt : null,
     term: { start: validDate(term.start), weeks, breaks, swotWeeks: intIn(term.swotWeeks, 0, 3), examWeeks: intIn(term.examWeeks, 0, 4) },
+    prefs: parsePrefs(raw.prefs),
   };
 }
 
@@ -211,7 +241,7 @@ export async function handleWidgetsPost(
   term: (state: WidgetState) => Promise<TermView>,
 ): Promise<Response> {
   const state = await loadWidgetState(db);
-  const next: WidgetState = { notes: state.notes, notesUpdatedAt: state.notesUpdatedAt, term: { ...state.term } };
+  const next: WidgetState = { notes: state.notes, notesUpdatedAt: state.notesUpdatedAt, term: { ...state.term }, prefs: { ...state.prefs } };
   const bad = (error: string) => Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
   const field = (name: string) => (form.has(name) ? String(form.get(name) ?? "").trim() : undefined);
 
@@ -222,6 +252,21 @@ export async function handleWidgetsPost(
     next.notesUpdatedAt = now.toISOString();
   }
   if (form.get("termReset")) next.term = NO_TERM;
+
+  // One widget's options at a time, so two widgets saved at once do not overwrite each other.
+  const prefsFor = field("prefsFor");
+  if (prefsFor !== undefined) {
+    if (!PREF_KEY.test(prefsFor)) return bad("Unknown widget.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(String(form.get("prefs") ?? "{}"));
+    } catch {
+      return bad("Those options don't make sense.");
+    }
+    const clean = cleanPrefs(parsed);
+    if (Object.keys(clean).length) next.prefs[prefsFor] = clean;
+    else delete next.prefs[prefsFor];
+  }
 
   const start = field("termStart");
   if (start !== undefined) {
@@ -259,7 +304,7 @@ export async function handleWidgetsPost(
 
   await saveWidgetState(db, next, now);
   return Response.json(
-    { ok: true, widgets: { notes: next.notes, notesUpdatedAt: next.notesUpdatedAt, term: await term(next) } },
+    { ok: true, widgets: { notes: next.notes, notesUpdatedAt: next.notesUpdatedAt, term: await term(next), prefs: next.prefs } },
     { headers: { "cache-control": "no-store" } },
   );
 }

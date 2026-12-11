@@ -56,6 +56,8 @@ export interface WidgetState {
   notes: string;
   notesUpdatedAt: string | null;
   term: TermSetting;
+  /** Each widget's display options, by widget id. */
+  prefs?: Record<string, Record<string, string | number | boolean>>;
 }
 
 export interface BoardSlot {

@@ -3,11 +3,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Pause, Play, RotateCcw } from "lucide-react";
+import { Progress } from "@base-ui/react/progress";
 import { formatIn } from "@/lib/date";
 import { glance as g } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
+import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
 // A study timer: a focus block, then a short break. It lives in this browser (localStorage), so
 // it keeps running across reloads and other tabs see the same timer.
@@ -15,7 +17,6 @@ import { widget as w } from "@/styles/widget";
 const KEY = "unicorn.focus.v1";
 const LENGTHS = [25, 50] as const;
 type Length = (typeof LENGTHS)[number];
-const BREAK: Record<Length, number> = { 25: 5, 50: 10 };
 
 interface Timer {
   length: Length;
@@ -33,52 +34,49 @@ const s = stylex.create({
   wrap: {
     flex: 1,
     display: "flex",
-    alignItems: "center",
-    gap: 18,
+    flexDirection: "column",
+    justifyContent: "space-between",
+    gap: 14,
   },
-  ring: {
-    position: "relative",
-    flexShrink: 0,
-    width: 92,
-    height: 92,
+  top: {
+    display: "flex",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 12,
   },
-  svg: {
-    display: "block",
-    transform: "rotate(-90deg)",
+  count: {
+    fontSize: 34,
+    lineHeight: "38px",
+    letterSpacing: "-0.03em",
   },
   track: {
-    color: colors.control,
+    position: "relative",
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: colors.control,
+    overflow: "hidden",
   },
-  arc: {
-    color: colors.fg,
-    transitionProperty: "stroke-dashoffset",
+  indicator: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: colors.fg,
+    transitionProperty: "width",
     transitionDuration: "1s",
     transitionTimingFunction: "linear",
   },
-  arcBreak: {
-    color: colors.muted,
+  indicatorBreak: {
+    backgroundColor: colors.muted,
   },
-  center: {
-    position: "absolute",
-    inset: 0,
-    display: "grid",
-    placeItems: "center",
-    fontSize: 20,
-    fontWeight: 600,
-    letterSpacing: "-0.03em",
-    fontVariantNumeric: "tabular-nums",
-    color: colors.fg,
-  },
-  side: {
+  foot: {
     display: "flex",
-    flexDirection: "column",
-    gap: 10,
-    minWidth: 0,
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 8,
   },
   actions: {
     display: "flex",
     alignItems: "center",
-    gap: 6,
+    gap: 4,
   },
   play: {
     display: "inline-flex",
@@ -148,8 +146,8 @@ function write(t: Timer) {
   }
 }
 
-function blockMs(t: Timer): number {
-  return (t.phase === "focus" ? t.length : BREAK[t.length]) * 60_000;
+function blockMs(t: Timer, breakMin: number): number {
+  return (t.phase === "focus" ? t.length : breakMin) * 60_000;
 }
 
 function clock(ms: number): string {
@@ -167,8 +165,12 @@ function notify(text: string) {
   }
 }
 
+type FocusPrefs = { breakMin: number; autoBreak: boolean; goal: number };
+const DEFAULTS: FocusPrefs = { breakMin: 5, autoBreak: false, goal: 0 };
+
 /** A focus timer: 25 or 50 minutes, then a short break, counting the blocks finished today. */
 export function FocusWidget({ zone, title }: { zone: string; title: string }) {
+  const [prefs, setPrefs] = usePrefs("focus", DEFAULTS);
   const [timer, setTimer] = useState<Timer | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -192,110 +194,128 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
     return () => clearInterval(id);
   }, [running]);
 
-  // A block ran out: a focus block counts and turns into a break; a break ends the round.
+  // A block ran out: a focus block counts and turns into a break (started at once if the student
+  // asked for that); a break ends the round.
   useEffect(() => {
     if (!timer?.endsAt || now < timer.endsAt) return;
     if (timer.phase === "focus") {
       notify("Focus block done. Take a break.");
-      update({ ...timer, phase: "break", endsAt: null, left: null, done: timer.done + 1 });
+      const endsAt = prefs.autoBreak ? timer.endsAt + prefs.breakMin * 60_000 : null;
+      update({ ...timer, phase: "break", endsAt: endsAt && endsAt > now ? endsAt : null, left: null, done: timer.done + 1 });
     } else {
       notify("Break over.");
       update({ ...timer, phase: "focus", endsAt: null, left: null });
     }
-  }, [now, timer, update]);
+  }, [now, timer, update, prefs.autoBreak, prefs.breakMin]);
 
   const t = timer ?? fresh();
-  const total = blockMs(t);
+  const total = blockMs(t, prefs.breakMin);
   const left = t.endsAt ? Math.max(0, t.endsAt - now) : (t.left ?? total);
   const idle = !t.endsAt && t.left === null;
   const fraction = Math.min(1, Math.max(0, 1 - left / total));
-  const R = 42;
-  const C = 2 * Math.PI * R;
 
   const start = () => update({ ...t, endsAt: Date.now() + left, left: null });
   const pause = () => update({ ...t, endsAt: null, left });
   const reset = () => update({ ...t, phase: "focus", endsAt: null, left: null });
 
   let label = t.phase === "focus" ? "Ready to focus" : "Break";
-  let line = t.phase === "focus" ? `${t.length} minutes, then a ${BREAK[t.length]}-minute break` : `${BREAK[t.length]} minutes to stretch and look away`;
+  let line = t.phase === "focus" ? `Then a ${prefs.breakMin}-minute break` : "Stand up, look away from the screen";
   if (t.endsAt) {
     label = t.phase === "focus" ? "Focusing" : "On a break";
     line = `Until ${formatIn(new Date(t.endsAt).toISOString(), zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()}`;
   } else if (!idle) {
     label = "Paused";
-    line = `${clock(left)} left`;
+    line = `${Math.round(fraction * 100)}% through`;
   }
+  const tally = prefs.goal ? `${t.done} of ${prefs.goal} today` : t.done ? `${t.done} done today` : "None yet today";
 
   return (
     <>
       <div {...stylex.props(w.head)}>
         <div {...stylex.props(w.titleRow)}>
           <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>{t.done ? `${t.done} done today` : "None yet today"}</span>
+          <span {...stylex.props(w.meta)}>{tally}</span>
         </div>
-        {idle && t.phase === "focus" ? (
-          <div role="radiogroup" aria-label="Focus length" {...stylex.props(s.seg)}>
-            {LENGTHS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="radio"
-                aria-checked={t.length === n}
-                onClick={() => update({ ...t, length: n })}
-                {...stylex.props(s.segBtn, t.length === n && s.segOn)}
-              >
-                {n}m
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <div {...stylex.props(g.headTools)}>
+          {idle && t.phase === "focus" ? (
+            <div role="radiogroup" aria-label="Focus length" {...stylex.props(s.seg)}>
+              {LENGTHS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={t.length === n}
+                  onClick={() => update({ ...t, length: n })}
+                  {...stylex.props(s.segBtn, t.length === n && s.segOn)}
+                >
+                  {n}m
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <WidgetSettings title="Focus options">
+            <SettingChoice
+              label="Break"
+              value={prefs.breakMin}
+              options={[5, 10, 15].map((n) => ({ value: n, label: `${n}m` }))}
+              onChange={(breakMin) => setPrefs({ breakMin })}
+            />
+            <SettingSwitch label="Start breaks by themselves" checked={prefs.autoBreak} onChange={(autoBreak) => setPrefs({ autoBreak })} />
+            <SettingSep />
+            <SettingChoice
+              label="Daily goal"
+              value={prefs.goal}
+              options={[0, 4, 6, 8].map((n) => ({ value: n, label: n ? String(n) : "Off" }))}
+              onChange={(goal) => setPrefs({ goal })}
+            />
+          </WidgetSettings>
+        </div>
       </div>
       <div {...stylex.props(w.body, g.body)}>
         <div {...stylex.props(s.wrap)}>
-          <div {...stylex.props(s.ring)}>
-            <svg width="92" height="92" viewBox="0 0 100 100" aria-hidden="true" {...stylex.props(s.svg)}>
-              <circle cx="50" cy="50" r={R} fill="none" stroke="currentColor" strokeWidth="6" {...stylex.props(s.track)} />
-              <circle
-                cx="50"
-                cy="50"
-                r={R}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={C}
-                strokeDashoffset={C * (1 - fraction)}
-                {...stylex.props(s.arc, t.phase === "break" && s.arcBreak)}
-              />
-            </svg>
-            <span {...stylex.props(s.center)} role="timer" aria-label={`${clock(left)} left`}>
-              {clock(left)}
-            </span>
-          </div>
-          <div {...stylex.props(s.side)}>
-            <div {...stylex.props(g.readout)}>
-              <p {...stylex.props(g.line)} style={{ fontWeight: 500, color: "inherit" }}>
-                {label}
-              </p>
-              <p {...stylex.props(g.meta)}>{line}</p>
+          <div {...stylex.props(g.readout)}>
+            <p {...stylex.props(g.line)} style={{ fontWeight: 500 }}>
+              {label}
+            </p>
+            <div {...stylex.props(s.top)}>
+              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, s.count)}>
+                {clock(left)}
+              </span>
+              <div {...stylex.props(s.actions)}>
+                {!idle || t.phase === "break" ? (
+                  <button
+                    type="button"
+                    onClick={reset}
+                    aria-label={t.phase === "break" ? "Skip the break" : "Reset"}
+                    title={t.phase === "break" ? "Skip the break" : "Reset"}
+                    {...stylex.props(g.iconBtn)}
+                  >
+                    <RotateCcw size={14} strokeWidth={1.8} />
+                  </button>
+                ) : null}
+                {t.endsAt ? (
+                  <button type="button" onClick={pause} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm, s.play)}>
+                    <Pause size={13} strokeWidth={2} />
+                    Pause
+                  </button>
+                ) : (
+                  <button type="button" onClick={start} {...stylex.props(ui.btn, ui.btnSm, s.play)}>
+                    <Play size={13} strokeWidth={2} />
+                    {idle ? (t.phase === "focus" ? "Start" : "Start break") : "Resume"}
+                  </button>
+                )}
+              </div>
             </div>
-            <div {...stylex.props(s.actions)}>
-              {t.endsAt ? (
-                <button type="button" onClick={pause} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm, s.play)}>
-                  <Pause size={13} strokeWidth={2} />
-                  Pause
-                </button>
-              ) : (
-                <button type="button" onClick={start} {...stylex.props(ui.btn, ui.btnSm, s.play)}>
-                  <Play size={13} strokeWidth={2} />
-                  {idle ? (t.phase === "focus" ? "Start" : "Start break") : "Resume"}
-                </button>
-              )}
-              {!idle || t.phase === "break" ? (
-                <button type="button" onClick={reset} aria-label={t.phase === "break" ? "Skip the break" : "Reset"} title={t.phase === "break" ? "Skip the break" : "Reset"} {...stylex.props(g.iconBtn)}>
-                  <RotateCcw size={14} strokeWidth={1.8} />
-                </button>
-              ) : null}
+          </div>
+          <div>
+            <Progress.Root value={Math.round(fraction * 1000)} max={1000} aria-label={t.phase === "focus" ? "Focus block" : "Break"}>
+              <Progress.Track {...stylex.props(s.track)}>
+                <Progress.Indicator {...stylex.props(s.indicator, t.phase === "break" && s.indicatorBreak)} />
+              </Progress.Track>
+            </Progress.Root>
+            <div {...stylex.props(s.foot)}>
+              <span {...stylex.props(g.meta)}>{line}</span>
+              <span {...stylex.props(g.meta)}>{t.phase === "focus" ? `${t.length} min` : `${prefs.breakMin} min`}</span>
             </div>
           </div>
         </div>
