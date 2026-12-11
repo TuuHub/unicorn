@@ -87,6 +87,8 @@ export interface PanelRuntime {
   db: D1Database;
   // The public demo deployment (UNICORN_DEMO): seeded data, no setup checklist.
   demo?: boolean;
+  // ISO timestamp when this visitor's ephemeral demo copy expires (hosted demo mode only).
+  demoExpiresAt?: string | null;
   adminToken: string; // CSRF key, as on /settings
   memory: MemoryStore;
   activity: ActivityLog;
@@ -910,8 +912,14 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
         <div class="card-body">${content}</div>
       </section>`;
 
+  const expiryNote =
+    runtime.demo && runtime.demoExpiresAt
+      ? `<p class="notice" role="status">This demo copy expires ${escapeHtml(formatIn(runtime.demoExpiresAt, safeZone(runtime.timezone), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} (${escapeHtml(relative(runtime.demoExpiresAt, runtime.now ? runtime.now() : new Date()))}). After that, open the demo again and reconnect.</p>`
+      : "";
+
   const body = `
     ${revoked ? `<p class="notice" role="status">App disconnected.</p>` : ""}
+    ${expiryNote}
     <section class="card address">
       <div class="card-head row">
         <div><h2>Your unicorn address</h2><p class="card-sub">Add it as a custom MCP connector. The app opens a sign-in pop-up; no token needed.</p></div>

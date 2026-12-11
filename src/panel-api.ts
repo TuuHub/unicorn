@@ -544,6 +544,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       gradeScale: runtime.gradeScale,
       gradeScaleName: GRADE_SCALES[runtime.gradeScale]?.name ?? runtime.gradeScale,
       demo: Boolean(runtime.demo),
+      demoExpiresAt: runtime.demoExpiresAt ?? null,
       hosted: Boolean(runtime.hosted),
       csrf,
       schedulerRunning: runtime.schedulerRunning,
@@ -712,6 +713,7 @@ export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Pr
       bearerLabel: runtime.bearerLabel,
       hosted: runtime.hosted,
       demo: Boolean(runtime.demo),
+      demoExpiresAt: runtime.demoExpiresAt ?? null,
       origin: url.origin,
       hooks: await new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
       grants: runtime.grants.map((g) => ({

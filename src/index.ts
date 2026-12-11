@@ -313,6 +313,7 @@ export async function buildPanelRuntime(
       grants: [],
       hosted: Boolean(env.HOSTED),
       demo,
+      demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
       waitUntil: options.waitUntil,
       deployment: env.HOSTED
         ? undefined
@@ -423,6 +424,7 @@ export async function buildPanelRuntime(
     grants,
     hosted: Boolean(env.HOSTED),
     demo,
+    demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
     preloadedBoard,
     waitUntil: options?.waitUntil,
     deployment: env.HOSTED

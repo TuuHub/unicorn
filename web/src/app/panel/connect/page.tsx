@@ -5,7 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/BrandMark";
 import { WakeHooks } from "@/components/connect/WakeHooks";
-import { shortAgo } from "@/lib/date";
+import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { usePanel } from "@/store/PanelProvider";
@@ -141,11 +141,24 @@ export default function ConnectPage() {
   const needsToken = Boolean(info?.bearerToken);
   const tokenSteps = client === "claude-code" || client === "gemini-cli" || client === "cursor" || client === "cherrystudio" || client === "mcp";
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
+  const zone = data?.meta.timezone ?? "Australia/Melbourne";
+  const demoExpiresAt = info?.demoExpiresAt ?? data?.meta.demoExpiresAt ?? null;
+  const expiryText = demoExpiresAt
+    ? `This demo copy expires ${formatIn(demoExpiresAt, zone, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (${relativeTime(demoExpiresAt, nowMs)}).`
+    : null;
   const recent = data?.activity.stats.clients7d ?? [];
   const idByName = new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId]));
 
   return (
-    <PageFrame title="Connect your AI" subtitle="Let Claude, ChatGPT, Gemini or any MCP app read your units" wide={false}>
+    <PageFrame
+      title="Connect your AI"
+      subtitle={
+        expiryText
+          ? `Let Claude, ChatGPT, Gemini or any MCP app read your demo copy · ${expiryText}`
+          : "Let Claude, ChatGPT, Gemini or any MCP app read your units"
+      }
+      wide={false}
+    >
       <section {...stylex.props(ui.card)} style={{ marginBottom: 28 }}>
         <div {...stylex.props(ui.cardHeadRow)}>
           <h2 {...stylex.props(ui.cardTitle)}>1. Pick your app</h2>

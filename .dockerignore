@@ -1,7 +1,15 @@
 node_modules
+web/node_modules
+web/.next
+web/out
 dist
 data
 .git
+.worktrees
 .wrangler
 .dev.vars
 .env
+.claude
+.playwright-mcp
+evals
+*.log

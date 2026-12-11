@@ -342,6 +342,7 @@ export interface PanelBootstrap {
     gradeScale: string;
     gradeScaleName: string;
     demo: boolean;
+    demoExpiresAt?: string | null;
     hosted: boolean;
     csrf: string;
     schedulerRunning: boolean;
@@ -498,6 +499,7 @@ export interface ConnectPayload {
   bearerLabel: string;
   hosted: boolean;
   demo: boolean;
+  demoExpiresAt?: string | null;
   origin: string;
   grants: Array<{
     id: string;

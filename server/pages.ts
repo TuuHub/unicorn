@@ -107,6 +107,50 @@ export function renderAuthForm(options: AuthFormOptions): Response {
   );
 }
 
+export interface DemoDoorOptions {
+  next: string;
+  token: string;
+  ttlHours: number;
+  repoUrl: string;
+  popup: boolean;
+  error?: string;
+  status?: number;
+}
+
+export function renderDemoDoor(options: DemoDoorOptions): Response {
+  const lifetime = options.ttlHours === 24 ? "a day" : `${options.ttlHours} hours`;
+  const trust = `<ul class="trust" aria-label="About this demo">
+    <li>${icon("check")}<span><strong>Your own copy.</strong> Changes to memory, notes, plans and marks stay in your browser — nobody else sees them.</span></li>
+    <li>${icon("units")}<span><strong>A made-up student.</strong> Four Monash IT units in week 10, with deadlines, grades and forum threads — no real data.</span></li>
+    <li>${icon("account")}<span><strong>Gone after ${escapeHtml(lifetime)}.</strong> Your copy and any connected agents are removed automatically. <a href="${escapeHtml(options.repoUrl)}" target="_blank" rel="noopener">Deploy your own</a>.</span></li>
+  </ul>`;
+  const body = `
+    ${options.popup ? `<p class="notice" role="status">An app wants to connect to your demo copy. Open the demo to continue.</p>` : ""}
+    ${options.error ? `<p class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
+    <form class="auth-form" method="post" action="/login">
+      <input type="hidden" name="next" value="${escapeHtml(options.next)}">
+      <label class="field" for="token">Demo token</label>
+      <input id="token" name="token" type="text" autocomplete="off" required value="${escapeHtml(options.token)}">
+      <p class="fine">Filled in for you. Anyone can use it.</p>
+      <button type="submit" class="lg auth-submit" autofocus>Open the demo${icon("arrow")}</button>
+    </form>
+    ${options.popup ? "" : trust}
+    ${AUTH_STYLE}`;
+  return htmlResponse(
+    renderPage({
+      title: "Unicorn — try the demo",
+      active: "",
+      heading: "Try Unicorn",
+      subtitle: "Explore a pre-filled semester and connect your own AI agent.",
+      body,
+      layout: options.popup ? "bare" : "door",
+      actions: options.popup ? "" : "Demo",
+    }),
+    options.status ?? (options.error ? 400 : 200),
+    { connectSelf: true },
+  );
+}
+
 export interface AccountPageOptions {
   email: string;
   createdAt: string;

@@ -61,6 +61,17 @@ export class ControlStore {
     private readonly secret: string,
     private readonly now: () => Date = () => new Date(),
   ) {
+    // Enable incremental auto-vacuum on file-backed DBs so deleted demo accounts/sessions/KV rows
+    // actually return freed pages to the OS instead of growing control.sqlite monotonically.
+    const dbList = db.prepare("PRAGMA database_list").all() as Array<{ name: string; file: string }>;
+    const mainFile = dbList.find((entry) => entry.name === "main")?.file ?? "";
+    const isFileBacked = mainFile !== "" && mainFile !== ":memory:";
+    if (isFileBacked) {
+      const av = db.prepare("PRAGMA auto_vacuum").get() as { auto_vacuum?: number } | undefined;
+      if (av && av.auto_vacuum !== 2) {
+        db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+      }
+    }
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     db.exec(SCHEMA);
   }
@@ -103,6 +114,26 @@ export class ControlStore {
       }
       throw error;
     }
+    return { id, email: normalized, createdAt, tokenVersion: 1, lastCycleAt: null };
+  }
+
+  /**
+   * Creates a passwordless account for ephemeral demo visitors without spending scrypt CPU/RAM.
+   * The stored marker hash is rejected by `verifyPassword`, so password login is impossible.
+   */
+  createDemoAccount(email: string): Account {
+    const normalized = normalizeEmail(email);
+    if (!normalized) {
+      throw new AccountError("invalid_email", "Enter a valid email address.");
+    }
+    const id = `t${randomBytes(10).toString("hex")}`;
+    const createdAt = this.now().toISOString();
+    this.stmt("INSERT INTO accounts (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)").run(
+      id,
+      normalized,
+      "demo$disabled",
+      createdAt,
+    );
     return { id, email: normalized, createdAt, tokenVersion: 1, lastCycleAt: null };
   }
 
@@ -152,6 +183,10 @@ export class ControlStore {
     const deletePrefix = this.stmt("DELETE FROM kv WHERE key >= ? AND key < ?");
     deletePrefix.run(`grant:${id}:`, `grant:${id};`);
     deletePrefix.run(`token:${id}:`, `token:${id};`);
+    this.adminTokens.delete(id);
+    for (const key of this.personalTokens.keys()) {
+      if (key.startsWith(`${id}:`)) this.personalTokens.delete(key);
+    }
   }
 
   // --- per-tenant secrets -----------------------------------------------------
@@ -199,10 +234,10 @@ export class ControlStore {
 
   // --- sessions ---------------------------------------------------------------
 
-  createSession(accountId: string): { token: string; expiresAt: Date } {
+  createSession(accountId: string, ttlMs: number = SESSION_DAYS * 86_400_000): { token: string; expiresAt: Date } {
     const token = randomBytes(32).toString("base64url");
     const now = this.now();
-    const expiresAt = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
+    const expiresAt = new Date(now.getTime() + Math.max(1_000, ttlMs));
     this.stmt("INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
       sha256(token),
       accountId,
@@ -227,6 +262,26 @@ export class ControlStore {
   pruneSessions(): void {
     this.stmt("DELETE FROM sessions WHERE expires_at <= ?").run(this.now().toISOString());
     this.stmt("DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at <= ?").run(Math.floor(this.now().getTime() / 1000));
+  }
+
+  /** Reclaims freed pages and truncates the WAL file so `control.sqlite` stays compact on disk. */
+  compact(maxPages: number = 200): void {
+    try {
+      const pages = Math.max(1, Math.floor(maxPages));
+      this.db.exec(`PRAGMA incremental_vacuum(${pages}); PRAGMA wal_checkpoint(TRUNCATE);`);
+    } catch {
+      // Best-effort maintenance; never fail requests or scheduler ticks.
+    }
+  }
+
+  /** Checkpoints WAL and closes the control database cleanly on shutdown. */
+  close(): void {
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // Ignore checkpoint failures on shutdown.
+    }
+    this.db.close();
   }
 
   // --- KV (the OAuth provider's store) ----------------------------------------

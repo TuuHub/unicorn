@@ -1,0 +1,44 @@
+# Public per-visitor demo behind Caddy (automatic HTTPS).
+# Put UNICORN_DOMAIN and UNICORN_SECRET in a .env file next to this file, then:
+#   docker compose up -d --build
+services:
+  unicorn-demo:
+    build: ../..
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 768m
+    cpus: 1.0
+    environment:
+      UNICORN_DEMO: "1"
+      UNICORN_PUBLIC_URL: https://${UNICORN_DOMAIN}
+      UNICORN_SECRET: ${UNICORN_SECRET}
+      UNICORN_TRUST_PROXY: "1"
+      UNICORN_OPERATOR: ${UNICORN_OPERATOR:-TuuHub}
+      UNICORN_DEMO_TOKEN: ${UNICORN_DEMO_TOKEN:-unicorn-demo}
+      UNICORN_DEMO_TTL_HOURS: ${UNICORN_DEMO_TTL_HOURS:-24}
+      UNICORN_DEMO_MAX: ${UNICORN_DEMO_MAX:-500}
+      UNICORN_DEMO_PER_IP: ${UNICORN_DEMO_PER_IP:-12}
+    volumes:
+      - demo-data:/data
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      UNICORN_DOMAIN: ${UNICORN_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+volumes:
+  demo-data:
+  caddy-data:
