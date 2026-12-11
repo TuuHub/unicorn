@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/BrandMark";
-import { shortAgo } from "@/lib/date";
+import { WakeHooks } from "@/components/connect/WakeHooks";
+import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { usePanel } from "@/store/PanelProvider";
@@ -140,11 +141,24 @@ export default function ConnectPage() {
   const needsToken = Boolean(info?.bearerToken);
   const tokenSteps = client === "claude-code" || client === "gemini-cli" || client === "cursor" || client === "cherrystudio" || client === "mcp";
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
+  const zone = data?.meta.timezone ?? "Australia/Melbourne";
+  const demoExpiresAt = info?.demoExpiresAt ?? data?.meta.demoExpiresAt ?? null;
+  const expiryText = demoExpiresAt
+    ? `This demo copy expires ${formatIn(demoExpiresAt, zone, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (${relativeTime(demoExpiresAt, nowMs)}).`
+    : null;
   const recent = data?.activity.stats.clients7d ?? [];
   const idByName = new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId]));
 
   return (
-    <PageFrame title="Connect your AI" subtitle="Let Claude, ChatGPT, Gemini or any MCP app read your units" wide={false}>
+    <PageFrame
+      title="Connect your AI"
+      subtitle={
+        expiryText
+          ? `Let Claude, ChatGPT, Gemini or any MCP app read your demo copy · ${expiryText}`
+          : "Let Claude, ChatGPT, Gemini or any MCP app read your units"
+      }
+      wide={false}
+    >
       <section {...stylex.props(ui.card)} style={{ marginBottom: 28 }}>
         <div {...stylex.props(ui.cardHeadRow)}>
           <h2 {...stylex.props(ui.cardTitle)}>1. Pick your app</h2>
@@ -274,6 +288,24 @@ export default function ConnectPage() {
                 </div>
               ))}
             </>
+          ) : null}
+        </div>
+      </section>
+
+      <section id="wake" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
+        <div {...stylex.props(ui.cardHead)}>
+          <h2 {...stylex.props(ui.cardTitle)}>4. Wake it up (optional)</h2>
+          <p {...stylex.props(ui.cardSub)}>A note “For my agent” starts it right away.</p>
+        </div>
+        <div {...stylex.props(ui.cardBody)}>
+          {info ? (
+            info.demo ? (
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+                The demo doesn&apos;t call out to other services.
+              </p>
+            ) : (
+              <WakeHooks csrf={info.csrf} initial={info.hooks ?? []} nowMs={nowMs} />
+            )
           ) : null}
         </div>
       </section>

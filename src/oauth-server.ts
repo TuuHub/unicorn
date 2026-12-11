@@ -82,6 +82,9 @@ export interface OAuthProviderExtras<Env> {
   // CIMD needs workerd's global_fetch_strictly_public SSRF guard (ADR-0043); Node has no equivalent,
   // so the hosted server turns it off and clients register through DCR instead.
   clientIdMetadataDocuments?: boolean;
+  // Optional TTL in seconds for dynamically registered clients (e.g. demo copy lifetime, so
+  // temporary connector registrations expire cleanly from KV instead of accumulating forever).
+  clientRegistrationTTL?: number;
 }
 
 // The single-user identity every grant is issued to: unicorn has one operator, authenticated by
@@ -157,6 +160,7 @@ export function createOAuthProvider<Env extends OAuthServerEnv>(
     scopesSupported: [OAUTH_SCOPE],
     accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
     refreshTokenTTL: REFRESH_TOKEN_TTL_SECONDS,
+    ...(extras.clientRegistrationTTL !== undefined ? { clientRegistrationTTL: extras.clientRegistrationTTL } : {}),
     // Client ID Metadata Documents (MCP 2025-11-25 authorization): a client may use an https URL
     // as its client_id instead of registering. Needs the `global_fetch_strictly_public`
     // compatibility flag (wrangler.jsonc) so the metadata fetch can never reach a private address.
@@ -315,7 +319,8 @@ export async function handleAuthorize(request: Request, helpers: OAuthHelpers, u
     const client = await helpers.lookupClient(authRequest.clientId);
     const consent = describeConsent(client, authRequest);
     const { handle, headers } = await helpers.beginConsent(authRequest);
-    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle)), headers);
+    // Allow cross-origin 302 redirects from POST /authorize back to the OAuth client's callback URL.
+    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle), 200, { externalFormAction: true }), headers);
   }
 
   if (request.method === "POST") {

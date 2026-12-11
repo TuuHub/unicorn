@@ -22,6 +22,9 @@
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { readAllMemory } from "../../src/agent-memory";
 import { D1BriefStore } from "../../src/briefs";
 import { labelStructure } from "../../src/kernel/courses";
 import { D1ItemStore } from "../../src/kernel/d1-item-store";
@@ -33,7 +36,7 @@ import { createDoorMcpServer, type DoorDeps } from "../../src/mcp/door";
 import { D1DoorRepository } from "../../src/mcp/door-repository";
 import { D1SettingsRepository } from "../../src/settings";
 import { buildMixedDataset } from "../../tests/support/dataset";
-import { createTestDb } from "../../tests/support/sqlite-d1";
+import { applyMigrationFile, createTestDb, listMigrationFiles, wrapSqliteD1 } from "../../tests/support/sqlite-d1";
 
 export const CYCLE_1 = new Date("2026-03-10T00:00:00.000Z");
 export const CYCLE_2 = new Date("2026-03-12T00:00:00.000Z");
@@ -146,8 +149,74 @@ async function confirmSameCourse(db: D1Database): Promise<void> {
     .run();
 }
 
-export async function buildWorld(options: { profile?: Profile } = {}): Promise<World> {
-  const db = await createTestDb();
+export type WritableMemoryTarget = "user" | "notes" | "corrections";
+
+export interface MemorySeed {
+  /** Overrides or seeds raw content for each writable memory target after profile setup. */
+  raw?: Partial<Record<WritableMemoryTarget, string>>;
+  /** Appends extra §-separated entries onto existing target content after profile setup. */
+  append?: Partial<Record<WritableMemoryTarget, string[]>>;
+}
+
+export interface BuildWorldOptions {
+  profile?: Profile;
+  /** Optional on-disk SQLite path (creates fresh migrated DB at path). Omit for in-memory. */
+  dbPath?: string;
+  /** Optional memory overrides or extra entries (used by Step 2 two-session carryover & oracle arms). */
+  memorySeed?: MemorySeed;
+}
+
+export async function openMigratedFileDb(dbPath: string, fresh = true): Promise<{ db: D1Database; closeSqlite: () => void }> {
+  mkdirSync(path.dirname(dbPath), { recursive: true });
+  if (fresh) {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      if (existsSync(`${dbPath}${suffix}`)) rmSync(`${dbPath}${suffix}`);
+    }
+  }
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(dbPath);
+  if (fresh) {
+    for (const file of listMigrationFiles()) {
+      applyMigrationFile(sqlite, file);
+    }
+  }
+  return {
+    db: wrapSqliteD1(sqlite),
+    closeSqlite: () => sqlite.close(),
+  };
+}
+
+export async function readMemorySnapshotMap(db: D1Database): Promise<Record<WritableMemoryTarget, string[]>> {
+  const views = await readAllMemory(new D1MemoryStore(db, () => WORLD_NOW));
+  const out: Record<WritableMemoryTarget, string[]> = { user: [], notes: [], corrections: [] };
+  for (const view of views) {
+    if (view.target === "user" || view.target === "notes" || view.target === "corrections") {
+      out[view.target] = [...view.entries];
+    }
+  }
+  return out;
+}
+
+export async function readRawMemoryMap(db: D1Database): Promise<Record<WritableMemoryTarget, string>> {
+  const memory = new D1MemoryStore(db, () => WORLD_NOW);
+  const [user, notes, corrections] = await Promise.all([
+    memory.get("user"),
+    memory.get("notes"),
+    memory.get("corrections"),
+  ]);
+  return { user: user.content, notes: notes.content, corrections: corrections.content };
+}
+
+export async function buildWorld(options: BuildWorldOptions = {}): Promise<World> {
+  let db: D1Database;
+  let closeSqlite: (() => void) | undefined;
+  if (options.dbPath) {
+    const opened = await openMigratedFileDb(options.dbPath, true);
+    db = opened.db;
+    closeSqlite = opened.closeSqlite;
+  } else {
+    db = await createTestDb();
+  }
   const store = new D1ItemStore(db);
   const memory = new D1MemoryStore(db, () => WORLD_NOW);
   const briefs = new D1BriefStore(db, () => WORLD_NOW);
@@ -175,6 +244,28 @@ export async function buildWorld(options: { profile?: Profile } = {}): Promise<W
     // Ablation baseline: empty memory stores, briefs marked read (so the agent is tested without memory).
     const firstBriefs = await briefs.list();
     await briefs.markRead(firstBriefs.map((brief) => brief.id));
+  }
+
+  if (options.memorySeed?.raw) {
+    for (const target of ["user", "notes", "corrections"] as const) {
+      const value = options.memorySeed.raw[target];
+      if (value !== undefined) {
+        await memory.save(target, value);
+      }
+    }
+  }
+  if (options.memorySeed?.append) {
+    for (const target of ["user", "notes", "corrections"] as const) {
+      const entries = options.memorySeed.append[target];
+      if (!entries?.length) continue;
+      const existing = (await memory.get(target)).content;
+      const joined = target === "corrections"
+        ? [existing.trim(), ...entries.map((e) => `- [${WORLD_NOW.toISOString().slice(0, 10)}] ${e.replace(/^-\s*/, "").trim()}`)]
+            .filter(Boolean)
+            .join("\n")
+        : [existing.trim(), ...entries.map((e) => e.trim())].filter(Boolean).join("\n§\n");
+      await memory.save(target, joined);
+    }
   }
 
   let currentNow = WORLD_NOW;
@@ -213,6 +304,7 @@ export async function buildWorld(options: { profile?: Profile } = {}): Promise<W
     close: async () => {
       await session.client.close();
       await session.server.close();
+      closeSqlite?.();
     },
   };
   return world;

@@ -11,6 +11,7 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { AgentHooks, createWaker, handleAgentHooksPost } from "./agent-hooks";
 import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
@@ -75,7 +76,7 @@ import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePa
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
-import { handleWidgetsPost, resolveTerm } from "./panel-widgets";
+import { handleWidgetsPost, loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
 import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
@@ -86,6 +87,10 @@ export interface PanelRuntime {
   db: D1Database;
   // The public demo deployment (UNICORN_DEMO): seeded data, no setup checklist.
   demo?: boolean;
+  // ISO timestamp when this visitor's ephemeral demo copy expires (hosted demo mode only).
+  demoExpiresAt?: string | null;
+  // Non-secret public display handle for the demo session (never a cookie or auth token).
+  demoSessionId?: string | null;
   adminToken: string; // CSRF key, as on /settings
   memory: MemoryStore;
   activity: ActivityLog;
@@ -164,7 +169,23 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
         ),
       );
     }
-    if (path === "/panel/notes") return handleNotesPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
+    if (path === "/panel/notes") {
+      const now = runtime.now ?? (() => new Date());
+      const waker = runtime.demo ? undefined : createWaker({ db: runtime.db, adminToken: runtime.adminToken, now, mcpUrl: runtime.doorUrl, panelUrl: url.origin, background: runtime.waitUntil });
+      const pad = await loadWidgetState(runtime.db);
+      const scratchpad = {
+        text: pad.notes,
+        updatedAt: pad.notesUpdatedAt,
+        // Re-read before writing, so a term or option saved meanwhile is kept.
+        clear: async () => saveWidgetState(runtime.db, { ...(await loadWidgetState(runtime.db)), notes: "", notesUpdatedAt: null }, now()),
+      };
+      return handleNotesPost(runtime.db, form, now(), waker, scratchpad);
+    }
+    if (path === "/panel/agent-hooks") {
+      // The public demo never calls out to an address a visitor typed.
+      if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
+      return handleAgentHooksPost(new AgentHooks(runtime.db, runtime.adminToken, runtime.now), form, { mcpUrl: runtime.doorUrl, panelUrl: url.origin });
+    }
     if (path === "/panel/timetable") {
       return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
     }
@@ -893,8 +914,14 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
         <div class="card-body">${content}</div>
       </section>`;
 
+  const expiryNote =
+    runtime.demo && runtime.demoExpiresAt
+      ? `<p class="notice" role="status">This demo copy expires ${escapeHtml(formatIn(runtime.demoExpiresAt, safeZone(runtime.timezone), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} (${escapeHtml(relative(runtime.demoExpiresAt, runtime.now ? runtime.now() : new Date()))}). After that, open the demo again and reconnect.</p>`
+      : "";
+
   const body = `
     ${revoked ? `<p class="notice" role="status">App disconnected.</p>` : ""}
+    ${expiryNote}
     <section class="card address">
       <div class="card-head row">
         <div><h2>Your unicorn address</h2><p class="card-sub">Add it as a custom MCP connector. The app opens a sign-in pop-up; no token needed.</p></div>

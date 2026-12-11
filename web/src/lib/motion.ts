@@ -1,4 +1,4 @@
-// Shared Linear-grade spring & easing presets adhering strictly to docs/DESIGN.md (<300ms).
+// Shared Linear-grade spring & easing presets adhering strictly to DESIGN.md in unicorn-internal (<300ms).
 
 export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
 

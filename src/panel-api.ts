@@ -15,6 +15,7 @@ import type { ChannelId } from "./notify/channels";
 import type { PanelRuntime } from "./panel";
 import { type BoardSlot, loadBoard, WIDGETS } from "./panel-board";
 import { loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
+import { AgentHooks, type HookSummary } from "./agent-hooks";
 import { loadNotebookForPanel } from "./notebook";
 import { loadTimetable, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
@@ -436,11 +437,14 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     loadWidgetState(runtime.db),
     loadTimetable(runtime.db),
   ]);
-  const notebook = await loadNotebookForPanel(
-    runtime.db,
-    { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt, clear: () => saveWidgetState(runtime.db, { ...widgetState, notes: "", notesUpdatedAt: null }, now) },
-    () => now,
-  );
+  const [notebook, wakeTargets] = await Promise.all([
+    loadNotebookForPanel(
+      runtime.db,
+      { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt },
+      () => now,
+    ),
+    new AgentHooks(runtime.db, runtime.adminToken).enabledNames().catch((): string[] => []),
+  ]);
   const termView = await resolveTerm(runtime.db, widgetState, timetable, zone, now, courses.find((course) => course.term)?.term ?? null);
 
   const termCodes = new Set(courses.map((c) => c.code));
@@ -540,6 +544,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       gradeScale: runtime.gradeScale,
       gradeScaleName: GRADE_SCALES[runtime.gradeScale]?.name ?? runtime.gradeScale,
       demo: Boolean(runtime.demo),
+      demoExpiresAt: runtime.demoExpiresAt ?? null,
+      demoSessionId: runtime.demoSessionId ?? null,
       hosted: Boolean(runtime.hosted),
       csrf,
       schedulerRunning: runtime.schedulerRunning,
@@ -563,6 +569,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       timetable: timetableView(timetable, now),
       notebook: {
         openForAgent: notebook.openForAgent,
+        wakeTargets,
+        privateNote: notebook.privateNote,
         notes: notebook.notes.map((note) => ({
           ...note,
           authorId: note.author === "you" ? "unicorn" : clientMark(note.author).id,
@@ -706,7 +714,9 @@ export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Pr
       bearerLabel: runtime.bearerLabel,
       hosted: runtime.hosted,
       demo: Boolean(runtime.demo),
+      demoExpiresAt: runtime.demoExpiresAt ?? null,
       origin: url.origin,
+      hooks: await new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
       grants: runtime.grants.map((g) => ({
         id: g.id,
         clientId: g.clientId,

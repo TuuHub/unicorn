@@ -57,6 +57,10 @@ export interface Env {
   // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
   // (src/demo/seed.ts) once a day so its dates always read as now.
   UNICORN_DEMO?: string;
+  // Optional ISO timestamp when a per-visitor demo copy expires (set by server/tenants.ts).
+  DEMO_EXPIRES_AT?: string;
+  // Optional non-secret 8-hex public reference handle shown in the demo UI footer.
+  DEMO_SESSION_ID?: string;
   // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
   ASSETS?: Fetcher;
 }

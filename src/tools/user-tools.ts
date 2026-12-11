@@ -72,9 +72,10 @@ const FORBIDDEN_KEYWORDS = new Set([
   "recursive",
 ]);
 
-// Function calls that reach outside plain SQL even when not used as a
-// FROM/JOIN target (e.g. `SELECT load_extension('x')` in the select list).
-const FORBIDDEN_FUNCTIONS = new Set(["load_extension"]);
+// Function calls that reach outside plain SQL or can allocate unbounded memory
+// even when not used as a FROM/JOIN target (e.g. `SELECT load_extension('x')`
+// or `SELECT zeroblob(1000000000)` in the select list).
+const FORBIDDEN_FUNCTIONS = new Set(["load_extension", "zeroblob", "randomblob"]);
 
 export type UserToolParamType = "string" | "number" | "integer" | "boolean";
 

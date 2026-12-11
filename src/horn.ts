@@ -225,7 +225,7 @@ void main() {
 }
 `;
 
-export const HORN_SCRIPT = `<script>var FRAG = ${JSON.stringify(FRAG)};\n(function () {
+export const HORN_SCRIPT = `<script data-cfasync="false">var FRAG = ${JSON.stringify(FRAG)};\n(function () {
   var art = document.querySelector("[data-horn]");
   var root = art && art.closest(".door");
   var view = root && root.querySelector(".door-field");

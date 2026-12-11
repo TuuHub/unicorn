@@ -357,6 +357,44 @@ const s = stylex.create({
     backgroundColor: colors.control,
     color: colors.fg,
   },
+  demoFootMeta: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 6,
+    paddingTop: 8,
+    paddingLeft: 10,
+    paddingRight: 10,
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+    fontSize: 11.5,
+    color: colors.faint,
+  },
+  demoSidBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    fontFamily: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace',
+    fontSize: 11.5,
+    fontVariantNumeric: "tabular-nums",
+    cursor: "pointer",
+  },
+  demoPrivacyLink: {
+    color: {
+      default: colors.faint,
+      ":hover": colors.fg,
+    },
+    textDecoration: "none",
+    fontSize: 11.5,
+  },
   canvas: {
     minWidth: 0,
     display: "flex",
@@ -493,6 +531,28 @@ interface NavDef {
 function SyncStatus() {
   const { data, syncing } = usePanel();
   if (!data) return null;
+  if (data.meta.demo) {
+    const exp = data.meta.demoExpiresAt;
+    const nowMs = Date.parse(data.meta.now);
+    const diffMs = exp ? Date.parse(exp) - nowMs : null;
+    const label =
+      diffMs === null || Number.isNaN(diffMs)
+        ? "Demo workspace"
+        : diffMs <= 0
+          ? "Demo expired"
+          : diffMs >= 2 * 3_600_000
+            ? `Demo · ${Math.round(diffMs / 3_600_000)}h left`
+            : diffMs >= 2 * 60_000
+              ? `Demo · ${Math.round(diffMs / 60_000)}m left`
+              : "Demo · expires soon";
+    const tone = diffMs !== null && diffMs <= 2 * 3_600_000 ? s.syncIdle : s.syncOk;
+    return (
+      <Link href="/panel/connect/" title="Isolated demo copy with sample data" {...stylex.props(s.footLink)}>
+        <span aria-hidden {...stylex.props(s.syncDot, tone)} />
+        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+      </Link>
+    );
+  }
   const { lastCycle, schedulerRunning, now } = data.meta;
   const nowMs = Date.parse(now);
   const failed = Object.entries(lastCycle.byPlugin).find(([, v]) => v.lastError);
@@ -520,6 +580,42 @@ function SyncStatus() {
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
       {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 12, opacity: 0.8 }}>Hourly off</span> : null}
     </Link>
+  );
+}
+
+function DemoFootMeta() {
+  const { data } = usePanel();
+  const [copied, setCopied] = React.useState(false);
+  if (!data?.meta.demo) return null;
+  const sid = data.meta.demoSessionId;
+  const onCopy = () => {
+    if (!sid || typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(sid).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      },
+      () => {},
+    );
+  };
+  return (
+    <div {...stylex.props(s.demoFootMeta)}>
+      {sid ? (
+        <button
+          type="button"
+          onClick={onCopy}
+          title="Public session reference (non-secret; click to copy)"
+          {...stylex.props(s.demoSidBtn)}
+        >
+          <span>{copied ? "Copied" : `Session ${sid}`}</span>
+        </button>
+      ) : (
+        <span>Demo copy</span>
+      )}
+      <a href="/privacy" target="_blank" rel="noopener noreferrer" {...stylex.props(s.demoPrivacyLink)}>
+        Privacy
+      </a>
+    </div>
   );
 }
 
@@ -676,6 +772,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
                 <span>Sign out</span>
               </button>
             </form>
+            <DemoFootMeta />
           </div>
         </aside>
 

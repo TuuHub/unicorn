@@ -2,7 +2,7 @@
 // and the hosted server's sign-in. Plain HTML+CSS strings by design (ADR-0026): zero framework,
 // zero client state, nothing loaded from anywhere else.
 //
-// The look is unicorn's own "Pearl & Ink" system (docs/DESIGN.md): pearl neutrals, ink controls,
+// The look is unicorn's own "Pearl & Ink" system (DESIGN.md in unicorn-internal): pearl neutrals, ink controls,
 // colour reserved for meaning. Source hues stay the landing page's spectrum; the sign-in keeps
 // its hero horn.
 
@@ -47,7 +47,7 @@ const SITE = "https://unicorn.tuuhub.com";
 const DOCS = `${SITE}/docs/unicorn`;
 const GITHUB = "https://github.com/TuuHub/unicorn";
 // The sign-in footer says whether this Worker is healthy (public /health) and where agents connect.
-const DOOR_STATUS_SCRIPT = `<script>(function () {
+const DOOR_STATUS_SCRIPT = `<script data-cfasync="false">(function () {
   var el = document.querySelector("[data-door-status]"); if (!el) return;
   fetch("/health", { headers: { accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (h) {
     var ok = h.status === "ready";
@@ -113,7 +113,7 @@ export interface PageOptions {
 }
 
 const CSS = `
-/* unicorn's design system, "Pearl & Ink" (docs/DESIGN.md). Cool pearl neutrals, ink for every
+/* unicorn's design system, "Pearl & Ink" (DESIGN.md in unicorn-internal). Cool pearl neutrals, ink for every
    primary control, and colour only where it means something: opal for "changed", flare for
    overdue or failed, lamp for due soon, moss for done. The horn gradient is the brand mark and
    nothing else. */
@@ -535,7 +535,7 @@ function head(title: string, includePanelCss = false): string {
 
 export function renderPage(options: PageOptions): string {
   const layout = options.layout ?? "app";
-  const authBroadcastScript = `<script>
+  const authBroadcastScript = `<script data-cfasync="false">
     (function () {
       var k = "unicorn:auth-epoch";
       document.addEventListener("submit", function (e) {
@@ -663,8 +663,15 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
 }
 
 // `allow` widens the policy for one page: Notifications needs fetch() and a service worker
-// from its own origin to subscribe the browser to Web Push (ADR-0055).
-export function htmlResponse(body: string, status = 200, allow: { connectSelf?: boolean; workerSelf?: boolean } = {}): Response {
+// from its own origin to subscribe the browser to Web Push (ADR-0055); OAuth /authorize omits
+// `form-action 'self'` because Chromium enforces `form-action` on 302 redirects after POSTing
+// Approve/Deny back to the client's cross-origin callback URL (claude.ai, chatgpt.com, loopback,
+// or native app schemes).
+export function htmlResponse(
+  body: string,
+  status = 200,
+  allow: { connectSelf?: boolean; workerSelf?: boolean; externalFormAction?: boolean } = {},
+): Response {
   return new Response(body, {
     status,
     headers: {
@@ -673,7 +680,9 @@ export function htmlResponse(body: string, status = 200, allow: { connectSelf?: 
       // enhancement (copy buttons, timezone auto-detect) is the only script on
       // any page, and CSS-var theming needs style-src unsafe-inline too.
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" +
+        (allow.externalFormAction ? "" : "; form-action 'self'") +
+        "; base-uri 'none'; frame-ancestors 'none'" +
         (allow.connectSelf ? "; connect-src 'self'" : "") +
         (allow.workerSelf ? "; worker-src 'self'" : ""),
       // "same-origin", not "no-referrer": since Chrome 85 the Origin header on

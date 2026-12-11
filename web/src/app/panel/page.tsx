@@ -897,6 +897,12 @@ export default function OverviewPage() {
         ) : overdue.length === 0 ? (
           <span {...stylex.props(s.chip, s.chipQuiet)}>Nothing due in the next 14 days</span>
         ) : null}
+        {data.meta.demo ? (
+          <Link href="/panel/connect/" {...stylex.props(s.chip)}>
+            Connect your agent and ask what&apos;s due this week
+            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
+          </Link>
+        ) : null}
       </span>
     </div>
   );

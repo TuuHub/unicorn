@@ -3,7 +3,7 @@
 import React, { useRef, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { ArrowRight, ArrowUp, Bot } from "lucide-react";
+import { ArrowRight, ArrowUp, Bot, Lock } from "lucide-react";
 import { NoteMeta, noteHeading } from "@/components/notes/note-kit";
 import { useNow } from "@/lib/use-now";
 import { useFit, type Fit } from "@/lib/widget-fit";
@@ -107,6 +107,7 @@ const s = stylex.create({
     outlineOffset: -2,
   },
   rowTitle: { fontSize: 13, fontWeight: 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, lineHeight: "16px", color: colors.muted },
   empty: { margin: 0, paddingTop: 6, paddingBottom: 6, fontSize: 13, lineHeight: "19px", color: colors.muted },
   error: { margin: 0, fontSize: 12, color: colors.dangerText },
 });
@@ -124,6 +125,8 @@ export function NotesWidget({ title }: { title: string }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const notes: Note[] = (data?.overview.notebook?.notes ?? []).filter((note) => !note.archivedAt);
+  // The old private scratchpad, until the student moves or deletes it on the Notes page.
+  const hasPrivate = Boolean(data?.overview.notebook?.privateNote);
   const open = data?.overview.notebook?.openForAgent ?? 0;
   const fit = useFit();
 
@@ -143,7 +146,7 @@ export function NotesWidget({ title }: { title: string }) {
     input.current?.focus();
   };
 
-  const meta = open ? `${open} waiting for your agent` : notes.length ? `${notes.length} note${notes.length === 1 ? "" : "s"}` : null;
+  const meta = open ? `${open} waiting` : null;
 
   return (
     <>
@@ -171,7 +174,7 @@ export function NotesWidget({ title }: { title: string }) {
             value={draft}
             rows={1}
             maxLength={20_000}
-            placeholder={forAgent ? "Ask your agent to do something…" : "Jot something down…"}
+            placeholder={forAgent ? "Ask your agent…" : "Jot something…"}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -185,7 +188,7 @@ export function NotesWidget({ title }: { title: string }) {
             <button
               type="button"
               aria-pressed={forAgent}
-              title="Your agent sees it the next time it connects, does it, and replies here"
+              title="Your agent does it and replies under the note"
               onClick={() => setForAgent((v) => !v)}
               {...stylex.props(s.toggle, forAgent && s.toggleOn)}
             >
@@ -203,9 +206,18 @@ export function NotesWidget({ title }: { title: string }) {
             {error}
           </p>
         ) : null}
-        {notes.length ? (
+        {notes.length || hasPrivate ? (
           <div {...stylex.props(s.list)}>
-            {notes.slice(0, SHOWN[fit]).map((note) => (
+            {hasPrivate ? (
+              <Link href="/panel/notes/?id=private" {...stylex.props(s.row)}>
+                <span {...stylex.props(s.rowTitle)}>Private note</span>
+                <span {...stylex.props(s.privateMeta)}>
+                  <Lock size={11} strokeWidth={1.8} aria-hidden="true" />
+                  Only you
+                </span>
+              </Link>
+            ) : null}
+            {notes.slice(0, SHOWN[fit] - (hasPrivate ? 1 : 0)).map((note) => (
               <Link key={note.id} href={`/panel/notes/?id=${note.id}`} {...stylex.props(s.row)}>
                 <span {...stylex.props(s.rowTitle)}>{noteHeading(note)}</span>
                 <NoteMeta note={note} nowMs={now.getTime()} />
@@ -213,7 +225,7 @@ export function NotesWidget({ title }: { title: string }) {
             ))}
           </div>
         ) : (
-          <p {...stylex.props(s.empty)}>A room number, a question for your tutor, or something for your agent to do. Your agent can read and add to these too.</p>
+          <p {...stylex.props(s.empty)}>No notes yet.</p>
         )}
       </div>
     </>

@@ -1,0 +1,7 @@
+{$UNICORN_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy unicorn-demo:8787
+}

@@ -45,14 +45,41 @@ describe("notebook store (ADR-0061)", () => {
     expect((await book.append(note.id, "Chapter 4 too", "Claude")).body).toBe("Reading list\n\nChapter 4 too\n\n— Claude, 2026-09-26");
   });
 
-  it("turns the old single scratchpad into the first note, once", async () => {
+  it("keeps the old private scratchpad private until the student moves it", async () => {
+    const db = await createTestDb();
+    const pad = { text: "my private pad", updatedAt: "2026-09-01T00:00:00.000Z" };
+    const clear = vi.fn(async () => {
+      pad.text = "";
+      pad.updatedAt = "";
+    });
+    // Loading the panel, even with an empty notebook, never moves it.
+    const first = await loadNotebookForPanel(db, pad, () => NOW);
+    expect(first.notes).toEqual([]);
+    expect(first.privateNote).toEqual({ text: "my private pad", updatedAt: "2026-09-01T00:00:00.000Z" });
+    expect(clear).not.toHaveBeenCalled();
+    expect(await new D1Notebook(db).list({ query: "private" })).toEqual([]);
+
+    const post = async (fields: Record<string, string>) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.set(k, v);
+      return (await handleNotesPost(db, form, NOW, undefined, { ...pad, clear })).json() as Promise<{ ok: boolean; note?: { body: string; updatedAt: string; author: string }; error?: string }>;
+    };
+    // The student moves it: it becomes a note of theirs, with its date, and the pad is cleared.
+    const moved = await post({ action: "share-private" });
+    expect(moved).toMatchObject({ ok: true, note: { body: "my private pad", updatedAt: "2026-09-01T00:00:00.000Z", author: "you" } });
+    expect(clear).toHaveBeenCalledOnce();
+    expect((await loadNotebookForPanel(db, pad, () => NOW)).privateNote).toBeNull();
+    expect(await post({ action: "share-private" })).toMatchObject({ ok: false });
+  });
+
+  it("deleting the private scratchpad clears it", async () => {
     const db = await createTestDb();
     const clear = vi.fn().mockResolvedValue(undefined);
-    const first = await loadNotebookForPanel(db, { text: "old pad", updatedAt: "2026-09-01T00:00:00.000Z", clear }, () => NOW);
-    expect(first.notes.map((n) => [n.body, n.updatedAt])).toEqual([["old pad", "2026-09-01T00:00:00.000Z"]]);
+    const form = new FormData();
+    form.set("action", "delete-private");
+    expect(await (await handleNotesPost(db, form, NOW, undefined, { text: "pad", updatedAt: null, clear })).json()).toEqual({ ok: true });
     expect(clear).toHaveBeenCalledOnce();
-    const again = await loadNotebookForPanel(db, { text: "old pad", updatedAt: null, clear }, () => NOW);
-    expect(again.notes).toHaveLength(1);
+    expect(await new D1Notebook(db).list()).toEqual([]);
   });
 
   it("the panel creates, edits, asks the agent and deletes", async () => {
@@ -98,6 +125,21 @@ describe("door notebook / write_note", () => {
     return client;
   }
   const text = (result: Awaited<ReturnType<Client["callTool"]>>) => (result.content as Array<{ text: string }>)[0]!.text;
+
+  it("an agent never sees the private scratchpad", async () => {
+    const db = await createTestDb();
+    await db
+      .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('overview_widgets', ?, ?)")
+      .bind(JSON.stringify({ notes: "my private pad", notesUpdatedAt: NOW.toISOString() }), NOW.toISOString())
+      .run();
+    await new D1Notebook(db, () => NOW).create({ body: "shared one" });
+    const client = await connect(db);
+    const list = await client.callTool({ name: "notebook", arguments: {} });
+    expect(JSON.stringify(list)).toContain("shared one");
+    expect(JSON.stringify(list)).not.toContain("my private pad");
+    const search = await client.callTool({ name: "notebook", arguments: { query: "private" } });
+    expect(JSON.stringify(search)).not.toContain("my private pad");
+  });
 
   it("tells a new session about the student's open messages", async () => {
     const db = await createTestDb();

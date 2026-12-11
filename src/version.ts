@@ -1,4 +1,4 @@
-// unicorn's versions (ADR-0059, docs/RELEASING.md).
+// unicorn's versions (ADR-0059, RELEASING.md in unicorn-internal).
 //
 // One product version, the "version" in package.json. It is what npm publishes as
 // @tuuhub/unicorn, what the v* tag names, and what the Worker, the Node server and the panel
@@ -20,7 +20,7 @@ export const MEMORY_VERSION = "5.2";
 /** The D1 schema: the number of the newest file in migrations/. tests/version.test.ts keeps it in
  * step, so a PR that adds a migration bumps it. A Worker newer than its database needs
  * `wrangler d1 migrations apply` (or `unicorn setup`). */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 export interface VersionInfo {
   version: string;

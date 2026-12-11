@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 
@@ -95,7 +95,14 @@ function mergeVary(existing: string | string[] | undefined, value: string): stri
   return `${current}, ${value}`;
 }
 
-export function toRequest(req: IncomingMessage, publicUrl: string): Request {
+export class PayloadTooLargeError extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`Request body exceeds ${maxBytes} bytes.`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+export function toRequest(req: IncomingMessage, publicUrl: string, maxBodyBytes?: number): Request {
   const url = new URL(req.url ?? "/", publicUrl);
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
@@ -105,10 +112,36 @@ export function toRequest(req: IncomingMessage, publicUrl: string): Request {
   }
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
+  if (hasBody && maxBodyBytes !== undefined) {
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > maxBodyBytes) {
+      throw new PayloadTooLargeError(maxBodyBytes);
+    }
+  }
+  let bodyStream: ReadableStream | undefined;
+  if (hasBody) {
+    if (maxBodyBytes !== undefined) {
+      let seen = 0;
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          seen += chunk.byteLength;
+          if (seen > maxBodyBytes) {
+            callback(new PayloadTooLargeError(maxBodyBytes));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+      req.pipe(limiter);
+      bodyStream = Readable.toWeb(limiter) as unknown as ReadableStream;
+    } else {
+      bodyStream = Readable.toWeb(req) as unknown as ReadableStream;
+    }
+  }
   return new Request(url, {
     method,
     headers,
-    body: hasBody ? (Readable.toWeb(req) as unknown as ReadableStream) : undefined,
+    body: bodyStream,
     // Required by Node's fetch implementation whenever the body is a stream.
     ...(hasBody ? { duplex: "half" } : {}),
   } as RequestInit);
@@ -215,9 +248,17 @@ export async function sendResponse(
   }
 }
 
-/** The client IP for rate limiting: the first X-Forwarded-For hop when behind a trusted proxy. */
+/**
+ * The client IP for rate limiting when behind a trusted proxy.
+ * Prefers `CF-Connecting-IP` (Cloudflare's verified visitor IP; behind Cloudflare, X-Forwarded-For
+ * from Caddy/Traefik otherwise lists a Cloudflare edge IP) and falls back to the first hop of
+ * `X-Forwarded-For`, then the socket peer address.
+ */
 export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
+    const cf = req.headers["cf-connecting-ip"];
+    const cfIp = (Array.isArray(cf) ? cf[0] : cf)?.trim();
+    if (cfIp) return cfIp;
     const forwarded = req.headers["x-forwarded-for"];
     const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
     if (first) return first;
