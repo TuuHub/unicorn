@@ -15,7 +15,7 @@ import { MEMORY_TARGETS, MemoryOperationError, type MemoryTarget, trackMemoryWri
 import type { ActivityLog } from "./activity";
 import type { MemoryStore } from "./memory";
 
-export type CandidateKind = "deadline.hide" | "deadline.done" | "plan.rhythm" | "agent";
+export type CandidateKind = "deadline.hide" | "deadline.done" | "plan.rhythm" | "agent" | "import";
 export type CandidateStatus = "pending" | "accepted" | "rejected";
 
 export interface DeadlineRule {
@@ -24,14 +24,31 @@ export interface DeadlineRule {
   example: string;
 }
 
+export interface ImportMeta {
+  batch: string;
+  source: string;
+  kind: string;
+  course: string | null;
+  date: string | null;
+  expires: string | null;
+  confidence: "stated" | "inferred";
+  issues: Array<{ code: string; level: "block" | "warn" | "info"; message: string }>;
+  selected: boolean;
+  duplicateOf: string | null;
+}
+
 export interface MemoryCandidate {
   id: string;
+  /** Set on an accepted import that went to NOTES because its own store was full. */
+  movedTo?: MemoryTarget;
   ruleKey: string;
   kind: CandidateKind;
   target: MemoryTarget;
   content: string;
   evidences: string[];
   rule: DeadlineRule | null;
+  /** kind "import" only: what the onboarding import knows about the entry (ADR-0060). */
+  imported: ImportMeta | null;
   count: number;
   status: CandidateStatus;
   proposedBy: string;
@@ -41,7 +58,7 @@ export interface MemoryCandidate {
   decidedAt: string | null;
 }
 
-interface CandidateRow {
+export interface CandidateRow {
   id: string;
   rule_key: string;
   kind: string;
@@ -75,7 +92,7 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   }
 }
 
-function toCandidate(row: CandidateRow): MemoryCandidate {
+export function toCandidate(row: CandidateRow): MemoryCandidate {
   return {
     id: row.id,
     ruleKey: row.rule_key,
@@ -83,7 +100,8 @@ function toCandidate(row: CandidateRow): MemoryCandidate {
     target: row.target as MemoryTarget,
     content: row.content,
     evidences: parseJson<string[]>(row.evidence_json, []),
-    rule: parseJson<DeadlineRule | null>(row.rule_json, null),
+    rule: row.kind === "import" ? null : parseJson<DeadlineRule | null>(row.rule_json, null),
+    imported: row.kind === "import" ? parseJson<ImportMeta | null>(row.rule_json, null) : null,
     count: Number(row.count),
     status: row.status as CandidateStatus,
     proposedBy: row.proposed_by,
@@ -123,9 +141,10 @@ export function ruleMatches(rule: DeadlineRule, item: { title?: string | null; c
 
 export async function listCandidates(db: D1Database, status?: CandidateStatus): Promise<MemoryCandidate[]> {
   try {
+    // Onboarding imports have their own review list (listImports); habits are this list.
     const stmt = status
-      ? db.prepare("SELECT * FROM memory_candidates WHERE status = ? ORDER BY updated_at DESC LIMIT 50").bind(status)
-      : db.prepare("SELECT * FROM memory_candidates ORDER BY updated_at DESC LIMIT 200");
+      ? db.prepare("SELECT * FROM memory_candidates WHERE status = ? AND kind <> 'import' ORDER BY updated_at DESC LIMIT 50").bind(status)
+      : db.prepare("SELECT * FROM memory_candidates WHERE kind <> 'import' ORDER BY updated_at DESC LIMIT 200");
     const { results } = await stmt.all<CandidateRow>();
     return results.map(toCandidate);
   } catch {
@@ -233,7 +252,7 @@ export async function proposeCandidate(db: D1Database, input: ProposeInput, now:
 }
 
 /** Whether the memory entry an accepted suggestion wrote (or what replaced it) is still there. */
-async function habitIsLive(db: D1Database, row: CandidateRow): Promise<boolean> {
+export async function habitIsLive(db: D1Database, row: CandidateRow): Promise<boolean> {
   let id: string | null = row.memory_id;
   for (let hops = 0; id && hops < 10; hops += 1) {
     const item: { deleted_at: string | null; superseded_by: string | null } | null = await db
@@ -480,6 +499,7 @@ export async function decideCandidate(
   decision: "accept" | "reject",
   now: Date,
   edited?: string,
+  options: { target?: MemoryTarget } = {},
 ): Promise<MemoryCandidate> {
   const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
   if (!row) throw new CandidateError("not_found", "That suggestion is gone.");
@@ -498,29 +518,43 @@ export async function decideCandidate(
     await activity?.record({ kind: "action", name: "suggestion.reject", status: "ok", via: "panel", detail: { id, kind: candidate.kind, content: candidate.content } }).catch(() => undefined);
     return { ...candidate, status: "rejected", decidedAt: at };
   }
-  const content = (edited ?? "").trim() || candidate.content;
-  const target = MEMORY_TARGETS[candidate.target] ? candidate.target : "notes";
+  const imported = candidate.kind === "import" ? candidate.imported : null;
+  let content = (edited ?? "").trim() || candidate.content;
+  const wanted = options.target && options.target !== "term" ? options.target : candidate.target;
+  let target: MemoryTarget = MEMORY_TARGETS[wanted] && wanted !== "term" ? wanted : "notes";
+  // A rule is said on a day; keep that day as the CORRECTIONS date prefix instead of today's.
+  if (imported && target === "corrections" && imported.date && !/^- \[\d{4}-\d{2}-\d{2}\]/.test(content)) content = `- [${imported.date}] ${content}`;
+  if (imported && target !== "corrections") content = content.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, "");
   const agent = candidate.proposedBy !== "unicorn";
   const writer = {
     author: agent ? ("agent" as const) : ("unicorn" as const),
     actor: agent ? candidate.proposedBy : null,
-    via: "suggestion",
-    reason: `You accepted a habit noticed from ${candidate.count} of your actions`,
+    via: imported ? "import" : "suggestion",
+    reason: imported ? `You kept this from what ${candidate.proposedBy} knew about you` : `You accepted a habit noticed from ${candidate.count} of your actions`,
   };
+  const meta = imported ? { ...(imported.course ? { course: imported.course } : {}), ...(imported.expires ? { expires: imported.expires } : {}) } : {};
   let memoryId: string | null;
+  let movedTo: MemoryTarget | null = null;
   try {
-    const add = (evidences: string[]) =>
-      trackMemoryWrite(memory, activity, target, { actor: writer.actor, via: "panel" }, () =>
-        writeMemory(memory, target, [{ action: "add", content, ...(evidences.length ? { evidences } : {}) }], { now, writer }),
+    const add = (into: MemoryTarget, evidences: string[]) =>
+      trackMemoryWrite(memory, activity, into, { actor: writer.actor, via: "panel" }, () =>
+        writeMemory(memory, into, [{ action: "add", content: into === "corrections" ? content : content.replace(/^- \[\d{4}-\d{2}-\d{2}\]\s*/, ""), ...meta, ...(evidences.length ? { evidences } : {}) }], { now, writer }),
       );
     let result;
     try {
-      result = await add(candidate.evidences);
+      result = await add(target, candidate.evidences);
     } catch (error) {
       // A source that no longer resolves (the item was removed, or an agent mistyped it) is no
       // reason to refuse the student's yes: keep the sentence without that link.
-      if (!(error instanceof MemoryOperationError && error.code === "invalid" && candidate.evidences.length)) throw error;
-      result = await add([]);
+      if (error instanceof MemoryOperationError && error.code === "invalid" && candidate.evidences.length) result = await add(target, []);
+      // An import fills an empty memory in one go, so the profile or rules can run out of room
+      // part-way. NOTES holds 200 entries: keep the fact there rather than refuse the student's
+      // yes, and say where it went.
+      else if (imported && error instanceof MemoryOperationError && error.code === "over_limit" && target !== "notes") {
+        result = await add("notes", []);
+        movedTo = "notes";
+        target = "notes";
+      } else throw error;
     }
     memoryId = result.touched[result.touched.length - 1] ?? null;
   } catch (error) {
@@ -540,10 +574,10 @@ export async function decideCandidate(
     memoryId = existing;
   }
   await db
-    .prepare("UPDATE memory_candidates SET status = 'accepted', content = ?, memory_id = ?, decided_at = ?, updated_at = ? WHERE id = ?")
-    .bind(content, memoryId, at, at, id)
+    .prepare("UPDATE memory_candidates SET status = 'accepted', content = ?, target = ?, memory_id = ?, decided_at = ?, updated_at = ? WHERE id = ?")
+    .bind(content, target, memoryId, at, at, id)
     .run();
-  return { ...candidate, content, status: "accepted", memoryId, decidedAt: at };
+  return { ...candidate, content, target, status: "accepted", memoryId, decidedAt: at, ...(movedTo ? { movedTo } : {}) };
 }
 
 /** Takes back a "Not true": the suggestion waits for an answer again. Only a refusal can be reopened. */

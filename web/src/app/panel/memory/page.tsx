@@ -10,6 +10,7 @@ import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Suggestions } from "@/components/Suggestions";
+import { MemoryImport } from "@/components/MemoryImport";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -1178,6 +1179,7 @@ export default function MemoryPage() {
         ) : null}
       </div>
 
+      {searchHits === null ? <MemoryImport entryCount={entryCount} /> : null}
       {searchHits === null ? <Suggestions items={data.suggestions ?? []} /> : null}
 
       {searchHits !== null ? (

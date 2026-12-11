@@ -76,7 +76,7 @@ Web, desktop, and mobile AI clients (claude.ai, Claude Desktop, Claude Mobile, C
 Each new MCP session opens briefed with your context and rules:
 
 1. **`initialize`:** The server returns `prompts/SOUL.md` (role, tone, session-start checklist, memory rules, live-vs-memory routing, untrusted-body defense) followed by a timestamped snapshot of all four memory stores (`user`, `notes`, `term`, `corrections`) plus any recent Sticky Undo rejections.
-2. **Brief intake:** `SOUL.md` directs the client to call `get_briefs` at session start (and `get_memory` if a client drops MCP `instructions`). On a cold start, the kernel's `term` brief instructs the agent to run the `onboard` playbook (summarising active Units and asking at most four setup questions).
+2. **Brief intake:** `SOUL.md` directs the client to call `get_briefs` at session start (and `get_memory` if a client drops MCP `instructions`). On a cold start, the kernel's `term` brief instructs the agent to run the `onboard` playbook: it answers eight questions from its own memory of the user, summarises active Units, asks at most four questions for the gaps, and sends everything through `import_memory` for the student to check on the panel's Memory page (ADR-0060).
 3. **Guided tool results:** Every successful tool result ends with two structured footer lines:
    - `Memory:` prompts the agent to onboard an empty profile, consolidate a store above 80% capacity, review `notes` entries older than 21 days, or reload `get_memory` after a panel edit within the last 24 hours.
    - `Next:` names concrete follow-up tool calls (such as `course({ code })` or `run_playbook({ name: "weekly-plan" })`).
@@ -99,7 +99,7 @@ Playbooks register as MCP prompts (`prompts/list`, appearing as `/weekly-plan` s
 
 | Playbook | Trigger / Schedule | Output written back |
 | --- | --- | --- |
-| `onboard` | Cold start (`term` brief) | Populates `user` profile with at most four questions |
+| `onboard` | Cold start (`term` brief) | Fills memory from the agent's own memory and at most four questions, staged for the student's review (`import_memory`, ADR-0060) |
 | `catch-up` | Return after time away | Summarises missed changes and prioritises immediate tasks |
 | `weekly-plan` | Weekly routine or on demand | Saves dated seven-day checklist via `save_plan` |
 | `decompose-assignment` | Assessment enters three-week window | Breaks assignment into 3 to 7 tasks and saves plan |

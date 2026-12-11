@@ -424,3 +424,42 @@ export interface SerializedSuggestion {
   createdAt: string;
   updatedAt: string;
 }
+
+/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0060). */
+export interface ImportEntryView {
+  id: string;
+  target: "user" | "notes" | "corrections";
+  content: string;
+  source: string;
+  batch: string;
+  kind: string;
+  course: string | null;
+  date: string | null;
+  expires: string | null;
+  confidence: "stated" | "inferred";
+  issues: Array<{ code: string; level: "block" | "warn" | "info"; message: string }>;
+  selected: boolean;
+  duplicateOf: string | null;
+  createdAt: string;
+}
+
+export interface ImportApiView {
+  prompts: { questions: string; export: string };
+  questions: string[];
+  maxChars: number;
+  pending: ImportEntryView[];
+}
+
+export interface ImportPasteResult {
+  ok: boolean;
+  error?: string;
+  source: string | null;
+  mode: "json" | "lines" | "none";
+  problems: Array<{ code: string; message: string }>;
+  dropped: Array<{ index: number; reason: string; text: string | null }>;
+  staged: number;
+  alreadyKept: number;
+  blocked: Array<{ text: string; issues: Array<{ code: string; message: string }> }>;
+  repairPrompt: string | null;
+  pending: ImportEntryView[];
+}

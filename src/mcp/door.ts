@@ -75,6 +75,8 @@ import {
 } from "../agent-memory";
 import type { ActivityLog, CallerInfo } from "../activity";
 import { agentRuleKey, listCandidates, proposeCandidate } from "../memory-candidates";
+import { blockedPreview, IMPORT_KINDS, IMPORT_MAX_ENTRIES, IMPORT_QUESTIONS, IMPORT_TEXT_MAX, runImport } from "../memory-import";
+import { loadTermCourses } from "../term";
 import { studentDeadlines } from "../deadline-marks";
 import { SOUL } from "../soul.generated";
 import { PLAYBOOK_NAMES } from "./door-contracts";
@@ -761,6 +763,64 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         }
         return errorResult("memory_write_failed", messageOf(error), "Retry once; if it keeps failing, tell the user memory could not be saved.");
       }
+    },
+  }),
+  defineBuiltinTool({
+    name: "import_memory",
+    annotations: WRITE,
+    description:
+      "Onboarding (ADR-0060): send what you already know about this user, from your own saved memory, past conversations or their answers, for them to check in the unicorn panel. Nothing becomes memory until they keep it there. One fact per entry, never a guess marked as stated, no secrets, ID numbers, health, money or other people's details. Use the onboard playbook for the questions to answer. Entries already in memory, blocked ones (secrets, instructions) and ones needing a closer look are reported back.",
+    inputShape: {
+      source: z.string().trim().min(1).max(40).describe('Where the facts come from: your product name ("Claude", "ChatGPT"), or "the user" for their own answers.'),
+      entries: z
+        .array(
+          z.object({
+            kind: z.enum(IMPORT_KINDS).describe("profile, goal, preference (go to USER PROFILE); rule (CORRECTIONS: something they told you to always or never do, in their words); course, project, followup (NOTES)."),
+            text: z.string().trim().min(1).max(IMPORT_TEXT_MAX).describe("One fact as one short sentence about the user, without their name."),
+            course: z.string().trim().max(24).nullable().optional().describe("Unit code the fact is about, e.g. FIT2004."),
+            date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("When they said it or it was last true."),
+            expires: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD after which it no longer holds."),
+            confidence: z.enum(["stated", "inferred"]).optional().default("stated").describe("stated: they told you or it is in your saved memory. inferred: you concluded it."),
+          }),
+        )
+        .min(1)
+        .max(IMPORT_MAX_ENTRIES),
+      complete: z.boolean().optional().describe("false when more remains; send the rest in another call."),
+    },
+    async execute({ source, entries, complete }, { deps, now }) {
+      if (!deps.db) return errorResult("import_unavailable", "This deployment has no review inbox for imports.", 'Save facts the user confirms with memory({target:"user", ...}) instead.');
+      const at = now();
+      const tz = await timezoneOf(deps);
+      const courses = await loadTermCourses(deps.db).then((rows) => rows.map((row) => row.code)).catch((): string[] => []);
+      const run = await runImport(deps.db, deps.memory, { entries, source, complete: complete ?? null }, { today: localDay(at, tz), courses, now: at });
+      const staged = run.staged;
+      const waiting = staged?.waiting ?? [];
+      const ticked = waiting.filter((c) => c.imported?.selected).length;
+      const lines: string[] = [
+        `Sent ${waiting.length} entr${waiting.length === 1 ? "y" : "ies"} to the user's review on the unicorn panel's Memory page (${ticked} ready to keep, ${waiting.length - ticked} flagged for a closer look). None is in memory until they keep it.`,
+      ];
+      if (staged?.alreadyKept) lines.push(`${staged.alreadyKept} already kept from an earlier import; skipped.`);
+      for (const c of waiting) {
+        const flags = (c.imported?.issues ?? []).filter((i) => i.level === "warn").map((i) => i.code);
+        if (flags.length) lines.push(`- flagged (${flags.join(", ")}): ${c.content}`);
+      }
+      for (const entry of staged?.blocked ?? []) {
+        lines.push(`- left out (${entry.issues.filter((i) => i.level === "block").map((i) => i.code).join(", ")}): ${blockedPreview(entry)}`);
+      }
+      for (const drop of run.parsed.dropped) lines.push(`- unreadable entry ${drop.index}: ${drop.reason}`);
+      if (complete === false) lines.push("You said more remains: send the rest in another import_memory call.");
+      lines.push("Tell the user in one line to open Memory in the unicorn panel and keep what is true.");
+      return toolResult(
+        {
+          staged: waiting.length,
+          ready: ticked,
+          flagged: waiting.length - ticked,
+          alreadyKept: staged?.alreadyKept ?? 0,
+          blocked: (staged?.blocked ?? []).map((e) => ({ text: blockedPreview(e), issues: e.issues.filter((i) => i.level === "block").map((i) => i.code) })),
+          dropped: run.parsed.dropped,
+        },
+        lines.join("\n"),
+      );
     },
   }),
   defineBuiltinTool({
@@ -2366,7 +2426,11 @@ async function playbookData(
         repo.upcoming({ days: 21, includeOverdue: false, now }),
       ]);
       const term = views.find((view) => view.target === "term")?.entries ?? [];
-      return record({ term, status, upcoming, today: localDateParts(now, timeZone) });
+      const known = views.filter((view) => view.target !== "term").reduce((n, view) => n + view.items.length, 0);
+      // The same questions the panel hands to another assistant, so an agent with its own memory
+      // of the user answers them first and asks the user only for the gaps.
+      const importQuestions = IMPORT_QUESTIONS.map((q) => q.question);
+      return record({ term, status, upcoming, today: localDateParts(now, timeZone), memoryEntries: known, importQuestions });
     }
     case "catch-up": {
       const latest = extra.since ? null : await briefs.latestByKind("catch-up");

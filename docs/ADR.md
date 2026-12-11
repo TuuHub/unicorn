@@ -1300,3 +1300,24 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 - A bug report can name a version instead of a SHA, and the CLI will be able to tell a student their Worker is out of date.
 - A PR that changes memory behaviour has to decide whether it bumps `MEMORY_VERSION`; release notes name any internal version that moved.
 - `/health` now discloses the version. It carries no personal data, and the code is open source, so the version only says which public code runs; the sign-in page already exposed the build.
+
+---
+
+## ADR-0060 — Memory onboarding: import what the student's other AI knows, checked line by line
+
+**Status:** Accepted (2026-12-11).
+
+**Context.** A student who connects unicorn starts with an empty memory, so every session begins as if it had never met them. The onboard playbook asked four questions, which takes their time and leaves out what they already told other assistants. ChatGPT, Claude and Gemini each keep a memory of the user, and Anthropic's own importer shows a way to move it: a prompt the user runs in the old assistant, then the reply pasted into the new one. A pasted model reply is untrusted free text: it can be malformed or cut off, it can carry facts the student would not want in every app (health, money, ID numbers, secrets), guesses written as facts, stale follow-ups, things memory already holds, and text addressed to an AI.
+
+**Decision.**
+
+1. **Two prompts, one format.** `src/memory-import.ts` writes the prompts the panel hands out: eight questions answered from the other assistant's memory (quick), or everything it remembers that a study assistant can use (thorough). Both name the units unicorn syncs and today's date, forbid guessing, list what to leave out, and ask for one JSON code block in `unicorn-memory/1`: `{format, source, complete, entries: [{kind, text, course, date, expires, confidence}]}`. `kind` is one of profile, goal, preference (USER PROFILE), rule (CORRECTIONS, in the user's words), course, project, followup (NOTES). `confidence` separates what the user said from what the assistant concluded; `complete: false` asks for the rest in another reply.
+2. **Reading is defensive, never all-or-nothing.** The parser takes the reply as pasted: the code block that carries the format, bare JSON, the slips models make (curly quotes, comments, trailing commas, raw newlines in strings), JSON Lines, entries grouped by kind, and the dated line format of Anthropic's export prompt. A reply cut off mid-array yields its complete entries and says so. Every entry is checked on its own, so one bad entry is reported, not fatal. When nothing can be read, the panel gives a repair prompt that names the problem, for the student to send back to the same chat.
+3. **Lint decides what is ticked.** Blocked, never stored and never echoed back: secrets and keys, ID numbers, hidden Unicode, text that reads like an instruction to a model (the memory screen) or that would switch off an assistant's judgement ("always agree", personas; the class Anthropic's importer drops), and empty answers. Left unticked with the reason on the row: sensitive personal details, contact details, links, guesses (`inferred`), anything past its `expires` or dated more than eight months back, an entry memory already has, and one close to an existing entry in the same store (likely an update or a contradiction). Repeats inside one reply are merged. Units are filled in from the text.
+4. **Staged, not written.** Entries that pass wait in `memory_candidates` as kind `import` (ADR-0058's table; no migration), with their metadata and lint result in `rule_json`. They have their own review card on the Memory page, apart from habits. The student ticks, edits or moves each entry between You, Rules and Notes, then presses one button ("Keep 7, skip 2"). Keeping goes through `writeMemory` with the unit and expiry, so every entry has an id, history and undo, and a rule keeps the day it was said. When You or Rules is full, the entry goes to Notes instead of failing, and the toast says so. A skipped entry comes back if the same reply is imported again; a kept one does not.
+5. **Agents use the same path.** A connected agent calls `import_memory` with structured entries (the MCP schema enforces the shape; the same checks and lint run). The onboard playbook now answers the eight questions from the agent's own memory first, asks the student only for the gaps, and sends everything through `import_memory`, so the student checks it in the panel too. Nothing reaches memory without their keep.
+
+**Consequences.**
+- `MEMORY_VERSION` 5.2.
+- No model runs in unicorn (ADR-0034): parsing and lint are rules, and their limits are the student's review. Lint is a net, not a guarantee; the review is what makes the import safe.
+- Hosted mode inherits this with `memory_candidates` (ADR-0058's note).
