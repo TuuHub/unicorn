@@ -23,7 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 const playbooksDir = path.join(root, "playbooks");
 const outFile = path.join(root, "src/playbooks.ts");
-const skillsDir = path.join(root, "claude-plugin/skills");
+const skillsDir = path.join(root, "plugin/skills");
 
 // The door v2 contract (src/mcp/door-contracts.ts PlaybookName). A playbook
 // whose id is not in this list is almost certainly a typo, not a new tool.
