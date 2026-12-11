@@ -440,7 +440,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const [notebook, wakeTargets] = await Promise.all([
     loadNotebookForPanel(
       runtime.db,
-      { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt, clear: () => saveWidgetState(runtime.db, { ...widgetState, notes: "", notesUpdatedAt: null }, now) },
+      { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt },
       () => now,
     ),
     new AgentHooks(runtime.db, runtime.adminToken).enabledNames().catch((): string[] => []),
@@ -568,6 +568,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       notebook: {
         openForAgent: notebook.openForAgent,
         wakeTargets,
+        privateNote: notebook.privateNote,
         notes: notebook.notes.map((note) => ({
           ...note,
           authorId: note.author === "you" ? "unicorn" : clientMark(note.author).id,

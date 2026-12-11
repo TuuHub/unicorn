@@ -76,7 +76,7 @@ import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePa
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
-import { handleWidgetsPost, resolveTerm } from "./panel-widgets";
+import { handleWidgetsPost, loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
 import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
@@ -168,7 +168,14 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/notes") {
       const now = runtime.now ?? (() => new Date());
       const waker = runtime.demo ? undefined : createWaker({ db: runtime.db, adminToken: runtime.adminToken, now, mcpUrl: runtime.doorUrl, panelUrl: url.origin, background: runtime.waitUntil });
-      return handleNotesPost(runtime.db, form, now(), waker);
+      const pad = await loadWidgetState(runtime.db);
+      const scratchpad = {
+        text: pad.notes,
+        updatedAt: pad.notesUpdatedAt,
+        // Re-read before writing, so a term or option saved meanwhile is kept.
+        clear: async () => saveWidgetState(runtime.db, { ...(await loadWidgetState(runtime.db)), notes: "", notesUpdatedAt: null }, now()),
+      };
+      return handleNotesPost(runtime.db, form, now(), waker, scratchpad);
     }
     if (path === "/panel/agent-hooks") {
       // The public demo never calls out to an address a visitor typed.
