@@ -19,7 +19,7 @@ import { REMIND_HOURS } from "./notify/store";
 import { DEFAULT_BOARD, loadBoard, saveBoard, WIDGETS, type BoardSlot, type WidgetId, type WidgetSize } from "./panel-board";
 import { panelSections } from "./agent-settings-panel";
 import { D1ManifestStore } from "./plugins/declarative/store";
-import type { AppSettings, SettingsRepository } from "./settings";
+import { ASK_CLIENTS, type AskClient, type AppSettings, type SettingsRepository } from "./settings";
 import { SOURCE_IDS, type SourceId } from "./sources";
 
 type Values = Record<string, unknown>;
@@ -268,13 +268,14 @@ export function builtinSections(deps: BuiltinSectionDeps): SettingsSection[] {
 }
 
 function generalSection(deps: BuiltinSectionDeps): SettingsSection {
-  const view = (s: AppSettings) => ({ timezone: s.timezone, gradeScale: s.gradeScale, syncEnabled: s.syncEnabled, retentionDays: s.retentionDays });
+  const view = (s: AppSettings) => ({ timezone: s.timezone, gradeScale: s.gradeScale, askClient: s.askClient ?? null, syncEnabled: s.syncEnabled, retentionDays: s.retentionDays });
   return {
     id: "general",
-    title: "Time zone, grades, sync and retention",
+    title: "Time zone, grades, the chat app prompts open in, sync and retention",
     fields: [
       { key: "timezone", type: "IANA time zone", about: "Decides what 'today' and 'this week' mean, and when the daily digest goes out." },
       { key: "gradeScale", type: GRADE_SCALE_IDS.join(" | "), about: "How a mark reads on Grades: a percentage plus the school's band (HD, H1, A)." },
+      { key: "askClient", type: `${ASK_CLIENTS.join(" | ")} | null`, about: "The chat app a prompt in the panel (Catch me up, Plan my week…) opens in with one click. null: the student picks each time." },
       { key: "syncEnabled", type: "boolean", about: "false pauses every scheduled sync; nothing new arrives until it is on again." },
       { key: "retentionDays", type: "integer 7–3650", about: "How long changes and read briefs are kept before they are deleted." },
     ],
@@ -286,6 +287,7 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         .refine((zone) => deps.isValidTimeZone(zone), "must be an IANA time zone, e.g. Australia/Melbourne")
         .optional(),
       gradeScale: z.enum(GRADE_SCALE_IDS).optional(),
+      askClient: z.enum(ASK_CLIENTS).nullable().optional(),
       syncEnabled: z.boolean().optional(),
       retentionDays: z.number().int().min(7).max(3650).optional(),
     }),
@@ -304,6 +306,7 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         ...settings,
         timezone: next.timezone as string,
         gradeScale: next.gradeScale as GradeScaleId,
+        askClient: (next.askClient as AskClient | null) ?? null,
         syncEnabled: next.syncEnabled as boolean,
         retentionDays: next.retentionDays as number,
       });

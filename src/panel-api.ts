@@ -8,7 +8,8 @@ import { entryDate, MEMORY_ACTIVITY_NAMES, metaLines, MEMORY_TARGETS, type Memor
 import type { Brief } from "./briefs";
 import { bandFor, GRADE_SCALES, percentOf } from "./grade-scale";
 import type { ItemSummary } from "./mcp/door-contracts";
-import { isExpired, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore } from "./memory";
+import { isExpired, localDay, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore } from "./memory";
+import { type Ask, type AskContext, askLibrary, decomposePrompt, playbookAsks } from "./asks";
 import { clientMark, sourceMark } from "./marks";
 import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "./notify/store";
 import type { ChannelId } from "./notify/channels";
@@ -31,11 +32,11 @@ const WRITABLE_MEMORY = new Set<string>(["user", "notes", "corrections"]);
 const CORRECTION_PREFIX = /^- \[\d{4}-\d{2}-\d{2}\] /;
 
 const PLAYBOOK_COPY: Record<string, { ask: string; does: string }> = {
-  "catch-up": { ask: "I was sick last week, catch me up.", does: "Every change since you were away, ranked into act now, read soon and background, with a 7-day recovery plan." },
-  "decompose-assignment": { ask: "Break FIT2004 Assignment 3 into daily tasks.", does: "Reads the assessment and everything filed under it, then saves a dated task list as an assignment plan." },
+  "catch-up": { ask: "Catch me up.", does: "Every change since you were away, ranked into act now, read soon and background, with a 7-day recovery plan." },
+  "decompose-assignment": { ask: "Break my next assignment into daily tasks.", does: "Reads the assessment and everything filed under it, then saves a dated task list as an assignment plan." },
   consolidate: { ask: "Tidy up your memory of me.", does: "Merges entries that say the same thing, retires finished follow-ups, and asks you about facts whose source changed. Every change can be undone." },
   "learn-habits": { ask: "Learn from how I work.", does: "Looks at what you do in the panel, such as deadlines you hide or tasks you tick, and suggests habits for you to keep or turn down. Nothing is saved without your yes." },
-  "exam-prep": { ask: "Help me prep for the FIT2004 exam.", does: "Collects exam notices, staff hints and assessments for one unit and builds a revision plan up to the exam." },
+  "exam-prep": { ask: "Help me prep for my next exam.", does: "Collects exam notices, staff hints and assessments for one unit and builds a revision plan up to the exam." },
   "forum-brief": { ask: "What did staff post on the forums today?", does: "Staff notices and answers since the last forum brief, per unit." },
   onboard: { ask: "Get to know me.", does: "Reads your units, asks a few questions, and writes your profile and first notes to memory." },
   triage: { ask: "Sort my unsorted items.", does: "Files items that have no assignment group yet, leaving ambiguous ones for you." },
@@ -334,18 +335,19 @@ function serializeActivity(entry: ActivityEntry) {
   };
 }
 
-function buildOverviewAsks(overdue: ItemSummary[], ahead: ItemSummary[], hasPlan: boolean, hasProfile: boolean): string[] {
-  const lines: string[] = [];
-  if (overdue.length > 0) lines.push("Catch me up.");
+function buildOverviewAsks(overdue: ItemSummary[], ahead: ItemSummary[], hasPlan: boolean, hasProfile: boolean, ctx: AskContext): Ask[] {
+  const library = playbookAsks(ctx);
+  const asks: Ask[] = [];
+  if (overdue.length > 0) asks.push(library["catch-up"]!);
   const focus = overdue[0] ?? ahead[0];
   if (focus) {
     const label = focus.course ? `${focus.course} ${focus.title}` : focus.title;
-    lines.push(`Break ${label} into daily tasks.`);
+    asks.push({ label: `Break ${label} into daily tasks.`, prompt: decomposePrompt({ course: focus.course, title: focus.title, dueAt: focus.dueAt, ref: `${focus.source}:${focus.itemId}` }, ctx) });
   }
-  if (!hasPlan) lines.push("Plan my week.");
-  if (!hasProfile) lines.push("Get to know me.");
-  lines.push("What did staff post on the forums today?");
-  return [...new Set(lines)].slice(0, 3);
+  if (!hasPlan) asks.push(library["weekly-plan"]!);
+  if (!hasProfile) asks.push(library.onboard!);
+  asks.push(library["forum-brief"]!);
+  return asks.filter((ask, i) => asks.findIndex((other) => other.label === ask.label) === i).slice(0, 3);
 }
 
 export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
@@ -536,9 +538,12 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const memory = buildStructuredMemory(memoryViews, memoryChanges, now, focus, zone);
   const unreadBriefCount = briefs.filter((b) => !b.readAt).length;
   const serializedGrades = grades.map((g) => serializeGrade(g, runtime.gradeScale));
+  const askContext: AskContext = { today: localDay(now, zone), courses: courses.map((c) => c.code) };
 
   return {
     meta: {
+      askClient: runtime.askClient ?? null,
+      prompts: askLibrary(askContext),
       now: now.toISOString(),
       timezone: zone,
       gradeScale: runtime.gradeScale,
@@ -577,7 +582,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
           repliedById: note.repliedBy ? clientMark(note.repliedBy).id : null,
         })),
       },
-      asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0)),
+      asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0), askContext),
       overdue: overdue.map(serializeItem),
       ahead: ahead.map(serializeItem),
       recentChanges: changes.slice(0, 8).map(serializeChange),

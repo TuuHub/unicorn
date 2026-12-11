@@ -44,6 +44,14 @@ export interface AppSettings {
   moodleOkta?: { baseUrl: string; okta: boolean; checkedAt: string };
   // How a mark reads on Grades: a percentage plus the school's band (HD, H1, First).
   gradeScale: GradeScaleId;
+  // The chat app a prompt from the panel opens in when the student clicks it. null: ask each time.
+  askClient?: AskClient | null;
+}
+
+export const ASK_CLIENTS = ["chatgpt", "claude", "gemini"] as const;
+export type AskClient = (typeof ASK_CLIENTS)[number];
+export function isAskClient(value: unknown): value is AskClient {
+  return typeof value === "string" && (ASK_CLIENTS as readonly string[]).includes(value);
 }
 
 export interface SettingsRepository {
@@ -106,6 +114,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   disabledSources: [],
   addedSources: [],
   gradeScale: "percent",
+  askClient: null,
 };
 
 // Ids a custom manifest may not take: the built-in sources register items under these.
@@ -200,6 +209,7 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
   if (path === "/settings") return handleMaintenancePost(form, runtime, url, jsonMode);
   if (path === "/settings/timezone") return handleTimezonePost(form, runtime, url, jsonMode);
   if (path === "/settings/grade-scale") return handleGradeScalePost(form, runtime, url, jsonMode);
+  if (path === "/settings/ask-client") return handleAskClientPost(form, runtime, url, jsonMode);
   if (path === "/settings/gmail-scope") return handleGmailScopePost(form, runtime, url, jsonMode);
   if (path === "/settings/sync-now") return handleSyncNowPost(request, runtime, url);
   if (path === "/settings/start-scheduler") return handleStartSchedulerPost(request, runtime, url);
@@ -324,6 +334,25 @@ async function handleGradeScalePost(form: FormData, runtime: SettingsRuntime, ur
   }
   return redirectToSettings(url, "saved=1");
 }
+
+async function handleAskClientPost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
+  const current = await runtime.repository.get();
+  const raw = String(form.get("askClient") ?? "");
+  if (raw && !isAskClient(raw)) {
+    const err = "Pick ChatGPT, Claude or Gemini, or ask each time.";
+    if (jsonMode) return Response.json({ ok: false, error: err }, { status: 400, headers: { "cache-control": "no-store" } });
+    return htmlResponse(await renderSettingsPage(current, runtime, url, { error: err }), 400);
+  }
+  const askClient = isAskClient(raw) ? raw : null;
+  await runtime.repository.save({ ...current, askClient });
+  if (jsonMode) {
+    const name = askClient ? ASK_CLIENT_NAMES[askClient] : null;
+    return Response.json({ ok: true, askClient, message: name ? `Prompts open in ${name}.` : "You'll pick an app each time." }, { headers: { "cache-control": "no-store" } });
+  }
+  return redirectToSettings(url, "saved=1");
+}
+
+export const ASK_CLIENT_NAMES: Record<AskClient, string> = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini" };
 
 async function handleGmailScopePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
@@ -696,6 +725,7 @@ export function parseSettings(value: unknown): AppSettings {
     addedSources: asStringArray(record.addedSources).filter(isValidSourceId),
     ...(isMoodleOkta(record.moodleOkta) ? { moodleOkta: record.moodleOkta } : {}),
     gradeScale: isGradeScale(record.gradeScale) ? record.gradeScale : DEFAULT_SETTINGS.gradeScale,
+    askClient: isAskClient(record.askClient) ? record.askClient : null,
   };
 }
 
@@ -1726,6 +1756,7 @@ export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
     settings: {
       timezone: settings.timezone,
       gradeScale: settings.gradeScale,
+      askClient: settings.askClient,
       syncEnabled: settings.syncEnabled,
       retentionDays: settings.retentionDays,
       gmailDomains: settings.gmailDomains,
