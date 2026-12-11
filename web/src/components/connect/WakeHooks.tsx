@@ -122,7 +122,7 @@ function SigningSecret({ secret }: { secret: string }) {
     <div role="status" style={{ marginTop: 12 }}>
       <div style={{ fontSize: 13, fontWeight: 500 }}>Signing secret</div>
       <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 0" }}>
-        Give it to whatever receives the webhook so it can check the webhook-signature header (Standard Webhooks). Unicorn won&apos;t show it again.
+        For checking the webhook-signature header. Shown only once.
       </p>
       <div {...stylex.props(s.secret)}>
         <code {...stylex.props(s.secretCode)}>{shown ? secret : "•".repeat(28)}</code>
@@ -242,6 +242,7 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
         >
           <SegmentedControl<Kind>
             layoutKey="wake-kind"
+            fill
             ariaLabel="What to wake"
             value={kind}
             onChange={setKind}
@@ -275,7 +276,7 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
           ) : (
             <>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
-                For any other agent: n8n, Zapier, Make, a GitHub Action or your own script. Unicorn POSTs the note as JSON, signed the Standard Webhooks way, and your side starts the agent. The agent answers through Unicorn&apos;s write_note tool.
+                For n8n, Zapier, a GitHub Action or your own script. Signed with Standard Webhooks.
               </p>
               <label {...stylex.props(s.field)}>
                 <span>URL</span>

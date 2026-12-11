@@ -281,10 +281,8 @@ export default function ConnectPage() {
 
       <section id="wake" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
         <div {...stylex.props(ui.cardHead)}>
-          <h2 {...stylex.props(ui.cardTitle)}>4. Wake it when you leave a note (optional)</h2>
-          <p {...stylex.props(ui.cardSub)}>
-            Your app only hears from Unicorn when you open a chat. Add a hook, and a note you mark “For my agent” starts a run right away; the agent replies under the note and you get a notification.
-          </p>
+          <h2 {...stylex.props(ui.cardTitle)}>4. Wake it up (optional)</h2>
+          <p {...stylex.props(ui.cardSub)}>A note “For my agent” starts it right away.</p>
         </div>
         <div {...stylex.props(ui.cardBody)}>
           {info ? (

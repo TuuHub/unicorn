@@ -197,8 +197,8 @@ function NotesContent() {
   const live = all.filter((note) => !note.archivedAt);
   const open = live.filter((note) => noteState(note) === "open").length;
   const subtitle = live.length
-    ? `${live.length} note${live.length === 1 ? "" : "s"}${open ? ` · ${open} waiting for your agent` : ""}`
-    : "Notes you and your agent share";
+    ? `${live.length} note${live.length === 1 ? "" : "s"}${open ? ` · ${open} waiting` : ""}`
+    : undefined;
 
   return (
     <PageFrame
@@ -221,11 +221,12 @@ function NotesContent() {
           <SegmentedControl<Filter>
             layoutKey="notes-filter"
             ariaLabel="Show"
+            fill
             value={filter}
             onChange={setFilter}
             options={[
               { value: "all", label: "All" },
-              { value: "agent", label: open ? `For your agent · ${open}` : "For your agent" },
+              { value: "agent", label: "For agent", ...(open ? { count: open } : {}) },
               { value: "archived", label: "Archived" },
             ]}
           />
@@ -241,7 +242,7 @@ function NotesContent() {
             })}
             {shown.length === 0 ? (
               <span {...stylex.props(s.listEmpty)}>
-                {query ? `No note mentions “${query}”.` : filter === "agent" ? "Nothing left for your agent." : filter === "archived" ? "Nothing archived." : "No notes yet."}
+                {query ? "No matches." : filter === "agent" ? "Nothing waiting." : filter === "archived" ? "Nothing archived." : "No notes yet."}
               </span>
             ) : null}
           </div>
@@ -260,7 +261,7 @@ function NotesContent() {
           <section {...stylex.props(ui.card)}>
             <div {...stylex.props(ui.cardBody, ui.empty)}>
               <StickyNote size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-              <span>Write anything here: a room number, a draft, a list. Mark a note “For my agent” and your agent picks it up the next time it connects, does it, and replies under the note.</span>
+              <span>No notes yet.</span>
             </div>
           </section>
         )}
@@ -386,7 +387,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
 
   const status = noteState(note);
   const savedLine =
-    state === "saving" || state === "dirty" ? "Saving…" : state === "error" ? null : state === "saved" ? "Saved" : `Edited ${relativeTime(note.updatedAt, nowMs)}`;
+    state === "saving" || state === "dirty" ? "Saving…" : state === "saved" ? "Saved" : null;
   const archived = Boolean(note.archivedAt);
 
   return (
@@ -407,7 +408,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
             type="button"
             aria-pressed={note.forAgent}
             disabled={archived}
-            title="Your agent sees it the next time it connects to Unicorn, does what it asks, and replies under it"
+            title="Your agent does it and replies under the note"
             onClick={() => void set({ forAgent: note.forAgent ? "0" : "1" })}
             {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, note.forAgent && s.toggleOn)}
           >
@@ -463,7 +464,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
         aria-label="Note"
         value={body}
         maxLength={NOTE_BODY_LIMIT}
-        placeholder={note.forAgent ? "What should your agent do?" : "Write anything…"}
+        placeholder={note.forAgent ? "What should your agent do?" : "Write…"}
         readOnly={archived}
         autoFocus={!note.title && !note.body}
         spellCheck
@@ -477,38 +478,31 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
       />
       {status === "open" ? (
         <div {...stylex.props(s.agentLine, s.agentRow)}>
-          {note.wake ? (
-            <>
-              <span {...stylex.props(s.agentText, !note.wake.ok && s.error)}>
-                {note.wake.ok ? `${note.wake.text.replace(/\.$/, "")} ${relativeTime(note.wake.at, nowMs)}. It replies here when it's done.` : note.wake.text}
-              </span>
-              {note.wake.link ? (
-                <a href={note.wake.link} target="_blank" rel="noreferrer" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                  Open the run
-                  <ArrowUpRight size={13} strokeWidth={1.8} />
-                </a>
-              ) : null}
-              {!note.wake.ok ? (
-                <button type="button" disabled={waking} onClick={() => void wakeNow()} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                  {waking ? "Waking…" : "Try again"}
-                </button>
-              ) : null}
-            </>
-          ) : wakeTargets.length ? (
-            <>
-              <span {...stylex.props(s.agentText)}>Waiting for your agent. When you leave this note, Unicorn wakes {wakeTargets.join(" and ")} to do it.</span>
-              <button type="button" disabled={waking || !(title.trim() || body.trim())} onClick={() => void wakeNow()} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                {waking ? "Waking…" : "Wake now"}
-              </button>
-            </>
-          ) : (
-            <span {...stylex.props(s.agentText)}>
-              Waiting for your agent. It sees this note the next time it connects to Unicorn, in Claude, ChatGPT or any other app, and replies here.{" "}
-              <Link href="/panel/connect/#wake" {...stylex.props(s.inlineLink)}>
-                Wake it right away
-              </Link>
-            </span>
-          )}
+          <span title={note.wake && !note.wake.ok ? note.wake.text : undefined} {...stylex.props(s.agentText, note.wake && !note.wake.ok && s.error)}>
+            {note.wake ? (note.wake.ok ? `Woke ${note.wake.text.replace(/^Woke |\.$/g, "")} · ${relativeTime(note.wake.at, nowMs)}` : "Couldn't wake your agent") : "Waiting for your agent"}
+          </span>
+          {note.wake?.ok && note.wake.link ? (
+            <a href={note.wake.link} target="_blank" rel="noreferrer" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Open run
+              <ArrowUpRight size={13} strokeWidth={1.8} />
+            </a>
+          ) : null}
+          {wakeTargets.length && !note.wake?.ok ? (
+            <button
+              type="button"
+              title={note.wake?.text || `Starts ${wakeTargets.join(" and ")} now. Leaving this note does the same.`}
+              disabled={waking || !(title.trim() || body.trim())}
+              onClick={() => void wakeNow()}
+              {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+            >
+              {waking ? "Waking…" : note.wake ? "Try again" : "Wake now"}
+            </button>
+          ) : null}
+          {!wakeTargets.length ? (
+            <Link href="/panel/connect/#wake" title="Start your agent as soon as you leave a message" {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Set up wake-up
+            </Link>
+          ) : null}
         </div>
       ) : null}
       {status === "answered" ? (
