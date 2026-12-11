@@ -54,10 +54,11 @@ const AUTH_STYLE = `<style>
 .trust li .i{width:16px;height:16px;margin-top:2px;color:var(--ink-3)}
 .trust strong{color:var(--ink);font-weight:500}
 .trust a{text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
-.demo-note{margin:18px 0 0;padding-top:16px;border-top:1px solid var(--rule);color:var(--ink-2);font-size:12.5px;line-height:1.55}
-.demo-legal{margin:8px 0 0;color:var(--ink-3);font-size:12px;line-height:1.5}
-.demo-legal a,.door-meta a{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
-.demo-legal a:hover,.door-meta a:hover{color:var(--ink)}
+.demo-points{list-style:none;margin:20px 0 0;padding:16px 0 0;border-top:1px solid var(--rule);display:flex;flex-direction:column;gap:9px}
+.demo-points li{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+.demo-points li .i{width:15px;height:15px;flex:none;margin-top:1px;color:var(--ink-3)}
+.demo-points a,.door-meta a{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+.demo-points a:hover,.door-meta a:hover{color:var(--ink)}
 .door-sid{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:6px;background:var(--default);color:var(--fg-2)}
 </style>`;
 
@@ -131,8 +132,12 @@ export function renderDemoDoor(options: DemoDoorOptions): Response {
       <input id="token" name="token" type="text" autocomplete="off" required value="${escapeHtml(options.token)}">
       <button type="submit" class="lg auth-submit" autofocus>Open the demo${icon("arrow")}</button>
     </form>
-    <p class="demo-note">Opens an isolated demo copy with sample data, automatically deleted after 24 hours. Don’t enter real credentials or sensitive personal data.</p>
-    <p class="demo-legal">By opening the demo, you agree to the <a href="/privacy">Privacy Policy</a>.</p>
+    <ul class="demo-points" aria-label="Demo details">
+      <li>${icon("server")}<span>Isolated demo copy with sample data</span></li>
+      <li>${icon("clock")}<span>Automatically deleted after 24 hours</span></li>
+      <li>${icon("key")}<span>Don’t enter real credentials or personal data</span></li>
+      <li>${icon("docs")}<span>By continuing, you agree to the <a href="/privacy">Privacy Policy</a></span></li>
+    </ul>
     ${AUTH_STYLE}`;
   const footMeta = options.popup
     ? ""
