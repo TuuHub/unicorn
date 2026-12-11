@@ -719,4 +719,80 @@ describe("per-visitor demo mode", () => {
     // ControlStore runs incremental_vacuum + WAL checkpoint cleanly.
     expect(() => h.control.compact()).not.toThrow();
   });
+
+  it("reuses a daily golden _demo-template.sqlite file across visitors and keeps it intact during sweepOrphans", async () => {
+    const h = create();
+    const templatePath = path.join(h.dir, "tenants", "_demo-template.sqlite");
+    expect(existsSync(templatePath)).toBe(false);
+
+    const first = await openCopy(h.app, "203.0.113.80");
+    expect(first.response.status).toBe(303);
+    expect(existsSync(templatePath)).toBe(true);
+    expect(existsSync(`${templatePath}-wal`)).toBe(false);
+    expect(existsSync(`${templatePath}-shm`)).toBe(false);
+
+    // sweepOrphans MUST preserve _demo-template.sqlite even when it is old
+    const ancient = new Date(h.getNow().getTime() - 48 * 60 * 60 * 1000);
+    utimesSync(templatePath, ancient, ancient);
+    expect(h.demo.sweepOrphans()).toBe(0);
+    expect(existsSync(templatePath)).toBe(true);
+
+    // Second visitor clones the golden template cleanly and gets an isolated seeded database
+    const second = await openCopy(h.app, "203.0.113.81");
+    expect(second.response.status).toBe(303);
+    const bootRes = await h.app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie: second.cookie } }));
+    expect(bootRes.status).toBe(200);
+    const boot = (await bootRes.json()) as { courses: string[]; meta: { demo: boolean } };
+    expect(boot.meta.demo).toBe(true);
+    expect(boot.courses).toContain("FIT2004");
+  });
+
+  it("protects in-flight provisioning demo copies from eviction/reap and cleans up partial state on failure", async () => {
+    const h = create({ demoOptions: { maxInstances: 2 } });
+
+    let releaseTemplate!: () => void;
+    const templateStarted = new Promise<void>((resolve) => {
+      const origBuild = h.tenants.buildDemoTemplateFile.bind(h.tenants);
+      vi.spyOn(h.tenants, "buildDemoTemplateFile").mockImplementationOnce(async (filePath, at) => {
+        resolve();
+        await new Promise<void>((r) => {
+          releaseTemplate = r;
+        });
+        return origBuild(filePath, at);
+      });
+    });
+
+    // Visitor 1 & Visitor 2 start provisioning concurrently (fills maxInstances=2)
+    const p1 = h.demo.open("203.0.113.91");
+    await templateStarted;
+    const p2 = h.demo.open("203.0.113.92");
+    expect(h.control.list()).toHaveLength(2);
+    const provisioningIds = h.control.list().map((a) => a.id);
+
+    // Visitor 3 arrives while both slots are actively provisioning -> MUST NOT evict either; fails cleanly with DemoLimitError (429)
+    await expect(h.demo.open("203.0.113.93")).rejects.toThrow(/opening at once/i);
+    expect(h.control.list().map((a) => a.id)).toEqual(provisioningIds);
+
+    // Even if reap() runs while accounts are still provisioning, they are protected
+    expect(h.demo.reap()).toBe(0);
+    expect(h.control.list()).toHaveLength(2);
+
+    // Release template build -> both provisioning copies complete cleanly with working DBs
+    releaseTemplate();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(existsSync(path.join(h.dir, "tenants", `${res1.account.id}.sqlite`))).toBe(true);
+    expect(existsSync(path.join(h.dir, "tenants", `${res2.account.id}.sqlite`))).toBe(true);
+
+    // If provisioning fails before session creation, account row & partial SQLite files are cleaned up
+    const hFail = create({ demoOptions: { maxInstances: 2 } });
+    vi.spyOn(hFail.tenants, "database").mockImplementationOnce(() => {
+      throw new Error("simulated open failure");
+    });
+    await expect(hFail.demo.open("203.0.113.99")).rejects.toThrow("simulated open failure");
+    expect(hFail.control.count()).toBe(0);
+    const remainingTenantFiles = existsSync(path.join(hFail.dir, "tenants"))
+      ? (await import("node:fs")).readdirSync(path.join(hFail.dir, "tenants")).filter((f) => f.startsWith("t"))
+      : [];
+    expect(remainingTenantFiles).toEqual([]);
+  });
 });

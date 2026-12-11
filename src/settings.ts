@@ -100,6 +100,8 @@ export interface SettingsRuntime {
   browser?: LoginBrowser;
   // Outbound fetch for Ed region detection and the Moodle sign-in check (tests pass a fake).
   fetch?: typeof fetch;
+  // Schedules non-blocking background probes (e.g. Okta discovery) off GET response paths.
+  waitUntil?: (promise: Promise<unknown>) => void;
   now?: () => Date;
 }
 
@@ -270,6 +272,9 @@ function json404(): Response {
 // The page is single-user behind the ADMIN_TOKEN sign-in, so a token bound to the admin
 // credential itself is enough: HMAC(ADMIN_TOKEN, "settings-csrf"), verified in
 // constant time. The Origin check stays as the second layer for every POST.
+const CSRF_CACHE_LIMIT = 256;
+const csrfCache = new Map<string, string>();
+
 async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
@@ -277,7 +282,19 @@ async function hmacSha256Hex(secret: string, message: string): Promise<string> {
 }
 
 export async function computeCsrfToken(adminToken: string): Promise<string> {
-  return hmacSha256Hex(adminToken, "settings-csrf");
+  const hit = csrfCache.get(adminToken);
+  if (hit !== undefined) {
+    csrfCache.delete(adminToken);
+    csrfCache.set(adminToken, hit);
+    return hit;
+  }
+  const token = await hmacSha256Hex(adminToken, "settings-csrf");
+  if (csrfCache.size >= CSRF_CACHE_LIMIT) {
+    const oldest = csrfCache.keys().next().value;
+    if (oldest !== undefined) csrfCache.delete(oldest);
+  }
+  csrfCache.set(adminToken, token);
+  return token;
 }
 
 async function csrfOk(request: Request, form: FormData, runtime: SettingsRuntime, url: URL): Promise<boolean> {
@@ -505,9 +522,22 @@ async function handleSourceRemovePost(runtime: SettingsRuntime, url: URL, id: So
 }
 
 async function handleSourceAddPost(runtime: SettingsRuntime, url: URL, id: SourceId, jsonMode = false): Promise<Response> {
-  const settings = await runtime.repository.get();
-  if (!settings.addedSources.includes(id)) {
-    await runtime.repository.save({ ...settings, addedSources: [...settings.addedSources, id] });
+  const current = await runtime.repository.get();
+  if (!current.addedSources.includes(id)) {
+    await runtime.repository.save({ ...current, addedSources: [...current.addedSources, id] });
+  }
+  // Probe Okta once when explicitly adding Moodle (never in demo mode), so GET /settings stays 0ms non-blocking.
+  // Persist strictly under `moodle_okta_probe` so this outbound probe can never clobber concurrent `app` saves.
+  if (id === "moodle" && !isDemoSourceEnv(runtime.sourceEnv) && runtime.fetch) {
+    const baseUrl = await moodleBaseUrl(runtime);
+    const now = runtime.now?.() ?? new Date();
+    if (baseUrl) {
+      const cached = await loadMoodleOktaProbe(runtime, current);
+      if (!isFreshOktaCache(cached, baseUrl, now)) {
+        const probed = await probeMoodleOkta(baseUrl, runtime.fetch, now);
+        await saveMoodleOktaProbe(runtime, probed);
+      }
+    }
   }
   if (jsonMode) {
     return Response.json(
@@ -632,7 +662,24 @@ async function handleMoodleSignInPost(form: FormData, runtime: SettingsRuntime, 
 async function handleMoodleSignInGet(runtime: SettingsRuntime, url: URL): Promise<Response> {
   const signIn = moodleSignIn(runtime, "");
   if (!signIn) return json404();
+  const poll = url.searchParams.get("poll") === "1";
   const state = await checkMoodleSignIn(signIn);
+  if (poll) {
+    const headers = { "cache-control": "no-store" };
+    if (state.state === "none") return Response.json({ state: "none", redirect: "/settings#source-moodle" }, { headers });
+    if (state.state === "done") return Response.json({ state: "done", redirect: "/settings?signedIn=moodle#source-moodle" }, { headers });
+    if (state.state === "failed") return Response.json({ state: "failed", status: "error", error: state.error }, { headers });
+    const now = runtime.now?.() ?? new Date();
+    return Response.json(
+      {
+        state: "waiting",
+        seen: state.seen,
+        status: state.status ?? null,
+        closesIn: relative(new Date(state.expiresAt).toISOString(), now),
+      },
+      { headers },
+    );
+  }
   if (state.state === "none") return redirectToSettings(url, "#source-moodle");
   if (state.state === "done") return redirectToSettings(url, "signedIn=moodle#source-moodle");
   if (state.state === "failed") {
@@ -641,10 +688,14 @@ async function handleMoodleSignInGet(runtime: SettingsRuntime, url: URL): Promis
   }
   const csrf = await computeCsrfToken(runtime.adminToken);
   const now = runtime.now?.() ?? new Date();
-  const response = htmlResponse(renderMoodleWaitingPage(state, relative(new Date(state.expiresAt).toISOString(), now), csrf));
-  // The CSP allows no fetch, so the page polls by reloading itself.
-  response.headers.set("refresh", "4");
-  return response;
+  // No HTTP Refresh header: browsers with JS poll sequentially via fetch(); browsers without JS
+  // fall back to <noscript><meta http-equiv="refresh" content="4"></noscript> so there is never
+  // a competing 4-second reload loop alongside the JS poller.
+  return htmlResponse(
+    renderMoodleWaitingPage(state, relative(new Date(state.expiresAt).toISOString(), now), csrf),
+    200,
+    { connectSelf: true },
+  );
 }
 
 async function handleMoodleSignInCancel(runtime: SettingsRuntime, url: URL): Promise<Response> {
@@ -661,10 +712,6 @@ function renderMoodleWaitingPage(state: Extract<SignInState, { state: "waiting" 
     { label: "Unicorn checks the session from Cloudflare", done: false, now: state.seen === "rejected" },
   ];
   const stepList = `<ol class="signin-steps">${steps.map((step) => `<li class="${step.done ? "done" : step.now ? "now" : ""}"><span class="step-dot" aria-hidden="true"></span>${step.label}</li>`).join("")}</ol>`;
-  const problem =
-    state.seen === "rejected"
-      ? `<p class="signin-problem" role="alert">You're signed in in the remote browser, but Moodle turns that session away from unicorn's server (HTTP ${state.status ?? "error"}). Some Moodle sites tie a session to one network. Cancel this and use <strong>Sign in with Okta</strong> on the Moodle card instead.</p>`
-      : "";
   const body = `
     <section class="card signin" aria-labelledby="signin-title">
       <div class="card-body">
@@ -676,10 +723,94 @@ function renderMoodleWaitingPage(state: Extract<SignInState, { state: "waiting" 
           <form method="post" action="/settings/sources/moodle/sign-in/cancel"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button class="button ghost lg" type="submit">Cancel</button></form>
         </div>
         ${stepList}
-        ${problem}
-        <p class="signin-wait"><span class="pulse" aria-hidden="true"></span>This page checks every few seconds. The window closes ${escapeHtml(closesIn)}.</p>
+        <p class="signin-problem" role="alert" data-signin-problem${state.seen === "rejected" ? "" : " hidden"}>${
+          state.seen === "rejected"
+            ? `You're signed in in the remote browser, but Moodle turns that session away from unicorn's server (HTTP ${state.status ?? "error"}). Some Moodle sites tie a session to one network. Cancel this and use <strong>Sign in with Okta</strong> on the Moodle card instead.`
+            : ""
+        }</p>
+        <p class="signin-wait" aria-live="polite"><span class="pulse" aria-hidden="true"></span><span data-signin-wait>This page checks every few seconds. The window closes ${escapeHtml(closesIn)}.</span></p>
+        <noscript><meta http-equiv="refresh" content="4"></noscript>
       </div>
     </section>
+    <script data-cfasync="false">
+      (function () {
+        if (typeof fetch !== "function") return;
+        var timer = 0;
+        var stopped = false;
+        var inFlight = false;
+        function schedule(ms) {
+          if (stopped || inFlight) return;
+          clearTimeout(timer);
+          timer = setTimeout(poll, ms);
+        }
+        function showTerminalError(message) {
+          stopped = true;
+          clearTimeout(timer);
+          timer = 0;
+          var prob = document.querySelector("[data-signin-problem]");
+          if (prob) {
+            prob.hidden = false;
+            prob.textContent = message || "Moodle sign-in failed. Start again from Sources.";
+          }
+          var waitWrap = document.querySelector(".signin-wait");
+          if (waitWrap) waitWrap.hidden = true;
+          var actions = document.querySelector(".signin-actions");
+          if (actions) {
+            actions.textContent = "";
+            var back = document.createElement("a");
+            back.className = "button lg";
+            back.href = "/settings#source-moodle";
+            back.textContent = "Back to Sources";
+            actions.appendChild(back);
+          }
+        }
+        function poll() {
+          timer = 0;
+          if (stopped || inFlight) return;
+          if (document.hidden) { schedule(2000); return; }
+          inFlight = true;
+          fetch("/settings/sources/moodle/sign-in?poll=1", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              inFlight = false;
+              if (stopped) return;
+              if (!data) { schedule(2000); return; }
+              if (data.state === "failed" || data.status === "error" || data.error) {
+                terminal = true;
+                showTerminalError(data.error);
+                return;
+              }
+              if (data.redirect) {
+                terminal = true;
+                stopped = true;
+                location.assign(data.redirect);
+                return;
+              }
+              var waitEl = document.querySelector("[data-signin-wait]");
+              if (waitEl && data.closesIn) waitEl.textContent = "This page checks every few seconds. The window closes " + data.closesIn + ".";
+              var prob = document.querySelector("[data-signin-problem]");
+              if (prob && data.seen === "rejected") {
+                prob.hidden = false;
+                prob.innerHTML = "You're signed in in the remote browser, but Moodle turns that session away from unicorn's server (HTTP " + String(data.status || "error").replace(/[^0-9A-Za-z_-]/g, "") + "). Some Moodle sites tie a session to one network. Cancel this and use <strong>Sign in with Okta</strong> on the Moodle card instead.";
+              }
+              schedule(2000);
+            })
+            .catch(function () {
+              inFlight = false;
+              schedule(2000);
+            });
+        }
+        var terminal = false;
+        schedule(2000);
+        document.addEventListener("visibilitychange", function () {
+          if (!document.hidden && !stopped && !terminal && !inFlight && !timer) schedule(2000);
+        });
+        window.addEventListener("pagehide", function () { stopped = true; clearTimeout(timer); timer = 0; });
+        window.addEventListener("pageshow", function (e) {
+          if (e.persisted && !terminal) { stopped = false; inFlight = false; schedule(500); }
+        });
+      })();
+    </script>
     <style>
       .signin{max-width:560px;margin:24px auto 0;text-align:center}
       .signin .card-body{padding:40px 32px 32px;align-items:center}
@@ -840,9 +971,11 @@ interface PageContext {
 
 async function renderSettingsPage(settings: AppSettings, runtime: SettingsRuntime, url: URL, flags: RenderFlags): Promise<string> {
   const { connections, status, lastCycle } = runtime;
-  const csrf = await computeCsrfToken(runtime.adminToken);
-  const sourceStatuses = await buildSourceStatuses(runtime.sourceEnv, runtime.credentials, lastCycle.byPlugin, runtime.itemCounts, connections.google === true);
-  const manifests = runtime.db ? await new D1ManifestStore(runtime.db).list() : [];
+  const [csrf, sourceStatuses, manifests] = await Promise.all([
+    computeCsrfToken(runtime.adminToken),
+    buildSourceStatuses(runtime.sourceEnv, runtime.credentials, lastCycle.byPlugin, runtime.itemCounts, connections.google === true),
+    runtime.db ? new D1ManifestStore(runtime.db).list() : Promise.resolve([] as StoredPluginManifest[]),
+  ]);
   const context: PageContext = {
     settings,
     runtime,
@@ -876,7 +1009,7 @@ async function renderSettingsPage(settings: AppSettings, runtime: SettingsRuntim
               : flags.saved
                 ? "Saved."
                 : undefined);
-  const error = flags.error ?? (syncError ? `Sync failed: ${escapeHtml(syncError)}` : schedulerError ? `Hourly sync did not start: ${escapeHtml(schedulerError)}` : undefined);
+  const error = flags.error ?? (syncError ? `Sync failed: ${syncError}` : schedulerError ? `Hourly sync did not start: ${schedulerError}` : undefined);
 
   const body = `
     ${notice ? `<p class="notice" role="status">${notice}</p>` : ""}
@@ -1009,8 +1142,10 @@ const CATALOG_COPY: Record<SourceId, string> = {
 // GET /settings/sources/add: every source unicorn knows, built in or your own. Adding one puts
 // its card on /settings, where it is set up and switched on or off.
 async function renderCatalogPage(settings: AppSettings, runtime: SettingsRuntime, flags: RenderFlags): Promise<string> {
-  const csrf = await computeCsrfToken(runtime.adminToken);
-  const statuses = await buildSourceStatuses(runtime.sourceEnv, runtime.credentials, runtime.lastCycle.byPlugin, runtime.itemCounts, runtime.connections.google === true);
+  const [csrf, statuses] = await Promise.all([
+    computeCsrfToken(runtime.adminToken),
+    buildSourceStatuses(runtime.sourceEnv, runtime.credentials, runtime.lastCycle.byPlugin, runtime.itemCounts, runtime.connections.google === true),
+  ]);
   const shown = new Set(shownSources(statuses, settings, runtime).map((status) => status.id));
   const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
   const entries = order.map((id) => {
@@ -1150,23 +1285,113 @@ async function renderBuiltInCard(status: SourceStatus, context: PageContext): Pr
   });
 }
 
-const OKTA_RECHECK_MS = 7 * 86_400_000;
+export const MOODLE_OKTA_PROBE_KEY = "moodle_okta_probe";
 
-// Whether this Moodle signs in through Okta, checked once a week per address and kept in settings.
-// Without an outbound fetch (tests) or an answer from Moodle, it says no: Okta stays tucked away.
+export interface MoodleOktaProbe {
+  baseUrl: string;
+  usesOkta: boolean;
+  checkedAt: string;
+}
+
+const OKTA_RECHECK_MS = 7 * 86_400_000;
+const OKTA_ERROR_BACKOFF_MS = 60 * 60 * 1000;
+const oktaProbesInFlight = new WeakMap<D1Database, Set<string>>();
+
+function isDemoSourceEnv(sourceEnv: SourceEnv): boolean {
+  return (sourceEnv as { UNICORN_DEMO?: string }).UNICORN_DEMO === "1";
+}
+
+function parseMoodleOktaProbe(value: unknown): MoodleOktaProbe | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as { baseUrl?: unknown; usesOkta?: unknown; okta?: unknown; checkedAt?: unknown };
+  if (typeof record.baseUrl !== "string" || typeof record.checkedAt !== "string") return undefined;
+  const usesOkta = typeof record.usesOkta === "boolean" ? record.usesOkta : typeof record.okta === "boolean" ? record.okta : null;
+  if (usesOkta === null) return undefined;
+  return { baseUrl: record.baseUrl, usesOkta, checkedAt: record.checkedAt };
+}
+
+function isFreshOktaCache(cached: MoodleOktaProbe | undefined, baseUrl: string, now: Date): boolean {
+  return Boolean(cached && cached.baseUrl === baseUrl && now.getTime() - Date.parse(cached.checkedAt) < OKTA_RECHECK_MS);
+}
+
+async function loadMoodleOktaProbe(runtime: SettingsRuntime, fallbackSettings?: AppSettings): Promise<MoodleOktaProbe | undefined> {
+  if (runtime.db) {
+    try {
+      const row = await runtime.db
+        .prepare("SELECT value_json FROM settings WHERE key = ?")
+        .bind(MOODLE_OKTA_PROBE_KEY)
+        .first<{ value_json: string }>();
+      if (row) {
+        const parsed = parseMoodleOktaProbe(JSON.parse(row.value_json));
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Ignore malformed/missing dedicated probe row and fall back to legacy field.
+    }
+  }
+  return parseMoodleOktaProbe(fallbackSettings?.moodleOkta);
+}
+
+async function saveMoodleOktaProbe(runtime: SettingsRuntime, probe: MoodleOktaProbe): Promise<void> {
+  if (!runtime.db) return;
+  await runtime.db
+    .prepare(
+      `INSERT INTO settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+    )
+    .bind(MOODLE_OKTA_PROBE_KEY, JSON.stringify(probe), (runtime.now?.() ?? new Date()).toISOString())
+    .run();
+  bumpDataEpoch(runtime.db);
+}
+
+async function probeMoodleOkta(baseUrl: string, fetcher: typeof fetch, now: Date): Promise<MoodleOktaProbe> {
+  try {
+    const usesOkta = await moodleUsesOkta(baseUrl, fetcher);
+    return { baseUrl, usesOkta, checkedAt: now.toISOString() };
+  } catch {
+    // Cache negative probe failures with a 1-hour backoff so unreachable hosts never cause repeated probes.
+    const backoffCheckedAt = new Date(now.getTime() - OKTA_RECHECK_MS + OKTA_ERROR_BACKOFF_MS).toISOString();
+    return { baseUrl, usesOkta: false, checkedAt: backoffCheckedAt };
+  }
+}
+
+// Non-blocking Okta lookup for GET /settings and GET /settings/api: always returns the cached
+// result immediately (zero outbound latency on render). When uncached and a background waitUntil
+// hook is available (never in demo mode), refreshes in the background into the dedicated
+// `moodle_okta_probe` settings key without ever writing to the `app` settings row.
 async function moodleOktaHint(context: PageContext, baseUrl: string): Promise<boolean> {
   const { settings, runtime, now } = context;
   if (!/^https:\/\//.test(baseUrl)) return false;
-  const cached = settings.moodleOkta;
-  if (cached && cached.baseUrl === baseUrl && now.getTime() - Date.parse(cached.checkedAt) < OKTA_RECHECK_MS) return cached.okta;
-  if (!runtime.fetch) return false;
-  try {
-    const okta = await moodleUsesOkta(baseUrl, runtime.fetch);
-    await runtime.repository.save({ ...settings, moodleOkta: { baseUrl, okta, checkedAt: now.toISOString() } });
-    return okta;
-  } catch {
-    return false;
+  const cached = await loadMoodleOktaProbe(runtime, settings);
+  if (isFreshOktaCache(cached, baseUrl, now)) return cached!.usesOkta;
+  const fallback = cached?.baseUrl === baseUrl ? cached.usesOkta : false;
+  if (isDemoSourceEnv(runtime.sourceEnv) || !runtime.fetch || !runtime.waitUntil || !runtime.db) {
+    return fallback;
   }
+  let inFlight = oktaProbesInFlight.get(runtime.db);
+  if (!inFlight) {
+    inFlight = new Set<string>();
+    oktaProbesInFlight.set(runtime.db, inFlight);
+  }
+  if (!inFlight.has(baseUrl)) {
+    inFlight.add(baseUrl);
+    const fetcher = runtime.fetch;
+    const activeSet = inFlight;
+    runtime.waitUntil(
+      (async () => {
+        try {
+          const result = await probeMoodleOkta(baseUrl, fetcher, now);
+          await saveMoodleOktaProbe(runtime, result);
+        } catch {
+          // Best-effort background refresh; never surface errors.
+        } finally {
+          activeSet.delete(baseUrl);
+        }
+      })(),
+    );
+  }
+  return fallback;
 }
 
 // Moodle signs in three ways. On a school that uses Okta, Okta comes first: it is the only one
@@ -1219,8 +1444,9 @@ function details(summary: string, content: string): string {
   return `<details class="src-more"><summary><span>${escapeHtml(summary)}</span></summary><div class="src-more-body">${content}</div></details>`;
 }
 
-function fieldHtml(id: string, name: string, label: string, type: "text" | "password", value: string, placeholder: string): string {
-  return `<div class="field-stack"><label for="${id}">${escapeHtml(label)}</label><input id="${id}" name="${name}" type="${type}" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(placeholder)}"${type === "text" ? ` value="${escapeHtml(value)}"` : ""}></div>`;
+function fieldHtml(id: string, name: string, label: string, type: "text" | "password" | "url", value: string, placeholder: string): string {
+  const actualType = type === "text" && /url/i.test(name) ? "url" : type;
+  return `<div class="field-stack"><label for="${id}">${escapeHtml(label)}</label><input id="${id}" name="${name}" type="${actualType}" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="${escapeHtml(placeholder)}"${actualType !== "password" ? ` value="${escapeHtml(value)}"` : ""}></div>`;
 }
 
 function renderCredentialForm(status: SourceStatus, preset: ReturnType<typeof presetFor>, prefill: Record<string, string>, csrf: string): string {
@@ -1560,7 +1786,7 @@ const PAGE_STYLE = `
 
 // Progressive enhancement only (ADR-0026): the page works with this script disabled.
 const PAGE_SCRIPT = `
-    <script>
+    <script data-cfasync="false">
       (function () {
         // Flip the switch as the form goes out, so the knob slides while the page reloads.
         document.querySelectorAll("form.toggle-form").forEach(function (form) {
@@ -1573,7 +1799,7 @@ const PAGE_SCRIPT = `
         // A slow action (testing a source, signing in) says it is working instead of sitting still.
         document.querySelectorAll("button[data-pending]").forEach(function (button) {
           var form = button.form;
-          if (!form) return;
+          if (!form || form.hasAttribute("data-submit-guard")) return;
           form.addEventListener("submit", function () {
             setTimeout(function () {
               button.setAttribute("aria-busy", "true");
@@ -1583,15 +1809,22 @@ const PAGE_SCRIPT = `
           });
         });
 
-        document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-          form.addEventListener("submit", function (event) {
-            if (!window.confirm(form.getAttribute("data-confirm") || "Are you sure?")) {
-              event.preventDefault();
-            }
+        if (!window.__unicornFormGuardBound) {
+          document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+            form.addEventListener("submit", function (event) {
+              if (!window.confirm(form.getAttribute("data-confirm") || "Are you sure?")) {
+                event.preventDefault();
+              }
+            });
           });
-        });
+        }
 
-        var target = document.querySelector("[data-focus]") || (location.hash && document.querySelector(location.hash));
+        var target = document.querySelector("[data-focus]");
+        if (!target && location.hash) {
+          try {
+            target = document.getElementById(decodeURIComponent(location.hash.slice(1))) || document.querySelector(location.hash);
+          } catch (_) {}
+        }
         if (target && target.scrollIntoView) target.scrollIntoView({ block: "center" });
 
         try {
@@ -1628,19 +1861,19 @@ const PAGE_SCRIPT = `
 export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
   const now = runtime.now?.() ?? new Date();
   const hosted = Boolean((runtime.sourceEnv as { HOSTED?: string }).HOSTED);
-  const demo = Boolean((runtime.sourceEnv as { UNICORN_DEMO?: string }).UNICORN_DEMO === "1");
-  const [settings, csrf, manifests] = await Promise.all([
+  const demo = isDemoSourceEnv(runtime.sourceEnv);
+  const [settings, csrf, manifests, statuses] = await Promise.all([
     runtime.repository.get(),
     computeCsrfToken(runtime.adminToken),
     runtime.db ? new D1ManifestStore(runtime.db).list() : Promise.resolve([] as StoredPluginManifest[]),
+    buildSourceStatuses(
+      runtime.sourceEnv,
+      runtime.credentials,
+      runtime.lastCycle.byPlugin,
+      runtime.itemCounts,
+      runtime.connections.google === true,
+    ),
   ]);
-  const statuses = await buildSourceStatuses(
-    runtime.sourceEnv,
-    runtime.credentials,
-    runtime.lastCycle.byPlugin,
-    runtime.itemCounts,
-    runtime.connections.google === true,
-  );
   const shownIds = new Set(shownSources(statuses, settings, runtime).map((s) => s.id));
   const context: PageContext = { settings, runtime, csrf, now, hosted, manifests };
 

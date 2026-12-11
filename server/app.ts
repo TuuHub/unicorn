@@ -174,8 +174,18 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     if (config.assets && (request.method === "GET" || request.method === "HEAD") && isPublicAsset(path)) {
       return config.assets.fetch(request);
     }
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/health") {
+      return Response.json(
+        { status: "ready", ...versionInfo(buildInfo()), mode: demo ? "demo" : "hosted", accounts: control.count() },
+        { headers: { "cache-control": "public, max-age=5" } },
+      );
+    }
+    if ((request.method === "GET" || request.method === "HEAD") && path === SERVICE_WORKER_PATH) {
+      return serviceWorkerResponse(request);
+    }
 
-    let account = control.sessionAccount(readCookie(request, cookieName));
+    const sessionCookie = readCookie(request, cookieName);
+    let account = control.sessionAccount(sessionCookie);
     if (account && demo && demo.isExpired(account)) {
       demo.remove(account.id, "expired");
       account = null;
@@ -187,25 +197,18 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       if (demo) return redirect("/login?next=%2Fpanel");
       return renderLanding({ ...instanceInfo(), signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode) });
     }
-    if ((request.method === "GET" || request.method === "HEAD") && path === "/health") {
-      return Response.json({ status: "ready", ...versionInfo(buildInfo()), mode: demo ? "demo" : "hosted", accounts: control.count() });
-    }
     if ((request.method === "GET" || request.method === "HEAD") && path === "/privacy") {
       const sid = proxyDemoSessionId(request) ?? (account && demo ? control.publicSessionHandle(account.id) : null);
       return renderDemoPrivacyPage({ sessionId: sid, operator: config.operator, repoUrl: config.repoUrl });
     }
-    if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
-      return serviceWorkerResponse(request);
-    }
     if (path === "/login" || path === "/signup") {
-      if (demo) return handleDemoDoor(request, url, path === "/signup", account);
-      return handleAuthPage(request, url, path === "/signup" ? "signup" : "login", account);
+      if (demo) return handleDemoDoor(request, url, path === "/signup", account, Boolean(sessionCookie));
+      return handleAuthPage(request, url, path === "/signup" ? "signup" : "login", account, Boolean(sessionCookie));
     }
     if (path === "/logout" && request.method === "POST") {
       if (request.headers.get("origin") !== origin) return new Response("Invalid request origin.", { status: 403 });
-      const token = readCookie(request, cookieName);
-      if (token) control.deleteSession(token);
-      return redirect("/", clearCookie());
+      if (sessionCookie) control.deleteSession(sessionCookie);
+      return redirect("/", clearCookie(), true);
     }
     if (path === "/authorize") {
       if (!account) {
@@ -281,7 +284,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     return config.signupOpen && (config.maxAccounts === undefined || control.count() < config.maxAccounts);
   }
 
-  async function handleDemoDoor(request: Request, url: URL, isSignupPath: boolean, account: Account | null): Promise<Response> {
+  async function handleDemoDoor(request: Request, url: URL, isSignupPath: boolean, account: Account | null, hadSessionCookie: boolean): Promise<Response> {
     const activeDemo = demo!;
     const next = safeNext(url.searchParams.get("next"));
     const popup = next.startsWith("/authorize");
@@ -314,7 +317,12 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     const ip = request.headers.get("x-unicorn-client-ip") ?? "unknown";
     try {
       const { account: created } = await activeDemo.open(ip);
-      return startSession(created.id, formNext === "/" ? "/panel" : formNext, activeDemo.ttlMs);
+      try {
+        return startSession(created.id, formNext === "/" ? "/panel" : formNext, activeDemo.ttlMs, hadSessionCookie);
+      } catch (error) {
+        activeDemo.remove(created.id, "seed_failed");
+        throw error;
+      }
     } catch (error) {
       if (error instanceof DemoLimitError) {
         return renderDemoDoor({
@@ -330,7 +338,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     }
   }
 
-  async function handleAuthPage(request: Request, url: URL, mode: "login" | "signup", account: Account | null): Promise<Response> {
+  async function handleAuthPage(request: Request, url: URL, mode: "login" | "signup", account: Account | null, hadSessionCookie: boolean): Promise<Response> {
     const next = safeNext(url.searchParams.get("next"));
     const popup = next.startsWith("/authorize");
     const base = { next, signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode), popup, instance: instanceInfo() };
@@ -355,7 +363,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         const created = await control.createAccount(email, password);
         tenants.database(created.id); // create and migrate the tenant database now
         log({ event: "account_created", tenant: created.id });
-        return startSession(created.id, formNext === "/" ? "/panel" : formNext);
+        return startSession(created.id, formNext === "/" ? "/panel" : formNext, undefined, hadSessionCookie);
       } catch (error) {
         if (error instanceof AccountError) return renderAuthForm({ mode, ...formBase, error: error.message });
         throw error;
@@ -367,7 +375,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     }
     const verified = await control.verifyLogin(email, password);
     if (!verified) return renderAuthForm({ mode, ...formBase, error: "Email or password is incorrect." });
-    return startSession(verified.id, formNext === "/" ? "/panel" : formNext);
+    return startSession(verified.id, formNext === "/" ? "/panel" : formNext, undefined, hadSessionCookie);
   }
 
   function allowAttempt(ip: string): boolean {
@@ -410,10 +418,10 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     return entry.count <= HOSTED_REGISTER_MAX_PER_IP;
   }
 
-  function startSession(accountId: string, next: string, ttlMs?: number): Response {
+  function startSession(accountId: string, next: string, ttlMs?: number, clearCache = false): Response {
     const { token, expiresAt } = control.createSession(accountId, ttlMs);
     const cookie = `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Expires=${expiresAt.toUTCString()}${secure ? "; Secure" : ""}`;
-    return redirect(next, cookie);
+    return redirect(next, cookie, clearCache);
   }
 
   function clearCookie(): string {
@@ -442,7 +450,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       control.deleteAccount(account.id);
       tenants.destroy(account.id);
       log({ event: "account_deleted", tenant: account.id });
-      return redirect("/", clearCookie());
+      return redirect("/", clearCookie(), true);
     }
     return new Response("Not found.", { status: 404 });
   }
@@ -504,7 +512,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         if (
           demo &&
           response.status === 401 &&
-          new URL(request.url).pathname === "/mcp" &&
+          pathname === "/mcp" &&
           /^Bearer\s+/i.test(request.headers.get("authorization") ?? "")
         ) {
           const headers = new Headers(response.headers);
@@ -517,7 +525,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         }
         return response;
       } catch (error) {
-        log({ event: "request_failed", path: new URL(request.url).pathname, message: error instanceof Error ? error.message : String(error) });
+        log({ event: "request_failed", path: pathname, message: error instanceof Error ? error.message : String(error) });
         return Response.json({ error: "internal_error" }, { status: 500 });
       }
     },
@@ -544,18 +552,20 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-function redirect(location: string, cookie?: string): Response {
+function redirect(location: string, cookie?: string, clearCache = false): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
   if (cookie) {
     headers.append("set-cookie", cookie);
-    // Evict HTTP caches & speculation-rules prefetches on every login, signup, logout, and delete.
+  }
+  if (clearCache) {
+    // Evict HTTP caches & speculation-rules prefetches on logout, account delete, or account switch.
     headers.set("clear-site-data", '"cache"');
   }
   return new Response(null, { status: 303, headers });
 }
 
 function safeNext(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/panel";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\") || /[\u0000-\u001f\u007f]/.test(value)) return "/panel";
   return value;
 }
 

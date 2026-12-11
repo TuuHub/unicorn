@@ -156,8 +156,10 @@ describe("Moodle sign-in", () => {
     expect(browser.open).toHaveBeenCalledWith("https://moodle.example.edu/my/", expect.any(Number));
 
     const waiting = await handleSettings(new Request(`${ORIGIN}/settings/sources/moodle/sign-in`), runtime);
-    expect(waiting.headers.get("refresh")).toBe("4");
-    expect(await waiting.text()).toContain('href="https://live.example/view/s1"');
+    expect(waiting.headers.get("refresh")).toBeNull();
+    const waitingHtml = await waiting.text();
+    expect(waitingHtml).toContain('<noscript><meta http-equiv="refresh" content="4"></noscript>');
+    expect(waitingHtml).toContain('href="https://live.example/view/s1"');
 
     browser.readMoodleCookie.mockResolvedValue({ name: "MoodleSession", value: "fresh" });
     const done = await handleSettings(new Request(`${ORIGIN}/settings/sources/moodle/sign-in`), runtime);

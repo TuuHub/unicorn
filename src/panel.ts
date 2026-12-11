@@ -73,7 +73,7 @@ import {
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
 import { handleImportApi, handleImportDecide, handleImportPost, handleInstructionsApi, handleInstructionsPost, handleStaffImport } from "./panel-import";
-import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi } from "./panel-api";
+import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi, matchPanelUnitApiCode } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
@@ -119,6 +119,10 @@ export interface PanelRuntime {
   preloadedBoard?: import("./panel-board").BoardSlot[];
   // Schedules non-critical background writes (e.g. activity audit rows) off the hot HTTP response path.
   waitUntil?: (promise: Promise<unknown>) => void;
+  // Epoch snapshot captured before building this runtime so bootstrap/unit caches never
+  // store stale runtime fields under a newer epoch.
+  startBootstrapEpoch?: string;
+  startDataEpoch?: number;
   now?: () => Date;
 }
 
@@ -200,9 +204,8 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (request.method !== "GET") {
     return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   }
-  const sessionScope = await computeSessionScope(runtime.adminToken);
   if (path === "/panel/api/bootstrap") {
-    return handlePanelBootstrap(runtime, url);
+    return handlePanelBootstrap(runtime, url, request);
   }
   if (path === "/panel/api/connect") {
     return handlePanelConnectApi(runtime, url);
@@ -214,22 +217,23 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (path === "/panel/api/memory-history") {
     return handlePanelMemoryHistoryApi(runtime, url.searchParams.get("entry") ?? "");
   }
-  const unitApiMatch = path.match(/^\/panel\/api\/unit\/([A-Za-z0-9._-]{2,24})$/);
-  if (unitApiMatch) {
-    return handlePanelUnitApi(runtime, decodeURIComponent(unitApiMatch[1]));
+  const unitApiCode = matchPanelUnitApiCode(path);
+  if (unitApiCode) {
+    return handlePanelUnitApi(runtime, unitApiCode, request);
   }
   const edApiMatch = path.match(/^\/panel\/api\/ed\/(\d{1,12})$/);
   if (edApiMatch) {
     return handlePanelEdApi(runtime, Number(edApiMatch[1]));
-  }
-  if (path === "/panel/api/preload") {
-    return renderPreloadBundle(runtime, url, sessionScope);
   }
   if (path === "/panel/api/search") {
     return renderSearchJson(runtime, url);
   }
   if (path === "/panel/api/memory-search") {
     return renderMemorySearchJson(runtime, url);
+  }
+  const sessionScope = await computeSessionScope(runtime.adminToken);
+  if (path === "/panel/api/preload") {
+    return renderPreloadBundle(runtime, url, sessionScope);
   }
   const respond = (html: string) => panelHtmlResponse(request, html, 200, { sessionScope });
   switch (path) {
@@ -919,7 +923,7 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
 
   const expiryNote =
     runtime.demo && runtime.demoExpiresAt
-      ? `<p class="notice" role="status">This demo copy expires ${escapeHtml(formatIn(runtime.demoExpiresAt, safeZone(runtime.timezone), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} (${escapeHtml(relative(runtime.demoExpiresAt, runtime.now ? runtime.now() : new Date()))}). After that, open the demo again and reconnect.</p>`
+      ? `<p class="banner" role="status">This demo copy expires ${escapeHtml(formatIn(runtime.demoExpiresAt, safeZone(runtime.timezone), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} (${escapeHtml(relative(runtime.demoExpiresAt, runtime.now ? runtime.now() : new Date()))}). After that, open the demo again and reconnect.</p>`
       : "";
 
   const body = `

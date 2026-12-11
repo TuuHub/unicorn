@@ -44,13 +44,14 @@ export async function handleLogin(request: Request, adminToken: string, access: 
   if (request.method === "GET") {
     const next = safeNext(url.searchParams.get("next"));
     const token = url.searchParams.get("token");
+    const hadSession = Boolean(readCookie(request, SESSION_COOKIE));
     // GET /login?token=ADMIN_TOKEN: one-click sign-in from a bookmarked or pasted link. The
     // redirect drops the token from the address bar and history, and sends no Referer.
     if (token !== null) {
       if (!adminToken || !constantTimeEqual(token, adminToken)) {
         return renderLogin(next, access, "That link's token is not this Worker's ADMIN_TOKEN.");
       }
-      return signIn(url, adminToken, next);
+      return signIn(url, adminToken, next, hadSession);
     }
     if (await isAdminRequest(request, adminToken)) return redirect(next);
     return renderLogin(next, access);
@@ -64,7 +65,7 @@ export async function handleLogin(request: Request, adminToken: string, access: 
   if (!adminToken || !constantTimeEqual(password, adminToken)) {
     return renderLogin(next, access, "That is not this Worker's ADMIN_TOKEN.");
   }
-  return signIn(url, adminToken, next);
+  return signIn(url, adminToken, next, Boolean(readCookie(request, SESSION_COOKIE)));
 }
 
 /**
@@ -79,25 +80,25 @@ export async function handleAccessLogin(request: Request, adminToken: string, ac
   if (!adminToken || !jwt || (await verifyAccessJwt(jwt, access, fetcher)) === null) {
     return renderLogin(next, access, "Cloudflare Access didn't sign you in. If you set email sign-in up a minute ago, try again shortly, or use the admin token.");
   }
-  return signIn(url, adminToken, next);
+  return signIn(url, adminToken, next, Boolean(readCookie(request, SESSION_COOKIE)));
 }
 
 export function handleLogout(request: Request, access: AccessConfig | null): Response {
   const url = new URL(request.url);
   if (request.headers.get("origin") !== url.origin) return new Response("Invalid request origin.", { status: 403 });
   // Behind Access, clearing our cookie alone would leave the browser signed in through Access.
-  return redirect(access ? "/cdn-cgi/access/logout" : "/login", cookie(url, "", 0));
+  return redirect(access ? "/cdn-cgi/access/logout" : "/login", cookie(url, "", 0), true);
 }
 
 export function safeNext(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/panel";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\") || /[\u0000-\u001f\u007f]/.test(value)) return "/panel";
   return value;
 }
 
-async function signIn(url: URL, adminToken: string, next: string): Promise<Response> {
+async function signIn(url: URL, adminToken: string, next: string, clearCache = false): Promise<Response> {
   const expires = String(Date.now() + SESSION_SECONDS * 1000);
   const value = `${expires}.${await sign(adminToken, expires)}`;
-  return redirect(next, cookie(url, value, SESSION_SECONDS));
+  return redirect(next, cookie(url, value, SESSION_SECONDS), clearCache);
 }
 
 function renderLogin(next: string, access: AccessConfig | null, error?: string): Response {
@@ -107,15 +108,16 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
        <p class="hint auth-email-hint">A code goes to ${escapeHtml(maskEmail(access.email))}.</p>
        <p class="auth-or"><span>or use the admin token</span></p>`
     : "";
+  const errAttrs = error ? ' aria-invalid="true" aria-describedby="auth-error"' : "";
   const body = `
-    ${error ? `<p class="notice error" role="alert">${escapeHtml(error)}</p>` : ""}
+    ${error ? `<p id="auth-error" class="notice error" role="alert">${escapeHtml(error)}</p>` : ""}
     ${email}
-    <form class="auth-form" method="post" action="/login">
+    <form class="auth-form" method="post" action="/login" data-submit-guard>
       <input type="hidden" name="next" value="${escapeHtml(next)}">
       <input type="text" name="username" value="unicorn" autocomplete="username" hidden>
       <label class="field" for="password">Token</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required${access ? "" : " autofocus"}>
-      <button type="submit" class="lg auth-submit${access ? " secondary" : ""}">Sign in${access ? "" : icon("arrow")}</button>
+      <input id="password" name="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs}${access ? "" : " autofocus"}>
+      <button type="submit" class="lg auth-submit${access ? " secondary" : ""}" data-pending="Signing in…">Sign in${access ? "" : icon("arrow")}</button>
     </form>
     <style>
       .auth-form label.field{margin-top:0}.auth-submit{margin-top:20px;width:100%}
@@ -164,10 +166,12 @@ function cookie(url: URL, value: string, maxAge: number): string {
   return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
-function redirect(location: string, setCookie?: string): Response {
+function redirect(location: string, setCookie?: string, clearCache = false): Response {
   const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
   if (setCookie) {
     headers.append("set-cookie", setCookie);
+  }
+  if (clearCache) {
     headers.set("clear-site-data", '"cache"');
   }
   return new Response(null, { status: 303, headers });

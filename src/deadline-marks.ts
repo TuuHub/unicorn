@@ -4,7 +4,7 @@
 // schema change is needed, keyed by `source:itemId`. A sync never overwrites it.
 
 import type { ActivityLog } from "./activity";
-import { canCacheAcrossRequests, getTenantCache } from "./db-cache";
+import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "./db-cache";
 import { type DeadlineRule, detectDeadlineHabits, loadDeadlineRules, type MemoryCandidate, recordDeadlineAction, ruleMatches } from "./memory-candidates";
 
 export type DeadlineMark = "done" | "ignored";
@@ -62,6 +62,7 @@ export async function saveDeadlineMark(
     )
     .bind(KEY, JSON.stringify(marks), now.toISOString())
     .run();
+  bumpDataEpoch(db);
   return marks;
 }
 
@@ -119,6 +120,26 @@ export function partitionDeadlines<T extends { source: string; itemId: string; s
 }
 
 /**
+ * Loads the student's deadline marks and accepted deadline habits, reusing the per-tenant epoch
+ * cache on single-process local SQLite handles until the next data mutation.
+ */
+export async function loadDeadlineSay(
+  db: D1Database,
+): Promise<{ marks: DeadlineMarks; rules: Awaited<ReturnType<typeof loadDeadlineRules>> }> {
+  const cache = canCacheAcrossRequests(db) ? getTenantCache(db) : undefined;
+  if (cache?.deadlineSay && cache.deadlineSay.epoch === cache.dataEpoch) {
+    return {
+      marks: cache.deadlineSay.marks as DeadlineMarks,
+      rules: cache.deadlineSay.rules as Awaited<ReturnType<typeof loadDeadlineRules>>,
+    };
+  }
+  const startEpoch = cache?.dataEpoch ?? 0;
+  const [marks, rules] = await Promise.all([loadDeadlineMarks(db), loadDeadlineRules(db)]);
+  if (cache && cache.dataEpoch === startEpoch) cache.deadlineSay = { epoch: startEpoch, marks, rules };
+  return { marks, rules };
+}
+
+/**
  * Deadlines as the student has said they are, for every reader: the panel, the tools agents call
  * and the reminders. One function so the three can never disagree about what is due.
  */
@@ -127,15 +148,7 @@ export async function studentDeadlines<T extends { source: string; itemId: strin
   items: T[],
   now: Date = new Date(),
 ): Promise<{ shown: Array<T & { markedBy?: MarkedBy }>; hidden: Array<T & { hiddenBy: HiddenBy }> }> {
-  // Tools call this on every deadline read, so a local single-process database reuses the
-  // student's marks and habits until the next write.
-  const cache = canCacheAcrossRequests(db) ? getTenantCache(db) : undefined;
-  if (cache?.deadlineSay && cache.deadlineSay.epoch === cache.dataEpoch) {
-    return partitionDeadlines(items, cache.deadlineSay.marks as DeadlineMarks, cache.deadlineSay.rules as Awaited<ReturnType<typeof loadDeadlineRules>>, now);
-  }
-  const startEpoch = cache?.dataEpoch ?? 0;
-  const [marks, rules] = await Promise.all([loadDeadlineMarks(db), loadDeadlineRules(db)]);
-  if (cache && cache.dataEpoch === startEpoch) cache.deadlineSay = { epoch: startEpoch, marks, rules };
+  const { marks, rules } = await loadDeadlineSay(db);
   return partitionDeadlines(items, marks, rules, now);
 }
 

@@ -1,7 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { D1BriefStore } from "./briefs";
-import { canCacheAcrossRequests, getCachedPanelPage, getTenantCache, setCachedPanelPage } from "./db-cache";
+import { canCacheAcrossRequests, getBootstrapEpoch, getCachedPanelPage, getDataEpoch, getTenantCache, setCachedPanelPage } from "./db-cache";
 import { D1MemoryStore } from "./memory";
 import { D1McpRepository } from "./mcp/d1-repository";
 import { createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "./mcp/door";
@@ -11,10 +11,10 @@ import { MoodleProbeError, probeMoodle } from "./moodle-probe";
 import { D1OAuthTokenStore, handleCallback, OAuthError, startAuthorization, type OAuthEnv } from "./oauth";
 import { createOAuthProvider, DOOR_USER_ID, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
 import { actorFromUserAgent, D1ActivityLog } from "./activity";
-import { ACCESS_LOGIN_PATH, loadAccessConfig, type AccessConfig } from "./access";
+import { ACCESS_LOGIN_PATH, ACCESS_SETTINGS_KEY, loadAccessConfig, type AccessConfig } from "./access";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { handlePanel, type PanelRuntime } from "./panel";
-import { servePanelSpa } from "./panel-api";
+import { matchPanelUnitApiCode, servePanelSpa, tryCachedBootstrapResponse, tryCachedUnitApiResponse, tryServePanelSpaCached } from "./panel-api";
 import { parseBoard, type BoardSlot } from "./panel-board";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { D1ManifestStore } from "./plugins/declarative/store";
@@ -286,10 +286,18 @@ export async function buildPanelRuntime(
   oauthHelpers: OAuthHelpers | undefined,
   origin: string,
   pathname?: string,
-  options?: { method?: string; waitUntil?: (promise: Promise<unknown>) => void },
+  options?: {
+    method?: string;
+    waitUntil?: (promise: Promise<unknown>) => void;
+    startBootstrapEpoch?: string;
+    startDataEpoch?: number;
+  },
 ): Promise<PanelRuntime> {
   const path = pathname ? pathname.replace(/\/+$/, "") || "/panel" : null;
   const demo = env.UNICORN_DEMO === "1";
+  const cacheableDb = canCacheAcrossRequests(env.DB);
+  const startBootstrapEpoch = cacheableDb ? (options?.startBootstrapEpoch ?? getBootstrapEpoch(env.DB)) : undefined;
+  const startDataEpoch = cacheableDb ? (options?.startDataEpoch ?? getDataEpoch(env.DB)) : undefined;
 
   // Fast path for panel POST mutations: none of the POST handlers need settings, grants,
   // scheduler status, or item counts — skipping them saves a full remote D1/KV/DO roundtrip.
@@ -332,7 +340,7 @@ export async function buildPanelRuntime(
   const loadAll = path === null;
   const isPreload = path === "/panel/api/preload" || path === "/panel/api/bootstrap";
   const needSources = loadAll || (!demo && (path === "/panel" || isPreload));
-  const needGrants = loadAll || path === "/panel/connect" || path === "/panel/api/connect" || (!demo && (path === "/panel" || isPreload));
+  const needGrants = loadAll || path === "/panel/connect" || path === "/panel/api/connect" || (!demo && (path === "/panel" || path === "/panel/api/preload"));
   const needCycle = loadAll || path === "/panel/deployment" || isPreload;
   const needCounts = loadAll || (!demo && path === "/panel") || path === "/panel/deployment" || isPreload;
   const needScheduler = loadAll || path === "/panel" || path === "/panel/deployment" || isPreload;
@@ -343,7 +351,7 @@ export async function buildPanelRuntime(
   // Batch all simple D1 lookups (settings keys + item counts + gmail token check) into a single roundtrip.
   const settingKeys = ["app"];
   if (needCycle) settingKeys.push("last_cycle");
-  if (needDeployment) settingKeys.push("access");
+  if (needDeployment) settingKeys.push(ACCESS_SETTINGS_KEY);
   if (needBoard) settingKeys.push("overview_board");
 
   const credentials = needSources || needEd ? new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN) : null;
@@ -392,7 +400,7 @@ export async function buildPanelRuntime(
     }
   }
   const lastCycle = needCycle ? parseLastCycleJson(d1.byKey.get("last_cycle")) : { at: null, byPlugin: {} };
-  const accessConfig = needDeployment ? parseAccessJson(d1.byKey.get("access")) : null;
+  const accessConfig = needDeployment ? parseAccessJson(d1.byKey.get(ACCESS_SETTINGS_KEY)) : null;
   let preloadedBoard: BoardSlot[] | undefined;
   if (needBoard) {
     const rawBoard = d1.byKey.get("overview_board");
@@ -430,6 +438,8 @@ export async function buildPanelRuntime(
     demoSessionId: env.DEMO_SESSION_ID ?? null,
     preloadedBoard,
     waitUntil: options?.waitUntil,
+    startBootstrapEpoch,
+    startDataEpoch,
     deployment: env.HOSTED
       ? undefined
       : {
@@ -526,7 +536,12 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
     // Fast-path Next.js static-exported RSC segment payloads (.txt) straight from static assets
     // with zero D1 query so client-side App Router prefetching and tab switching stay instant.
     if ((request.method === "GET" || request.method === "HEAD") && env.ASSETS && normalizedPath.endsWith(".txt")) {
-      return env.ASSETS.fetch(new Request(url, { method: request.method }));
+      const assetHeaders = new Headers();
+      const inm = request.headers.get("if-none-match");
+      if (inm) assetHeaders.set("if-none-match", inm);
+      const ae = request.headers.get("accept-encoding");
+      if (ae) assetHeaders.set("accept-encoding", ae);
+      return env.ASSETS.fetch(new Request(url, { method: request.method, headers: assetHeaders }));
     }
 
     // Answer HEAD probes (used by Next.js App Router <Link> static-route prefetching) in 0ms
@@ -553,9 +568,59 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       normalizedPath !== "/panel/export" &&
       normalizedPath !== "/panel/due.ics"
     ) {
-      const runtime = await buildPanelRuntime(env, oauthHelpers, url.origin, "/panel/api/bootstrap", { method: "GET", waitUntil });
-      const spa = await servePanelSpa(env.ASSETS, runtime, url);
+      // Short-circuit legacy dynamic path redirects before buildPanelRuntime() so no DB/DO work is wasted.
+      const unitMatch = normalizedPath.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
+      if (unitMatch) {
+        const dest = new URL("/panel/units/", url);
+        dest.searchParams.set("code", decodeURIComponent(unitMatch[1]));
+        return Response.redirect(dest.toString(), 302);
+      }
+      const edMatch = normalizedPath.match(/^\/panel\/ed\/(\d{1,12})$/);
+      if (edMatch) {
+        const dest = new URL("/panel/ed/", url);
+        dest.searchParams.set("id", edMatch[1]);
+        return Response.redirect(dest.toString(), 302);
+      }
+      // Zero-DB fast path when bootstrap is already warm in the tenant epoch cache.
+      if (env.HOSTED || !env.SCHEDULER) {
+        const cachedSpa = await tryServePanelSpaCached(env.ASSETS, env.DB, url, {
+          hosted: Boolean(env.HOSTED),
+          demo: env.UNICORN_DEMO === "1",
+          demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
+          demoSessionId: env.DEMO_SESSION_ID ?? null,
+          adminToken: env.ADMIN_TOKEN,
+        });
+        if (cachedSpa) return cachedSpa;
+      }
+      const startBootstrapEpoch = canCacheAcrossRequests(env.DB) ? getBootstrapEpoch(env.DB) : undefined;
+      const startDataEpoch = canCacheAcrossRequests(env.DB) ? getDataEpoch(env.DB) : undefined;
+      const runtime = await buildPanelRuntime(env, oauthHelpers, url.origin, "/panel/api/bootstrap", {
+        method: "GET",
+        waitUntil,
+        startBootstrapEpoch,
+        startDataEpoch,
+      });
+      const spa = await servePanelSpa(env.ASSETS, runtime, url, request);
       if (spa) return spa;
+    }
+
+    // Zero-DB fast path for warm /panel/api/bootstrap and /panel/api/unit/:code (skips buildPanelRuntime completely).
+    if (request.method === "GET" && canCacheAcrossRequests(env.DB)) {
+      if (normalizedPath === "/panel/api/bootstrap" && (env.HOSTED || !env.SCHEDULER)) {
+        const cachedBoot = tryCachedBootstrapResponse(env.DB, request, url, {
+          hosted: Boolean(env.HOSTED),
+          demo: env.UNICORN_DEMO === "1",
+          demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
+          demoSessionId: env.DEMO_SESSION_ID ?? null,
+          adminToken: env.ADMIN_TOKEN,
+        });
+        if (cachedBoot) return cachedBoot;
+      }
+      const unitCode = matchPanelUnitApiCode(normalizedPath);
+      if (unitCode) {
+        const cachedUnit = tryCachedUnitApiResponse(env.DB, request, unitCode);
+        if (cachedUnit) return cachedUnit;
+      }
     }
     if (request.method === "GET" && canCacheAcrossRequests(env.DB) && isCacheablePanelRoute(normalizedPath, url)) {
       const tenantCache = getTenantCache(env.DB);
@@ -572,6 +637,8 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       if (hit) {
         const headers: Record<string, string> = {
           "content-security-policy": hit.csp,
+          "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          "x-frame-options": "DENY",
           "referrer-policy": "same-origin",
           "x-content-type-options": "nosniff",
           "strict-transport-security": "max-age=63072000; includeSubDomains",
@@ -610,7 +677,17 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       }
       return response;
     }
-    return handlePanel(request, await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname, { method: request.method, waitUntil }));
+    const startBootstrapEpoch = canCacheAcrossRequests(env.DB) ? getBootstrapEpoch(env.DB) : undefined;
+    const startDataEpoch = canCacheAcrossRequests(env.DB) ? getDataEpoch(env.DB) : undefined;
+    return handlePanel(
+      request,
+      await buildPanelRuntime(env, oauthHelpers, url.origin, url.pathname, {
+        method: request.method,
+        waitUntil,
+        startBootstrapEpoch,
+        startDataEpoch,
+      }),
+    );
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
@@ -745,6 +822,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       db: env.DB,
       browser: env.BROWSER ? createBrowserRunLogin(env.BROWSER) : undefined,
       fetch: (input, init) => fetch(input, init),
+      waitUntil: typeof context?.waitUntil === "function" ? (promise) => context.waitUntil(promise) : undefined,
       runSync: async () => {
         const cycle = await runCycle(env, true);
         const failed = cycle.sources.find((source) => source.lastError);
