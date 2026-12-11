@@ -1320,5 +1320,6 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 - The student can say "use Shanghai time, pause Canvas, stop grade notifications, put the plan first" to any connected agent.
 - The door has 19 tools. Two more was preferred over one tool with a mode, so read-only calls stay auto-approvable in clients.
 - Hosted mode gets the same tools through `handleDoor`, per tenant.
-- To do: the settings added by PR #31 (term weeks and breaks, the timetable feed, per-widget options) become sections when it merges; the CLI's `/mcp/admin` `get_settings` / `update_settings` should be rebuilt on this registry so both faces share one set of checks.
+- The Overview's own settings are sections too (`src/agent-settings-panel.ts`): `term` (week 1, teaching weeks, breaks, SWOT and exam weeks), `timetable` (a calendar `link`, fetched and checked when the plan is made; the link carries a private token, so it is never read back, only its host and a four-character fingerprint) and `widgets` (each widget's options, defaults kept in step with the panel by a test). The Notes pad is not a setting and stays out of agents' reach.
+- To do: the CLI's `/mcp/admin` `get_settings` / `update_settings` should be rebuilt on this registry so both faces share one set of checks.
 

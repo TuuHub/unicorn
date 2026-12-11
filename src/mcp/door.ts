@@ -627,7 +627,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "get_settings",
     annotations: READ_ONLY,
     description:
-      "Read unicorn's settings, section by section, with what each field means and accepts: general (time zone, grade scale, sync, retention), sources (which sync), gmail (which mail is read), notifications (what and when), overview (the panel's widgets). Call it before update_settings, and whenever the student asks how unicorn is set up.",
+      "Read unicorn's settings, section by section, with what each field means and accepts: general (time zone, grade scale, sync, retention), sources (which sync), gmail (which mail is read), notifications (what and when), overview (which widgets, in what order), term (semester weeks, breaks, exams), timetable (the class timetable link), widgets (each widget's options). Call it before update_settings, and whenever the student asks how unicorn is set up.",
     inputShape: {
       section: z.string().trim().max(24).optional().describe("One section id; omit for all."),
     },

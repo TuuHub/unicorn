@@ -17,6 +17,7 @@ import { GRADE_SCALES, type GradeScaleId } from "./grade-scale";
 import type { NotificationPrefs, RemindHour } from "./notify/store";
 import { REMIND_HOURS } from "./notify/store";
 import { DEFAULT_BOARD, loadBoard, saveBoard, WIDGETS, type BoardSlot, type WidgetId, type WidgetSize } from "./panel-board";
+import { panelSections } from "./agent-settings-panel";
 import { D1ManifestStore } from "./plugins/declarative/store";
 import type { AppSettings, SettingsRepository } from "./settings";
 import { SOURCE_IDS, type SourceId } from "./sources";
@@ -41,7 +42,7 @@ export interface SettingsSection {
   /** The shape of a change to this section: only editable fields, all optional, nothing else. */
   patch: z.ZodType<Values>;
   /** The values after a checked patch, and anything the student should hear before agreeing. */
-  merge(current: Values, patch: Values): { next: Values; warnings: string[] };
+  merge(current: Values, patch: Values): { next: Values; warnings: string[] } | Promise<{ next: Values; warnings: string[] }>;
   write(next: Values, current: Values): Promise<void>;
 }
 
@@ -115,7 +116,7 @@ export class SettingsRegistry {
       const current = await section.read();
       let merged: { next: Values; warnings: string[] };
       try {
-        merged = section.merge(current, parsed.data);
+        merged = await section.merge(current, parsed.data);
       } catch (error) {
         problems.push(...(error instanceof SettingsError ? error.problems.map((problem) => `${id}.${problem}`) : [String(error)]));
         continue;
@@ -202,7 +203,7 @@ function pickLike(current: Values, patch: Values): Values {
   return out;
 }
 
-function stableJson(value: unknown): string {
+export function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
     return `{${Object.keys(value)
@@ -244,16 +245,26 @@ export interface BuiltinSectionDeps {
     /** Which channels have something saved; never the secret itself. */
     summaries(): Promise<Array<{ id: string; configured: boolean }>>;
   };
+  now?: () => Date;
+  /** For checking a timetable link before it is saved. */
+  fetch?: typeof fetch;
 }
 
 const GRADE_SCALE_IDS = Object.keys(GRADE_SCALES) as [GradeScaleId, ...GradeScaleId[]];
 const WIDGET_IDS = Object.keys(WIDGETS) as [WidgetId, ...WidgetId[]];
-const WIDGET_SIZES = ["s", "m", "l"] as const satisfies readonly WidgetSize[];
+const WIDGET_SIZES = ["xs", "s", "m", "l"] as const satisfies readonly WidgetSize[];
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 const EMAIL = /^[^\s@]{1,64}@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 
 export function builtinSections(deps: BuiltinSectionDeps): SettingsSection[] {
-  return [generalSection(deps), sourcesSection(deps), gmailSection(deps), notificationsSection(deps), overviewSection(deps)];
+  return [
+    generalSection(deps),
+    sourcesSection(deps),
+    gmailSection(deps),
+    notificationsSection(deps),
+    overviewSection(deps),
+    ...panelSections({ db: deps.db, settings: deps.settings, now: deps.now ?? (() => new Date()), fetch: deps.fetch ?? ((input, init) => fetch(input, init)) }),
+  ];
 }
 
 function generalSection(deps: BuiltinSectionDeps): SettingsSection {
@@ -469,7 +480,7 @@ function overviewSection(deps: BuiltinSectionDeps): SettingsSection {
     id: "overview",
     title: "The Overview board: which widgets, in what order, how wide",
     fields: [
-      { key: "widgets", type: '[{id, size}] in order, or "default"', about: "The board top to bottom. Leaving a widget out hides it. size: s (small), m (medium), l (full width)." },
+      { key: "widgets", type: '[{id, size}] in order, or "default"', about: "The board top to bottom. Leaving a widget out hides it. size: xs (compact), s (small), m (medium), l (full width)." },
       { key: "available", type: "id → name", about: "Every widget id there is.", readOnly: true },
     ],
     read: async () => ({ widgets: await loadBoard(deps.db), available: { ...WIDGETS } }),

@@ -332,7 +332,7 @@ export async function loadTimetable(db: D1Database): Promise<TimetableState | nu
   }
 }
 
-async function saveTimetable(db: D1Database, state: TimetableState | null, now: Date): Promise<void> {
+export async function saveTimetable(db: D1Database, state: TimetableState | null, now: Date): Promise<void> {
   if (!state) await db.prepare("DELETE FROM settings WHERE key = 'timetable'").run();
   else
     await db
@@ -396,7 +396,7 @@ function windowFor(now: Date): [number, number] {
   return [now.getTime() - 200 * DAY, now.getTime() + 300 * DAY];
 }
 
-function importText(text: string, zone: string, now: Date): TimetableClass[] {
+export function importText(text: string, zone: string, now: Date): TimetableClass[] {
   if (!/BEGIN:VCALENDAR/i.test(text)) throw new TimetableError("That isn't a calendar file. Use the .ics file or the calendar link your timetable gives you.");
   const [from, to] = windowFor(now);
   const classes = parseIcs(text, zone, from, to);
