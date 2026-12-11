@@ -9,6 +9,7 @@ import { createHostedApp } from "../../server/app";
 import { directoryAssets, isPublicAsset } from "../../server/assets";
 import { ControlStore } from "../../server/control";
 import { blockOutboundFetch, DemoInstances, type DemoOptions } from "../../server/demo";
+import { validateSql } from "../../src/tools/user-tools";
 import { clientIp } from "../../server/http";
 import { HostedScheduler } from "../../server/scheduler";
 import { TenantManager } from "../../server/tenants";
@@ -597,7 +598,7 @@ describe("per-visitor demo mode", () => {
     expect(spaHtml).toContain("FIT2004");
   });
 
-  it("blocks outbound fetch except Web Push hosts", async () => {
+  it("blocks all outbound fetch requests in demo mode including Web Push relay", async () => {
     const mocked = vi.fn(async () => new Response("ok", { status: 201 }));
     const original = globalThis.fetch;
     globalThis.fetch = mocked as unknown as typeof fetch;
@@ -609,15 +610,79 @@ describe("per-visitor demo mode", () => {
 
     await expect(fetch("http://169.254.169.254/latest/meta-data/")).rejects.toThrow(/disabled in demo mode/i);
     await expect(fetch("https://example.com/")).rejects.toThrow(/disabled in demo mode/i);
-    await expect(fetch("http://fcm.googleapis.com/fcm/send/123")).rejects.toThrow(/disabled in demo mode/i);
-    await expect(fetch("https://evil-fcm.googleapis.com/")).rejects.toThrow(/disabled in demo mode/i);
+    await expect(fetch("https://fcm.googleapis.com/fcm/send/abc")).rejects.toThrow(/disabled in demo mode/i);
+    await expect(fetch("https://web.push.apple.com/Q123")).rejects.toThrow(/disabled in demo mode/i);
     expect(mocked).not.toHaveBeenCalled();
+  });
 
-    const fcm = await fetch("https://fcm.googleapis.com/fcm/send/abc");
-    expect(fcm.status).toBe(201);
-    const apple = await fetch("https://web.push.apple.com/Q123");
-    expect(apple.status).toBe(201);
-    expect(mocked).toHaveBeenCalledTimes(2);
+  it("enforces security hardening: logout CSRF, DCR /register limit, panel write limit, SQLite page quota, demo push block, and SQL memory-bomb guard", async () => {
+    const h = create({ demoOptions: { registerPerIpPerHour: 2, panelWritesPerMinute: 2 } });
+    const { cookie } = await openCopy(h.app, "203.0.113.80");
+    const account = h.control.list()[0]!;
+
+    // 1. SQLite tenant DB has hard max_page_count = 4096 (~16 MiB cap) and trusted_schema = OFF
+    const env = h.tenants.env(account.id);
+    const maxPages = await env.DB.prepare("PRAGMA max_page_count").first<{ max_page_count: number }>();
+    expect(maxPages?.max_page_count).toBe(4096);
+    const trusted = await env.DB.prepare("PRAGMA trusted_schema").first<{ trusted_schema: number }>();
+    expect(trusted?.trusted_schema).toBe(0);
+
+    // 2. POST /logout rejects cross-origin / missing-origin CSRF
+    const badLogout = await h.app.fetch(
+      new Request(`${ORIGIN}/logout`, { method: "POST", headers: { cookie, origin: "https://evil.example" } }),
+    );
+    expect(badLogout.status).toBe(403);
+    const missingOriginLogout = await h.app.fetch(
+      new Request(`${ORIGIN}/logout`, { method: "POST", headers: { cookie } }),
+    );
+    expect(missingOriginLogout.status).toBe(403);
+
+    // 3. POST /register enforces per-IP hourly rate limit
+    const regBody = JSON.stringify({
+      client_name: "Bot",
+      redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const ok = await h.app.fetch(
+        new Request(`${ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: regBody }),
+        "198.51.100.90",
+      );
+      expect(ok.status).toBe(201);
+    }
+    const blockedReg = await h.app.fetch(
+      new Request(`${ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: regBody }),
+      "198.51.100.90",
+    );
+    expect(blockedReg.status).toBe(429);
+    expect(blockedReg.headers.get("retry-after")).toBe("3600");
+
+    // 4. Demo mode blocks outbound notification test / push subscribe AND rate-limits /panel POST writes
+    const boot = (await (await h.app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie } }))).json()) as {
+      meta: { csrf: string };
+    };
+    const pushSub = await h.app.fetch(
+      postForm("/panel/notifications/push/subscribe", { csrf: boot.meta.csrf, subscription: "{}" }, { cookie }),
+    );
+    expect(pushSub.status).toBe(403);
+
+    const testPush = await h.app.fetch(
+      postForm("/panel/notifications/channel", { csrf: boot.meta.csrf, channel: "ntfy", action: "test" }, { cookie }),
+    );
+    expect(testPush.status).toBe(403);
+
+    // 3rd POST write within 1 minute hits 429 (limit was set to 2)
+    const throttledWrite = await h.app.fetch(
+      postForm("/panel/notifications/prefs", { csrf: boot.meta.csrf }, { cookie }),
+    );
+    expect(throttledWrite.status).toBe(429);
+    expect(throttledWrite.headers.get("retry-after")).toBe("60");
+
+    // 5. Custom SQL guard blocks zeroblob / randomblob memory bombs
+    expect(() => validateSql("SELECT zeroblob(1000000000) AS b FROM v_items", [])).toThrow(/not allowed/i);
+    expect(() => validateSql("SELECT randomblob(1000000000) AS b FROM v_items", [])).toThrow(/not allowed/i);
   });
 
   it("prefers CF-Connecting-IP over X-Forwarded-For when trustProxy is enabled", () => {

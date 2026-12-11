@@ -18,7 +18,10 @@ export interface DemoOptions {
   ttlMs: number;
   maxInstances: number;
   perIpPerHour: number;
+  registerPerIpPerHour: number;
   mcpPerMinute: number;
+  panelWritesPerMinute: number;
+  maxOAuthClients: number;
   orphanGraceMs: number;
 }
 
@@ -27,7 +30,10 @@ export const DEFAULT_DEMO_OPTIONS: DemoOptions = {
   ttlMs: 24 * 60 * 60 * 1000,
   maxInstances: 500,
   perIpPerHour: 12,
+  registerPerIpPerHour: 20,
   mcpPerMinute: 60,
+  panelWritesPerMinute: 120,
+  maxOAuthClients: 2_000,
   orphanGraceMs: 5 * 60 * 1000,
 };
 
@@ -35,13 +41,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const TOKEN_HMAC_KEY = randomBytes(32);
 const TENANT_FILE_RE = /^(t[0-9a-f]{20})\.sqlite(?:-wal|-shm)?$/;
-
-const ALLOWED_PUSH_HOSTS = [
-  "push.apple.com",
-  "fcm.googleapis.com",
-  "push.services.mozilla.com",
-  "notify.windows.com",
-] as const;
 
 export class DemoLimitError extends Error {
   constructor(message: string) {
@@ -53,7 +52,9 @@ export class DemoLimitError extends Error {
 export class DemoInstances {
   readonly options: DemoOptions;
   private readonly ipHits = new Map<string, number[]>();
+  private readonly registerHits = new Map<string, number[]>();
   private readonly mcpHits = new Map<string, number[]>();
+  private readonly panelWriteHits = new Map<string, number[]>();
   private readonly expectedTokenDigest: Buffer;
 
   constructor(
@@ -68,7 +69,10 @@ export class DemoInstances {
       ttlMs: options.ttlMs ?? DEFAULT_DEMO_OPTIONS.ttlMs,
       maxInstances: Math.max(1, options.maxInstances ?? DEFAULT_DEMO_OPTIONS.maxInstances),
       perIpPerHour: Math.max(1, options.perIpPerHour ?? DEFAULT_DEMO_OPTIONS.perIpPerHour),
+      registerPerIpPerHour: Math.max(1, options.registerPerIpPerHour ?? DEFAULT_DEMO_OPTIONS.registerPerIpPerHour),
       mcpPerMinute: Math.max(1, options.mcpPerMinute ?? DEFAULT_DEMO_OPTIONS.mcpPerMinute),
+      panelWritesPerMinute: Math.max(1, options.panelWritesPerMinute ?? DEFAULT_DEMO_OPTIONS.panelWritesPerMinute),
+      maxOAuthClients: Math.max(10, options.maxOAuthClients ?? DEFAULT_DEMO_OPTIONS.maxOAuthClients),
       orphanGraceMs: Math.max(0, options.orphanGraceMs ?? DEFAULT_DEMO_OPTIONS.orphanGraceMs),
     };
     this.expectedTokenDigest = hmacToken(this.options.token);
@@ -115,6 +119,34 @@ export class DemoInstances {
     }
     recent.push(nowMs);
     this.mcpHits.set(tenantId, recent);
+    return true;
+  }
+
+  /** Sliding 1-hour per-IP rate limit for unauthenticated OAuth DCR (`POST /register`). */
+  allowRegister(ip: string): boolean {
+    const nowMs = this.now().getTime();
+    const cutoff = nowMs - HOUR_MS;
+    const recent = (this.registerHits.get(ip) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= this.options.registerPerIpPerHour) {
+      this.registerHits.set(ip, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    this.registerHits.set(ip, recent);
+    return true;
+  }
+
+  /** Sliding 1-minute per-tenant write rate limit for `/panel/*` & `/settings/*` POSTs in demo mode. */
+  allowPanelWrite(tenantId: string): boolean {
+    const nowMs = this.now().getTime();
+    const cutoff = nowMs - MINUTE_MS;
+    const recent = (this.panelWriteHits.get(tenantId) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= this.options.panelWritesPerMinute) {
+      this.panelWriteHits.set(tenantId, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    this.panelWriteHits.set(tenantId, recent);
     return true;
   }
 
@@ -184,11 +216,23 @@ export class DemoInstances {
       else if (kept.length !== hits.length) this.ipHits.set(ip, kept);
     }
 
+    for (const [ip, hits] of this.registerHits) {
+      const kept = hits.filter((ts) => ts > ipCutoff);
+      if (kept.length === 0) this.registerHits.delete(ip);
+      else if (kept.length !== hits.length) this.registerHits.set(ip, kept);
+    }
+
     const mcpCutoff = nowMs - MINUTE_MS;
     for (const [tenantId, hits] of this.mcpHits) {
       const kept = hits.filter((ts) => ts > mcpCutoff);
       if (kept.length === 0) this.mcpHits.delete(tenantId);
       else if (kept.length !== hits.length) this.mcpHits.set(tenantId, kept);
+    }
+
+    for (const [tenantId, hits] of this.panelWriteHits) {
+      const kept = hits.filter((ts) => ts > mcpCutoff);
+      if (kept.length === 0) this.panelWriteHits.delete(tenantId);
+      else if (kept.length !== hits.length) this.panelWriteHits.set(tenantId, kept);
     }
 
     return removed;
@@ -198,6 +242,7 @@ export class DemoInstances {
     this.control.deleteAccount(id);
     this.tenants.destroy(id);
     this.mcpHits.delete(id);
+    this.panelWriteHits.delete(id);
     this.log({ event: "demo_removed", tenant: id, reason });
   }
 
@@ -253,36 +298,26 @@ export class DemoInstances {
   }
 
   /** Exposed for tests and health telemetry. */
-  stats(): { trackedIps: number; trackedMcpTenants: number } {
-    return { trackedIps: this.ipHits.size, trackedMcpTenants: this.mcpHits.size };
+  stats(): { trackedIps: number; trackedRegisters: number; trackedMcpTenants: number; trackedPanelTenants: number } {
+    return {
+      trackedIps: this.ipHits.size,
+      trackedRegisters: this.registerHits.size,
+      trackedMcpTenants: this.mcpHits.size,
+      trackedPanelTenants: this.panelWriteHits.size,
+    };
   }
 }
 
-export function isAllowedDemoOutboundUrl(raw: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "https:") return false;
-  const host = url.hostname.toLowerCase();
-  return ALLOWED_PUSH_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
-}
-
-export function createOutboundFetchGuard(baseFetch: typeof fetch): typeof fetch {
-  return ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (!isAllowedDemoOutboundUrl(rawUrl)) {
-      return Promise.reject(new Error("Outbound network requests are disabled in demo mode."));
-    }
-    return baseFetch(input, init);
+export function createOutboundFetchGuard(_baseFetch?: typeof fetch): typeof fetch {
+  return ((_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
+    return Promise.reject(new Error("Outbound network requests are disabled in demo mode."));
   }) as typeof fetch;
 }
 
 /**
- * Replaces `globalThis.fetch` with a guard that rejects every outbound request except HTTPS calls
- * to Web Push services. Call once at startup in demo mode. Returns a restore callback for tests.
+ * Replaces `globalThis.fetch` with a strict guard that rejects every outbound network request
+ * in demo mode (zero SSRF, zero credential probing, zero Web Push relay). Call once at startup
+ * in demo mode. Returns a restore callback for tests.
  */
 export function blockOutboundFetch(): () => void {
   const original = globalThis.fetch;

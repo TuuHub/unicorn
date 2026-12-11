@@ -54,6 +54,9 @@ interface HostEnv extends OAuthServerEnv {
 const MAX_OAUTH_CLIENTS = 100_000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_ATTEMPTS_MAX_KEYS = 10_000;
+const HOSTED_REGISTER_WINDOW_MS = 60 * 60 * 1000;
+const HOSTED_REGISTER_MAX_PER_IP = 60;
 
 export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?: string): Promise<Response> } {
   const { control, tenants, config } = deps;
@@ -63,6 +66,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
   const secure = origin.startsWith("https://");
   const cookieName = secure ? "__Host-unicorn_session" : "unicorn_session";
   const attempts = new Map<string, { count: number; resetAt: number }>();
+  const hostedRegisterHits = new Map<string, { count: number; resetAt: number }>();
   const demoExpiredDescription = `This demo copy has expired. Open ${origin} again and reconnect.`;
 
   function proxyDemoSessionId(request: Request): string | null {
@@ -198,6 +202,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return handleAuthPage(request, url, path === "/signup" ? "signup" : "login", account);
     }
     if (path === "/logout" && request.method === "POST") {
+      if (request.headers.get("origin") !== origin) return new Response("Invalid request origin.", { status: 403 });
       const token = readCookie(request, cookieName);
       if (token) control.deleteSession(token);
       return redirect("/", clearCookie());
@@ -230,6 +235,13 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       if (!account) {
         return request.method === "GET" ? redirect(`/login?next=${encodeURIComponent(path + url.search)}`) : new Response("Sign in first.", { status: 401 });
       }
+      if (demo && request.method === "POST" && !demo.allowPanelWrite(account.id)) {
+        const message = `Demo write rate limit reached (${demo.options.panelWritesPerMinute} writes per minute). Wait a moment and try again.`;
+        const wantsJson = request.headers.get("x-unicorn-ajax") === "1" || (request.headers.get("accept") ?? "").includes("application/json");
+        return wantsJson
+          ? Response.json({ ok: false, error: message }, { status: 429, headers: { "retry-after": "60" } })
+          : new Response(message, { status: 429, headers: { "retry-after": "60" } });
+      }
       return withLeasedTenant(account.id, ctx, async (baseEnv, leasedCtx) => {
         const proxySid = demo ? proxyDemoSessionId(request) : null;
         const tenantEnv = {
@@ -247,7 +259,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
   };
 
   const provider = createOAuthProvider<HostEnv>(hostEnv, origin, doorHandler, pageHandler, {
-    maxClients: MAX_OAUTH_CLIENTS,
+    maxClients: demo ? demo.options.maxOAuthClients : MAX_OAUTH_CLIENTS,
     clientIdMetadataDocuments: false,
     ...(demo ? { clientRegistrationTTL: Math.max(60, Math.ceil(demo.ttlMs / 1000)) } : {}),
     resolveBearer: async (token) => {
@@ -362,11 +374,40 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     const now = Date.now();
     const entry = attempts.get(ip);
     if (!entry || entry.resetAt < now) {
+      if (attempts.size >= LOGIN_ATTEMPTS_MAX_KEYS) {
+        for (const [k, v] of attempts) {
+          if (v.resetAt < now) attempts.delete(k);
+        }
+        if (attempts.size >= LOGIN_ATTEMPTS_MAX_KEYS) {
+          const oldest = attempts.keys().next().value;
+          if (oldest !== undefined) attempts.delete(oldest);
+        }
+      }
       attempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
       return true;
     }
     entry.count += 1;
     return entry.count <= LOGIN_MAX_ATTEMPTS;
+  }
+
+  function allowHostedRegister(ip: string): boolean {
+    const now = Date.now();
+    const entry = hostedRegisterHits.get(ip);
+    if (!entry || entry.resetAt < now) {
+      if (hostedRegisterHits.size >= LOGIN_ATTEMPTS_MAX_KEYS) {
+        for (const [k, v] of hostedRegisterHits) {
+          if (v.resetAt < now) hostedRegisterHits.delete(k);
+        }
+        if (hostedRegisterHits.size >= LOGIN_ATTEMPTS_MAX_KEYS) {
+          const oldest = hostedRegisterHits.keys().next().value;
+          if (oldest !== undefined) hostedRegisterHits.delete(oldest);
+        }
+      }
+      hostedRegisterHits.set(ip, { count: 1, resetAt: now + HOSTED_REGISTER_WINDOW_MS });
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= HOSTED_REGISTER_MAX_PER_IP;
   }
 
   function startSession(accountId: string, next: string, ttlMs?: number): Response {
@@ -440,6 +481,20 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         tagged = new Request(request, { headers });
       }
       const ctx = executionContext(log);
+      const pathname = new URL(request.url).pathname;
+      if (request.method === "POST" && pathname === "/register") {
+        const callerIp = tagged.headers.get("x-unicorn-client-ip") ?? "unknown";
+        const allowed = demo ? demo.allowRegister(callerIp) : allowHostedRegister(callerIp);
+        if (!allowed) {
+          return Response.json(
+            {
+              error: "rate_limited",
+              error_description: "Too many OAuth client registrations from this network. Wait a bit and try again.",
+            },
+            { status: 429, headers: { "retry-after": "3600" } },
+          );
+        }
+      }
       try {
         const response = await provider.fetch(tagged, hostEnv, ctx);
         // When a demo copy expires its grants and tokens are deleted, so the OAuth provider

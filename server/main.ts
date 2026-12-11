@@ -20,7 +20,9 @@
 //   UNICORN_DEMO_TTL_HOURS   24             lifetime of each visitor's copy in hours
 //   UNICORN_DEMO_MAX         500            maximum concurrent demo copies (oldest evicted when full)
 //   UNICORN_DEMO_PER_IP      12             maximum new demo copies per IP per hour
+//   UNICORN_DEMO_REGISTER_PER_IP 20         maximum OAuth DCR /register calls per IP per hour
 //   UNICORN_DEMO_MCP_PER_MIN 60             maximum /mcp calls per tenant per minute in demo mode
+//   UNICORN_DEMO_WRITES_PER_MIN 120         maximum /panel & /settings POST writes per tenant per minute
 //   UNICORN_BUILD_ID         optional short SHA / build tag shown on /health and sign-in footer
 //   UNICORN_BUILD_TIMESTAMP  optional ISO build timestamp shown on sign-in footer
 //   MOODLE_BASE_URL, CANVAS_BASE_URL            defaults for every tenant
@@ -99,7 +101,9 @@ async function main(): Promise<void> {
         ttlMs: demoTtlMs,
         maxInstances: parsePositiveInt(env.UNICORN_DEMO_MAX, DEFAULT_DEMO_OPTIONS.maxInstances),
         perIpPerHour: parsePositiveInt(env.UNICORN_DEMO_PER_IP, DEFAULT_DEMO_OPTIONS.perIpPerHour),
+        registerPerIpPerHour: parsePositiveInt(env.UNICORN_DEMO_REGISTER_PER_IP, DEFAULT_DEMO_OPTIONS.registerPerIpPerHour),
         mcpPerMinute: parsePositiveInt(env.UNICORN_DEMO_MCP_PER_MIN, DEFAULT_DEMO_OPTIONS.mcpPerMinute),
+        panelWritesPerMinute: parsePositiveInt(env.UNICORN_DEMO_WRITES_PER_MIN, DEFAULT_DEMO_OPTIONS.panelWritesPerMinute),
       })
     : undefined;
 
@@ -158,6 +162,12 @@ async function main(): Promise<void> {
         res.end('{"error":"internal_error"}');
       });
   });
+
+  // Tight HTTP timeouts guard against Slowloris / stalled connections.
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.keepAliveTimeout = 15_000;
+  server.maxRequestsPerSocket = 200;
 
   const scheduler = new HostedScheduler({ control, tenants, demo });
   const port = Number(env.PORT ?? 8787);

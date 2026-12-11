@@ -29,10 +29,11 @@ const DEFAULT_MAX_OPEN_TENANTS = 64;
 const DEMO_MAX_OPEN_TENANTS = 32;
 const TENANT_PRAGMAS =
   "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA mmap_size = 67108864; PRAGMA busy_timeout = 5000;";
-// Demo DBs are ~0.6 MB and short-lived: keep SQLite page cache tight (~2 MB) and disable mmap
-// so RSS stays bounded inside small containers and unlinking deleted copies is always clean.
+// Demo DBs are ~0.6 MB and short-lived: keep SQLite page cache tight (~2 MB), disable mmap so RSS
+// stays bounded and unlinking is clean, and cap max_page_count to 4096 (~16 MiB at 4 KiB pages)
+// so a single demo visitor can never fill the host disk via repeated writes.
 const DEMO_TENANT_PRAGMAS =
-  "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA busy_timeout = 5000;";
+  "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA max_page_count = 4096; PRAGMA busy_timeout = 5000;";
 
 type DatabaseSyncCtor = typeof DatabaseSyncType;
 
@@ -151,7 +152,7 @@ export class TenantManager {
     const sqlite = new this.DatabaseSync(this.pathOf(id));
     sqlite.exec(this.config.demo ? DEMO_TENANT_PRAGMAS : TENANT_PRAGMAS);
     this.migrate(sqlite);
-    sqlite.exec("PRAGMA foreign_keys = ON;");
+    sqlite.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;");
     const d1 = wrapSqliteD1(sqlite);
     const entry: OpenTenantEntry = { sqlite, d1, inUse: 0, lastUsedAt: nowMs, pendingClose: false, pendingDestroy: false, closed: false };
     this.open.set(id, entry);

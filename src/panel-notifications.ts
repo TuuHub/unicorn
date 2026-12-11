@@ -285,6 +285,12 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
         return back(url, { saved: "removed" }, `#ch-${channel}`);
       }
       if (action === "test") {
+        if (runtime.demo) {
+          const msg = "Outbound notifications are disabled in demo mode.";
+          return wantsJson
+            ? Response.json({ ok: false, error: msg, channel }, { status: 403, headers: { "cache-control": "no-store" } })
+            : new Response(msg, { status: 403 });
+        }
         await sendTest(notifications, channel, panelUrl);
         if (wantsJson) return Response.json({ ok: true, saved: "test", channel, message: "Test sent. Check it arrived." }, { headers: { "cache-control": "no-store" } });
         return back(url, { saved: "test" }, `#ch-${channel}`);
@@ -303,6 +309,9 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
   }
 
   if (path === "/panel/notifications/push/subscribe") {
+    if (runtime.demo) {
+      return Response.json({ error: "Outbound notifications are disabled in demo mode." }, { status: 403 });
+    }
     let subscription: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
     try {
       subscription = JSON.parse(String(form.get("subscription") ?? ""));
