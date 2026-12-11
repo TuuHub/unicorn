@@ -653,8 +653,15 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
 }
 
 // `allow` widens the policy for one page: Notifications needs fetch() and a service worker
-// from its own origin to subscribe the browser to Web Push (ADR-0055).
-export function htmlResponse(body: string, status = 200, allow: { connectSelf?: boolean; workerSelf?: boolean } = {}): Response {
+// from its own origin to subscribe the browser to Web Push (ADR-0055); OAuth /authorize omits
+// `form-action 'self'` because Chromium enforces `form-action` on 302 redirects after POSTing
+// Approve/Deny back to the client's cross-origin callback URL (claude.ai, chatgpt.com, loopback,
+// or native app schemes).
+export function htmlResponse(
+  body: string,
+  status = 200,
+  allow: { connectSelf?: boolean; workerSelf?: boolean; externalFormAction?: boolean } = {},
+): Response {
   return new Response(body, {
     status,
     headers: {
@@ -663,7 +670,9 @@ export function htmlResponse(body: string, status = 200, allow: { connectSelf?: 
       // enhancement (copy buttons, timezone auto-detect) is the only script on
       // any page, and CSS-var theming needs style-src unsafe-inline too.
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" +
+        (allow.externalFormAction ? "" : "; form-action 'self'") +
+        "; base-uri 'none'; frame-ancestors 'none'" +
         (allow.connectSelf ? "; connect-src 'self'" : "") +
         (allow.workerSelf ? "; worker-src 'self'" : ""),
       // "same-origin", not "no-referrer": since Chrome 85 the Origin header on

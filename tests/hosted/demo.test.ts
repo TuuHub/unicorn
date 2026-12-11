@@ -388,6 +388,11 @@ describe("per-visitor demo mode", () => {
     const authUrl = `${ORIGIN}/authorize?response_type=code&client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=memory&state=st1&code_challenge=${challenge}&code_challenge_method=S256`;
     const consentRes = await h.app.fetch(new Request(authUrl, { headers: { cookie: cookieA } }));
     expect(consentRes.status).toBe(200);
+    // Regression: Chromium enforces CSP `form-action` on 302 redirects after form POSTs;
+    // `form-action 'self'` on /authorize silently blocks the cross-origin callback to claude.ai / ChatGPT.
+    const consentCsp = consentRes.headers.get("content-security-policy") ?? "";
+    expect(consentCsp).not.toContain("form-action 'self'");
+    expect(consentCsp).toContain("frame-ancestors 'none'");
     const consentHtml = await consentRes.text();
     const handle = consentHtml.match(/name="handle" value="([^"]+)"/)?.[1];
     expect(handle).toBeTruthy();

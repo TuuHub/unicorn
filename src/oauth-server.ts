@@ -319,7 +319,8 @@ export async function handleAuthorize(request: Request, helpers: OAuthHelpers, u
     const client = await helpers.lookupClient(authRequest.clientId);
     const consent = describeConsent(client, authRequest);
     const { handle, headers } = await helpers.beginConsent(authRequest);
-    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle)), headers);
+    // Allow cross-origin 302 redirects from POST /authorize back to the OAuth client's callback URL.
+    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle), 200, { externalFormAction: true }), headers);
   }
 
   if (request.method === "POST") {
