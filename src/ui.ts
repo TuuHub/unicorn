@@ -2,7 +2,7 @@
 // and the hosted server's sign-in. Plain HTML+CSS strings by design (ADR-0026): zero framework,
 // zero client state, nothing loaded from anywhere else.
 //
-// The look is unicorn's own "Pearl & Ink" system (docs/DESIGN.md): pearl neutrals, ink controls,
+// The look is unicorn's own "Pearl & Ink" system (DESIGN.md in unicorn-internal): pearl neutrals, ink controls,
 // colour reserved for meaning. Source hues stay the landing page's spectrum; the sign-in keeps
 // its hero horn.
 
@@ -113,7 +113,7 @@ export interface PageOptions {
 }
 
 const CSS = `
-/* unicorn's design system, "Pearl & Ink" (docs/DESIGN.md). Cool pearl neutrals, ink for every
+/* unicorn's design system, "Pearl & Ink" (DESIGN.md in unicorn-internal). Cool pearl neutrals, ink for every
    primary control, and colour only where it means something: opal for "changed", flare for
    overdue or failed, lamp for due soon, moss for done. The horn gradient is the brand mark and
    nothing else. */

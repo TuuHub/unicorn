@@ -1,4 +1,4 @@
-// unicorn's versions (ADR-0059, docs/RELEASING.md).
+// unicorn's versions (ADR-0059, RELEASING.md in unicorn-internal).
 //
 // One product version, the "version" in package.json. It is what npm publishes as
 // @tuuhub/unicorn, what the v* tag names, and what the Worker, the Node server and the panel
