@@ -11,6 +11,7 @@ import { formatIn, relativeTime } from "@/lib/date";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
+import { atLeast, useFit } from "@/lib/widget-fit";
 import type { PanelBootstrap } from "@/types";
 
 // Narrow is the widget's width, not the screen's: a Wide Units widget beside another drops the
@@ -62,6 +63,24 @@ const s = stylex.create({
     outlineOffset: -2,
     transitionProperty: "background-color",
     transitionDuration: "120ms",
+  },
+  triggerWide: {
+    gridTemplateColumns: "4.75rem minmax(0, 0.8fr) minmax(0, 1.2fr) 4.5rem 16px",
+  },
+  nextOn: { display: "flex" },
+  chevronOn: { display: "block" },
+  panelWide: { gridTemplateColumns: "repeat(3, minmax(0, 1fr))" },
+  // Compact width: code and average on one line, the unit's name under the code.
+  triggerXs: {
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    alignItems: "start",
+  },
+  gone: { display: "none" },
+  stack: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 1,
+    minWidth: 0,
   },
   triggerOpen: {
     backgroundColor: { default: "transparent", ":hover": colors.control },
@@ -199,6 +218,11 @@ function dueLabel(dueAt: string, nowMs: number): string {
 export function UnitsList({ data, editing = false }: { data: PanelBootstrap; editing?: boolean }) {
   const nowMs = Date.parse(data.meta.now);
   const zone = data.meta.timezone;
+  const fit = useFit();
+  const xs = fit === "xs";
+  // The next deadline needs the room of a Wide widget; the container query covers the page
+  // outside the Overview, where there is no fit.
+  const showNext = atLeast(fit, "m");
 
   const byCourse = React.useMemo(() => {
     const out = new Map<string, { avg: number | null; graded: number; latestGrade: (typeof data.grades)[number] | null }>();
@@ -245,10 +269,21 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                 className={(state) => stylex.props(s.item, state.open && s.itemOpen).className ?? ""}
               >
                 <Accordion.Header {...stylex.props(s.header)}>
-                  <Accordion.Trigger className={(state) => stylex.props(s.trigger, state.open && s.triggerOpen).className ?? ""}>
-                    <span {...stylex.props(s.code)}>{unit.code}</span>
-                    <span {...stylex.props(s.name)}>{unit.shortName || unit.title}</span>
-                    <span {...stylex.props(s.next)}>
+                  <Accordion.Trigger
+                    className={(state) => stylex.props(s.trigger, showNext && s.triggerWide, xs && s.triggerXs, state.open && s.triggerOpen).className ?? ""}
+                  >
+                    {xs ? (
+                      <span {...stylex.props(s.stack)}>
+                        <span {...stylex.props(s.code)}>{unit.code}</span>
+                        <span {...stylex.props(s.name)}>{unit.shortName || unit.title}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span {...stylex.props(s.code)}>{unit.code}</span>
+                        <span {...stylex.props(s.name)}>{unit.shortName || unit.title}</span>
+                      </>
+                    )}
+                    <span {...stylex.props(s.next, showNext && s.nextOn, xs && s.gone)}>
                       {next ? (
                         <>
                           <StatusRing status={st} size={13} />
@@ -262,7 +297,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                     <span {...stylex.props(s.avg)} title="Average of marks released so far">
                       {stats?.avg != null ? `avg ${stats.avg}%` : <span {...stylex.props(s.quiet)}>No marks</span>}
                     </span>
-                    <ChevronDown size={15} aria-hidden="true" data-chevron="" {...stylex.props(s.chevron)} />
+                    <ChevronDown size={15} aria-hidden="true" data-chevron="" {...stylex.props(s.chevron, showNext && s.chevronOn, xs && s.gone)} />
                   </Accordion.Trigger>
                 </Accordion.Header>
                 <Accordion.Panel
@@ -271,7 +306,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                       .className ?? ""
                   }
                 >
-                  <div {...stylex.props(s.panelBody)}>
+                  <div {...stylex.props(s.panelBody, showNext && s.panelWide)}>
                     <section {...stylex.props(s.section)}>
                       <h4 {...stylex.props(s.sectionTitle)}>Coming up</h4>
                       {upcoming.length === 0 ? (

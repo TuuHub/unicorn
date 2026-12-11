@@ -5,9 +5,9 @@ import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
-import { dayKey, formatIn, internalHref, relativeTime } from "@/lib/date";
+import { dayKey, formatIn, internalHref } from "@/lib/date";
 import { addDays, mondayOf, termDates, weekday, weekLabel } from "@/lib/term-week";
-import { useNow } from "@/lib/use-now";
+import { atLeast, useFit } from "@/lib/widget-fit";
 import { glance as g, shortDay } from "@/styles/glance";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -112,6 +112,40 @@ const s = stylex.create({
   dotDone: {
     backgroundColor: colors.faint,
   },
+  // Wide: the month on the left, the chosen day on the right.
+  calSplit: {
+    display: "grid",
+    gridTemplateColumns: "minmax(260px, 1fr) minmax(0, 1fr)",
+    alignItems: "start",
+    gap: 16,
+  },
+  calSplitL: {
+    gridTemplateColumns: "minmax(0, 440px) minmax(0, 1fr)",
+    gap: 24,
+  },
+  dayXs: {
+    height: 30,
+    fontSize: 12,
+  },
+  dayL: {
+    height: 42,
+  },
+  agendaSide: {
+    alignSelf: "stretch",
+    paddingTop: 2,
+    paddingLeft: 16,
+    borderTopWidth: 0,
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: colors.separator,
+  },
+  agendaSection: {
+    margin: 0,
+    paddingTop: 10,
+    paddingBottom: 2,
+    fontSize: 12,
+    color: colors.muted,
+  },
   agenda: {
     display: "flex",
     flexDirection: "column",
@@ -197,6 +231,21 @@ const s = stylex.create({
     boxShadow: { default: "none", ":focus-visible": `inset 0 0 0 1.5px ${colors.fg}` },
     "::placeholder": { color: colors.faint },
   },
+  notesXs: {
+    minHeight: 120,
+    fontSize: 13,
+    lineHeight: "20px",
+  },
+  // Wide: more room to write, at a measure that stays readable.
+  notesWide: {
+    minHeight: 220,
+    paddingTop: 16,
+    paddingBottom: 16,
+    paddingLeft: 18,
+    paddingRight: 18,
+    fontSize: 15,
+    lineHeight: "24px",
+  },
   saveState: {
     fontSize: 12,
     color: colors.muted,
@@ -245,6 +294,9 @@ export function CalendarWidget({
   const [selected, setSelected] = useState(today);
   const dates = termDates(term);
   const [prefs, setPrefs] = usePrefs("calendar", CAL_DEFAULTS);
+  const fit = useFit();
+  const side = atLeast(fit, "m");
+  const agendaMax = side ? 6 : fit === "xs" ? 2 : 3;
 
   const byDay = useMemo(() => {
     const map = new Map<string, SerializedItem[]>();
@@ -280,6 +332,14 @@ export function CalendarWidget({
   }
   const monthLabel = formatIn(`${first}T12:00:00Z`, "UTC", { month: "long", year: "numeric" });
   const picked = byDay.get(selected) ?? [];
+  // Full width: what comes after the chosen day fills the rest of the agenda.
+  const later =
+    fit === "l"
+      ? items
+          .filter((item) => item.dueAt && !item.handedIn && dayKey(item.dueAt, zone) > selected)
+          .sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))
+          .slice(0, Math.max(0, 6 - Math.min(picked.length, 6)))
+      : [];
   const pickedClasses = prefs.classes ? (classDays.get(selected) ?? []) : [];
   const selectedWeek = weekLabel(selected, dates);
   const away = month !== monthKey(today);
@@ -336,6 +396,7 @@ export function CalendarWidget({
         </div>
       </div>
       <div {...stylex.props(w.body, s.calBody)}>
+        <div {...stylex.props(side && s.calSplit, fit === "l" && s.calSplitL)}>
         <div role="grid" aria-label={monthLabel} {...stylex.props(s.grid, !showWeeks && s.gridNoWeeks)}>
           <div role="row" style={{ display: "contents" }}>
             {showWeeks ? (
@@ -375,7 +436,7 @@ export function CalendarWidget({
                       aria-label={label}
                       onClick={() => setSelected(day)}
                       onKeyDown={(e) => onKey(e, day)}
-                      {...stylex.props(s.day, other && s.dayOther, day === selected && day !== today && s.daySelected)}
+                      {...stylex.props(s.day, fit === "xs" && s.dayXs, fit === "l" && s.dayL, other && s.dayOther, day === selected && day !== today && s.daySelected)}
                     >
                       <span {...stylex.props(s.num, day === today && s.numToday)}>{Number(day.slice(8))}</span>
                       {due.length ? (
@@ -393,7 +454,7 @@ export function CalendarWidget({
             );
           })}
         </div>
-        <div {...stylex.props(s.agenda)} aria-live="polite">
+        <div {...stylex.props(s.agenda, side && s.agendaSide)} aria-live="polite">
           <p {...stylex.props(s.agendaHead)}>
             {selected === today ? "Today" : shortDay(selected)}
             {selectedWeek ? ` · ${selectedWeek.long.replace(/^Teaching week/, "week")}` : ""}
@@ -401,7 +462,7 @@ export function CalendarWidget({
           {picked.length === 0 ? (
             <p {...stylex.props(s.agendaEmpty)}>Nothing due.</p>
           ) : (
-            picked.slice(0, 3).map((item) => {
+            picked.slice(0, agendaMax).map((item) => {
               const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
               const external = !item.href && Boolean(item.url);
               const st = dueStatus(item.dueAt, item.handedIn, nowMs);
@@ -422,18 +483,54 @@ export function CalendarWidget({
               );
             })
           )}
-          {picked.length > 3 ? (
+          {picked.length > agendaMax ? (
             <Link href="/panel/due/" {...stylex.props(ui.moreLink)}>
-              <span>{picked.length - 3} more</span>
+              <span>{picked.length - agendaMax} more</span>
             </Link>
           ) : null}
-          {pickedClasses.length ? (
+          {pickedClasses.length && side ? (
+            <>
+              <p {...stylex.props(s.agendaSection)}>Classes</p>
+              {pickedClasses.slice(0, 5).map((c) => (
+                <p key={c.id} {...stylex.props(s.agendaRow)} title={c.title}>
+                  <span {...stylex.props(s.agendaMeta)} style={{ minWidth: 58 }}>
+                    {formatIn(c.start, zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()}
+                  </span>
+                  <span {...stylex.props(s.agendaTitle)}>
+                    {c.unit ?? c.title}
+                    {c.unit && c.kind ? ` ${c.kind}` : ""}
+                  </span>
+                  {c.location && fit === "l" ? <span {...stylex.props(s.agendaMeta)}>{c.location}</span> : null}
+                </p>
+              ))}
+            </>
+          ) : pickedClasses.length ? (
             <p {...stylex.props(s.agendaEmpty)}>
               {pickedClasses.length} class{pickedClasses.length === 1 ? "" : "es"} ·{" "}
               {formatIn(pickedClasses[0]!.start, zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()} –{" "}
               {formatIn(pickedClasses.at(-1)!.end, zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()}
             </p>
           ) : null}
+          {later.length ? (
+            <>
+              <p {...stylex.props(s.agendaSection)}>After that</p>
+              {later.map((item) => (
+                <Link
+                  key={`${item.source}:${item.itemId}`}
+                  href={internalHref(item.href) ?? item.url ?? "/panel/due/"}
+                  {...stylex.props(s.agendaRow)}
+                >
+                  <StatusRing status={dueStatus(item.dueAt, item.handedIn, nowMs)} size={13} />
+                  <span {...stylex.props(s.agendaTitle)}>{item.title}</span>
+                  <span {...stylex.props(s.agendaMeta)}>
+                    {item.course ? `${item.course} · ` : ""}
+                    {shortDay(dayKey(item.dueAt!, zone))}
+                  </span>
+                </Link>
+              ))}
+            </>
+          ) : null}
+        </div>
         </div>
       </div>
     </>
@@ -443,7 +540,7 @@ export function CalendarWidget({
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
 /** A scratchpad that saves as you type. Only the student reads it; agents never see it. */
-export function NotesWidget({ notes, updatedAt, title }: { notes: string; updatedAt: string | null; title: string }) {
+export function NotesWidget({ notes, title }: { notes: string; updatedAt?: string | null; title: string }) {
   const { saveWidgets } = usePanel();
   const [text, setText] = useState(notes);
   const [state, setState] = useState<SaveState>("idle");
@@ -507,18 +604,16 @@ export function NotesWidget({ notes, updatedAt, title }: { notes: string; update
       </>
     ) : null;
   const near = text.length > NOTES_LIMIT - 400;
-  const now = useNow();
-  const edited = state === "idle" && updatedAt && text ? `Edited ${relativeTime(updatedAt, now.getTime())}` : null;
+  const fit = useFit();
 
   return (
     <>
       <div {...stylex.props(w.head)}>
         <div {...stylex.props(w.titleRow)}>
           <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>Only you see these</span>
         </div>
         <span role="status" {...stylex.props(s.saveState)}>
-          {status ?? edited}
+          {status}
           {near ? ` · ${text.length.toLocaleString()} / ${NOTES_LIMIT.toLocaleString()}` : ""}
         </span>
       </div>
@@ -527,7 +622,7 @@ export function NotesWidget({ notes, updatedAt, title }: { notes: string; update
           aria-label="Notes"
           value={text}
           maxLength={NOTES_LIMIT}
-          placeholder="A room number, a question for your tutor, what to start tomorrow…"
+          placeholder="Only you see these. A room number, a question for your tutor, what to start tomorrow…"
           spellCheck
           onFocus={() => (focused.current = true)}
           onBlur={() => {
@@ -535,7 +630,7 @@ export function NotesWidget({ notes, updatedAt, title }: { notes: string; update
             if (pending.current !== null) void flush();
           }}
           onChange={(e) => onChange(e.target.value)}
-          {...stylex.props(s.notes)}
+          {...stylex.props(s.notes, fit === "xs" && s.notesXs, atLeast(fit, "m") && s.notesWide)}
         />
       </div>
     </>

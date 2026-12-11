@@ -14,6 +14,7 @@ import { usePanel } from "@/store/PanelProvider";
 import { dissolve, settle, wait } from "@/lib/dissolve";
 import { reducedMotion, usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
 import type { PlanTaskStatus, SerializedPlan } from "@/types";
+import { atLeast, useFit } from "@/lib/widget-fit";
 
 export interface Task {
   id: string;
@@ -76,10 +77,61 @@ const s = stylex.create({
   board: {
     flex: 1,
     display: "grid",
-    // Three columns when the widget is wide enough, stacked when it is not; no breakpoint to keep in sync.
-    gridTemplateColumns: "repeat(auto-fit, minmax(224px, 1fr))",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     alignItems: "stretch",
     gap: 6,
+  },
+  // Compact and Narrow: one column at a time, picked by tabs that are also drop targets.
+  boardOne: {
+    gridTemplateColumns: "minmax(0, 1fr)",
+  },
+  tabs: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    gap: 2,
+    padding: 2,
+    marginBottom: 6,
+    borderRadius: radii.md,
+    backgroundColor: colors.control,
+  },
+  tab: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minWidth: 0,
+    height: 30,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: "transparent",
+    color: { default: colors.muted, ":hover": colors.fg },
+    fontFamily: fonts.sans,
+    fontSize: 13,
+    fontWeight: 500,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
+    transitionProperty: "background-color, box-shadow",
+    transitionDuration: "120ms",
+  },
+  tabOn: {
+    backgroundColor: colors.segActive,
+    color: colors.fg,
+    boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+  },
+  // A card dragged over a tab: it lands in that column.
+  tabOver: {
+    boxShadow: `inset 0 0 0 1.5px ${colors.fg}`,
+  },
+  tabLabel: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  tabCount: {
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
   },
   // Each column is its own white inset on the widget's grey tray.
   column: {
@@ -441,7 +493,10 @@ function Column({
   holeId,
   over,
   slot,
+  headless = false,
 }: {
+  /** Under tabs, the tab already names the column. */
+  headless?: boolean;
   status: PlanTaskStatus;
   title: string;
   hint: string;
@@ -464,11 +519,13 @@ function Column({
       aria-label={`${title}, ${tasks.length} task${tasks.length === 1 ? "" : "s"}`}
       {...stylex.props(s.column, over && s.columnOver)}
     >
-      <header {...stylex.props(s.columnHead)}>
-        <StatusGlyph status={status} />
-        <h3 {...stylex.props(s.columnTitle)}>{title}</h3>
-        <span {...stylex.props(s.count)}>{tasks.length}</span>
-      </header>
+      {headless ? null : (
+        <header {...stylex.props(s.columnHead)}>
+          <StatusGlyph status={status} />
+          <h3 {...stylex.props(s.columnTitle)}>{title}</h3>
+          <span {...stylex.props(s.count)}>{tasks.length}</span>
+        </header>
+      )}
       {tasks.length === 0 && !slot ? <p {...stylex.props(s.hint)}>{hint}</p> : rows}
     </section>
   );
@@ -569,6 +626,11 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
 
   const done = tasks.filter((t) => t.status === "done").length;
   const doing = tasks.filter((t) => t.status === "doing").length;
+  const fit = useFit();
+  const tabbed = !atLeast(fit, "m");
+  const [tab, setTab] = useState<PlanTaskStatus | null>(null);
+  // In progress first when something is, else what is planned.
+  const shownTab: PlanTaskStatus = tab ?? (doing ? "doing" : "todo");
   const host = typeof document === "undefined" ? null : (document.querySelector("[data-panel-root]") ?? document.body);
 
   return (
@@ -599,28 +661,54 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
           <AskChip align="center" line="Plan my week." />
         </div>
       ) : (
-        <div {...stylex.props(s.board)}>
-          {COLUMNS.map((c) => {
-            const list = tasks.filter((t) => t.status === c.status);
-            const over = lifted?.over === c.status;
-            const slot =
-              lifted && over && lifted.task.status !== c.status
-                ? { index: list.filter((t) => t.line < lifted.task.line).length, height: lifted.rect.height }
-                : null;
-            return (
-              <Column
-                key={c.status}
-                {...c}
-                tasks={list}
-                landed={landed}
-                onMove={move}
-                drag={drag}
-                holeId={lifted?.task.id ?? null}
-                over={over}
-                slot={slot}
-              />
-            );
-          })}
+        <div {...stylex.props(widget.root)}>
+          {tabbed ? (
+            <div role="tablist" aria-label="Plan columns" {...stylex.props(s.tabs)}>
+              {COLUMNS.map((c) => {
+                const count = tasks.filter((t) => t.status === c.status).length;
+                const on = shownTab === c.status;
+                return (
+                  <button
+                    key={c.status}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    {...{ [DROP_ATTR]: c.status }}
+                    onClick={() => setTab(c.status)}
+                    {...stylex.props(s.tab, on && s.tabOn, lifted?.over === c.status && !on && s.tabOver)}
+                  >
+                    <StatusGlyph status={c.status} />
+                    <span {...stylex.props(s.tabLabel)}>{c.status === "done" ? "Done" : c.title}</span>
+                    <span {...stylex.props(s.tabCount)}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div {...stylex.props(s.board, tabbed && s.boardOne)}>
+            {COLUMNS.filter((c) => !tabbed || c.status === shownTab).map((c) => {
+              const list = tasks.filter((t) => t.status === c.status);
+              const over = lifted?.over === c.status;
+              const slot =
+                lifted && over && lifted.task.status !== c.status
+                  ? { index: list.filter((t) => t.line < lifted.task.line).length, height: lifted.rect.height }
+                  : null;
+              return (
+                <Column
+                  key={c.status}
+                  {...c}
+                  tasks={list}
+                  landed={landed}
+                  onMove={move}
+                  drag={drag}
+                  holeId={lifted?.task.id ?? null}
+                  over={over}
+                  slot={slot}
+                  headless={tabbed}
+                />
+              );
+            })}
+          </div>
         </div>
       )}
       {lifted && host

@@ -3,9 +3,10 @@
 import React, { useId, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight, Ellipsis, FileUp } from "lucide-react";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
+import { Menu, MenuItem, MenuNote, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { dayKey, formatIn, relativeTime } from "@/lib/date";
-import { addDays, daysBetween } from "@/lib/term-week";
+import { addDays, daysBetween, mondayOf } from "@/lib/term-week";
+import { useFit } from "@/lib/widget-fit";
 import { useNow } from "@/lib/use-now";
 import { usePanel } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
@@ -130,11 +131,122 @@ const s = stylex.create({
     paddingLeft: 8,
     paddingRight: 8,
   },
-  foot: {
-    marginTop: "auto",
-    paddingTop: 6,
+  // Compact rows drop the status column and put it under the name.
+  rowXs: {
+    gridTemplateColumns: "48px 3px minmax(0, 1fr)",
+  },
+  // Wide: two days side by side.
+  pair: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: 8,
+  },
+  dayHead: {
+    margin: 0,
+    paddingTop: 4,
+    paddingBottom: 4,
+    paddingLeft: 6,
+    fontSize: 12,
+    fontWeight: 500,
+    color: colors.muted,
+  },
+  // Full width: the teaching week, a column a day.
+  week: {
+    display: "grid",
+    gap: 0,
+    marginLeft: -8,
+    marginRight: -8,
+    marginTop: -8,
+    marginBottom: -8,
+  },
+  weekCol: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    minWidth: 0,
+    minHeight: 160,
+    paddingTop: 10,
+    paddingBottom: 10,
     paddingLeft: 8,
     paddingRight: 8,
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: { default: colors.separator, ":first-child": "transparent" },
+  },
+  weekColToday: {
+    backgroundColor: colors.surface2,
+  },
+  weekHead: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 6,
+    paddingLeft: 4,
+    paddingBottom: 6,
+  },
+  weekDow: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  weekNum: {
+    fontSize: 15,
+    fontWeight: 600,
+    letterSpacing: "-0.02em",
+    color: colors.fg,
+    fontVariantNumeric: "tabular-nums",
+  },
+  card: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 1,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 8,
+    paddingRight: 6,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    boxShadow: `inset 0 0 0 1px ${colors.separator}`,
+    minWidth: 0,
+  },
+  cardNow: {
+    backgroundColor: colors.fg,
+    boxShadow: "none",
+    color: colors.surface,
+  },
+  cardPast: {
+    opacity: 0.5,
+  },
+  cardTime: {
+    fontSize: 12,
+    lineHeight: "16px",
+    color: "inherit",
+    opacity: 0.7,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+  },
+  cardName: {
+    fontSize: 13,
+    lineHeight: "17px",
+    fontWeight: 500,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  cardKind: {
+    fontWeight: 400,
+    opacity: 0.75,
+  },
+  cardWhere: {
+    fontSize: 12,
+    lineHeight: "16px",
+    opacity: 0.7,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  weekEmpty: {
+    paddingLeft: 4,
+    fontSize: 12,
+    color: colors.faint,
   },
   importBody: {
     paddingTop: 14,
@@ -304,6 +416,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
   const nowMs = now.getTime();
   const today = dayKey(now.toISOString(), zone);
   const [prefs, setPrefs] = usePrefs("classes", CLASS_DEFAULTS);
+  const fit = useFit();
   const [picked, setPicked] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
 
@@ -328,7 +441,58 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
   const day = picked ?? auto;
   const list = byDay.get(day) ?? [];
   const nextClass = timetable?.classes.find((c) => Date.parse(c.start) > nowMs) ?? null;
-  const step = (by: number) => setPicked(addDays(day, by));
+  const weekView = fit === "l";
+  const step = (by: number) => setPicked(addDays(day, weekView ? by * 7 : by));
+  // Wide: the day and the next day that has classes, side by side.
+  const second = useMemo(() => {
+    if (fit !== "m") return null;
+    for (let d = 1; d <= 7; d++) {
+      const next = addDays(day, d);
+      if (byDay.has(next)) return next;
+    }
+    return null;
+  }, [fit, day, byDay]);
+  const monday = mondayOf(day);
+  const weekDays = useMemo(() => {
+    const days = [0, 1, 2, 3, 4].map((n) => addDays(monday, n));
+    for (const n of [5, 6]) if (byDay.has(addDays(monday, n))) days.push(addDays(monday, n));
+    return days;
+  }, [monday, byDay]);
+
+  const compact = fit === "xs";
+  const dayList = (d: string, items: TimetableClass[]) => (
+    <ol aria-label={`Classes, ${dayName(d, today)}`} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+      {items.map((c) => {
+        const start = Date.parse(c.start);
+        const end = Date.parse(c.end);
+        const live = start <= nowMs && nowMs < end;
+        const past = end <= nowMs;
+        const upNext = c.id === nextClass?.id && !live;
+        let status = "";
+        if (live) status = `${minutes(end - nowMs)} left`;
+        else if (upNext && start - nowMs < 12 * 3_600_000) status = `in ${minutes(start - nowMs)}`;
+        const progress = live ? (nowMs - start) / (end - start) : past ? 1 : 0;
+        // Compact: the status takes the room's line; there is no room for both.
+        const sub = compact ? status || (prefs.rooms ? c.location : null) : prefs.rooms ? c.location : null;
+        return (
+          <li key={c.id} aria-current={live ? "true" : undefined} {...stylex.props(s.row, compact && s.rowXs, live && s.rowNow, past && d === today && s.rowPast)}>
+            <span {...stylex.props(s.times)}>
+              <span {...stylex.props(s.from)}>{timeOf(c.start, zone)}</span>
+              {prefs.ends ? <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span> : null}
+            </span>
+            <span {...stylex.props(s.rule)} aria-hidden="true">
+              {progress > 0 ? <span style={{ height: `${Math.round(progress * 100)}%` }} {...stylex.props(s.ruleFill)} /> : null}
+            </span>
+            <span {...stylex.props(s.text)}>
+              <ClassName c={c} />
+              {sub ? <span {...stylex.props(s.where, compact && live && s.statusNow)}>{sub}</span> : null}
+            </span>
+            {compact ? null : <span {...stylex.props(s.status, live && s.statusNow)}>{status}</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
 
   const refresh = async () => {
     const result = await saveTimetable({ refresh: "1" });
@@ -360,18 +524,32 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
       <div {...stylex.props(w.head)}>
         <div {...stylex.props(w.titleRow)}>
           <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>{dayName(day, today)}</span>
+          <span {...stylex.props(w.meta)}>
+            {weekView
+              ? mondayOf(today) === monday
+                ? "This week"
+                : addDays(mondayOf(today), 7) === monday
+                  ? "Next week"
+                  : `Week of ${shortDay(monday)}`
+              : second
+                ? null
+                : dayName(day, today)}
+          </span>
         </div>
         <div {...stylex.props(g.headTools)}>
-          {day !== auto ? (
+          {weekView ? (mondayOf(auto) !== monday ? (
+            <button type="button" onClick={() => setPicked(null)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              This week
+            </button>
+          ) : null) : day !== auto ? (
             <button type="button" onClick={() => setPicked(null)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
               {auto === today ? "Today" : "Next"}
             </button>
           ) : null}
-          <button type="button" aria-label="Previous day" title="Previous day" onClick={() => step(-1)} {...stylex.props(g.iconBtn)}>
+          <button type="button" aria-label={weekView ? "Previous week" : "Previous day"} title={weekView ? "Previous week" : "Previous day"} onClick={() => step(-1)} {...stylex.props(g.iconBtn)}>
             <ChevronLeft size={15} strokeWidth={1.8} />
           </button>
-          <button type="button" aria-label="Next day" title="Next day" onClick={() => step(1)} {...stylex.props(g.iconBtn)}>
+          <button type="button" aria-label={weekView ? "Next week" : "Next day"} title={weekView ? "Next week" : "Next day"} onClick={() => step(1)} {...stylex.props(g.iconBtn)}>
             <ChevronRight size={15} strokeWidth={1.8} />
           </button>
           <WidgetSettings title="Classes options">
@@ -384,6 +562,9 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
               <Ellipsis size={15} />
             </MenuTrigger>
             <MenuPopup align="end">
+              <MenuNote>
+                From {timetable.source.label}, updated {relativeTime(timetable.importedAt, nowMs)}
+              </MenuNote>
               {timetable.source.kind === "url" ? <MenuItem onClick={() => void refresh()}>Check for changes now</MenuItem> : null}
               <MenuItem onClick={() => setReplacing(true)}>Replace timetable…</MenuItem>
               <MenuItem onClick={() => void remove()}>Remove timetable</MenuItem>
@@ -392,7 +573,48 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
         </div>
       </div>
       <div {...stylex.props(w.body, s.body)}>
-        {list.length === 0 ? (
+        {weekView ? (
+          <div {...stylex.props(s.week)} style={{ gridTemplateColumns: `repeat(${weekDays.length}, minmax(0, 1fr))` }}>
+            {weekDays.map((d) => {
+              const items = byDay.get(d) ?? [];
+              return (
+                <section key={d} aria-label={dayName(d, today)} {...stylex.props(s.weekCol, d === today && s.weekColToday)}>
+                  <div {...stylex.props(s.weekHead)}>
+                    <span {...stylex.props(s.weekDow)}>{shortDay(d).split(" ")[0]!.replace(",", "")}</span>
+                    <span {...stylex.props(s.weekNum)}>{Number(d.slice(8))}</span>
+                  </div>
+                  {items.length === 0 ? <span {...stylex.props(s.weekEmpty)}>–</span> : null}
+                  {items.map((c) => {
+                    const live = Date.parse(c.start) <= nowMs && nowMs < Date.parse(c.end);
+                    const past = Date.parse(c.end) <= nowMs;
+                    return (
+                      <div key={c.id} title={c.title} {...stylex.props(s.card, live && s.cardNow, past && s.cardPast)}>
+                        <span {...stylex.props(s.cardTime)}>
+                          {timeOf(c.start, zone)}
+                          {prefs.ends ? `–${timeOf(c.end, zone)}` : ""} {halfOf(prefs.ends ? c.end : c.start, zone)}
+                        </span>
+                        <span {...stylex.props(s.cardName)}>
+                          {c.unit ?? c.title}
+                          {c.unit && c.kind ? <span {...stylex.props(s.cardKind)}> {c.kind}</span> : null}
+                        </span>
+                        {c.location && prefs.rooms ? <span {...stylex.props(s.cardWhere)}>{c.location}</span> : null}
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })}
+          </div>
+        ) : second ? (
+          <div {...stylex.props(s.pair)}>
+            {[day, second].map((d) => (
+              <div key={d}>
+                <p {...stylex.props(s.dayHead)}>{dayName(d, today)}</p>
+                {dayList(d, byDay.get(d) ?? [])}
+              </div>
+            ))}
+          </div>
+        ) : list.length === 0 ? (
           <div {...stylex.props(s.empty)}>
             <p {...stylex.props(g.prompt)}>No classes {day === today ? "today" : `on ${shortDay(day)}`}.</p>
             {!nextClass ? (
@@ -405,39 +627,8 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
             ) : null}
           </div>
         ) : (
-          <ol aria-label={`Classes, ${dayName(day, today)}`} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-            {list.map((c) => {
-              const start = Date.parse(c.start);
-              const end = Date.parse(c.end);
-              const live = start <= nowMs && nowMs < end;
-              const past = end <= nowMs;
-              const upNext = c.id === nextClass?.id && !live;
-              let status = "";
-              if (live) status = `${minutes(end - nowMs)} left`;
-              else if (upNext && start - nowMs < 12 * 3_600_000) status = `in ${minutes(start - nowMs)}`;
-              const progress = live ? (nowMs - start) / (end - start) : past ? 1 : 0;
-              return (
-                <li key={c.id} aria-current={live ? "true" : undefined} {...stylex.props(s.row, live && s.rowNow, past && day === today && s.rowPast)}>
-                  <span {...stylex.props(s.times)}>
-                    <span {...stylex.props(s.from)}>{timeOf(c.start, zone)}</span>
-                    {prefs.ends ? <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span> : null}
-                  </span>
-                  <span {...stylex.props(s.rule)} aria-hidden="true">
-                    {progress > 0 ? <span style={{ height: `${Math.round(progress * 100)}%` }} {...stylex.props(s.ruleFill)} /> : null}
-                  </span>
-                  <span {...stylex.props(s.text)}>
-                    <ClassName c={c} />
-                    {c.location && prefs.rooms ? <span {...stylex.props(s.where)}>{c.location}</span> : null}
-                  </span>
-                  <span {...stylex.props(s.status, live && s.statusNow)}>{status}</span>
-                </li>
-              );
-            })}
-          </ol>
+          dayList(day, list)
         )}
-        <p {...stylex.props(g.meta, s.foot)}>
-          From {timetable.source.label} · updated {relativeTime(timetable.importedAt, nowMs)}
-        </p>
       </div>
     </>
   );
