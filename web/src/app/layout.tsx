@@ -25,6 +25,12 @@ const paperMono = localFont({
 export const metadata: Metadata = {
   title: "Unicorn",
   robots: { index: false, follow: false },
+  openGraph: {
+    title: "Unicorn",
+    description: "Deadlines, what your agents remember, and every call they made.",
+    images: [{ url: "https://unicorn.tuuhub.com/brand/unicorn/panel-card.jpg", width: 1800, height: 945 }],
+  },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

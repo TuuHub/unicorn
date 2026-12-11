@@ -127,12 +127,20 @@ const s = stylex.create({
   brandRow: {
     display: "flex",
     alignItems: "center",
-    gap: 9,
+    gap: 7,
     height: 32,
     paddingLeft: 6,
     paddingRight: 6,
     borderRadius: radii.sm,
     flexShrink: 0,
+  },
+  // Lift the horn so its foot sits on the wordmark's baseline (measured on the rendered sidebar:
+  // the foot ends 0.4px past the baseline, the overshoot a round foot needs). Centred when the wordmark is hidden.
+  brandMark: {
+    transform: {
+      default: "translateY(-2.7px)",
+      [MOBILE]: "none",
+    },
   },
   brandText: {
     display: {
@@ -685,7 +693,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
       <div data-panel-root="" {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
-            <BrandBadge size={20} />
+            <BrandBadge size={18} xstyle={s.brandMark} />
             <span {...stylex.props(s.brandText)}>
               <Wordmark />
               {data?.meta.demo ? <span {...stylex.props(s.brandTag)}>Demo</span> : null}
