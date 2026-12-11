@@ -51,16 +51,27 @@ export function UnicornHorn({ size = 16 }: { size?: number }) {
   );
 }
 
-/** The Unicorn app icon, the same drawing as web/src/app/icon.svg: a solid horn with three spiral grooves on an ink tile. */
+/** The Unicorn app icon, the same drawing as web/src/app/icon.svg: a slender solid horn with spiral grooves, leaning, on an ink tile. */
+const HORN = "M16 3.2C16.9 9 18.6 18.8 19.7 25.6a3.7 1.5 0 0 1-7.4 0C13.4 18.8 15.1 9 16 3.2Z";
+const GROOVES = ["M12 23.9Q15.4 23.6 20.4 19.4", "M13 18.2Q15.8 17.9 19.4 14.4", "M14.1 12.9Q15.9 12.6 18.2 10", "M15.1 8.2Q16 8 17.1 6.6"];
+
 export function BrandBadge({ size = 20 }: { size?: number }) {
+  const clip = `uh-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width={size} height={size} style={{ flexShrink: 0, display: "block" }} aria-hidden="true">
+      <defs>
+        <clipPath id={clip}>
+          <path d={HORN} />
+        </clipPath>
+      </defs>
       <rect width="32" height="32" rx="7.5" fill="#0a0a0a" />
-      <path d="M16 6.2C17.3 11 19.6 18.4 21.1 24.1a5.1 1.9 0 0 1-10.2 0C12.4 18.4 14.7 11 16 6.2Z" fill="#ffffff" />
-      <g fill="none" stroke="#0a0a0a" strokeWidth="1.35" strokeLinecap="round">
-        <path d="M10.6 22.2Q15.6 23.4 21.6 19.2" />
-        <path d="M12.2 16.9Q16 17.6 20 14.2" />
-        <path d="M13.7 11.9Q16.2 12.2 18.6 9.7" />
+      <g transform="translate(0.6 0.6) rotate(28 16 16) translate(16 16) scale(1.1) translate(-16 -16)">
+        <path d={HORN} fill="#ffffff" />
+        <g clipPath={`url(#${clip})`} fill="none" stroke="#0a0a0a" strokeWidth="1.25" strokeLinecap="round">
+          {GROOVES.map((d) => (
+            <path key={d} d={d} />
+          ))}
+        </g>
       </g>
     </svg>
   );

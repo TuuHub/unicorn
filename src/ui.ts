@@ -506,7 +506,7 @@ const ext = icon("external", "i ext");
 
 // The panel's own icon (web/src/app/icon.svg, drawn in unicorn-site's src/lib/brand.ts), inlined so Worker pages such as sign-in have a
 // tab icon even when no asset bundle is attached.
-const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7.5" fill="#0a0a0a"/><path d="M16 6.2C17.3 11 19.6 18.4 21.1 24.1a5.1 1.9 0 0 1-10.2 0C12.4 18.4 14.7 11 16 6.2Z" fill="#ffffff"/><g fill="none" stroke="#0a0a0a" stroke-width="1.35" stroke-linecap="round"><path d="M10.6 22.2Q15.6 23.4 21.6 19.2"/><path d="M12.2 16.9Q16 17.6 20 14.2"/><path d="M13.7 11.9Q16.2 12.2 18.6 9.7"/></g></svg>`)}`;
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><clipPath id="unicorn-horn"><path d="M16 3.2C16.9 9 18.6 18.8 19.7 25.6a3.7 1.5 0 0 1-7.4 0C13.4 18.8 15.1 9 16 3.2Z"/></clipPath></defs><rect width="32" height="32" rx="7.5" fill="#0a0a0a"/><g transform="translate(0.6 0.6) rotate(28 16 16) translate(16 16) scale(1.1) translate(-16 -16)"><path d="M16 3.2C16.9 9 18.6 18.8 19.7 25.6a3.7 1.5 0 0 1-7.4 0C13.4 18.8 15.1 9 16 3.2Z" fill="#ffffff"/><g clip-path="url(#unicorn-horn)" fill="none" stroke="#0a0a0a" stroke-width="1.25" stroke-linecap="round"><path d="M12 23.9Q15.4 23.6 20.4 19.4"/><path d="M13 18.2Q15.8 17.9 19.4 14.4"/><path d="M14.1 12.9Q15.9 12.6 18.2 10"/><path d="M15.1 8.2Q16 8 17.1 6.6"/></g></g></svg>`)}`;
 // The link card and touch icon are the brand's own, hosted with the landing page so every
 // instance, self-hosted ones included, shares one copy.
 const BRAND_ASSETS = "https://unicorn.tuuhub.com/brand/unicorn";
