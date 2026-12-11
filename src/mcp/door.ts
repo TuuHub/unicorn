@@ -769,7 +769,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "import_memory",
     annotations: WRITE,
     description:
-      "Onboarding (ADR-0060): send what you already know about this user, from your own saved memory, past conversations or their answers, for them to check in the unicorn panel. Nothing becomes memory until they keep it there. One fact per entry, never a guess marked as stated, no secrets, ID numbers, health, money or other people's details. Use the onboard playbook for the questions to answer. Entries already in memory, blocked ones (secrets, instructions) and ones needing a closer look are reported back.",
+      "Onboarding (ADR-0061): send what you already know about this user, from your own saved memory, past conversations or their answers, for them to check in the unicorn panel. Nothing becomes memory until they keep it there. One fact per entry, never a guess marked as stated, no secrets, ID numbers, health, money or other people's details. Use the onboard playbook for the questions to answer. Entries already in memory, blocked ones (secrets, instructions) and ones needing a closer look are reported back.",
     inputShape: {
       source: z.string().trim().min(1).max(40).describe('Where the facts come from: your product name ("Claude", "ChatGPT"), or "the user" for their own answers.'),
       entries: z

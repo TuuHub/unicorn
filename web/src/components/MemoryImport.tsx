@@ -10,7 +10,7 @@ import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types";
 
-// Memory onboarding (ADR-0060). A new student's memory is empty, but the AI they already use
+// Memory onboarding (ADR-0061). A new student's memory is empty, but the AI they already use
 // knows them. They copy a prompt into it, paste the reply here, and keep what is true: every
 // entry is checked here first, and nothing reaches memory until they press Keep.
 

@@ -1,4 +1,4 @@
-// Memory onboarding (ADR-0060): fill an empty memory from what the student's other AI already knows.
+// Memory onboarding (ADR-0061): fill an empty memory from what the student's other AI already knows.
 //
 // Two ways in, one format out. The student copies a prompt into ChatGPT, Claude, Gemini or any
 // assistant that remembers them (or a connected agent runs the onboard playbook on its own

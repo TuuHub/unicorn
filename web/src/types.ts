@@ -425,7 +425,7 @@ export interface SerializedSuggestion {
   updatedAt: string;
 }
 
-/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0060). */
+/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0061). */
 export interface ImportEntryView {
   id: string;
   target: "user" | "notes" | "corrections";

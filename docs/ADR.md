@@ -1303,7 +1303,7 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 
 ---
 
-## ADR-0060 — Memory onboarding: import what the student's other AI knows, checked line by line
+## ADR-0061 — Memory onboarding: import what the student's other AI knows, checked line by line
 
 **Status:** Accepted (2026-12-11).
 
