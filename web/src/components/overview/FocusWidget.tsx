@@ -9,6 +9,7 @@ import { glance as g } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
+import { atLeast, useFit } from "@/lib/widget-fit";
 import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
 // A study timer: a focus block, then a short break. It lives in this browser (localStorage), so
@@ -48,6 +49,33 @@ const s = stylex.create({
     fontSize: 34,
     lineHeight: "38px",
     letterSpacing: "-0.03em",
+  },
+  countM: {
+    fontSize: 44,
+    lineHeight: "48px",
+    letterSpacing: "-0.045em",
+  },
+  countL: {
+    fontSize: 56,
+    lineHeight: "60px",
+    letterSpacing: "-0.05em",
+  },
+  // The daily goal as one mark per block, filled as blocks finish.
+  dots: {
+    display: "flex",
+    alignItems: "center",
+    gap: 4,
+    flexShrink: 0,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 2,
+    boxShadow: `inset 0 0 0 1px ${colors.border}`,
+  },
+  dotDone: {
+    backgroundColor: colors.fg,
+    boxShadow: "none",
   },
   track: {
     position: "relative",
@@ -171,6 +199,7 @@ const DEFAULTS: FocusPrefs = { breakMin: 5, autoBreak: false, goal: 0 };
 /** A focus timer: 25 or 50 minutes, then a short break, counting the blocks finished today. */
 export function FocusWidget({ zone, title }: { zone: string; title: string }) {
   const [prefs, setPrefs] = usePrefs("focus", DEFAULTS);
+  const fit = useFit();
   const [timer, setTimer] = useState<Timer | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -227,14 +256,16 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
     label = "Paused";
     line = `${Math.round(fraction * 100)}% through`;
   }
-  const tally = prefs.goal ? `${t.done} of ${prefs.goal} today` : t.done ? `${t.done} done today` : "None yet today";
+  // Nothing to count yet and no goal: the header says nothing rather than "none".
+  const tally = prefs.goal ? `${t.done} of ${prefs.goal} today` : t.done ? `${t.done} done today` : null;
+  const goalDots = prefs.goal > 0 && atLeast(fit, "m");
 
   return (
     <>
       <div {...stylex.props(w.head)}>
         <div {...stylex.props(w.titleRow)}>
           <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>{tally}</span>
+          {tally && !goalDots ? <span {...stylex.props(w.meta)}>{tally}</span> : null}
         </div>
         <div {...stylex.props(g.headTools)}>
           {idle && t.phase === "focus" ? (
@@ -278,7 +309,7 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
               {label}
             </p>
             <div {...stylex.props(s.top)}>
-              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, s.count)}>
+              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, s.count, fit === "m" && s.countM, fit === "l" && s.countL)}>
                 {clock(left)}
               </span>
               <div {...stylex.props(s.actions)}>
@@ -315,7 +346,13 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
             </Progress.Root>
             <div {...stylex.props(s.foot)}>
               <span {...stylex.props(g.meta)}>{line}</span>
-              <span {...stylex.props(g.meta)}>{t.phase === "focus" ? `${t.length} min` : `${prefs.breakMin} min`}</span>
+              {goalDots ? (
+                <span {...stylex.props(s.dots)} role="img" aria-label={tally ?? ""} title={tally ?? ""}>
+                  {Array.from({ length: Math.max(prefs.goal, t.done) }, (_, i) => (
+                    <span key={i} {...stylex.props(s.dot, i < t.done && s.dotDone)} />
+                  ))}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
