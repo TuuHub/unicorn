@@ -11,6 +11,7 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
 import type { GradeScaleId } from "./grade-scale";
@@ -74,6 +75,8 @@ import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePa
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
+import { handleWidgetsPost, resolveTerm } from "./panel-widgets";
+import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
 
@@ -148,6 +151,23 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/deadlines/mark") return handleDeadlineMarkPost(runtime.db, form, runtime.now ? runtime.now() : new Date(), runtime.activity);
     if (path === "/panel/memory/suggestion") return handleCandidatePost(runtime.db, runtime.memory, runtime.activity, form, runtime.now ? runtime.now() : new Date());
     if (path === "/panel/board") return handleBoardPost(runtime.db, form, url, ajax);
+    if (path === "/panel/widgets") {
+      const now = runtime.now ? runtime.now() : new Date();
+      return handleWidgetsPost(runtime.db, form, now, async (state) =>
+        resolveTerm(
+          runtime.db,
+          state,
+          await loadTimetable(runtime.db),
+          safeZone(runtime.timezone),
+          now,
+          (await loadTermCourses(runtime.db).catch((): TermCourse[] => [])).find((course) => course.term)?.term ?? null,
+        ),
+      );
+    }
+    if (path === "/panel/notes") return handleNotesPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
+    if (path === "/panel/timetable") {
+      return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
+    }
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
     if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url, ajax);
     return new Response("Not found.", { status: 404 });
@@ -296,7 +316,7 @@ async function renderOverview(runtime: PanelRuntime, preloaded?: OverviewPreload
   const overdue = current.filter((item) => item.dueAt && Date.parse(item.dueAt) < now.getTime() && !isHandedIn(item.state));
   const ahead = current.filter((item) => !item.dueAt || Date.parse(item.dueAt) >= now.getTime());
 
-  const content: Record<WidgetId, WidgetContent> = {
+  const content: Partial<Record<WidgetId, WidgetContent>> = {
     due: { title: WIDGETS.due, count: overdue.length + ahead.length, more: { href: "/panel/due", label: "All deadlines" }, body: renderAgenda(overdue, ahead.slice(0, 12), zone, now) },
     changes: {
       title: WIDGETS.changes,

@@ -11,7 +11,7 @@ import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types";
 
-// Memory onboarding (ADR-0061). A new student's memory is empty, but the AI they already use
+// Memory onboarding (ADR-0062). A new student's memory is empty, but the AI they already use
 // knows them. They copy a prompt into it, paste the reply here, and keep what is true: every
 // entry is checked here first, and nothing reaches memory until they press Keep.
 
@@ -366,7 +366,7 @@ function groupKey(e: ImportEntryView, target: Target): { key: string; label: str
   if (target === "corrections") return { key: "rules", label: "Rules", rank: 2 };
   if (e.kind === "staff") return { key: "staff", label: "Teaching staff", rank: 4 };
   if (e.course) return { key: `unit:${e.course}`, label: e.course, rank: 3 };
-  return { key: "notes", label: "Notes", rank: 5 };
+  return { key: "notes", label: "Follow-ups", rank: 5 };
 }
 
 function ReviewRow({

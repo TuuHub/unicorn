@@ -24,6 +24,7 @@ import {
   Sliders,
   Sparkles,
   Sun,
+  StickyNote,
 } from "lucide-react";
 import { EASE_OUT } from "@/lib/motion";
 import { formatWeekRange, internalHref, labelForIsoWeek } from "@/lib/date";
@@ -352,6 +353,7 @@ export function CommandPalette() {
     const views: Array<{ label: string; href: string; keys?: string[]; icon: React.ReactNode; hard?: boolean }> = [
       { label: "Overview", href: "/panel/", keys: ["G", "O"], icon: <LayoutGrid size={15} strokeWidth={1.6} /> },
       { label: "Plans", href: "/panel/plans/", keys: ["G", "P"], icon: <ListTodo size={15} strokeWidth={1.6} /> },
+      { label: "Notes", href: "/panel/notes/", icon: <StickyNote size={15} strokeWidth={1.6} /> },
       { label: "Deadlines", href: "/panel/due/", keys: ["G", "D"], icon: <Calendar size={15} strokeWidth={1.6} /> },
       { label: "Changes", href: "/panel/changes/", keys: ["G", "C"], icon: <Sparkles size={15} strokeWidth={1.6} /> },
       { label: "Grades", href: "/panel/grades/", keys: ["G", "G"], icon: <CheckCircle2 size={15} strokeWidth={1.6} /> },

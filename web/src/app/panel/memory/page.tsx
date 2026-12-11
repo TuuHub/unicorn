@@ -926,7 +926,7 @@ function MemoryTopics({
         {staff.length ? rows(staff, "notes") : <div {...stylex.props(s.topicEmpty)}><span>Ask your agent, or import from another AI above.</span><AskChip line="Find out who teaches each of my units and how to contact them." /></div>}
       </TopicShell>
 
-      <h2 {...stylex.props(s.sectionLabel)}>Notes</h2>
+      <h2 {...stylex.props(s.sectionLabel)}>Other</h2>
       <TopicShell id="notes" name="Follow-ups" summary={loose[0]?.text ?? null} empty="Follow-ups and decisions not tied to one unit" meta={metaOf(loose)} toCheck={stale(loose)} open={Boolean(open.notes)} onToggle={() => toggle("notes")}>
         {loose.length ? rows(loose, "notes") : <div {...stylex.props(s.topicEmpty)}><span>No follow-ups or decisions yet.</span><AskChip line="What should you keep track of for me this week?" /></div>}
         <AddEntry placeholder="Add a follow-up or decision…" onAdd={(content) => mutateMemory("notes", { op: "add", content })} />

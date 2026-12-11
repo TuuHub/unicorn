@@ -17,10 +17,13 @@ import { Kernel } from "../kernel/kernel";
 import type { Facet, ItemInput } from "../kernel/types";
 import { D1MemoryStore } from "../memory";
 import { saveDeadlineMark } from "../deadline-marks";
+import { localDay, mondayOf } from "../panel-widgets";
+import { zonedToUtc } from "../timetable";
 import { detectDeadlineHabits, proposeCandidate } from "../memory-candidates";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+const DEMO_ZONE = "Australia/Melbourne";
 const ZONE_OFFSET_HOURS = 11; // Melbourne in December (AEDT); good enough for picking 23:55 deadlines.
 
 export const DEMO_TABLES = [
@@ -42,7 +45,7 @@ export const DEMO_TABLES = [
 ];
 
 // Settings rows the demo owns besides its marker.
-const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks"];
+const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks", "overview_widgets", "timetable"];
 
 interface Unit {
   code: string;
@@ -180,17 +183,26 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
     local.setUTCHours(23, 55, 0, 0);
     return new Date(local.getTime() - ZONE_OFFSET_HOURS * HOUR).toISOString();
   };
+  // Moodle units start on the Monday of week 1 (midnight Melbourne). Ten weeks back, with the
+  // timetable's one-week break after week 6, makes today week 10.
+  const termStart = (() => {
+    const monday = addDayKey(mondayOf(localDay(now.toISOString(), DEMO_ZONE)), -70);
+    const [y, m, d] = monday.split("-").map(Number) as [number, number, number];
+    return new Date(zonedToUtc(y, m, d, 0, 0, 0, DEMO_ZONE)).toISOString();
+  })();
 
   for (const table of DEMO_TABLES) {
     await db.prepare(`DELETE FROM ${table}`).run().catch(() => undefined);
   }
   await db.prepare("DELETE FROM settings WHERE key = 'deadline_marks'").run();
+  // Visitors' notes, term dates and timetable do not outlive the day's demo.
+  await db.prepare("DELETE FROM settings WHERE key IN ('overview_widgets', 'timetable')").run();
 
   // --- items, through a series of syncs -----------------------------------------------------
   const syncs = [70, 60, 50, 42, 35, 30, 24, 16, 12, 9, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.05];
   const store = new D1ItemStore(db);
   for (const syncAgo of syncs) {
-    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit), edCourse(unit)])];
+    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit, termStart), edCourse(unit)])];
     for (const a of ASSESSMENTS) {
       if (a.appears < syncAgo) continue;
       const due = a.moved && a.moved.ago < syncAgo ? a.moved.from : a.due;
@@ -438,6 +450,10 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
 
   const seededAt = now.toISOString();
   await db
+    .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('timetable', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
+    .bind(JSON.stringify({ source: { kind: "demo" }, importedAt: seededAt, classes: demoClasses(termStart) }), seededAt)
+    .run();
+  await db
     .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('demo_seeded_at', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
     .bind(JSON.stringify(seededAt), seededAt)
     .run();
@@ -585,13 +601,13 @@ export async function copyDemo(scratch: D1Database, target: D1Database): Promise
   await target.batch(statements);
 }
 
-function moodleCourse(unit: Unit): ItemInput {
+function moodleCourse(unit: Unit, startsAt: string): ItemInput {
   return {
     id: `course:${unit.moodle}`,
     source: "campus-moodle",
     kind: "course",
     title: `${unit.code} ${unit.name} - S2 2026`,
-    timestamp: "2026-07-27T00:00:00.000Z",
+    timestamp: startsAt,
     url: `https://learning.monash.edu/course/view.php?id=${unit.moodle}`,
     raw: { id: unit.moodle, shortname: `${unit.code}_S2_2026` },
     facets: [
@@ -729,4 +745,45 @@ function isoWeek(date: Date): string {
   const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
   const week = Math.ceil(((target.getTime() - yearStart.getTime()) / DAY + 1) / 7);
   return `${target.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+// The week's classes: a lecture and a smaller class for each unit, Monday to Friday.
+const CLASSES: Array<{ unit: number; kind: string; day: number; from: [number, number]; minutes: number; where: string }> = [
+  { unit: 0, kind: "Lecture", day: 0, from: [10, 0], minutes: 110, where: "Learning and Teaching Building G81" },
+  { unit: 3, kind: "Lecture", day: 0, from: [14, 0], minutes: 50, where: "Rotunda R1" },
+  { unit: 1, kind: "Lecture", day: 1, from: [9, 0], minutes: 110, where: "Biomedical Sciences S3" },
+  { unit: 2, kind: "Lecture", day: 1, from: [13, 0], minutes: 110, where: "Central 1 Lecture Theatre" },
+  { unit: 1, kind: "Workshop", day: 2, from: [11, 0], minutes: 110, where: "Woodside Building 120" },
+  { unit: 0, kind: "Applied", day: 2, from: [15, 0], minutes: 110, where: "Woodside Building 201" },
+  { unit: 3, kind: "Tutorial", day: 3, from: [10, 0], minutes: 50, where: "Menzies Building E561" },
+  { unit: 2, kind: "Tutorial", day: 3, from: [12, 0], minutes: 110, where: "Learning and Teaching Building 305" },
+  { unit: 0, kind: "Lecture", day: 4, from: [9, 0], minutes: 50, where: "Learning and Teaching Building G81" },
+];
+
+/** Twelve teaching weeks of classes from week 1's Monday, with no classes in the week after week 6. */
+function demoClasses(termStart: string) {
+  const monday = localDay(termStart, DEMO_ZONE);
+  const out = [];
+  for (let week = 0; week < 13; week++) {
+    if (week === 6) continue;
+    for (const c of CLASSES) {
+      const [y, m, d] = addDayKey(monday, week * 7 + c.day).split("-").map(Number) as [number, number, number];
+      const start = zonedToUtc(y, m, d, c.from[0], c.from[1], 0, DEMO_ZONE);
+      const unit = UNITS[c.unit]!;
+      out.push({
+        id: `demo:${unit.code}:${c.kind}:${start}`,
+        title: `${unit.code} ${c.kind}`,
+        unit: unit.code,
+        kind: c.kind,
+        start: new Date(start).toISOString(),
+        end: new Date(start + c.minutes * 60_000).toISOString(),
+        location: `Clayton, ${c.where}`,
+      });
+    }
+  }
+  return out;
+}
+
+function addDayKey(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 }

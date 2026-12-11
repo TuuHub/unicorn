@@ -1,5 +1,82 @@
-export type WidgetSize = "s" | "m" | "l";
-export type WidgetId = "due" | "changes" | "units" | "briefs" | "plan" | "grades" | "agents" | "profile" | "calls";
+export type WidgetSize = "xs" | "s" | "m" | "l";
+export type WidgetId =
+  | "due"
+  | "changes"
+  | "units"
+  | "briefs"
+  | "plan"
+  | "grades"
+  | "agents"
+  | "profile"
+  | "calls"
+  | "clock"
+  | "week"
+  | "calendar"
+  | "notes"
+  | "classes"
+  | "focus";
+
+export interface TermBreak {
+  /** The break starts after this teaching week. */
+  after: number;
+  weeks: number;
+}
+
+/** The semester's shape: when week 1 starts and who said so, the breaks, SWOT vac and exams. */
+export interface TermSetting {
+  start: string | null;
+  source: "you" | "timetable" | "moodle" | null;
+  weeks: number;
+  breaks: TermBreak[];
+  swotWeeks: number;
+  examWeeks: number;
+  /** Which values the student set themselves; the rest are worked out. */
+  set: { start: boolean; weeks: boolean; breaks: boolean; swotWeeks: boolean; examWeeks: boolean };
+  name: string | null;
+}
+
+export interface TimetableClass {
+  id: string;
+  title: string;
+  unit: string | null;
+  kind: string | null;
+  start: string;
+  end: string;
+  location: string | null;
+}
+
+/** The imported class timetable; a linked feed shows only its host. */
+export interface Timetable {
+  source: { kind: "url" | "file" | "demo"; label: string };
+  importedAt: string;
+  classes: TimetableClass[];
+}
+
+/** One note in the notebook the student shares with their agents (ADR-0061). */
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  /** "you", or the agent that wrote it. */
+  author: string;
+  authorId: string;
+  /** A message the student left for their agent; open until it has a reply. */
+  forAgent: boolean;
+  reply: string | null;
+  repliedBy: string | null;
+  repliedById: string | null;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+}
+
+export interface WidgetState {
+  term: TermSetting;
+  /** Each widget's display options, by widget id. */
+  prefs?: Record<string, Record<string, string | number | boolean>>;
+}
 
 export interface BoardSlot {
   id: WidgetId;
@@ -271,6 +348,9 @@ export interface PanelBootstrap {
   overview: {
     boardLayout: BoardSlot[];
     widgetsMeta: Record<WidgetId, string>;
+    widgets: WidgetState;
+    timetable?: Timetable | null;
+    notebook?: { notes: Note[]; openForAgent: number };
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];
@@ -426,7 +506,7 @@ export interface SerializedSuggestion {
   updatedAt: string;
 }
 
-/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0061). */
+/** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0062). */
 export interface ImportEntryView {
   id: string;
   target: "user" | "notes" | "corrections" | "instructions";

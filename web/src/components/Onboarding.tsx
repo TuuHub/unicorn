@@ -9,7 +9,7 @@ import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors } from "@/styles/tokens.stylex";
 
-// The first thing a student sees once unicorn is set up and memory is still empty (ADR-0061):
+// The first thing a student sees once unicorn is set up and memory is still empty (ADR-0062):
 // three steps that fill memory from the AI they already use. It leaves when their profile has
 // entries and nothing waits for review, or when they say "Not now".
 

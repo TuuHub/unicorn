@@ -49,7 +49,7 @@ export interface MemoryCandidate {
   content: string;
   evidences: string[];
   rule: DeadlineRule | null;
-  /** kind "import" only: what the onboarding import knows about the entry (ADR-0061). */
+  /** kind "import" only: what the onboarding import knows about the entry (ADR-0062). */
   imported: ImportMeta | null;
   count: number;
   status: CandidateStatus;

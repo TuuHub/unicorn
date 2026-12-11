@@ -19,6 +19,7 @@ import { detectHabits } from "../memory-candidates";
 import { D1MemoryStore } from "../memory";
 import { checkMemoryMaintenance } from "../memory-maintenance";
 import { refreshTermMemory } from "../term";
+import { refreshTimetableIfStale } from "../timetable";
 import { reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
 import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
@@ -248,6 +249,8 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
   await detectHabits(env.DB, now(), settings.timezone);
+  // A linked class timetable is fetched again twice a day; a failure keeps the last copy.
+  await refreshTimetableIfStale(env.DB, now(), settings.timezone);
 
   const cycle: CycleResult = { at: now().toISOString(), skipped, sources, labeled, digest, archived, ...(notify ? { notify } : {}) };
   await recordCycle(env.DB, cycle);

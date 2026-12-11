@@ -9,7 +9,7 @@ import { bumpDataEpoch } from "./db-cache";
 import { icon } from "./marks";
 import { escapeHtml } from "./ui";
 
-export type WidgetSize = "s" | "m" | "l";
+export type WidgetSize = "xs" | "s" | "m" | "l";
 export interface BoardSlot {
   id: WidgetId;
   size: WidgetSize;
@@ -25,18 +25,32 @@ export const WIDGETS = {
   agents: "Agent activity",
   profile: "Your profile",
   calls: "Recent calls",
+  clock: "Clock",
+  week: "Semester week",
+  calendar: "Calendar",
+  notes: "Notes",
+  classes: "Classes",
+  focus: "Focus",
 } as const;
 export type WidgetId = keyof typeof WIDGETS;
 
+// What is due and what changed first, then a glance row (the time, the week, a focus timer),
+// the plan, the day's classes beside the month, and the units beside a note to self.
 export const DEFAULT_BOARD: BoardSlot[] = [
   { id: "due", size: "m" },
   { id: "changes", size: "s" },
+  { id: "clock", size: "xs" },
+  { id: "week", size: "xs" },
+  { id: "focus", size: "xs" },
   { id: "plan", size: "l" },
-  { id: "units", size: "l" },
+  { id: "classes", size: "m" },
+  { id: "calendar", size: "s" },
+  { id: "units", size: "m" },
+  { id: "notes", size: "s" },
 ];
 
-const SIZES: WidgetSize[] = ["s", "m", "l"];
-const SIZE_LABELS: Record<WidgetSize, string> = { s: "Small", m: "Medium", l: "Full width" };
+const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];
+const SIZE_LABELS: Record<WidgetSize, string> = { xs: "Compact", s: "Small", m: "Medium", l: "Full width" };
 
 /** Keeps known widgets with a valid size, once each, in order. Anything else falls back to the default. */
 export function parseBoard(value: unknown): BoardSlot[] {
@@ -111,11 +125,13 @@ export interface WidgetContent {
 }
 
 /** The board: every widget, visible ones in layout order first, then the hidden ones. */
-export function renderBoard(slots: BoardSlot[], content: Record<WidgetId, WidgetContent>, csrf: string): string {
+export function renderBoard(slots: BoardSlot[], content: Partial<Record<WidgetId, WidgetContent>>, csrf: string): string {
+  // The server-rendered board only knows the widgets it has content for; the panel app draws the rest.
+  slots = slots.filter((slot) => content[slot.id]);
   const visible = new Set(slots.map((slot) => slot.id));
-  const hidden = (Object.keys(WIDGETS) as WidgetId[]).filter((id) => !visible.has(id));
+  const hidden = (Object.keys(WIDGETS) as WidgetId[]).filter((id) => !visible.has(id) && content[id]);
   const widget = (id: WidgetId, size: WidgetSize, isHidden: boolean) => {
-    const c = content[id];
+    const c = content[id]!;
     const sizeButtons = SIZES.map(
       (value) => `<button type="button" class="xs" data-size="${value}" aria-pressed="${value === size}" title="${SIZE_LABELS[value]}">${value.toUpperCase()}</button>`,
     ).join("");
@@ -131,6 +147,7 @@ export function renderBoard(slots: BoardSlot[], content: Record<WidgetId, Widget
     </section>`;
   };
   const tray = (Object.keys(WIDGETS) as WidgetId[])
+    .filter((id) => content[id])
     .map((id) => `<button type="button" class="secondary sm" data-add="${id}"${visible.has(id) ? " hidden" : ""}>${icon("plus")}${escapeHtml(WIDGETS[id])}</button>`)
     .join("");
   return `<div class="board" data-board>

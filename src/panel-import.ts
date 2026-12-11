@@ -1,4 +1,4 @@
-// The panel side of memory onboarding (ADR-0061): hand out the prompts, take the pasted reply,
+// The panel side of memory onboarding (ADR-0062): hand out the prompts, take the pasted reply,
 // and keep or skip what was staged. The parsing, checks and staging live in memory-import.ts and
 // are shared with the import_memory tool, so both ways in behave the same.
 

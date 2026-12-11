@@ -1,7 +1,19 @@
 import type { Metadata } from "next";
-import { GeistSans } from "geist/font/sans";
 import localFont from "next/font/local";
+import "react-clock/dist/Clock.css";
 import "./globals.css";
+
+// Instrument Sans (SIL OFL): a narrow-shouldered grotesque with calm, open forms. Self-hosted
+// from @fontsource-variable, so the build fetches nothing.
+const sans = localFont({
+  src: [
+    { path: "../../node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2", style: "normal" },
+    { path: "../../node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-italic.woff2", style: "italic" },
+  ],
+  weight: "400 700",
+  variable: "--font-sans",
+  display: "swap",
+});
 
 const paperMono = localFont({
   src: "../fonts/PaperMono-Variable.woff2",
@@ -17,7 +29,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${paperMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${paperMono.variable}`} suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );

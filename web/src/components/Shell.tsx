@@ -21,6 +21,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  StickyNote,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "@/lib/motion";
 import { shortAgo } from "@/lib/date";
@@ -538,6 +539,14 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           badgeLabel: "overdue",
         },
         { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={15} strokeWidth={1.6} /> },
+        {
+          href: "/panel/notes/",
+          match: "/panel/notes",
+          label: "Notes",
+          icon: <StickyNote size={15} strokeWidth={1.6} />,
+          badge: data?.overview.notebook?.openForAgent ? data.overview.notebook.openForAgent : undefined,
+          badgeLabel: "waiting for your agent",
+        },
       ],
     },
     {
@@ -577,7 +586,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
 
   return (
     <MotionConfig reducedMotion="user">
-      <div {...stylex.props(themeClass, s.root)}>
+      <div data-panel-root="" {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
           <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
             <BrandBadge size={20} />
@@ -695,7 +704,7 @@ export function PageFrame({
       <header {...stylex.props(s.pageHead)}>
         <div {...stylex.props(s.pageHeadText)}>
           <h1 {...stylex.props(s.topTitle)}>{title}</h1>
-          {subtitle ? <p {...stylex.props(s.topSub)}>{subtitle}</p> : null}
+          {subtitle ? <div {...stylex.props(s.topSub)}>{subtitle}</div> : null}
         </div>
         {actions ? <div {...stylex.props(s.topActions)}>{actions}</div> : null}
       </header>
