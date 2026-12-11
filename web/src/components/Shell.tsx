@@ -21,6 +21,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  StickyNote,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "@/lib/motion";
 import { shortAgo } from "@/lib/date";
@@ -538,6 +539,14 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           badgeLabel: "overdue",
         },
         { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={15} strokeWidth={1.6} /> },
+        {
+          href: "/panel/notes/",
+          match: "/panel/notes",
+          label: "Notes",
+          icon: <StickyNote size={15} strokeWidth={1.6} />,
+          badge: data?.overview.notebook?.openForAgent ? data.overview.notebook.openForAgent : undefined,
+          badgeLabel: "waiting for your agent",
+        },
       ],
     },
     {

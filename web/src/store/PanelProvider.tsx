@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
+import type { BoardSlot, MemoryState, Note, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -51,6 +51,8 @@ interface PanelContextValue {
   saveWidgets: (fields: Record<string, string>) => Promise<WidgetState | null>;
   /** Imports, refreshes or removes the class timetable; an error is the message to show. */
   saveTimetable: (fields: Record<string, string>) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Creates, changes or deletes a note (`action` create, update, ask-again, delete). */
+  saveNote: (fields: Record<string, string>) => Promise<{ ok: true; note: Note | null } | { ok: false; error: string }>;
   mutateMemory: (target: "user" | "notes" | "corrections", formFields: Record<string, string>) => Promise<boolean>;
   undoMemoryChange: (changeId: number) => Promise<boolean>;
   saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
@@ -663,6 +665,38 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     }
   }, [saveWidgets]);
 
+  const saveNote = useCallback(async (fields: Record<string, string>): Promise<{ ok: true; note: Note | null } | { ok: false; error: string }> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/notes", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; note?: Omit<Note, "authorId" | "repliedById"> } | null;
+      if (!json?.ok) return { ok: false, error: json?.error ?? "Couldn't save the note. Try again." };
+      const raw = json.note ?? null;
+      setData((prev) => {
+        if (!prev) return prev;
+        const book = prev.overview.notebook ?? { notes: [], openForAgent: 0 };
+        let notes = book.notes;
+        if (fields.action === "delete") notes = notes.filter((n) => n.id !== fields.id);
+        else if (raw) {
+          const old = notes.find((n) => n.id === raw.id);
+          const note: Note = { ...raw, authorId: old?.authorId ?? "unicorn", repliedById: raw.repliedBy ? (old?.repliedById ?? null) : null };
+          notes = old ? notes.map((n) => (n.id === raw.id ? note : n)) : [note, ...notes];
+        }
+        notes = [...notes].sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+        return { ...prev, overview: { ...prev.overview, notebook: { notes, openForAgent: notes.filter((n) => !n.archivedAt && n.forAgent && !n.reply).length } } };
+      });
+      return { ok: true, note: raw ? ({ ...raw, authorId: "unicorn", repliedById: null } as Note) : null };
+    } catch {
+      return { ok: false, error: "Couldn't reach Unicorn. Check your connection and try again." };
+    }
+  }, []);
+
   const mutateMemory = useCallback(
     async (target: "user" | "notes" | "corrections", fields: Record<string, string>): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -834,6 +868,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       resetBoardLayout,
       saveWidgets,
       saveTimetable,
+      saveNote,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,
@@ -862,6 +897,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       resetBoardLayout,
       saveWidgets,
       saveTimetable,
+      saveNote,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,

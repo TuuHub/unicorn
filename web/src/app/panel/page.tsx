@@ -29,7 +29,8 @@ import { ClassesWidget } from "@/components/overview/ClassesWidget";
 import { FocusWidget } from "@/components/overview/FocusWidget";
 import { ClockWidget } from "@/components/overview/ClockWidget";
 import { termDates, termWeek } from "@/lib/term-week";
-import { CalendarWidget, NotesWidget } from "@/components/overview/SmallWidgets";
+import { CalendarWidget } from "@/components/overview/SmallWidgets";
+import { NotesWidget } from "@/components/overview/NotesWidget";
 import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
@@ -595,8 +596,6 @@ const SIZE_LABEL: Record<WidgetSize, string> = { xs: "Compact", s: "Narrow", m: 
 // The size a widget comes back at when it is added from Hidden widgets.
 const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", focus: "xs", classes: "m", notes: "s", calendar: "s", units: "m", due: "m" };
 const NO_WIDGETS: WidgetState = {
-  notes: "",
-  notesUpdatedAt: null,
   term: {
     start: null,
     source: null,
@@ -1171,7 +1170,7 @@ export default function OverviewPage() {
           />
         );
       case "notes":
-        return <NotesWidget notes={widgets.notes} updatedAt={widgets.notesUpdatedAt} title={data.overview.widgetsMeta.notes} />;
+        return <NotesWidget title={data.overview.widgetsMeta.notes} />;
       case "classes":
         return <ClassesWidget timetable={data.overview.timetable ?? null} zone={zone} title={data.overview.widgetsMeta.classes} />;
       case "focus":

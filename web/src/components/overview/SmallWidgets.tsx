@@ -16,7 +16,6 @@ import { widget as w } from "@/styles/widget";
 import type { SerializedItem, TermSetting, TimetableClass } from "@/types";
 import { SettingChoice, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
-const NOTES_LIMIT = 4000;
 const s = stylex.create({
 
   // Calendar
@@ -168,44 +167,6 @@ const s = stylex.create({
   },
 
   // Notes
-  notesBody: {
-    paddingTop: 0,
-    paddingBottom: 0,
-    paddingLeft: 0,
-    paddingRight: 0,
-    minHeight: 150,
-  },
-  notes: {
-    flex: 1,
-    width: "100%",
-    minHeight: 150,
-    resize: "none",
-    margin: 0,
-    paddingTop: 12,
-    paddingBottom: 12,
-    paddingLeft: 14,
-    paddingRight: 14,
-    borderWidth: 0,
-    borderRadius: radii.lg,
-    backgroundColor: "transparent",
-    color: colors.fg,
-    fontFamily: "inherit",
-    fontSize: 14,
-    lineHeight: "22px",
-    letterSpacing: "-0.006em",
-    outline: "none",
-    boxShadow: { default: "none", ":focus-visible": `inset 0 0 0 1.5px ${colors.fg}` },
-    "::placeholder": { color: colors.faint },
-  },
-  saveState: {
-    fontSize: 12,
-    color: colors.muted,
-    whiteSpace: "nowrap",
-    fontVariantNumeric: "tabular-nums",
-  },
-  saveError: {
-    color: colors.dangerText,
-  },
 });
 
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -440,104 +401,3 @@ export function CalendarWidget({
   );
 }
 
-type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
-
-/** A scratchpad that saves as you type. Only the student reads it; agents never see it. */
-export function NotesWidget({ notes, updatedAt, title }: { notes: string; updatedAt: string | null; title: string }) {
-  const { saveWidgets } = usePanel();
-  const [text, setText] = useState(notes);
-  const [state, setState] = useState<SaveState>("idle");
-  const focused = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pending = useRef<string | null>(null);
-  const textRef = useRef(text);
-  textRef.current = text;
-
-  // Another tab or device saved: take its text, unless the student is typing here.
-  useEffect(() => {
-    if (!focused.current && pending.current === null && state !== "error") setText(notes);
-  }, [notes, state]);
-
-  const flush = async () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    const value = pending.current;
-    if (value === null) return;
-    setState("saving");
-    const saved = await saveWidgets({ notes: value });
-    if (!saved) {
-      setState("error");
-      return;
-    }
-    // Typed more while that save was on its way: the next one is already queued.
-    if (pending.current === value) {
-      pending.current = null;
-      setState("saved");
-    }
-  };
-
-  const onChange = (value: string) => {
-    setText(value);
-    pending.current = value;
-    setState("dirty");
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), 700);
-  };
-
-  useEffect(
-    () => () => {
-      if (pending.current !== null) void saveWidgets({ notes: pending.current });
-    },
-    // Unmount only: the latest text is in the ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  const status =
-    state === "saving" || state === "dirty" ? (
-      "Saving…"
-    ) : state === "saved" ? (
-      "Saved"
-    ) : state === "error" ? (
-      <>
-        <span {...stylex.props(s.saveError)}>Not saved</span>{" "}
-        <button type="button" onClick={() => void flush()} {...stylex.props(g.linkBtn)}>
-          Retry
-        </button>
-      </>
-    ) : null;
-  const near = text.length > NOTES_LIMIT - 400;
-  const now = useNow();
-  const edited = state === "idle" && updatedAt && text ? `Edited ${relativeTime(updatedAt, now.getTime())}` : null;
-
-  return (
-    <>
-      <div {...stylex.props(w.head)}>
-        <div {...stylex.props(w.titleRow)}>
-          <h2 {...stylex.props(w.title)}>{title}</h2>
-          <span {...stylex.props(w.meta)}>Only you see these</span>
-        </div>
-        <span role="status" {...stylex.props(s.saveState)}>
-          {status ?? edited}
-          {near ? ` · ${text.length.toLocaleString()} / ${NOTES_LIMIT.toLocaleString()}` : ""}
-        </span>
-      </div>
-      <div {...stylex.props(w.body, s.notesBody)}>
-        <textarea
-          aria-label="Notes"
-          value={text}
-          maxLength={NOTES_LIMIT}
-          placeholder="A room number, a question for your tutor, what to start tomorrow…"
-          spellCheck
-          onFocus={() => (focused.current = true)}
-          onBlur={() => {
-            focused.current = false;
-            if (pending.current !== null) void flush();
-          }}
-          onChange={(e) => onChange(e.target.value)}
-          {...stylex.props(s.notes)}
-        />
-      </div>
-    </>
-  );
-}

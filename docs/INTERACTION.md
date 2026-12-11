@@ -92,6 +92,7 @@ Each new MCP session opens briefed with your context and rules:
 | Sovereign memory | `get_memory`, `memory`, `remember` | Atomic substring edits (`add`, `patch`, `remove`) with injection screening, rejection guards, and optional `reason` |
 | Playbooks & filing | `run_playbook`, `label_items`, `status` | Tool-only playbook delivery, harness triage bucket assignment, per-source sync health |
 | Settings | `get_settings`, `update_settings` | Read every setting with what it accepts; change them plan-then-confirm (ADR-0060). Never credentials |
+| Notebook | `notebook`, `write_note` | Notes the student and agents share; messages the student leaves for the agent, listed at session start and answered with a reply (ADR-0061) |
 | Custom queries | Up to 20 user-defined SQL tools | Read-only queries over `v_items`, `v_upcoming`, `v_changes`, `v_courses`, `v_buckets`, defined via `/mcp/admin` |
 
 ### Seven playbooks
