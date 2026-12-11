@@ -1,4 +1,4 @@
-// ADR-0062: waking the student's agent. MCP cannot start a conversation from the server
+// ADR-0063: waking the student's agent. MCP cannot start a conversation from the server
 // (2026-07-28), so a message left for the agent would wait until the student next opens a chat.
 // A hook closes that gap: when the student leaves a message, unicorn calls out to something that
 // starts an agent run, and that run reads the note and replies through the door like any other

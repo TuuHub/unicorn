@@ -145,7 +145,7 @@ function hookLine(hook: AgentHook, nowMs: number): string {
   return hook.lastOk ? `${kind} · ${hook.hint} · worked ${when}` : `${kind} · ${hook.hint} · failed ${when}${hook.lastText ? `: ${hook.lastText}` : ""}`;
 }
 
-/** Connect, step 4: what unicorn calls to wake the student's agent (ADR-0062). */
+/** Connect, step 4: what unicorn calls to wake the student's agent (ADR-0063). */
 export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: AgentHook[]; nowMs: number }) {
   const [hooks, setHooks] = useState(initial);
   const [kind, setKind] = useState<Kind>("routine");

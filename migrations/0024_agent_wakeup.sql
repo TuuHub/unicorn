@@ -1,4 +1,4 @@
--- ADR-0062: waking the student's agent. A hook is a Claude Code routine's API trigger or any
+-- ADR-0063: waking the student's agent. A hook is a Claude Code routine's API trigger or any
 -- HTTPS webhook; its URL and secrets are encrypted like notification channels (ADR-0022).
 CREATE TABLE agent_hooks (
   id TEXT PRIMARY KEY,

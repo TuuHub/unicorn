@@ -33,7 +33,7 @@ export interface Note {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
-  /** The last time unicorn woke the student's agent for this message (ADR-0062). */
+  /** The last time unicorn woke the student's agent for this message (ADR-0063). */
   wake: NoteWake | null;
 }
 
@@ -240,7 +240,7 @@ export class D1Notebook {
     return this.saveChanged({ ...note, reply: text, repliedBy: by.slice(0, 40), repliedAt: at }, at);
   }
 
-  /** Records that unicorn woke the agent for this message (ADR-0062). Leaves updatedAt alone. */
+  /** Records that unicorn woke the agent for this message (ADR-0063). Leaves updatedAt alone. */
   async recordWake(id: string, wake: NoteWake): Promise<void> {
     await this.db
       .prepare("UPDATE notebook SET woke_at = ?, wake_status = ?, wake_link = ? WHERE id = ?")
@@ -297,7 +297,7 @@ export class D1Notebook {
   }
 }
 
-// --- telling the student (ADR-0062) ------------------------------------------------------------
+// --- telling the student (ADR-0063) ------------------------------------------------------------
 
 export type AgentNoteEvent = { kind: "reply" | "add" | "append"; note: Note; by: string; text: string };
 
@@ -339,7 +339,7 @@ export async function loadNotebookForPanel(db: D1Database, scratchpad: { text: s
  * title, body, pinned, forAgent, archived), ask-again (id), wake (id), delete (id). Answers with
  * the note.
  *
- * With a waker (ADR-0062), a message wakes the student's agent once it is written: a note created
+ * With a waker (ADR-0063), a message wakes the student's agent once it is written: a note created
  * as a message (the Overview widget), "Ask again", and `wake`, which the Notes page sends when the
  * student leaves a message they wrote there. Autosaves never wake anyone, so the agent never gets a
  * half-written sentence.

@@ -39,7 +39,7 @@ const form = (fields: Record<string, string>) => {
   return data;
 };
 
-describe("agent hooks: validation and signing (ADR-0062)", () => {
+describe("agent hooks: validation and signing (ADR-0063)", () => {
   it("takes a routine's fire URL or just its id, and a token", () => {
     expect(validateRoutine({ url: ROUTINE, token: TOKEN })).toEqual({ url: ROUTINE, token: TOKEN });
     expect(validateRoutine({ url: " trig_01ABCDEFGHJKLMNOPQRSTUVW ", token: TOKEN }).url).toBe(ROUTINE);

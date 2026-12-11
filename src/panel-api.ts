@@ -62,6 +62,7 @@ export interface StructuredMemoryItem {
   tags: string[];
   /** In the snapshot an agent reads when a session starts; otherwise found only by memory_search. */
   inSnapshot: boolean;
+  updatedAt: string | null;
 }
 
 export interface StructuredMemoryStore {
@@ -135,6 +136,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           evidences: item.evidences ?? (item.evidence ? [item.evidence] : []),
           tags: item.tags ?? [],
           inSnapshot: shownIds ? shownIds.has(item.id) : true,
+          updatedAt: item.updatedAt ?? null,
         };
       }),
     };

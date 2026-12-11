@@ -16,7 +16,7 @@ export interface NotificationPrefs {
   grade: boolean; // a grade is released or changes
   notice: boolean; // teaching staff post
   syncProblem: boolean; // a source stops syncing (sign-in expired, token revoked)
-  agentNote: boolean; // an agent replies to a message, adds a note, or adds to one of the student's (ADR-0062)
+  agentNote: boolean; // an agent replies to a message, adds a note, or adds to one of the student's (ADR-0063)
   remindHours: RemindHour[]; // reminders before an unsubmitted deadline
   // Quiet hours in the user's timezone; messages wait in the outbox until they end. null = off.
   quietStart: number | null;

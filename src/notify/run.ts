@@ -251,7 +251,7 @@ export async function sendTest(store: NotificationStore, channel: ChannelId, pan
   await sendToChannel(channel, context.configs, message, context);
 }
 
-// ADR-0062: a message that cannot wait for the next cycle, such as an agent's reply to a note.
+// ADR-0063: a message that cannot wait for the next cycle, such as an agent's reply to a note.
 // It goes through the outbox like every other message (one row per channel, the same retries), is
 // held during quiet hours, and is otherwise delivered now. `key` makes a repeat a no-op.
 export async function notifyNow(input: {

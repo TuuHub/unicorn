@@ -321,7 +321,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
     timer.current = setTimeout(() => void flush(), 700);
   };
 
-  // Leaving a message the student wrote here wakes their agent (ADR-0062), once it is all written:
+  // Leaving a message the student wrote here wakes their agent (ADR-0063), once it is all written:
   // never while they type, so the agent never gets half a sentence.
   const wakeOnLeave = () => {
     const { note: current, title: t, body: b, canWake } = latest.current;

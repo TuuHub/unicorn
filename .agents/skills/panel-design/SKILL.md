@@ -128,7 +128,7 @@ Instrument Sans (self-hosted from `@fontsource-variable/instrument-sans`; Lucian
 - The glance widgets (Clock, Semester week, Focus) are Compact and sit three to a row; Classes sits beside Calendar, Notes beside Units. Their shared styles live in `web/src/styles/glance.ts`.
 - Semester week shows the whole semester as one bar: teaching weeks as segments, breaks and SWOT vac as dots, exams as outlined segments. Each value (week 1, teaching weeks, up to two breaks of one or two weeks, SWOT vac, exams) is the student's when they set it, otherwise worked out: from the imported timetable (`src/timetable.ts`, weeks with weekday classes; gaps are breaks), then from the Monday most of this term's Moodle units start on. The form only saves what the student changed, says where the rest came from, and "Use automatic dates" forgets all of it.
 - Classes reads the imported timetable: an Allocate+ "Subscribe to your timetable" link (webcal or https, refetched twice a day by the cycle) or an .ics file. The link holds a private token: the server stores it and the panel only ever sees its host. Classes reads a day the way a student lives it: the time free between two classes, the walk when the next room is in another building and the gap is short, and on today a "Now" marker, on the class in progress (with the time left) or between two classes (with how long is free). Focus is a 25/50-minute timer kept in localStorage. Clock shows this device's time large (react-clock draws the dial, tinted in globals.css; no hand-drawn SVG) and the study zone's time under it when they differ.
-- Widget options live behind a settings button in the widget's header (`WidgetSettings.tsx`: a Base UI popover of segmented choices and switches) and are saved per widget in `settings.overview_widgets.prefs` through `usePrefs`, so they follow the student between devices. Only values that differ from the defaults are stored. Notes is the shared notebook (ADR-0061): the widget captures a note in one line (Enter saves, "For my agent" leaves it as a message) and lists the latest four; the Notes page edits, searches and archives them and shows an agent's reply under the note. Agents read notes, so nothing on the page promises they are private. With a hook on Connect (step 4, ADR-0062), leaving a message wakes the agent; the line under the note says so before, and after says what happened, with a link to the run.
+- Widget options live behind a settings button in the widget's header (`WidgetSettings.tsx`: a Base UI popover of segmented choices and switches) and are saved per widget in `settings.overview_widgets.prefs` through `usePrefs`, so they follow the student between devices. Only values that differ from the defaults are stored. Notes is the shared notebook (ADR-0061): the widget captures a note in one line (Enter saves, "For my agent" leaves it as a message) and lists the latest four; the Notes page edits, searches and archives them and shows an agent's reply under the note. Agents read notes, so nothing on the page promises they are private. With a hook on Connect (step 4, ADR-0063), leaving a message wakes the agent; the line under the note says so before, and after says what happened, with a link to the run.
 - A line that tells the student nothing is removed, not styled: no "updated 20 minutes ago", "None yet today", "Edited 2 hours ago", the device's zone when it is the study zone, or where the dates came from. Where it still matters (the timetable's source), it goes in the ⋯ menu.
 
 ## Drag and drop
@@ -155,10 +155,14 @@ Memory is atomic: one fact per entry, with an importance, an optional unit, expi
 
 | Topic | Store underneath | Shown as |
 | --- | --- | --- |
-| You | USER PROFILE | Who you are, your goals, how you like to work |
+| Instructions | `settings.agent_instructions` (not memory) | The student's own custom instructions, put word for word into the system prompt |
+| Profile | USER PROFILE | Who you are, your goals, how you like to work |
 | Rules | CORRECTIONS | Standing instructions your agent always follows |
-| Units | NOTES with a unit, headed by TERM lines | What your agent knows about each unit |
-| Notes | NOTES without a unit | Follow-ups and decisions |
+| One line per unit | NOTES with a unit, headed by TERM lines | What your agent knows about each unit |
+| Teaching staff | NOTES tagged "teaching staff" | Who teaches each unit and how to reach them |
+| Follow-ups | NOTES without a unit | Follow-ups and decisions |
+
+- The Memory page is a list of these topics, one line each (name, first entry, count and last change, chevron), opened in place, after Claude's memory page. No topic filter bar. A topic with an entry to check starts open.
 
 - Counts on the page agree with each other. TERM lines are unit headings, not entries.
 - An entry's evidence going stale is shown on the entry with "Still true" (`confirm`) and "Update" (opens the editor).

@@ -15,7 +15,7 @@ export const VERSION: string = pkg.version;
 
 /** The memory design (ADR-0047, ADR-0057 and its amendments): major when the data model or the
  * agent contract changes, minor for behaviour within it. History in ADR-0059. */
-export const MEMORY_VERSION = "5.1";
+export const MEMORY_VERSION = "5.2";
 
 /** The D1 schema: the number of the newest file in migrations/. tests/version.test.ts keeps it in
  * step, so a PR that adds a migration bumps it. A Worker newer than its database needs
