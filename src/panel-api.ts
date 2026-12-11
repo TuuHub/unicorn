@@ -14,6 +14,8 @@ import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "
 import type { ChannelId } from "./notify/channels";
 import type { PanelRuntime } from "./panel";
 import { type BoardSlot, loadBoard, WIDGETS } from "./panel-board";
+import { loadWidgetState, resolveTerm } from "./panel-widgets";
+import { loadTimetable, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
 import { loadGrades, type GradeRow } from "./panel-grades";
 import { isHandedIn, itemHref, MEMORY_PURPOSE, memoryTitle, safeZone, SOURCE_NAMES } from "./panel-kit";
@@ -375,6 +377,8 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     notifSubs,
     notifOutbox,
     suggestions,
+    widgetState,
+    timetable,
   ] = await Promise.all([
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
@@ -426,7 +430,10 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       .then((r) => r.results)
       .catch(() => []),
     listCandidates(runtime.db, "pending"),
+    loadWidgetState(runtime.db),
+    loadTimetable(runtime.db),
   ]);
+  const termView = await resolveTerm(runtime.db, widgetState, timetable, zone, now, courses.find((course) => course.term)?.term ?? null);
 
   const termCodes = new Set(courses.map((c) => c.code));
   const cutoff14 = now.getTime() + 14 * 86_400_000;
@@ -541,6 +548,13 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     overview: {
       boardLayout,
       widgetsMeta: WIDGETS,
+      widgets: {
+        notes: widgetState.notes,
+        notesUpdatedAt: widgetState.notesUpdatedAt,
+        term: termView,
+        prefs: widgetState.prefs,
+      },
+      timetable: timetableView(timetable, now),
       asks: buildOverviewAsks(overdue, ahead, Boolean(thisWeekPlan), Boolean(userView && userView.items.length > 0)),
       overdue: overdue.map(serializeItem),
       ahead: ahead.map(serializeItem),

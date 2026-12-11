@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan } from "@/types";
+import type { BoardSlot, MemoryState, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -47,6 +47,10 @@ interface PanelContextValue {
   markAllBriefsRead: () => void;
   saveBoardLayout: (slots: BoardSlot[]) => Promise<void>;
   resetBoardLayout: () => Promise<void>;
+  /** Saves the Overview's small widgets (notes, term dates). Resolves to the saved state, or null. */
+  saveWidgets: (fields: Record<string, string>) => Promise<WidgetState | null>;
+  /** Imports, refreshes or removes the class timetable; an error is the message to show. */
+  saveTimetable: (fields: Record<string, string>) => Promise<{ ok: true } | { ok: false; error: string }>;
   mutateMemory: (target: "user" | "notes" | "corrections", formFields: Record<string, string>) => Promise<boolean>;
   undoMemoryChange: (changeId: number) => Promise<boolean>;
   saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
@@ -618,6 +622,47 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
+  const saveWidgets = useCallback(async (fields: Record<string, string>): Promise<WidgetState | null> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/widgets", {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; widgets?: WidgetState } | null;
+      if (!res.ok || !json?.ok || !json.widgets) return null;
+      const saved = json.widgets;
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, widgets: saved } } : prev));
+      return saved;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const saveTimetable = useCallback(async (fields: Record<string, string>): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const csrf = dataRef.current?.meta.csrf ?? "";
+    try {
+      const res = await fetch("/panel/timetable", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; timetable?: Timetable | null } | null;
+      if (!json?.ok) return { ok: false, error: json?.error ?? "Couldn't import the timetable. Try again." };
+      const timetable = json.timetable ?? null;
+      setData((prev) => (prev ? { ...prev, overview: { ...prev.overview, timetable } } : prev));
+      // The term may now come from the timetable: ask for it again.
+      void saveWidgets({});
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Couldn't reach Unicorn. Check your connection and try again." };
+    }
+  }, [saveWidgets]);
+
   const mutateMemory = useCallback(
     async (target: "user" | "notes" | "corrections", fields: Record<string, string>): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -787,6 +832,8 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       markAllBriefsRead,
       saveBoardLayout,
       resetBoardLayout,
+      saveWidgets,
+      saveTimetable,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,
@@ -813,6 +860,8 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       markAllBriefsRead,
       saveBoardLayout,
       resetBoardLayout,
+      saveWidgets,
+      saveTimetable,
       mutateMemory,
       undoMemoryChange,
       saveNotificationPrefs,
