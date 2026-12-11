@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { Archive, ArchiveRestore, ArrowUpRight, Bot, Lock, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, Lock, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { ClientBadge } from "@/components/BrandMark";
 import { NoteMeta, NOTE_BODY_LIMIT, NOTE_TITLE_LIMIT, noteHeading, noteState } from "@/components/notes/note-kit";
@@ -36,6 +36,12 @@ const s = stylex.create({
     top: 16,
     minWidth: 0,
   },
+  // On a narrow screen the list and the open note don't fit side by side, and stacked the note
+  // lands below the fold where a tap seems to do nothing. So it shows one or the other.
+  sideHidden: { display: { default: "flex", [SPLIT]: "none" } },
+  pane: { minWidth: 0, display: "flex", flexDirection: "column", gap: 8 },
+  paneHidden: { display: { default: "flex", [SPLIT]: "none" } },
+  back: { display: { default: "none", [SPLIT]: "inline-flex" }, alignSelf: "flex-start" },
   search: { position: "relative" },
   searchIcon: { position: "absolute", left: 10, top: 10, color: colors.muted, pointerEvents: "none" },
   searchInput: { paddingLeft: 30 },
@@ -60,6 +66,8 @@ const s = stylex.create({
     outlineOffset: -2,
   },
   itemActive: { backgroundColor: { default: colors.control, ":hover": colors.control } },
+  // The note shown by default on a wide screen; on a narrow one nothing is open yet.
+  itemDefault: { backgroundColor: { default: colors.control, [SPLIT]: "transparent" } },
   itemTitle: { fontSize: 13, fontWeight: 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   listEmpty: { paddingTop: 10, paddingLeft: 10, fontSize: 13, color: colors.muted },
   editor: { minWidth: 0, display: "flex", flexDirection: "column" },
@@ -192,9 +200,15 @@ function NotesContent() {
   const showPrivate = privateShown && selectedId === PRIVATE_ID;
   const selected = showPrivate ? null : (all.find((note) => note.id === selectedId) ?? shown[0] ?? null);
 
+  const narrow = () => window.matchMedia("(max-width: 900px)").matches;
   const select = (id: string) => {
     setSelectedId(id);
     router.replace(`/panel/notes/?id=${id}`, { scroll: false });
+    if (narrow()) window.scrollTo({ top: 0 });
+  };
+  const backToList = () => {
+    setSelectedId(null);
+    router.replace("/panel/notes/", { scroll: false });
   };
 
   const create = async () => {
@@ -228,7 +242,7 @@ function NotesContent() {
       wide
     >
       <div {...stylex.props(s.layout)}>
-        <nav aria-label="Notes" {...stylex.props(s.side)}>
+        <nav aria-label="Notes" {...stylex.props(s.side, selectedId !== null && s.sideHidden)}>
           <div {...stylex.props(s.search)}>
             <Search size={14} strokeWidth={1.8} {...stylex.props(s.searchIcon)} />
             <input type="search" aria-label="Search notes" placeholder="Search notes" value={query} onChange={(e) => setQuery(e.target.value)} {...stylex.props(ui.input, s.searchInput)} />
@@ -258,7 +272,7 @@ function NotesContent() {
             {shown.map((note) => {
               const active = selected?.id === note.id;
               return (
-                <button key={note.id} type="button" aria-current={active ? "true" : undefined} onClick={() => select(note.id)} {...stylex.props(s.item, active && s.itemActive)}>
+                <button key={note.id} type="button" aria-current={active ? "true" : undefined} onClick={() => select(note.id)} {...stylex.props(s.item, active && (selectedId === null ? s.itemDefault : s.itemActive))}>
                   <span {...stylex.props(s.itemTitle)}>{noteHeading(note)}</span>
                   <NoteMeta note={note} nowMs={now.getTime()} />
                 </button>
@@ -272,25 +286,31 @@ function NotesContent() {
           </div>
         </nav>
 
-        {showPrivate && privateNote ? (
-          <PrivateNote text={privateNote.text} onDone={() => setSelectedId(null)} />
-        ) : selected ? (
-          <NoteEditor
-            key={selected.id}
-            note={selected}
-            zone={data.meta.timezone}
-            nowMs={now.getTime()}
-            wakeTargets={data.overview.notebook?.wakeTargets ?? []}
-            onDeleted={() => setSelectedId(null)}
-          />
-        ) : (
-          <section {...stylex.props(ui.card)}>
-            <div {...stylex.props(ui.cardBody, ui.empty)}>
-              <StickyNote size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-              <span>No notes yet.</span>
-            </div>
-          </section>
-        )}
+        <div {...stylex.props(s.pane, selectedId === null && s.paneHidden)}>
+          <button type="button" onClick={backToList} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, s.back)}>
+            <ArrowLeft size={14} strokeWidth={1.8} />
+            All notes
+          </button>
+          {showPrivate && privateNote ? (
+            <PrivateNote text={privateNote.text} onDone={() => setSelectedId(null)} />
+          ) : selected ? (
+            <NoteEditor
+              key={selected.id}
+              note={selected}
+              zone={data.meta.timezone}
+              nowMs={now.getTime()}
+              wakeTargets={data.overview.notebook?.wakeTargets ?? []}
+              onDeleted={() => setSelectedId(null)}
+            />
+          ) : (
+            <section {...stylex.props(ui.card)}>
+              <div {...stylex.props(ui.cardBody, ui.empty)}>
+                <StickyNote size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
+                <span>No notes yet.</span>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
     </PageFrame>
   );
@@ -524,6 +544,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
       </header>
       <input
         aria-label="Title"
+        data-own-size
         value={title}
         maxLength={NOTE_TITLE_LIMIT}
         placeholder="Title"

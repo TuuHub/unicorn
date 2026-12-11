@@ -49,6 +49,17 @@
     color: inherit;
   }
 
+  /* iOS Safari zooms into any field under 16px when it takes focus and doesn't zoom back out.
+     On touch screens every field gets at least 16px; a field already larger opts out with
+     data-own-size. */
+  @media (pointer: coarse) {
+    input:not([data-own-size]),
+    textarea:not([data-own-size]),
+    select:not([data-own-size]) {
+      font-size: 16px !important;
+    }
+  }
+
   h1,
   h2,
   h3 {

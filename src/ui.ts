@@ -426,6 +426,8 @@ textarea{width:100%;min-height:150px;font:13px/1.6 ui-monospace,SFMono-Regular,M
 .card textarea,.card input[type=text],.card input[type=email],.card input[type=password],.card input[type=number],.card select{background:var(--surface-2);box-shadow:none}
 input[type=text],input[type=email],input[type=password],input[type=number],input[type=search],select{width:100%;height:36px;font:inherit;font-size:14px;background:var(--surface);color:var(--fg);border:0;border-radius:12px;box-shadow:var(--shadow);padding:0 12px;transition:box-shadow .15s}
 textarea:focus,input:focus,select:focus{outline:none;box-shadow:0 0 0 2px var(--fg)}
+/* iOS zooms into any field under 16px when it takes focus and doesn't zoom back. */
+@media (pointer:coarse){input,textarea,select{font-size:16px!important}}
 ::placeholder{color:var(--muted)}
 label.field{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
 /* Confirmations are a toast: they float in, say what happened, and leave on their own. Errors
