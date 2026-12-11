@@ -708,7 +708,7 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
-function isValidTimeZone(timezone: string): boolean {
+export function isValidTimeZone(timezone: string): boolean {
   if (!timezone) {
     return false;
   }

@@ -31,6 +31,7 @@ import { clusterSimilarItems, courseParts, isExpired, localDay, matchesCourse, t
 import { PLAYBOOKS, type Playbook, type PlaybookArgument } from "../playbooks";
 import { toJson } from "../plugins/source-values";
 import type { SettingsRepository } from "../settings";
+import { renderPlan, renderSettings, SettingsError, type SettingsRegistry } from "../agent-settings";
 import {
   type Brief,
   type BriefList,
@@ -109,6 +110,9 @@ export interface DoorDeps {
   // Optional Cloudflare/hosted ExecutionContext.waitUntil hook to record
   // activity_log rows off the critical response path.
   waitUntil?: (promise: Promise<unknown>) => void;
+  // ADR-0060: every setting the student can change, for get_settings / update_settings. Optional
+  // so tests that don't touch settings stay unchanged; without it both tools say so.
+  agentSettings?: { registry: SettingsRegistry; panelUrl: string | null };
 }
 
 // ADR-0047: the door's system prompt is prompts/SOUL.md (compiled to src/soul.generated.ts)
@@ -617,6 +621,50 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         timezone: settings.timezone,
       };
       return toolResult(view, renderStatusView(view));
+    },
+  }),
+  defineBuiltinTool({
+    name: "get_settings",
+    annotations: READ_ONLY,
+    description:
+      "Read unicorn's settings, section by section, with what each field means and accepts: general (time zone, grade scale, sync, retention), sources (which sync), gmail (which mail is read), notifications (what and when), overview (the panel's widgets). Call it before update_settings, and whenever the student asks how unicorn is set up.",
+    inputShape: {
+      section: z.string().trim().max(24).optional().describe("One section id; omit for all."),
+    },
+    async execute({ section }, { deps }) {
+      const hub = deps.agentSettings;
+      if (!hub) return errorResult("settings_unavailable", "This unicorn does not expose its settings to agents.", "Ask the student to open Settings on the panel.");
+      try {
+        const values = await hub.registry.read(section ? [section] : undefined);
+        return toolResult({ settings: values }, [renderSettings(hub.registry, values, hub.panelUrl), nextLine(['update_settings({changes:{general:{timezone:"..."}}})'])].join("\n\n"));
+      } catch (error) {
+        if (error instanceof SettingsError) return errorResult(error.code, error.message, `Pass one of: ${hub.registry.ids().join(", ")}.`);
+        throw error;
+      }
+    },
+  }),
+  defineBuiltinTool({
+    name: "update_settings",
+    annotations: WRITE,
+    description:
+      'Change unicorn\'s settings in two steps. 1) Call with `changes` only: nothing is saved; you get the plan (each setting, old → new, plus warnings) and a token. Show that plan to the student. 2) Only after they agree, call again with the same `changes` and `confirm: "<token>"` to save. `changes` is {section: {field: value}}, e.g. {general:{timezone:"Asia/Shanghai"}, sources:{canvas:{enabled:false}}, overview:{widgets:[{id:"due",size:"m"}]}}; read get_settings first for the fields. Every saved change comes back with the call that undoes it. Sign-ins, tokens and channel secrets cannot be set here: send the student to the panel for those, and never ask them to paste a secret into the chat.',
+    inputShape: {
+      changes: z.record(z.string(), z.record(z.string(), z.unknown())).describe("{section: {field: value}}; only the fields named change."),
+      confirm: z.string().trim().max(32).optional().describe("The token from the plan the student agreed to. Omit to get the plan."),
+    },
+    async execute({ changes, confirm }, { deps }) {
+      const hub = deps.agentSettings;
+      if (!hub) return errorResult("settings_unavailable", "This unicorn does not expose its settings to agents.", "Ask the student to open Settings on the panel.");
+      try {
+        const outcome = await hub.registry.apply(changes as Record<string, Record<string, unknown>>, confirm);
+        const { applied, stale, ...plan } = outcome;
+        return toolResult({ ...plan, applied, stale }, renderPlan(plan, { applied, stale }));
+      } catch (error) {
+        if (error instanceof SettingsError) {
+          return errorResult(error.code, error.message, error.code === "nothing_to_change" ? "Pass {section: {field: value}}." : "Fix the fields named above; get_settings lists what each accepts.");
+        }
+        throw error;
+      }
     },
   }),
   defineBuiltinTool({

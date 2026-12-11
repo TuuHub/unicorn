@@ -22,7 +22,9 @@ import gmailPreset from "./plugins/presets/gmail.json";
 import { noteBuild } from "./build-info";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
-import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, parseSettings, type LastCycleInfo } from "./settings";
+import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, isValidTimeZone, parseSettings, type LastCycleInfo } from "./settings";
+import { builtinSections, SettingsRegistry } from "./agent-settings";
+import { NotificationStore } from "./notify/store";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, PLUGIN_ID, resolveEdCredentials, SOURCE_PRESETS } from "./sources";
 import { etagMatches } from "./ui";
@@ -113,6 +115,38 @@ async function readBoundedText(
   return { tooLarge: false, text: text + decoder.decode() };
 }
 
+// ADR-0060: the settings an agent reads and changes through the door, one registry over the same
+// stores /settings and the panel write.
+function agentSettings(env: Env, origin: string): DoorDeps["agentSettings"] {
+  const settings = new D1SettingsRepository(env.DB);
+  const sections = builtinSections({
+    db: env.DB,
+    settings,
+    isValidTimeZone,
+    notifications: new NotificationStore(env.DB, env.ADMIN_TOKEN),
+    sourceStates: async () => {
+      const [plugins, gmailConnected, status] = await Promise.all([
+        buildSourcePlugins(env, new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN)),
+        new D1OAuthTokenStore(env.DB).has("gmail"),
+        new D1DoorRepository(env.DB).sourceStatus(),
+      ]);
+      const configured = new Set(plugins.map((plugin) => plugin.id));
+      return SOURCE_PRESETS.map((preset) => {
+        const pluginId = PLUGIN_ID[preset.id];
+        const synced = status.sources.find((source) => source.id === pluginId);
+        return {
+          id: preset.id,
+          label: preset.label,
+          connected: preset.id === "gmail" ? gmailConnected : configured.has(pluginId),
+          lastSyncAt: synced?.lastSyncAt ?? null,
+          lastError: synced?.lastError ?? null,
+        };
+      });
+    },
+  });
+  return { registry: new SettingsRegistry(sections), panelUrl: origin };
+}
+
 // The door (ADR-0030/0034/0035): a memory-layer tool set for a client agent. Reachable with
 // either the static MCP_TOKEN bearer or an OAuth access token /authorize issued — both are
 // authenticated by the OAuthProvider wrapping this Worker (see oauth-server.ts) before this
@@ -178,6 +212,7 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     caller: callerOf(request, ctx),
     rpcMethod,
     rpcToolName,
+    agentSettings: agentSettings(env, new URL(request.url).origin),
     waitUntil: typeof ctx?.waitUntil === "function" ? (promise) => ctx.waitUntil(promise) : undefined,
   };
 
