@@ -3,7 +3,7 @@
 // are shared with the import_memory tool, so both ways in behave the same.
 
 import { localDay } from "./memory";
-import { blockedPreview, decideImports, exportPrompt, IMPORT_MAX_CHARS, IMPORT_QUESTIONS, listImports, questionsPrompt, runImport, serializeImport } from "./memory-import";
+import { blockedPreview, decideImports, stageStaff, staffSeen, exportPrompt, IMPORT_MAX_CHARS, IMPORT_QUESTIONS, listImports, questionsPrompt, runImport, serializeImport } from "./memory-import";
 import type { PanelRuntime } from "./panel";
 import { loadTermCourses } from "./term";
 
@@ -20,9 +20,10 @@ async function context(runtime: PanelRuntime) {
 /** GET /panel/api/memory-import: the two prompts, tailored to this student, and what waits for review. */
 export async function handleImportApi(runtime: PanelRuntime): Promise<Response> {
   const { today, courses } = await context(runtime);
-  const pending = await listImports(runtime.db);
+  const [pending, staff] = await Promise.all([listImports(runtime.db), staffSeen(runtime.db)]);
   return Response.json(
     {
+      staffSeen: staff.length,
       prompts: {
         questions: questionsPrompt({ courses, today }),
         export: exportPrompt({ courses, today }),
@@ -99,4 +100,15 @@ export async function handleImportDecide(runtime: PanelRuntime, form: FormData):
   const results = await decideImports(runtime.db, runtime.memory, runtime.activity, ids, decision, now, edits);
   const pending = await listImports(runtime.db);
   return Response.json({ ok: results.every((r) => r.ok), results, pending: pending.map(serializeImport) }, { headers: HEADERS });
+}
+
+/** POST /panel/memory/import/staff: stage the teaching staff seen on Ed for review. */
+export async function handleStaffImport(runtime: PanelRuntime): Promise<Response> {
+  const { now, today, courses } = await context(runtime);
+  const staged = await stageStaff(runtime.db, runtime.memory, { today, courses, now });
+  const pending = await listImports(runtime.db);
+  return Response.json(
+    { ok: true, staged: staged?.waiting.length ?? 0, alreadyKept: staged?.alreadyKept ?? 0, pending: pending.map(serializeImport) },
+    { headers: HEADERS },
+  );
 }

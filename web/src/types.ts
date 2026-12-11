@@ -444,6 +444,7 @@ export interface ImportEntryView {
 }
 
 export interface ImportApiView {
+  staffSeen: number;
   prompts: { questions: string; export: string };
   questions: string[];
   maxChars: number;

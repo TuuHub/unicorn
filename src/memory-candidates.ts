@@ -35,6 +35,8 @@ export interface ImportMeta {
   issues: Array<{ code: string; level: "block" | "warn" | "info"; message: string }>;
   selected: boolean;
   duplicateOf: string | null;
+  /** Search tags written with the entry (staff entries carry role words in two languages). */
+  tags?: string[];
 }
 
 export interface MemoryCandidate {
@@ -532,7 +534,9 @@ export async function decideCandidate(
     via: imported ? "import" : "suggestion",
     reason: imported ? `You kept this from what ${candidate.proposedBy} knew about you` : `You accepted a habit noticed from ${candidate.count} of your actions`,
   };
-  const meta = imported ? { ...(imported.course ? { course: imported.course } : {}), ...(imported.expires ? { expires: imported.expires } : {}) } : {};
+  const meta = imported
+    ? { ...(imported.course ? { course: imported.course } : {}), ...(imported.expires ? { expires: imported.expires } : {}), ...(imported.tags?.length ? { tags: imported.tags } : {}) }
+    : {};
   let memoryId: string | null;
   let movedTo: MemoryTarget | null = null;
   try {

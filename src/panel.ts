@@ -69,7 +69,7 @@ import {
 } from "./panel-campus";
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
-import { handleImportApi, handleImportDecide, handleImportPost } from "./panel-import";
+import { handleImportApi, handleImportDecide, handleImportPost, handleStaffImport } from "./panel-import";
 import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
@@ -134,6 +134,7 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/memory/undo") return undoMemoryChange(runtime, form, url, ajax);
     if (path === "/panel/memory/import") return handleImportPost(runtime, form);
     if (path === "/panel/memory/import/decide") return handleImportDecide(runtime, form);
+    if (path === "/panel/memory/import/staff") return handleStaffImport(runtime);
     const memoryMatch = path.match(/^\/panel\/memory\/(user|notes|corrections)$/);
     if (memoryMatch) {
       return saveMemoryEntry(runtime, memoryMatch[1] as MemoryTarget, form, url, ajax);

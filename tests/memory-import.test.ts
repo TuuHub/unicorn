@@ -328,7 +328,7 @@ describe("import_memory door tool and the onboard playbook", () => {
 
     const run = await client.callTool({ name: "run_playbook", arguments: { name: "onboard" } });
     const data = (run.structuredContent as { data: { importQuestions: string[]; memoryEntries: number } }).data;
-    expect(data.importQuestions).toHaveLength(8);
+    expect(data.importQuestions).toHaveLength(9);
     expect(data.memoryEntries).toBe(0);
     await client.close();
     await server.close();
@@ -355,5 +355,65 @@ describe("near matches", () => {
     expect(out[0]!.issues.map((i) => i.code)).toEqual(["similar"]);
     expect(out[0]!.selected).toBe(false);
     expect(out[1]!.issues).toEqual([]);
+  });
+});
+
+describe("teaching staff", () => {
+  async function addEdThread(db: D1Database, id: number, course: string, name: string, role: string, at: string, anonymous = false) {
+    const raw = JSON.stringify({ id, author: { name, courseRole: role }, isAnonymous: anonymous, title: "Notice" });
+    await db
+      .prepare("INSERT INTO items (source, item_id, kind, title, timestamp, raw_json, created_at, updated_at, course) VALUES ('campus-ed', ?, 'thread', 'Notice', ?, ?, ?, ?, ?)")
+      .bind(`thread:${id}`, at, raw, at, at, course)
+      .run();
+  }
+
+  it("asks the other AI who teaches each unit and keeps their work email", () => {
+    expect(questionsPrompt()).toContain("chief examiner");
+    expect(exportPrompt()).toContain("- staff:");
+    const [person, phone] = lintEntries(
+      [
+        { kind: "staff", target: "notes", text: "Dr Jane Lee is the FIT2004 chief examiner; email jane.lee@monash.edu.", course: "FIT2004", date: null, expires: null, confidence: "stated" },
+        { kind: "staff", target: "notes", text: "FIT2004 tutor Sam is on 0412 345 678.", course: "FIT2004", date: null, expires: null, confidence: "stated" },
+      ],
+      { existing: [], today: TODAY },
+    );
+    expect(person!.issues).toEqual([]);
+    expect(person!.selected).toBe(true);
+    expect(phone!.issues.map((i) => i.code)).toEqual(["contact"]);
+  });
+
+  it("proposes the staff seen on Ed, one per person, and keeps them with search tags and evidence", async () => {
+    const db = openDb();
+    const memory = new D1MemoryStore(db, () => NOW);
+    await addEdThread(db, 1, "FIT2004", "Jane Lee", "admin", "2026-11-01T00:00:00Z");
+    await addEdThread(db, 2, "FIT2004", "Jane Lee", "admin", "2026-11-20T00:00:00Z");
+    await addEdThread(db, 3, "FIT2004", "Sam Tran", "tutor", "2026-11-05T00:00:00Z");
+    await addEdThread(db, 4, "FIT2004", "Alex Student", "student", "2026-11-06T00:00:00Z");
+    await addEdThread(db, 5, "FIT2004", "Hidden Tutor", "tutor", "2026-11-06T00:00:00Z", true);
+    await addEdThread(db, 6, "FIT3171", "Priya Nair", "tutor", "2026-11-07T00:00:00Z");
+    const { stageStaff, staffSeen } = await import("../src/memory-import");
+    expect((await staffSeen(db)).map((p) => [p.course, p.name, p.role, p.posts])).toEqual([
+      ["FIT2004", "Jane Lee", "admin", 2],
+      ["FIT2004", "Sam Tran", "tutor", 1],
+      ["FIT3171", "Priya Nair", "tutor", 1],
+    ]);
+    const staged = await stageStaff(db, memory, { today: TODAY, courses: ["FIT2004", "FIT3171"], now: NOW });
+    expect(staged!.waiting.map((c) => [c.content, c.imported!.selected])).toEqual([
+      ["Jane Lee is on the teaching team for FIT2004 (Ed role: admin); reach them on the FIT2004 Ed forum.", true],
+      ["Sam Tran is a tutor for FIT2004 (Ed role: tutor); reach them on the FIT2004 Ed forum.", true],
+      ["Priya Nair is a tutor for FIT3171 (Ed role: tutor); reach them on the FIT3171 Ed forum.", true],
+    ]);
+    await decideImports(db, memory, undefined, staged!.waiting.map((c) => c.id), "accept", NOW);
+    const notes = await memory.items("notes");
+    expect(notes).toHaveLength(3);
+    expect(notes[1]).toMatchObject({ course: "FIT2004" });
+    expect(notes[1]!.tags).toEqual(expect.arrayContaining(["teaching staff", "tutor", "老师"]));
+    expect(notes[0]!.evidences).toEqual(expect.arrayContaining(["campus-ed:thread:1"]));
+
+    // A new tutor later is offered on its own; the ones kept are not offered again.
+    await addEdThread(db, 7, "FIT2004", "Mia Wong", "tutor", "2026-12-01T00:00:00Z");
+    const again = await stageStaff(db, memory, { today: TODAY, courses: [], now: NOW });
+    expect(again!.alreadyKept).toBe(3);
+    expect(again!.waiting.map((c) => c.content)).toEqual([expect.stringContaining("Mia Wong")]);
   });
 });

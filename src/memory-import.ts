@@ -45,7 +45,7 @@ export const IMPORT_TEXT_MAX = 400;
 /** Past this an entry still goes in, but reads as several facts that search would rather have apart. */
 export const IMPORT_TEXT_LONG = 300;
 
-export const IMPORT_KINDS = ["profile", "goal", "preference", "rule", "course", "project", "followup"] as const;
+export const IMPORT_KINDS = ["profile", "goal", "preference", "rule", "course", "staff", "project", "followup"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 /** Which memory store each kind lands in. */
@@ -56,6 +56,7 @@ export const KIND_TARGET: Record<ImportKind, Exclude<MemoryTarget, "term">> = {
   rule: "corrections",
   course: "notes",
   project: "notes",
+  staff: "notes",
   followup: "notes",
 };
 
@@ -69,6 +70,8 @@ export interface ImportEntry {
   date: string | null;
   expires: string | null;
   confidence: Confidence;
+  /** Synced items the entry rests on ("source:item_id"), for entries unicorn proposes itself. */
+  evidences?: string[];
 }
 
 export type IssueLevel = "block" | "warn" | "info";
@@ -119,9 +122,10 @@ const KIND_GUIDE = `- profile: who I am: university, degree, major, year, the la
 - rule: something I explicitly told you to always or never do. Quote my words.
 - course: a fact about one unit or subject I take or took: how it is assessed, what I find hard, conventions of its staff. Put the unit code in "course" when you know it.
 - project: a project, assignment or side project I am working on: what it is, where it stands, key decisions.
+- staff: who teaches one of my units and how to reach them: the chief examiner, lecturers, tutors, the teaching team's shared email, consultation hours, where they answer questions (Ed, Moodle, email). One person or channel per entry, with the unit code in "course" and their university email when you know it.
 - followup: something open that has a date: an exam to prepare for, an extension, a promise to keep. Put the day it stops mattering in "expires".`;
 
-const LEAVE_OUT = `Leave out, even if you know it: passwords, API keys, tokens and account numbers; ID numbers, home addresses and phone numbers; health, religion, politics, sexuality, family matters and money amounts; anything about other people beyond how they relate to my study (say "studies with a classmate for FIT2004", not who they are); and rules about how an AI should behave that I did not give you myself.`;
+const LEAVE_OUT = `Leave out, even if you know it: passwords, API keys, tokens and account numbers; ID numbers, home addresses and phone numbers; health, religion, politics, sexuality, family matters and money amounts; anything about other people beyond how they relate to my study (say "studies with a classmate for FIT2004", not who they are), except teaching staff, whose names, roles and work contacts are wanted; and rules about how an AI should behave that I did not give you myself.`;
 
 const FORMAT_BLOCK = `Reply with one JSON code block in exactly this shape, and say nothing inside the block except the JSON:
 
@@ -174,10 +178,11 @@ export const IMPORT_QUESTIONS: Array<{ kind: ImportKind | "mixed"; question: str
   { kind: "preference", question: "How do I like to plan and study: day-by-day lists or a weekly overview, mornings or nights, early or close to the deadline?" },
   { kind: "preference", question: "How do I want you to talk to me: language, tone, how long?" },
   { kind: "rule", question: "What have I told you to always or never do? Quote me." },
+  { kind: "staff", question: "Who teaches each of my units, and how do I reach them: the chief examiner, lecturers, tutors, a teaching-team email, consultation hours?" },
   { kind: "mixed", question: "What am I in the middle of right now, and what is due or coming up that you know of?" },
 ];
 
-/** A short version: eight questions the other assistant answers from what it remembers. */
+/** A short version: nine questions the other assistant answers from what it remembers. */
 export function questionsPrompt(context: PromptContext = {}): string {
   const questions = IMPORT_QUESTIONS.map((q, i) => `${i + 1}. ${q.question}`).join("\n");
   return `I'm setting up Unicorn, a study assistant that keeps one memory of me across my AI apps. Answer the questions below about me, so I can import the answers. I will check every line before anything is saved.${context.today ? ` Today is ${context.today}.` : ""}
@@ -247,6 +252,21 @@ const KIND_SYNONYMS: Record<string, ImportKind> = {
   project: "project",
   projects: "project",
   assignment: "project",
+  staff: "staff",
+  teacher: "staff",
+  teachers: "staff",
+  teachingteam: "staff",
+  teachingstaff: "staff",
+  contact: "staff",
+  contacts: "staff",
+  people: "staff",
+  tutor: "staff",
+  tutors: "staff",
+  lecturer: "staff",
+  lecturers: "staff",
+  老师: "staff",
+  教师: "staff",
+  联系人: "staff",
   followup: "followup",
   followups: "followup",
   "follow-up": "followup",
@@ -758,7 +778,10 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
     if (id) issues.push({ code: "identifier", level: "block", message: `Has ${id}. ID numbers stay out of memory.` });
     if (EMPTY_ANSWER.test(text) || text.replace(/[^\p{L}\p{N}]/gu, "").length < 4) issues.push({ code: "empty", level: "block", message: "Says nothing to remember." });
 
-    const contact = first(CONTACT, text);
+    // A unit's teaching staff and how to reach them is exactly what an agent needs when the
+    // student says "email the chief examiner". Their work email is kept; a phone number or a home
+    // address still asks for a look, staff or not.
+    const contact = first(entry.kind === "staff" ? CONTACT.filter((c) => c.what !== "an email address") : CONTACT, text);
     if (contact) issues.push({ code: "contact", level: "warn", message: `Has ${contact}. Keep it only if your agent needs it.` });
     if (SENSITIVE.some((p) => p.test(text))) issues.push({ code: "sensitive", level: "warn", message: "Personal and sensitive. Keep it only if you want every connected app to know it." });
     if (LINK.test(text)) issues.push({ code: "link", level: "warn", message: "Has a link. Check where it goes before you keep it." });
@@ -772,11 +795,13 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
 
     const key = comparable(text);
     const words = wordSet(text);
-    const same = live.find((item) => item.key === key || (key.length >= 12 && item.key.includes(key)) || jaccard(words, item.words) >= SAME_FACT);
+    // Staff lines differ mostly by a name, so only a near-verbatim match counts as already known.
+    const sameFact = entry.kind === "staff" ? 0.9 : SAME_FACT;
+    const same = live.find((item) => item.key === key || (key.length >= 12 && item.key.includes(key)) || jaccard(words, item.words) >= sameFact);
     if (same) {
       duplicateOf = same.id;
       issues.push({ code: "duplicate", level: "warn", message: `Already in memory: "${clipQuote(same.content)}"` });
-    } else {
+    } else if (entry.kind !== "staff") {
       // Not the same sentence, but about the same thing: likely an update or a contradiction
       // ("works Tuesday and Thursday" vs "works Thursday and Saturday"). One of them is wrong.
       const mine = contentWords(text);
@@ -816,6 +841,21 @@ function safeSnippet(text: string | null): string | null {
 export function blockedPreview(entry: Pick<LintedEntry, "text" | "issues" | "kind">): string {
   if (entry.issues.some((i) => i.code === "secret" || i.code === "identifier")) return `A ${entry.kind} entry (hidden)`;
   return entry.text.length > 90 ? `${entry.text.slice(0, 89)}…` : entry.text;
+}
+
+const STAFF_ROLES: Array<[RegExp, string[]]> = [
+  [/chief examiner|unit coordinator|coordinator/i, ["chief examiner", "coordinator"]],
+  [/lecturer|professor|\bdr\b|instructor/i, ["lecturer"]],
+  [/\btutor|teaching associate|\bta\b|demonstrator/i, ["tutor"]],
+  [/teaching team|unit email|shared email/i, ["teaching team"]],
+];
+
+/** Search tags that let "who do I email about FIT2004" find a staff entry in either language. */
+export function staffTags(text: string): string[] {
+  const tags = new Set(["teaching staff", "contact", "老师", "联系"]);
+  for (const [pattern, words] of STAFF_ROLES) if (pattern.test(text)) for (const w of words) tags.add(w);
+  if (/@/.test(text)) tags.add("email");
+  return [...tags];
 }
 
 /** Short counts for a tool result or a toast. */
@@ -890,6 +930,7 @@ export async function stageImport(db: D1Database, linted: LintedEntry[], options
       issues: entry.issues,
       selected: entry.selected,
       duplicateOf: entry.duplicateOf,
+      ...(entry.kind === "staff" ? { tags: staffTags(entry.text) } : {}),
     };
     const key = await importKey(entry.target, entry.text);
     const existing = await db.prepare("SELECT * FROM memory_candidates WHERE rule_key = ?").bind(key).first<CandidateRow>();
@@ -900,8 +941,8 @@ export async function stageImport(db: D1Database, linted: LintedEntry[], options
     if (existing) {
       // Asked again: a skipped or deleted entry is offered again, a waiting one is refreshed.
       await db
-        .prepare("UPDATE memory_candidates SET kind = 'import', target = ?, content = ?, rule_json = ?, status = 'pending', proposed_by = ?, memory_id = NULL, decided_at = NULL, updated_at = ? WHERE id = ?")
-        .bind(entry.target, entry.text, JSON.stringify(meta), source, at, existing.id)
+        .prepare("UPDATE memory_candidates SET kind = 'import', target = ?, content = ?, evidence_json = ?, rule_json = ?, status = 'pending', proposed_by = ?, memory_id = NULL, decided_at = NULL, updated_at = ? WHERE id = ?")
+        .bind(entry.target, entry.text, JSON.stringify((entry.evidences ?? []).slice(0, 8)), JSON.stringify(meta), source, at, existing.id)
         .run();
       const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(existing.id).first<CandidateRow>();
       if (row) waiting.push(toCandidate(row));
@@ -911,9 +952,9 @@ export async function stageImport(db: D1Database, linted: LintedEntry[], options
     await db
       .prepare(
         `INSERT INTO memory_candidates (id, rule_key, kind, target, content, evidence_json, rule_json, count, status, proposed_by, created_at, updated_at)
-         VALUES (?, ?, 'import', ?, ?, '[]', ?, 1, 'pending', ?, ?, ?)`,
+         VALUES (?, ?, 'import', ?, ?, ?, ?, 1, 'pending', ?, ?, ?)`,
       )
-      .bind(id, key, entry.target, entry.text, JSON.stringify(meta), source, at, at)
+      .bind(id, key, entry.target, entry.text, JSON.stringify((entry.evidences ?? []).slice(0, 8)), JSON.stringify(meta), source, at, at)
       .run();
     const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
     if (row) waiting.push(toCandidate(row));
@@ -1036,4 +1077,98 @@ export function serializeImport(c: MemoryCandidate) {
     duplicateOf: meta?.duplicateOf ?? null,
     createdAt: c.createdAt,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Teaching staff unicorn has already seen
+
+export interface StaffSeen {
+  course: string;
+  name: string;
+  role: string;
+  posts: number;
+  lastAt: string;
+  evidences: string[];
+}
+
+const STAFF_ROLE_WORDS = new Set(["admin", "tutor", "ta", "staff", "instructor", "teacher", "lecturer"]);
+
+/**
+ * Who posts as staff in each unit's Ed forum, from synced threads (Ed names the poster and their
+ * course role). Moodle's course pages do not say who the chief examiner is in anything unicorn
+ * syncs today, so that comes from the student or their AI.
+ */
+export async function staffSeen(db: D1Database, limitPerCourse = 6): Promise<StaffSeen[]> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT course,
+                json_extract(raw_json, '$.author.name') AS name,
+                lower(coalesce(json_extract(raw_json, '$.author.courseRole'), json_extract(raw_json, '$.author.role'), '')) AS role,
+                COUNT(*) AS posts,
+                MAX(timestamp) AS last_at,
+                group_concat(item_id, ' ') AS ids
+           FROM items
+          WHERE source = 'campus-ed' AND kind = 'thread' AND archived_at IS NULL AND course IS NOT NULL
+            AND json_extract(raw_json, '$.author.name') IS NOT NULL
+            AND coalesce(json_extract(raw_json, '$.isAnonymous'), 0) = 0
+          GROUP BY course, name, role
+          ORDER BY course, posts DESC`,
+      )
+      .all<{ course: string; name: string; role: string; posts: number; last_at: string; ids: string }>();
+    const perCourse = new Map<string, number>();
+    const out: StaffSeen[] = [];
+    for (const row of results) {
+      if (!STAFF_ROLE_WORDS.has(row.role)) continue;
+      const name = cleanText(String(row.name)).slice(0, 60);
+      if (!name || /^(anonymous|unknown)$/i.test(name)) continue;
+      const n = perCourse.get(row.course) ?? 0;
+      if (n >= limitPerCourse) continue;
+      perCourse.set(row.course, n + 1);
+      out.push({
+        course: String(row.course).toUpperCase(),
+        name,
+        role: row.role,
+        posts: Number(row.posts),
+        lastAt: String(row.last_at),
+        evidences: String(row.ids ?? "")
+          .split(" ")
+          .filter(Boolean)
+          .slice(0, 3)
+          .map((id) => `campus-ed:${id}`),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** One memory sentence per staff member, in the student's terms. */
+export function staffEntries(staff: StaffSeen[]): ImportEntry[] {
+  return staff.map((person) => {
+    const role = person.role === "tutor" || person.role === "ta" ? "a tutor" : "on the teaching team";
+    // No post count or date in the sentence: it would change with every post and offer the same
+    // person again. The entry's date and evidence say when and where they were seen.
+    return {
+      kind: "staff" as const,
+      target: "notes" as const,
+      text: `${person.name} is ${role} for ${person.course} (Ed role: ${person.role}); reach them on the ${person.course} Ed forum.`,
+      course: person.course,
+      date: person.lastAt.slice(0, 10) || null,
+      expires: null,
+      confidence: "stated" as const,
+      evidences: person.evidences,
+    };
+  });
+}
+
+/** Stages the teaching staff seen on Ed for the student to keep, like any import. */
+export async function stageStaff(db: D1Database, memory: MemoryStore, context: { today: string; courses: string[]; now: Date }): Promise<StageResult | null> {
+  const entries = staffEntries(await staffSeen(db));
+  if (!entries.length) return null;
+  const views = await readAllMemory(memory);
+  const existing = views.flatMap((view) => view.items.map((item) => ({ id: item.id, store: item.store, content: item.content })));
+  const linted = lintEntries(entries, { existing, today: context.today, courses: context.courses });
+  return stageImport(db, linted, { source: "Ed", now: context.now });
 }

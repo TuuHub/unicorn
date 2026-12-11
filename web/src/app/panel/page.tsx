@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { ActivityChart } from "@/components/ActivityChart";
+import { Onboarding } from "@/components/Onboarding";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -1102,6 +1103,7 @@ export default function OverviewPage() {
         )
       }
     >
+      {editing ? null : <Onboarding />}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />

@@ -116,6 +116,14 @@ const GRADES: Grade[] = [
   { cmid: 535, unit: 3, name: "Problem set 7", releasedAgo: 9, grade: "6.50 (C)", range: "0–10", percentage: "65.00 %", feedback: "Q3: the strong induction hypothesis was not stated." },
 ];
 
+// Fictional teaching staff per unit (same order as UNITS).
+const DEMO_STAFF: Array<Record<"admin" | "tutor", string>> = [
+  { admin: "Dr Rhea Kaplan", tutor: "Tom Okafor" },
+  { admin: "Dr Imogen Hale", tutor: "Priya Raman" },
+  { admin: "Dr Marcus Chen", tutor: "Lena Novak" },
+  { admin: "Prof. Owen Gale", tutor: "Sami Haddad" },
+];
+
 interface Thread {
   id: number;
   unit: number;
@@ -681,7 +689,8 @@ function thread(t: Thread, now: number, syncAgo: number): ItemInput {
     timestamp: new Date(now - t.daysAgo * DAY).toISOString(),
     url: `https://edstem.org/au/courses/${unit.ed}/discussion/${t.id - 8000}`,
     body,
-    raw: { id: t.id, course_id: unit.ed, reply_count: replies },
+    // Ed names the poster; staff names here are made up, so the onboarding staff offer has people.
+    raw: { id: t.id, course_id: unit.ed, reply_count: replies, author: { name: t.role === "student" ? "A student" : DEMO_STAFF[t.unit]![t.role], courseRole: t.role } },
     facets: [
       membership(`course:${unit.ed}`),
       { type: "author", data: { actor: `ed-user:${t.id}`, authorRole: t.role }, capabilities: [{ name: "has-author", primitive: "actor", field: "actor" }] },

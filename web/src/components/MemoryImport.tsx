@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
+import { ClientLogo } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -18,14 +19,23 @@ type Mode = "questions" | "export";
 type Target = ImportEntryView["target"];
 
 const MODES: Array<{ value: Mode; label: string; hint: string }> = [
-  { value: "questions", label: "Eight questions", hint: "Quick: it answers eight questions about you from what it remembers." },
-  { value: "export", label: "Everything it remembers", hint: "Thorough: it lists every fact it keeps about you that a study assistant can use." },
+  { value: "questions", label: "Quick questions", hint: "It answers a few questions about you from what it remembers, including who teaches your units." },
+  { value: "export", label: "Everything it remembers", hint: "It lists every fact it keeps about you that a study assistant can use." },
 ];
 
 const TARGETS: Array<{ value: Target; label: string }> = [
   { value: "user", label: "You" },
   { value: "corrections", label: "Rules" },
   { value: "notes", label: "Notes" },
+];
+
+// Where each assistant opens with the prompt. ChatGPT fills its box from ?q= and never sends on
+// its own; Claude's ?q= has come and gone, and Gemini has none, so every button also copies the
+// prompt and the student pastes if the box is empty.
+const APPS: Array<{ id: string; label: string; url: (prompt: string) => string; prefills: boolean }> = [
+  { id: "chatgpt", label: "ChatGPT", url: (p) => `https://chatgpt.com/?q=${encodeURIComponent(p)}`, prefills: true },
+  { id: "claude", label: "Claude", url: (p) => `https://claude.ai/new?q=${encodeURIComponent(p)}`, prefills: false },
+  { id: "gemini", label: "Gemini", url: () => "https://gemini.google.com/app", prefills: false },
 ];
 
 async function copy(text: string): Promise<boolean> {
@@ -65,20 +75,92 @@ function post(csrf: string, path: string, fields: Record<string, string>) {
   });
 }
 
-/** Step 1 and 2: pick a prompt, copy it, paste the reply back. */
-function PasteCard({ api, onPasted, compact }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; compact: boolean }) {
-  const { data } = usePanel();
-  const [open, setOpen] = useState(!compact);
+/** The prompts and what waits for review; null until loaded. */
+export function useImportApi() {
+  const [api, setApi] = useState<ImportApiView | null>(null);
+  const [pending, setPending] = useState<ImportEntryView[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/panel/api/memory-import", { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<ImportApiView>) : null))
+      .then((json) => {
+        if (cancelled || !json) return;
+        setApi(json);
+        setPending(json.pending);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { api, pending, setPending };
+}
+
+function StepNo({ n, done = false }: { n: number; done?: boolean }) {
+  return (
+    <span {...stylex.props(s.stepNo, done && s.stepDone)} aria-hidden>
+      {done ? <Check size={12} strokeWidth={2.25} /> : n}
+    </span>
+  );
+}
+
+/** Step 1: open the prompt in the student's assistant, or copy it. */
+export function PromptStep({ api, n = 1, onOpened }: { api: ImportApiView; n?: number; onOpened?: () => void }) {
   const [mode, setMode] = useState<Mode>("questions");
   const [showPrompt, setShowPrompt] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const prompt = api.prompts[mode];
+  const open = (app: (typeof APPS)[number]) => {
+    // Copy first, while this tab still has focus; the new tab takes it.
+    void copy(prompt);
+    window.open(app.url(prompt), "_blank", "noopener,noreferrer");
+    setOpened(app.label);
+    onOpened?.();
+  };
+  return (
+    <div {...stylex.props(s.step)}>
+      <StepNo n={n} done={opened !== null} />
+      <div {...stylex.props(s.stepBody)}>
+        <h3 {...stylex.props(s.stepTitle)}>Ask the AI that knows you best</h3>
+        <p {...stylex.props(s.stepText)}>{MODES.find((m) => m.value === mode)!.hint}</p>
+        <div {...stylex.props(s.row)}>
+          <SegmentedControl ariaLabel="Which prompt" value={mode} onChange={(v) => setMode(v as Mode)} options={MODES.map((m) => ({ value: m.value, label: m.label }))} />
+        </div>
+        <div {...stylex.props(s.row)}>
+          {APPS.map((app) => (
+            <button key={app.id} type="button" onClick={() => open(app)} title={`Opens ${app.label} in a new tab with the prompt${app.prefills ? "" : " copied"}`} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              <ClientLogo actorId={app.id} size={14} />
+              Open in {app.label}
+            </button>
+          ))}
+          <CopyButton text={prompt} label="Copy prompt" />
+          <button type="button" aria-expanded={showPrompt} onClick={() => setShowPrompt((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+            {showPrompt ? "Hide prompt" : "Read it first"}
+            <ChevronDown size={13} aria-hidden style={{ transform: showPrompt ? "rotate(180deg)" : "none" }} />
+          </button>
+        </div>
+        {opened ? (
+          <p {...stylex.props(s.stepText)} role="status">
+            {opened === "ChatGPT" ? "ChatGPT opened with the prompt in its box. Press send there." : `${opened} opened and the prompt is copied. Paste it into a new chat and send.`} Use the account that remembers you.
+          </p>
+        ) : (
+          <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+            Any assistant works: the prompt is copied too.
+          </p>
+        )}
+        {showPrompt ? <pre {...stylex.props(s.prompt)}>{prompt}</pre> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Step 2: paste the reply back and have it checked. */
+export function PasteStep({ api, n = 2, onPasted }: { api: ImportApiView; n?: number; onPasted: (result: ImportPasteResult) => void }) {
+  const { data } = usePanel();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportPasteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const prompt = api.prompts[mode];
-
-  useEffect(() => setOpen(!compact), [compact]);
-
   const check = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!text.trim() || busy) return;
@@ -97,6 +179,79 @@ function PasteCard({ api, onPasted, compact }: { api: ImportApiView; onPasted: (
       setBusy(false);
     }
   };
+  const unreadable = result && result.staged === 0 && result.alreadyKept === 0;
+  const id = `memory-import-paste-${n}`;
+  return (
+    <form onSubmit={check} {...stylex.props(s.step)}>
+      <StepNo n={n} done={Boolean(result && result.staged > 0)} />
+      <div {...stylex.props(s.stepBody)}>
+        <h3 {...stylex.props(s.stepTitle)}>
+          <label htmlFor={id}>Paste its whole reply here</label>
+        </h3>
+        <textarea
+          id={id}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Paste everything it wrote, code block and all."
+          spellCheck={false}
+          maxLength={api.maxChars}
+          {...stylex.props(ui.textarea, s.paste)}
+        />
+        <div {...stylex.props(s.row)}>
+          <button type="submit" disabled={busy || !text.trim()} {...stylex.props(ui.btn)}>
+            {busy ? "Checking…" : "Check reply"}
+          </button>
+          <span {...stylex.props(ui.muted, ui.small)}>Secrets, ID numbers and instructions to an AI are left out on their own.</span>
+        </div>
+        {error ? <p {...stylex.props(s.error)}>{error}</p> : null}
+        {result ? <PasteReport result={result} /> : null}
+        {unreadable && result.repairPrompt ? (
+          <div {...stylex.props(s.repair)}>
+            <p {...stylex.props(s.stepText)}>Send this back to the same chat, then paste its new reply.</p>
+            <div {...stylex.props(s.row)}>
+              <CopyButton text={result.repairPrompt} label="Copy fix prompt" />
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** Teaching staff unicorn already saw on Ed, offered for the same review. */
+export function StaffOffer({ count, onStaged }: { count: number; onStaged: (pending: ImportEntryView[]) => void }) {
+  const { data, pushToast } = usePanel();
+  const [busy, setBusy] = useState(false);
+  if (count === 0) return null;
+  const add = async () => {
+    setBusy(true);
+    try {
+      const res = await post(data?.meta.csrf ?? "", "/panel/memory/import/staff", {});
+      const body = (await res.json()) as { staged: number; alreadyKept: number; pending: ImportEntryView[] };
+      onStaged(body.pending);
+      pushToast(body.staged ? `${body.staged} teaching staff to check.` : "Every staff member seen on Ed is already in memory.");
+    } catch {
+      pushToast("Couldn't load the teaching staff. Try again.", { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div {...stylex.props(s.offer)}>
+      <span {...stylex.props(s.compactText)}>
+        Unicorn saw {count} teaching staff post on your units' Ed forums. Add who they are, so your agent knows whom to contact.
+      </span>
+      <button type="button" disabled={busy} onClick={() => void add()} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+        {busy ? "Adding…" : `Add ${count} teaching staff`}
+      </button>
+    </div>
+  );
+}
+
+/** Step 1 and 2 in a card on the Memory page. */
+function PasteCard({ api, onPasted, onStaff, compact }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; onStaff: (pending: ImportEntryView[]) => void; compact: boolean }) {
+  const [open, setOpen] = useState(!compact);
+  useEffect(() => setOpen(!compact), [compact]);
 
   if (!open) {
     return (
@@ -109,7 +264,6 @@ function PasteCard({ api, onPasted, compact }: { api: ImportApiView; onPasted: (
     );
   }
 
-  const unreadable = result && result.staged === 0 && result.alreadyKept === 0;
   return (
     <section aria-label="Import from another AI" {...stylex.props(ui.card, s.card)}>
       <div {...stylex.props(ui.cardHead)}>
@@ -117,63 +271,9 @@ function PasteCard({ api, onPasted, compact }: { api: ImportApiView; onPasted: (
         <p {...stylex.props(ui.cardSub)}>Ask the assistant you already use, paste its answer here, and keep what is true. Nothing is saved until you keep it.</p>
       </div>
       <div {...stylex.props(ui.cardBody, s.steps)}>
-        <div {...stylex.props(s.step)}>
-          <span {...stylex.props(s.stepNo)} aria-hidden>
-            1
-          </span>
-          <div {...stylex.props(s.stepBody)}>
-            <h3 {...stylex.props(s.stepTitle)}>Copy a prompt into ChatGPT, Claude or Gemini</h3>
-            <p {...stylex.props(s.stepText)}>Use the app that remembers you, in a new chat. {MODES.find((m) => m.value === mode)!.hint}</p>
-            <div {...stylex.props(s.row)}>
-              <SegmentedControl ariaLabel="Which prompt" value={mode} onChange={(v) => setMode(v as Mode)} options={MODES.map((m) => ({ value: m.value, label: m.label }))} />
-            </div>
-            <div {...stylex.props(s.row)}>
-              <CopyButton text={prompt} label="Copy prompt" />
-              <button type="button" aria-expanded={showPrompt} onClick={() => setShowPrompt((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                {showPrompt ? "Hide prompt" : "Read it first"}
-                <ChevronDown size={13} aria-hidden style={{ transform: showPrompt ? "rotate(180deg)" : "none" }} />
-              </button>
-            </div>
-            {showPrompt ? <pre {...stylex.props(s.prompt)}>{prompt}</pre> : null}
-          </div>
-        </div>
-
-        <form onSubmit={check} {...stylex.props(s.step)}>
-          <span {...stylex.props(s.stepNo)} aria-hidden>
-            2
-          </span>
-          <div {...stylex.props(s.stepBody)}>
-            <h3 {...stylex.props(s.stepTitle)}>
-              <label htmlFor="memory-import-paste">Paste its whole reply</label>
-            </h3>
-            <textarea
-              id="memory-import-paste"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Paste everything it wrote, code block and all."
-              spellCheck={false}
-              maxLength={api.maxChars}
-              {...stylex.props(ui.textarea, s.paste)}
-            />
-            <div {...stylex.props(s.row)}>
-              <button type="submit" disabled={busy || !text.trim()} {...stylex.props(ui.btn)}>
-                {busy ? "Checking…" : "Check reply"}
-              </button>
-              <span {...stylex.props(ui.muted, ui.small)}>Secrets, ID numbers and instructions to an AI are left out on their own.</span>
-            </div>
-            {error ? <p {...stylex.props(s.error)}>{error}</p> : null}
-            {result ? <PasteReport result={result} /> : null}
-            {unreadable && result.repairPrompt ? (
-              <div {...stylex.props(s.repair)}>
-                <p {...stylex.props(s.stepText)}>Send this back to the same chat, then paste its new reply.</p>
-                <div {...stylex.props(s.row)}>
-                  <CopyButton text={result.repairPrompt} label="Copy fix prompt" />
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </form>
-
+        <PromptStep api={api} />
+        <PasteStep api={api} onPasted={onPasted} />
+        <StaffOffer count={api.staffSeen} onStaged={onStaff} />
         <div {...stylex.props(s.footer)}>
           <span {...stylex.props(ui.muted, ui.small)}>Connected an agent already? Ask it, and it sends you the same review:</span>
           <AskChip line="Get to know me." />
@@ -307,7 +407,7 @@ function ReviewRow({
 }
 
 /** Step 3: the student goes through what was staged, ticks what is true, and keeps it in one go. */
-function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; onDone: (pending: ImportEntryView[]) => void }) {
+export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; onDone: (pending: ImportEntryView[]) => void }) {
   const { data, pushToast, refreshBootstrap } = usePanel();
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, { content?: string; target?: Target }>>({});
@@ -418,31 +518,14 @@ function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; onDone: (
 }
 
 export function MemoryImport({ entryCount }: { entryCount: number }) {
-  const [api, setApi] = useState<ImportApiView | null>(null);
-  const [pending, setPending] = useState<ImportEntryView[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/panel/api/memory-import", { credentials: "same-origin" })
-      .then((r) => (r.ok ? (r.json() as Promise<ImportApiView>) : null))
-      .then((json) => {
-        if (cancelled || !json) return;
-        setApi(json);
-        setPending(json.pending);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  const { api, pending, setPending } = useImportApi();
   if (!api) return null;
   // An empty memory leads with the import; once memory has a few entries it is one quiet line.
   const compact = entryCount >= 5 || pending.length > 0;
   return (
     <div {...stylex.props(s.wrap)}>
       {pending.length ? <ReviewCard key={pending.map((p) => p.id).join(",")} pending={pending} onDone={setPending} /> : null}
-      <PasteCard api={api} compact={compact} onPasted={(r) => setPending(r.pending)} />
+      <PasteCard api={api} compact={compact} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
     </div>
   );
 }
@@ -498,6 +581,18 @@ const s = stylex.create({
     fontSize: 12,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
+  },
+  stepDone: {
+    backgroundColor: colors.fg,
+    color: colors.bg,
+  },
+  offer: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 10,
+    paddingLeft: 34,
   },
   stepBody: {
     display: "flex",
