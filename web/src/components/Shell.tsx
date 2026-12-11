@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { motion, MotionConfig } from "motion/react";
 import {
@@ -30,6 +30,7 @@ import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 import { BrandBadge, Wordmark } from "./BrandMark";
+import { Menu, MenuItem, MenuNote, MenuPopup, MenuSeparator, MenuTrigger } from "./Menu";
 
 const MOBILE = "@media (max-width: 780px)";
 
@@ -144,7 +145,17 @@ const s = stylex.create({
     minWidth: 0,
     flex: 1,
   },
+  brandHead: {
+    display: "flex",
+    alignItems: "center",
+    gap: 2,
+    flexShrink: 0,
+  },
   brandTag: {
+    flexShrink: 0,
+    borderWidth: 0,
+    cursor: "pointer",
+    fontFamily: "inherit",
     fontSize: 11,
     fontWeight: 500,
     color: colors.muted,
@@ -349,44 +360,6 @@ const s = stylex.create({
     backgroundColor: colors.control,
     color: colors.fg,
   },
-  demoFootMeta: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    marginTop: 6,
-    paddingTop: 8,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
-    fontSize: 11.5,
-    color: colors.faint,
-  },
-  demoSidBtn: {
-    display: "inline-flex",
-    alignItems: "center",
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    color: {
-      default: colors.muted,
-      ":hover": colors.fg,
-    },
-    fontFamily: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace',
-    fontSize: 11.5,
-    fontVariantNumeric: "tabular-nums",
-    cursor: "pointer",
-  },
-  demoPrivacyLink: {
-    color: {
-      default: colors.faint,
-      ":hover": colors.fg,
-    },
-    textDecoration: "none",
-    fontSize: 11.5,
-  },
   canvas: {
     minWidth: 0,
     display: "flex",
@@ -575,39 +548,37 @@ function SyncStatus() {
   );
 }
 
-function DemoFootMeta() {
+// The demo's one menu, on the "Demo" tag beside the wordmark: what this copy is, how long it
+// lasts, and the one thing worth trying (connecting an agent). Kept out of the page itself so the
+// overview reads exactly as it does for a real student.
+function DemoMenu() {
   const { data } = usePanel();
-  const [copied, setCopied] = React.useState(false);
+  const router = useRouter();
   if (!data?.meta.demo) return null;
+  const exp = data.meta.demoExpiresAt;
+  const left = exp ? Date.parse(exp) - Date.parse(data.meta.now) : NaN;
+  const lifetime = Number.isNaN(left)
+    ? "It is deleted after a day."
+    : left <= 0
+      ? "It has expired."
+      : left >= 2 * 3_600_000
+        ? `It is deleted in ${Math.round(left / 3_600_000)} hours.`
+        : `It is deleted in ${Math.max(1, Math.round(left / 60_000))} minutes.`;
   const sid = data.meta.demoSessionId;
-  const onCopy = () => {
-    if (!sid || typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(sid).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
-      },
-      () => {},
-    );
-  };
   return (
-    <div {...stylex.props(s.demoFootMeta)}>
-      {sid ? (
-        <button
-          type="button"
-          onClick={onCopy}
-          title="Public session reference (non-secret; click to copy)"
-          {...stylex.props(s.demoSidBtn)}
-        >
-          <span>{copied ? "Copied" : `Session ${sid}`}</span>
-        </button>
-      ) : (
-        <span>Demo copy</span>
-      )}
-      <a href="/privacy" target="_blank" rel="noopener noreferrer" {...stylex.props(s.demoPrivacyLink)}>
-        Privacy
-      </a>
-    </div>
+    <Menu>
+      <MenuTrigger aria-label="About this demo" {...stylex.props(s.brandTag)}>Demo</MenuTrigger>
+      <MenuPopup align="start">
+        <MenuNote>Your own copy, with made-up data. {lifetime}</MenuNote>
+        <MenuItem onClick={() => router.push("/panel/connect/")}>
+          <Plug size={13} strokeWidth={1.65} />
+          Connect your agent
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem onClick={() => window.open("/privacy", "_blank", "noopener")}>Privacy</MenuItem>
+        {sid ? <MenuItem onClick={() => void navigator.clipboard?.writeText(sid)}>Copy session ID {sid}</MenuItem> : null}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -684,13 +655,15 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     <MotionConfig reducedMotion="user">
       <div data-panel-root="" {...stylex.props(themeClass, s.root)}>
         <aside {...stylex.props(s.sidebar)}>
-          <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
-            <BrandBadge size={20} />
-            <span {...stylex.props(s.brandText)}>
-              <Wordmark />
-              {data?.meta.demo ? <span {...stylex.props(s.brandTag)}>Demo</span> : null}
-            </span>
-          </Link>
+          <div {...stylex.props(s.brandHead)}>
+            <Link href="/panel/" {...stylex.props(s.brandRow)} translate="no">
+              <BrandBadge size={20} />
+              <span {...stylex.props(s.brandText)}>
+                <Wordmark />
+              </span>
+            </Link>
+            <DemoMenu />
+          </div>
 
           <button type="button" onClick={() => setCmdOpen(true)} {...stylex.props(s.cmdTrigger)} data-open-cmd>
             <Search size={13} strokeWidth={1.7} />
@@ -764,7 +737,6 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
                 <span>Sign out</span>
               </button>
             </form>
-            <DemoFootMeta />
           </div>
         </aside>
 
