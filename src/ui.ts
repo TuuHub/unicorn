@@ -165,7 +165,7 @@ code,pre,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas
 .side{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:12px;padding:12px;box-shadow:inset -1px 0 0 rgb(0 0 0/.08);overflow-y:auto;scrollbar-width:none}
 @media (prefers-color-scheme:dark){.side{box-shadow:inset -1px 0 0 rgb(255 255 255/.06)}}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:12px}
-.brand-mark{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--horn);color:#17161c;flex:none}
+.brand-mark{display:grid;place-items:center;color:var(--fg);flex:none}
 .brand-mark .i{width:18px;height:18px}
 .brand-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .brand-name{font-weight:600;font-size:14px}
@@ -216,7 +216,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
 @media (max-width:640px){
   .shell{display:block}
   .side{position:sticky;z-index:20;height:auto;flex-direction:row;align-items:center;gap:6px;padding:8px 10px;box-shadow:inset 0 -1px 0 rgb(0 0 0/.08);background:color-mix(in srgb,var(--bg) 88%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.6);backdrop-filter:blur(16px) saturate(1.6)}
-  .brand{padding:0}.brand-text{display:none}.brand-mark{width:30px;height:30px}
+  .brand{padding:0}.brand-text{display:none}
   .nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;flex:1;mask-image:linear-gradient(90deg,#000 88%,transparent)}
   .nav::-webkit-scrollbar{display:none}
   .nav a{height:32px;padding:0 10px;white-space:nowrap;gap:6px}
@@ -551,8 +551,10 @@ export function renderPage(options: PageOptions): string {
     })();
   </script>`;
   if (layout === "bare") {
+    // The sprite carries the app marks (Claude, ChatGPT…) that the OAuth consent page shows.
     return `${head(options.title)}
 <body>
+  ${MARKS_SPRITE}
   <main class="bare">
     ${brand("/")}
     <h1>${options.heading}</h1>
