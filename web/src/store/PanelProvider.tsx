@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BoardSlot, MemoryState, Note, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
+import type { AskClient, BoardSlot, MemoryState, Note, NotificationPrefs, PanelBootstrap, PlanTaskStatus, SerializedItem, SerializedPlan, Timetable, WidgetState } from "@/types";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -58,6 +58,8 @@ interface PanelContextValue {
   saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
   postNotificationChannel: (fields: Record<string, string>) => Promise<{ ok: boolean; error?: string }>;
   syncNow: () => Promise<void>;
+  /** Saves the chat app prompts open in; null asks each time. */
+  saveAskClient: (client: AskClient | null) => Promise<boolean>;
 }
 
 const PanelContext = createContext<PanelContextValue | null>(null);
@@ -728,6 +730,31 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast],
   );
 
+  const saveAskClient = useCallback(
+    async (client: AskClient | null): Promise<boolean> => {
+      const csrf = dataRef.current?.meta.csrf ?? "";
+      const before = dataRef.current?.meta.askClient ?? null;
+      setData((prev) => (prev ? { ...prev, meta: { ...prev.meta, askClient: client } } : prev));
+      try {
+        const res = await fetch("/settings/ask-client", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: new URLSearchParams({ csrf, askClient: client ?? "" }).toString(),
+        });
+        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "Couldn't save that.");
+        pushToast(json.message ?? "Saved.");
+        return true;
+      } catch (err) {
+        setData((prev) => (prev ? { ...prev, meta: { ...prev.meta, askClient: before } } : prev));
+        pushToast(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't save that.", { tone: "error" });
+        return false;
+      }
+    },
+    [pushToast],
+  );
+
   const undoMemoryChange = useCallback(
     async (changeId: number): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -873,6 +900,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       saveTimetable,
       saveNote,
       mutateMemory,
+      saveAskClient,
       undoMemoryChange,
       saveNotificationPrefs,
       postNotificationChannel,
@@ -902,6 +930,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       saveTimetable,
       saveNote,
       mutateMemory,
+      saveAskClient,
       undoMemoryChange,
       saveNotificationPrefs,
       postNotificationChannel,

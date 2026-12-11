@@ -257,6 +257,28 @@ describe("settings", () => {
       expect(repository.save).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 90, syncEnabled: true }));
     });
 
+    it("saves the chat app prompts open in, and clears it with an empty value", async () => {
+      const csrf = await computeCsrfToken("admin-secret");
+      const post = (askClient: string, repository = repositoryStub()) =>
+        handleSettings(
+          new Request("https://unicorn.example/settings/ask-client", {
+            method: "POST",
+            headers: { authorization: basic("admin-secret"), "content-type": "application/x-www-form-urlencoded", origin: "https://unicorn.example", accept: "application/json", "x-unicorn-ajax": "1" },
+            body: new URLSearchParams({ askClient, csrf }),
+          }),
+          runtime(repository),
+        ).then(async (response) => ({ response, repository }));
+      const saved = await post("gemini");
+      expect(saved.response.status).toBe(200);
+      expect(await saved.response.json()).toMatchObject({ ok: true, askClient: "gemini", message: "Prompts open in Gemini." });
+      expect(saved.repository.save).toHaveBeenCalledWith(expect.objectContaining({ askClient: "gemini" }));
+      const cleared = await post("");
+      expect(cleared.repository.save).toHaveBeenCalledWith(expect.objectContaining({ askClient: null }));
+      const bad = await post("copilot");
+      expect(bad.response.status).toBe(400);
+      expect(bad.repository.save).not.toHaveBeenCalled();
+    });
+
     it("rejects a missing or wrong csrf token even from the right origin", async () => {
       const repository = repositoryStub();
       const body = new URLSearchParams({ retentionDays: "90", syncEnabled: "on", csrf: "wrong" });

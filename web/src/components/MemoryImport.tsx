@@ -4,8 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
-import { ClientLogo } from "@/components/BrandMark";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/Menu";
+import { PromptButton } from "@/components/PromptMenu";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
@@ -22,15 +21,6 @@ const TARGETS: Array<{ value: Target; label: string }> = [
   { value: "user", label: "You" },
   { value: "corrections", label: "Rules" },
   { value: "notes", label: "Notes" },
-];
-
-// Where each assistant opens with the prompt. ChatGPT fills its box from ?q= and never sends on
-// its own; Claude's ?q= has come and gone, and Gemini has none, so every button also copies the
-// prompt and the student pastes if the box is empty.
-const APPS: Array<{ id: string; label: string; url: (prompt: string) => string; prefills: boolean }> = [
-  { id: "chatgpt", label: "ChatGPT", url: (p) => `https://chatgpt.com/?q=${encodeURIComponent(p)}`, prefills: true },
-  { id: "claude", label: "Claude", url: (p) => `https://claude.ai/new?q=${encodeURIComponent(p)}`, prefills: false },
-  { id: "gemini", label: "Gemini", url: () => "https://gemini.google.com/app", prefills: false },
 ];
 
 async function copy(text: string): Promise<boolean> {
@@ -99,80 +89,34 @@ function StepNo({ n, done = false }: { n: number; done?: boolean }) {
   );
 }
 
-const APP_KEY = "unicorn.onboarding.app";
-
-/** Step 1: open the prompt in the student's assistant. One button; the other apps and Copy sit in its menu. */
+/** Step 1: open the prompt in the student's chat app: their default in one click, the rest in its menu. */
 export function PromptStep({ api, n = 1, onOpened }: { api: ImportApiView; n?: number; onOpened?: () => void }) {
   const [showPrompt, setShowPrompt] = useState(false);
-  const [opened, setOpened] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [appId, setAppId] = useState(APPS[0]!.id);
-  useEffect(() => {
-    const saved = window.localStorage.getItem(APP_KEY);
-    if (saved && APPS.some((a) => a.id === saved)) setAppId(saved);
-  }, []);
-  const app = APPS.find((a) => a.id === appId) ?? APPS[0]!;
+  const [note, setNote] = useState<string | null>(null);
   const prompt = api.prompts.questions;
-  const open = (target: (typeof APPS)[number]) => {
-    // Copy first, while this tab still has focus; the new tab takes it.
-    void copy(prompt);
-    window.open(target.url(prompt), "_blank", "noopener,noreferrer");
-    window.localStorage.setItem(APP_KEY, target.id);
-    setAppId(target.id);
-    setOpened(target.label);
-    setCopied(false);
-    onOpened?.();
-  };
-  const copyOnly = async () => {
-    if (await copy(prompt)) {
-      setCopied(true);
-      setOpened(null);
-      onOpened?.();
-    }
-  };
   return (
     <div {...stylex.props(s.step)}>
-      <StepNo n={n} done={opened !== null || copied} />
+      <StepNo n={n} done={note !== null} />
       <div {...stylex.props(s.stepBody)}>
         <h3 {...stylex.props(s.stepTitle)}>Ask the AI that knows you best</h3>
         <p {...stylex.props(s.stepText)}>It answers {api.questions.length} questions about you from what it remembers, including who teaches your units and any custom instructions you gave it.</p>
         <div {...stylex.props(s.row)}>
-          <div {...stylex.props(s.split)}>
-            <button type="button" onClick={() => open(app)} title={`Opens ${app.label} in a new tab with the prompt${app.prefills ? "" : " copied"}`} {...stylex.props(ui.btn, ui.btnSecondary, s.splitMain)}>
-              <ClientLogo actorId={app.id} size={15} />
-              Open in {app.label}
-            </button>
-            <Menu>
-              <MenuTrigger aria-label="Other ways to send the prompt" title="Other apps, or copy the prompt" {...stylex.props(ui.btn, ui.btnSecondary, s.splitMore)}>
-                <ChevronDown size={14} aria-hidden />
-              </MenuTrigger>
-              <MenuPopup align="start">
-                {APPS.map((a) => (
-                  <MenuItem key={a.id} onClick={() => open(a)}>
-                    <ClientLogo actorId={a.id} size={14} />
-                    <span style={{ flex: 1 }}>Open in {a.label}</span>
-                    {a.id === app.id ? <Check size={13} aria-hidden /> : null}
-                  </MenuItem>
-                ))}
-                <MenuSeparator />
-                <MenuItem onClick={() => void copyOnly()}>
-                  <Copy size={14} aria-hidden />
-                  Copy prompt for another app
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
+          <PromptButton
+            label={undefined}
+            prompt={prompt}
+            variant="button"
+            onOpened={(text) => {
+              setNote(text);
+              onOpened?.();
+            }}
+          />
           <button type="button" aria-expanded={showPrompt} onClick={() => setShowPrompt((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
             {showPrompt ? "Hide the prompt" : "Read the prompt"}
           </button>
         </div>
-        {opened || copied ? (
+        {note ? (
           <p {...stylex.props(s.stepText)} role="status">
-            {copied
-              ? "Copied. Paste it into a new chat in the app that remembers you, and send."
-              : opened === "ChatGPT"
-                ? "ChatGPT opened with the prompt in its box. Press send there."
-                : `${opened} opened and the prompt is copied. Paste it into a new chat and send.`}
+            {note}
           </p>
         ) : null}
         {showPrompt ? <pre {...stylex.props(s.prompt)}>{prompt}</pre> : null}
@@ -715,23 +659,6 @@ const s = stylex.create({
     lineHeight: 1.5,
     color: colors.fg2,
     textWrap: "pretty",
-  },
-  split: {
-    display: "inline-flex",
-    alignItems: "stretch",
-    gap: 1,
-  },
-  splitMain: {
-    borderTopRightRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  splitMore: {
-    width: 32,
-    paddingLeft: 0,
-    paddingRight: 0,
-    justifyContent: "center",
-    borderTopLeftRadius: 0,
-    borderBottomLeftRadius: 0,
   },
   row: {
     display: "flex",

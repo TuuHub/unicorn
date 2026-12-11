@@ -26,7 +26,8 @@ import { EASE_OUT, SPRING_SNAPPY } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
-import type { SettingsApiPayload, SettingsPluginItem, SettingsSourceItem } from "@/types";
+import type { AskClient, SettingsApiPayload, SettingsPluginItem, SettingsSourceItem } from "@/types";
+import { ASK_APPS } from "@/lib/ask-apps";
 
 const MOBILE = "@media (max-width: 720px)";
 
@@ -424,7 +425,7 @@ let cachedSettings: SettingsApiPayload | null = null;
 
 function SettingsContent() {
   const params = useSearchParams();
-  const { pushToast, refreshBootstrap, theme, setTheme } = usePanel();
+  const { data: panelData, pushToast, refreshBootstrap, theme, setTheme, saveAskClient } = usePanel();
   const [payload, setPayload] = useState<SettingsApiPayload | null>(() => cachedSettings);
   const [loading, setLoading] = useState(() => cachedSettings === null);
   const tab: "sources" | "preferences" = params.get("tab") === "preferences" ? "preferences" : "sources";
@@ -1174,6 +1175,28 @@ function SettingsContent() {
                     >
                       Save
                     </button>
+                  </div>
+                </div>
+
+                <div {...stylex.props(s.prefRow)}>
+                  <div {...stylex.props(s.prefText)}>
+                    <div {...stylex.props(s.prefLabel)}>Open prompts in</div>
+                    <p {...stylex.props(s.hint)}>Where Catch me up, Plan my week and the other prompts in the panel open with one click. The menu beside each still offers the others and Copy.</p>
+                  </div>
+                  <div {...stylex.props(s.prefControl)}>
+                    <select
+                      value={panelData?.meta.askClient ?? ""}
+                      onChange={(e) => void saveAskClient((e.target.value || null) as AskClient | null)}
+                      aria-label="Open prompts in"
+                      {...stylex.props(s.select)}
+                    >
+                      <option value="">Ask each time</option>
+                      {ASK_APPS.map((app) => (
+                        <option key={app.id} value={app.id}>
+                          {app.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </section>

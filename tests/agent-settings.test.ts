@@ -32,7 +32,7 @@ describe("settings registry (ADR-0060)", () => {
     const { registry } = await setup();
     const all = await registry.read();
     expect(Object.keys(all).slice(0, 5)).toEqual(["general", "sources", "gmail", "notifications", "overview"]);
-    expect(all.general).toEqual({ timezone: "Australia/Melbourne", gradeScale: "percent", syncEnabled: true, retentionDays: 180 });
+    expect(all.general).toEqual({ timezone: "Australia/Melbourne", gradeScale: "percent", askClient: null, syncEnabled: true, retentionDays: 180 });
     expect(all.sources!.moodle).toMatchObject({ enabled: true, connected: true });
     expect(all.notifications!.quietHours).toEqual({ start: 23, end: 8 });
     expect(all.notifications!.channels).toEqual({ webpush: false, ntfy: false, telegram: false, discord: false, email: false });

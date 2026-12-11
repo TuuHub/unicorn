@@ -354,7 +354,7 @@ export async function buildPanelRuntime(
       env.DB.prepare(`SELECT key, value_json FROM settings WHERE key IN (${placeholders})`).bind(...settingKeys),
     ];
     const countsIdx = needCounts ? stmts.push(env.DB.prepare("SELECT source, COUNT(*) AS n FROM items WHERE archived_at IS NULL GROUP BY source")) - 1 : -1;
-    const gmailIdx = needSources ? stmts.push(env.DB.prepare("SELECT 1 AS ok FROM oauth_tokens WHERE plugin = 'gmail' LIMIT 1")) - 1 : -1;
+    const gmailIdx = needSources ? stmts.push(env.DB.prepare("SELECT 1 AS ok FROM oauth_tokens WHERE plugin_id = 'gmail' LIMIT 1")) - 1 : -1;
 
     try {
       const results = typeof env.DB.batch === "function" ? await env.DB.batch(stmts) : await Promise.all(stmts.map((s) => s.all()));
@@ -415,6 +415,7 @@ export async function buildPanelRuntime(
     repo: new D1DoorRepository(env.DB),
     timezone: settings.timezone,
     gradeScale: settings.gradeScale,
+    askClient: settings.askClient ?? null,
     lastCycle,
     itemCounts: d1.counts,
     configuredSources: plugins.length + (d1.gmailConnected ? 1 : 0),

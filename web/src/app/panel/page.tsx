@@ -1525,7 +1525,7 @@ export default function OverviewPage() {
       actions={
         editing ? null : (
           <>
-            {topAsk ? <AskChip line={topAsk} /> : null}
+            {topAsk ? <AskChip line={topAsk.label} prompt={topAsk.prompt} /> : null}
             <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
               <RefreshCw size={13} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
               <span>{syncing ? "Syncing…" : "Sync now"}</span>

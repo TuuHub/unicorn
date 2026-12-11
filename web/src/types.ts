@@ -335,9 +335,15 @@ export interface DeploymentInfo {
   emailSignIn: string | null;
 }
 
+export type AskClient = "chatgpt" | "claude" | "gemini";
+
 export interface PanelBootstrap {
   meta: {
     now: string;
+    /** The chat app prompts open in with one click; null asks each time. */
+    askClient?: AskClient | null;
+    /** The whole prompt behind each fixed chip, by the line on the chip. */
+    prompts?: Record<string, string>;
     timezone: string;
     gradeScale: string;
     gradeScaleName: string;
@@ -369,7 +375,7 @@ export interface PanelBootstrap {
       /** The Notes widget's old scratchpad, private until the student moves it into the notebook. */
       privateNote?: { text: string; updatedAt: string | null } | null;
     };
-    asks: string[];
+    asks: Array<{ label: string; prompt: string }>;
     overdue: SerializedItem[];
     ahead: SerializedItem[];
     recentChanges: SerializedChange[];

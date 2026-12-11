@@ -16,6 +16,7 @@ import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
 import type { GradeScaleId } from "./grade-scale";
+import type { AskClient } from "./settings";
 import { loadGrades, renderGrades, renderGradesWidget, type GradeRow } from "./panel-grades";
 import type { GrantSummary } from "@cloudflare/workers-oauth-provider";
 import type { ActivityEntry, ActivityKind, ActivityLog } from "./activity";
@@ -98,6 +99,8 @@ export interface PanelRuntime {
   repo: DoorRepository;
   timezone: string;
   gradeScale: GradeScaleId;
+  /** The chat app panel prompts open in; null asks each time. */
+  askClient?: AskClient | null;
   lastCycle: LastCycleInfo;
   itemCounts: Record<string, number>;
   configuredSources: number;
