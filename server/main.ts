@@ -106,6 +106,8 @@ async function main(): Promise<void> {
   const signup = demoEnabled ? "closed" : (env.UNICORN_SIGNUP ?? "open");
   const operator = env.UNICORN_OPERATOR ?? "the operator of this instance";
 
+  const trustProxy = env.UNICORN_TRUST_PROXY === "1";
+
   const app = createHostedApp({
     control,
     tenants,
@@ -118,9 +120,9 @@ async function main(): Promise<void> {
       maxAccounts: !demoEnabled && env.UNICORN_MAX_ACCOUNTS ? Number(env.UNICORN_MAX_ACCOUNTS) : undefined,
       assets,
       demo,
+      trustProxy,
     },
   });
-  const trustProxy = env.UNICORN_TRUST_PROXY === "1";
   const maxBodyBytes = demoEnabled ? DEMO_MAX_BODY_BYTES : HOSTED_MAX_BODY_BYTES;
 
   const server = createServer((req, res) => {

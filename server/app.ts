@@ -22,7 +22,7 @@ import { isPublicAsset } from "./assets";
 import { DemoLimitError, type DemoInstances } from "./demo";
 import { configureChrome, escapeHtml } from "../src/ui";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "../src/panel-notifications";
-import { renderAccountPage, renderAuthForm, renderDemoDoor, renderLanding } from "./pages";
+import { renderAccountPage, renderAuthForm, renderDemoDoor, renderDemoPrivacyPage, renderLanding } from "./pages";
 import type { TenantManager } from "./tenants";
 import { buildInfo } from "../src/build-info";
 import { versionInfo } from "../src/version";
@@ -36,6 +36,7 @@ export interface HostedConfig {
   maxAccounts?: number;
   assets?: Fetcher; // optional static asset Fetcher serving dist/web
   demo?: DemoInstances; // enables per-visitor demo mode
+  trustProxy?: boolean; // true when behind a trusted reverse proxy
 }
 
 export interface HostedDeps {
@@ -63,6 +64,12 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
   const cookieName = secure ? "__Host-unicorn_session" : "unicorn_session";
   const attempts = new Map<string, { count: number; resetAt: number }>();
   const demoExpiredDescription = `This demo copy has expired. Open ${origin} again and reconnect.`;
+
+  function proxyDemoSessionId(request: Request): string | null {
+    if (!config.trustProxy) return null;
+    const raw = request.headers.get("x-unicorn-demo-sid")?.trim() ?? "";
+    return /^[0-9a-f]{8,16}$/.test(raw) ? raw : null;
+  }
 
   const hostEnv: HostEnv = {
     // The provider only touches OAUTH_KV; DB/ADMIN_TOKEN/MCP_TOKEN belong to tenants, not the host.
@@ -179,6 +186,10 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     if ((request.method === "GET" || request.method === "HEAD") && path === "/health") {
       return Response.json({ status: "ready", ...versionInfo(buildInfo()), mode: demo ? "demo" : "hosted", accounts: control.count() });
     }
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/privacy") {
+      const sid = proxyDemoSessionId(request) ?? (account && demo ? control.publicSessionHandle(account.id) : null);
+      return renderDemoPrivacyPage({ sessionId: sid, operator: config.operator, repoUrl: config.repoUrl });
+    }
     if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
       return serviceWorkerResponse(request);
     }
@@ -199,6 +210,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
             next: path + url.search,
             token: demo.token,
             popup: true,
+            sessionId: proxyDemoSessionId(request),
           });
         }
         return renderAuthForm({ mode: "login", next: path + url.search, signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode), popup: true });
@@ -219,7 +231,12 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         return request.method === "GET" ? redirect(`/login?next=${encodeURIComponent(path + url.search)}`) : new Response("Sign in first.", { status: 401 });
       }
       return withLeasedTenant(account.id, ctx, async (baseEnv, leasedCtx) => {
-        const tenantEnv = { ...baseEnv, OAUTH_PROVIDER: env.OAUTH_PROVIDER } as Env;
+        const proxySid = demo ? proxyDemoSessionId(request) : null;
+        const tenantEnv = {
+          ...baseEnv,
+          OAUTH_PROVIDER: env.OAUTH_PROVIDER,
+          ...(proxySid ? { DEMO_SESSION_ID: proxySid } : {}),
+        } as Env;
         return defaultFetch(await withBasicAuth(request, tenantEnv.ADMIN_TOKEN), tenantEnv, leasedCtx);
       });
     }
@@ -263,6 +280,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         next,
         token: activeDemo.token,
         popup,
+        sessionId: proxyDemoSessionId(request),
       });
     }
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
@@ -277,6 +295,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         next: formNext,
         token: activeDemo.token,
         popup: formPopup,
+        sessionId: proxyDemoSessionId(request),
         error: "That demo token is not valid. Use the pre-filled token to open a demo copy.",
       });
     }
@@ -290,6 +309,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
           next: formNext,
           token: activeDemo.token,
           popup: formPopup,
+          sessionId: proxyDemoSessionId(request),
           error: error.message,
           status: 429,
         });

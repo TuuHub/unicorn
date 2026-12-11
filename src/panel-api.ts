@@ -545,6 +545,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       gradeScaleName: GRADE_SCALES[runtime.gradeScale]?.name ?? runtime.gradeScale,
       demo: Boolean(runtime.demo),
       demoExpiresAt: runtime.demoExpiresAt ?? null,
+      demoSessionId: runtime.demoSessionId ?? null,
       hosted: Boolean(runtime.hosted),
       csrf,
       schedulerRunning: runtime.schedulerRunning,

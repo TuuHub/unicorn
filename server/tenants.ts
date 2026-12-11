@@ -188,7 +188,7 @@ export class TenantManager {
       DOOR_USER_ID: account.id,
       HOSTED: "1",
       ...(this.config.assets ? { ASSETS: this.config.assets } : {}),
-      ...(demo ? { UNICORN_DEMO: "1" } : {}),
+      ...(demo ? { UNICORN_DEMO: "1", DEMO_SESSION_ID: this.control.publicSessionHandle(account.id) } : {}),
       ...(demoExpiresAt ? { DEMO_EXPIRES_AT: demoExpiresAt } : {}),
     };
   }

@@ -314,6 +314,7 @@ export async function buildPanelRuntime(
       hosted: Boolean(env.HOSTED),
       demo,
       demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
+      demoSessionId: env.DEMO_SESSION_ID ?? null,
       waitUntil: options.waitUntil,
       deployment: env.HOSTED
         ? undefined
@@ -425,6 +426,7 @@ export async function buildPanelRuntime(
     hosted: Boolean(env.HOSTED),
     demo,
     demoExpiresAt: env.DEMO_EXPIRES_AT ?? null,
+    demoSessionId: env.DEMO_SESSION_ID ?? null,
     preloadedBoard,
     waitUntil: options?.waitUntil,
     deployment: env.HOSTED

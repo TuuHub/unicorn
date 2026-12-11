@@ -89,6 +89,8 @@ export interface PanelRuntime {
   demo?: boolean;
   // ISO timestamp when this visitor's ephemeral demo copy expires (hosted demo mode only).
   demoExpiresAt?: string | null;
+  // Non-secret public display handle for the demo session (never a cookie or auth token).
+  demoSessionId?: string | null;
   adminToken: string; // CSRF key, as on /settings
   memory: MemoryStore;
   activity: ActivityLog;

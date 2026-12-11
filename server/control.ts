@@ -196,6 +196,14 @@ export class ControlStore {
   // is the door bearer for clients without OAuth. Rotating UNICORN_SECRET invalidates both — and
   // with them every stored source credential — exactly like rotating ADMIN_TOKEN on a Worker.
 
+  /**
+   * Short, one-way public display handle for a tenant's demo session (8 hex chars).
+   * Non-reversible and never accepted as a credential — safe to show in the UI footer.
+   */
+  publicSessionHandle(id: string): string {
+    return createHmac("sha256", this.secret).update(`demo-sid:${id}`).digest("hex").slice(0, 8);
+  }
+
   tenantAdminToken(id: string): string {
     const cached = this.adminTokens.get(id);
     if (cached !== undefined) return cached;

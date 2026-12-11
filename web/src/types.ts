@@ -343,6 +343,7 @@ export interface PanelBootstrap {
     gradeScaleName: string;
     demo: boolean;
     demoExpiresAt?: string | null;
+    demoSessionId?: string | null;
     hosted: boolean;
     csrf: string;
     schedulerRunning: boolean;

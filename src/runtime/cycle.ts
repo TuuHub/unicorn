@@ -59,6 +59,8 @@ export interface Env {
   UNICORN_DEMO?: string;
   // Optional ISO timestamp when a per-visitor demo copy expires (set by server/tenants.ts).
   DEMO_EXPIRES_AT?: string;
+  // Optional non-secret 8-hex public reference handle shown in the demo UI footer.
+  DEMO_SESSION_ID?: string;
   // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
   ASSETS?: Fetcher;
 }

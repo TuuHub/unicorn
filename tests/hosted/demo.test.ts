@@ -32,7 +32,7 @@ interface DemoHarness {
   cleanup: () => void;
 }
 
-function setupDemo(options: { demoOptions?: Partial<DemoOptions>; webDir?: string; memoryOnly?: boolean } = {}): DemoHarness {
+function setupDemo(options: { demoOptions?: Partial<DemoOptions>; webDir?: string; memoryOnly?: boolean; trustProxy?: boolean } = {}): DemoHarness {
   const dir = makeTempDir();
   let current = new Date("2026-12-11T08:00:00.000Z");
   const now = () => current;
@@ -68,6 +68,7 @@ function setupDemo(options: { demoOptions?: Partial<DemoOptions>; webDir?: strin
       signupOpen: false,
       assets,
       demo,
+      trustProxy: options.trustProxy,
     },
     log: () => undefined,
   });
@@ -146,9 +147,35 @@ describe("per-visitor demo mode", () => {
     expect(html).toContain("Try Unicorn");
     expect(html).toContain("data-horn");
     expect(html).toContain('data-cfasync="false"');
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain("Privacy Policy");
     expect(html).not.toContain('class="sub"');
     expect(html).not.toContain('class="trust"');
     expect(html).not.toMatch(/monash/i);
+
+    // /privacy renders clean demo privacy policy
+    const privacy = await h.app.fetch(new Request(`${ORIGIN}/privacy`));
+    expect(privacy.status).toBe(200);
+    const privacyHtml = await privacy.text();
+    expect(privacyHtml).toContain("Privacy Policy");
+    expect(privacyHtml).toContain("24 hours");
+    expect(privacyHtml).toContain("HttpOnly");
+
+    // Untrusted x-unicorn-demo-sid is ignored when trustProxy is false
+    const untrusted = await h.app.fetch(
+      new Request(`${ORIGIN}/login?next=%2Fpanel`, { headers: { "x-unicorn-demo-sid": "deadbeef" } }),
+    );
+    expect(await untrusted.text()).not.toContain("deadbeef");
+
+    // Trusted proxy header renders non-secret Session ID in door footer and panel bootstrap
+    const proxied = create({ memoryOnly: true, trustProxy: true });
+    const doorWithSid = await proxied.app.fetch(
+      new Request(`${ORIGIN}/login?next=%2Fpanel`, { headers: { "x-unicorn-demo-sid": "a1b2c3d4" } }),
+    );
+    expect(await doorWithSid.text()).toContain("Session <code");
+    expect(await (await proxied.app.fetch(
+      new Request(`${ORIGIN}/login?next=%2Fpanel`, { headers: { "x-unicorn-demo-sid": "a1b2c3d4" } }),
+    )).text()).toContain("a1b2c3d4");
   });
 
   it("creates a seeded copy on POST /login and serves panel routes with seeded content", async () => {
@@ -165,9 +192,13 @@ describe("per-visitor demo mode", () => {
 
     const bootstrapRes = await h.app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie } }));
     expect(bootstrapRes.status).toBe(200);
-    const bootstrap = (await bootstrapRes.json()) as { meta: { demo: boolean; demoExpiresAt: string | null }; courses: string[] };
+    const bootstrap = (await bootstrapRes.json()) as {
+      meta: { demo: boolean; demoExpiresAt: string | null; demoSessionId: string | null };
+      courses: string[];
+    };
     expect(bootstrap.meta.demo).toBe(true);
     expect(bootstrap.meta.demoExpiresAt).toBeTruthy();
+    expect(bootstrap.meta.demoSessionId).toMatch(/^[0-9a-f]{8}$/);
     expect(bootstrap.courses).toContain("FIT2004");
 
     const connectRes = await h.app.fetch(new Request(`${ORIGIN}/panel/api/connect`, { headers: { cookie } }));
