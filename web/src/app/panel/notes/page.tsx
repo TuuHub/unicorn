@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { Archive, ArchiveRestore, ArrowUpRight, Bot, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowUpRight, Bot, Lock, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { ClientBadge } from "@/components/BrandMark";
 import { NoteMeta, NOTE_BODY_LIMIT, NOTE_TITLE_LIMIT, noteHeading, noteState } from "@/components/notes/note-kit";
@@ -149,6 +149,18 @@ const s = stylex.create({
   foot: { display: "flex", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 14, fontSize: 12, color: colors.muted },
   error: { color: colors.dangerText },
   push: { marginLeft: "auto" },
+  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, lineHeight: "16px", color: colors.muted },
+  privateBody: {
+    paddingTop: 18,
+    paddingBottom: 24,
+    paddingLeft: 24,
+    paddingRight: 24,
+    fontSize: 14,
+    lineHeight: "23px",
+    color: colors.fg,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+  },
   agentRow: { display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 6 },
   agentText: { flex: "1 1 260px", minWidth: 0 },
   inlineLink: { color: colors.fg, textDecoration: "underline", textUnderlineOffset: 2, textDecorationColor: colors.border },
@@ -175,7 +187,10 @@ function NotesContent() {
       return terms.every((term) => text.includes(term));
     });
   }, [all, filter, query]);
-  const selected = all.find((note) => note.id === selectedId) ?? shown[0] ?? null;
+  const privateNote = data?.overview.notebook?.privateNote ?? null;
+  const privateShown = Boolean(privateNote) && filter === "all" && !query.trim();
+  const showPrivate = privateShown && selectedId === PRIVATE_ID;
+  const selected = showPrivate ? null : (all.find((note) => note.id === selectedId) ?? shown[0] ?? null);
 
   const select = (id: string) => {
     setSelectedId(id);
@@ -231,6 +246,15 @@ function NotesContent() {
             ]}
           />
           <div {...stylex.props(s.list)}>
+            {privateShown && privateNote ? (
+              <button type="button" aria-current={showPrivate ? "true" : undefined} onClick={() => select(PRIVATE_ID)} {...stylex.props(s.item, showPrivate && s.itemActive)}>
+                <span {...stylex.props(s.itemTitle)}>Private note</span>
+                <span {...stylex.props(s.privateMeta)}>
+                  <Lock size={11} strokeWidth={1.8} aria-hidden="true" />
+                  Only you
+                </span>
+              </button>
+            ) : null}
             {shown.map((note) => {
               const active = selected?.id === note.id;
               return (
@@ -240,7 +264,7 @@ function NotesContent() {
                 </button>
               );
             })}
-            {shown.length === 0 ? (
+            {shown.length === 0 && !privateShown ? (
               <span {...stylex.props(s.listEmpty)}>
                 {query ? "No matches." : filter === "agent" ? "Nothing waiting." : filter === "archived" ? "Nothing archived." : "No notes yet."}
               </span>
@@ -248,7 +272,9 @@ function NotesContent() {
           </div>
         </nav>
 
-        {selected ? (
+        {showPrivate && privateNote ? (
+          <PrivateNote text={privateNote.text} onDone={() => setSelectedId(null)} />
+        ) : selected ? (
           <NoteEditor
             key={selected.id}
             note={selected}
@@ -267,6 +293,56 @@ function NotesContent() {
         )}
       </div>
     </PageFrame>
+  );
+}
+
+const PRIVATE_ID = "private";
+
+/**
+ * The Notes widget's old scratchpad. It was promised to be private, so it stays out of the
+ * notebook (which every connected agent reads) until the student moves it there.
+ */
+function PrivateNote({ text, onDone }: { text: string; onDone: () => void }) {
+  const { saveNote, pushToast } = usePanel();
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const run = async (action: "share-private" | "delete-private", done: string) => {
+    setBusy(true);
+    const saved = await saveNote({ action });
+    setBusy(false);
+    if (!saved.ok) pushToast(saved.error, { tone: "error" });
+    else {
+      pushToast(done);
+      onDone();
+    }
+  };
+  return (
+    <article {...stylex.props(ui.card, s.editor)} aria-label="Private note">
+      <header {...stylex.props(s.head)}>
+        <span {...stylex.props(s.headMeta)}>
+          <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
+          <span>Only you see this. Your agent can&apos;t.</span>
+        </span>
+        <div {...stylex.props(s.tools)}>
+          <button type="button" disabled={busy} onClick={() => void run("share-private", "Moved to your notes.")} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+            Move to shared notes
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={confirmDelete ? "Click again to delete" : "Delete"}
+            title={confirmDelete ? "Click again to delete" : "Delete"}
+            onBlur={() => setConfirmDelete(false)}
+            onClick={() => (confirmDelete ? void run("delete-private", "Deleted.") : setConfirmDelete(true))}
+            {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, confirmDelete ? ui.btnDanger : ui.btnIcon)}
+          >
+            <Trash2 size={14} strokeWidth={1.8} />
+            {confirmDelete ? "Click again to delete" : null}
+          </button>
+        </div>
+      </header>
+      <div {...stylex.props(s.privateBody)}>{text}</div>
+    </article>
   );
 }
 

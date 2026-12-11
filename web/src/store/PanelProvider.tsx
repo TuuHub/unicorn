@@ -689,7 +689,9 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
           notes = old ? notes.map((n) => (n.id === raw.id ? note : n)) : [note, ...notes];
         }
         notes = [...notes].sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
-        return { ...prev, overview: { ...prev.overview, notebook: { notes, openForAgent: notes.filter((n) => !n.archivedAt && n.forAgent && !n.reply).length } } };
+        // Keep what the save doesn't change (the wake targets); the private note goes once moved or deleted.
+        const privateNote = fields.action === "share-private" || fields.action === "delete-private" ? null : book.privateNote;
+        return { ...prev, overview: { ...prev.overview, notebook: { ...book, notes, privateNote, openForAgent: notes.filter((n) => !n.archivedAt && n.forAgent && !n.reply).length } } };
       });
       return { ok: true, note: raw ? ({ ...raw, authorId: "unicorn", repliedById: null } as Note) : null };
     } catch {

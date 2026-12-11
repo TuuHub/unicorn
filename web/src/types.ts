@@ -360,7 +360,13 @@ export interface PanelBootstrap {
     widgetsMeta: Record<WidgetId, string>;
     widgets: WidgetState;
     timetable?: Timetable | null;
-    notebook?: { notes: Note[]; openForAgent: number; wakeTargets?: string[] };
+    notebook?: {
+      notes: Note[];
+      openForAgent: number;
+      wakeTargets?: string[];
+      /** The Notes widget's old scratchpad, private until the student moves it into the notebook. */
+      privateNote?: { text: string; updatedAt: string | null } | null;
+    };
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];
