@@ -170,13 +170,13 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       account = null;
     }
 
-    if (request.method === "GET" && path === "/") {
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/") {
       // What unicorn is lives on unicorn.tuuhub.com; this instance's front door is its sign-in.
       if (account) return redirect("/panel");
       if (demo) return redirect("/login?next=%2Fpanel");
       return renderLanding({ ...instanceInfo(), signupOpen: signupAllowed(), needsCode: Boolean(config.signupCode) });
     }
-    if (request.method === "GET" && path === "/health") {
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/health") {
       return Response.json({ status: "ready", ...versionInfo(buildInfo()), mode: demo ? "demo" : "hosted", accounts: control.count() });
     }
     if (request.method === "GET" && path === SERVICE_WORKER_PATH) {
@@ -198,8 +198,6 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
           return renderDemoDoor({
             next: path + url.search,
             token: demo.token,
-            ttlHours: demo.ttlHours,
-            repoUrl: config.repoUrl,
             popup: true,
           });
         }
@@ -264,8 +262,6 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return renderDemoDoor({
         next,
         token: activeDemo.token,
-        ttlHours: activeDemo.ttlHours,
-        repoUrl: config.repoUrl,
         popup,
       });
     }
@@ -280,8 +276,6 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
       return renderDemoDoor({
         next: formNext,
         token: activeDemo.token,
-        ttlHours: activeDemo.ttlHours,
-        repoUrl: config.repoUrl,
         popup: formPopup,
         error: "That demo token is not valid. Use the pre-filled token to open a demo copy.",
       });
@@ -295,8 +289,6 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
         return renderDemoDoor({
           next: formNext,
           token: activeDemo.token,
-          ttlHours: activeDemo.ttlHours,
-          repoUrl: config.repoUrl,
           popup: formPopup,
           error: error.message,
           status: 429,

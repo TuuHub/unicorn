@@ -144,6 +144,11 @@ describe("per-visitor demo mode", () => {
     expect(html).toContain('name="next" value="/panel"');
     expect(html).toContain("Open the demo");
     expect(html).toContain("Try Unicorn");
+    expect(html).toContain("data-horn");
+    expect(html).toContain('data-cfasync="false"');
+    expect(html).not.toContain('class="sub"');
+    expect(html).not.toContain('class="trust"');
+    expect(html).not.toMatch(/monash/i);
   });
 
   it("creates a seeded copy on POST /login and serves panel routes with seeded content", async () => {

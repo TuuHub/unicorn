@@ -47,7 +47,7 @@ const SITE = "https://unicorn.tuuhub.com";
 const DOCS = `${SITE}/docs/unicorn`;
 const GITHUB = "https://github.com/TuuHub/unicorn";
 // The sign-in footer says whether this Worker is healthy (public /health) and where agents connect.
-const DOOR_STATUS_SCRIPT = `<script>(function () {
+const DOOR_STATUS_SCRIPT = `<script data-cfasync="false">(function () {
   var el = document.querySelector("[data-door-status]"); if (!el) return;
   fetch("/health", { headers: { accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (h) {
     var ok = h.status === "ready";
@@ -525,7 +525,7 @@ function head(title: string, includePanelCss = false): string {
 
 export function renderPage(options: PageOptions): string {
   const layout = options.layout ?? "app";
-  const authBroadcastScript = `<script>
+  const authBroadcastScript = `<script data-cfasync="false">
     (function () {
       var k = "unicorn:auth-epoch";
       document.addEventListener("submit", function (e) {
