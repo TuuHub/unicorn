@@ -51,24 +51,16 @@ export function UnicornHorn({ size = 16 }: { size?: number }) {
   );
 }
 
-/** Official Unicorn app icon — exact copy of unicorn-landing-page/src/app/icon.svg. */
+/** The Unicorn app icon, the same drawing as web/src/app/icon.svg: a solid horn with three spiral grooves on an ink tile. */
 export function BrandBadge({ size = 20 }: { size?: number }) {
-  const gradId = useId().replace(/:/g, "");
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width={size} height={size} style={{ flexShrink: 0, display: "block" }} aria-hidden="true">
-      <defs>
-        <linearGradient id={`uh-${gradId}`} x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0" stopColor="#ff5c4f" />
-          <stop offset="0.3" stopColor="#ffa833" />
-          <stop offset="0.55" stopColor="#5cdb78" />
-          <stop offset="0.8" stopColor="#4a9eff" />
-          <stop offset="1" stopColor="#a875ff" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="#030304" />
-      <g fill="none" stroke={`url(#uh-${gradId})`} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z" />
-        <path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5" />
+      <rect width="32" height="32" rx="7.5" fill="#0a0a0a" />
+      <path d="M16 6.2C17.3 11 19.6 18.4 21.1 24.1a5.1 1.9 0 0 1-10.2 0C12.4 18.4 14.7 11 16 6.2Z" fill="#ffffff" />
+      <g fill="none" stroke="#0a0a0a" strokeWidth="1.35" strokeLinecap="round">
+        <path d="M10.6 22.2Q15.6 23.4 21.6 19.2" />
+        <path d="M12.2 16.9Q16 17.6 20 14.2" />
+        <path d="M13.7 11.9Q16.2 12.2 18.6 9.7" />
       </g>
     </svg>
   );

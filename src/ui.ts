@@ -504,9 +504,12 @@ function brand(href: string, withInstance = false): string {
 
 const ext = icon("external", "i ext");
 
-// The panel's own icon (web/src/app/icon.svg), inlined so Worker pages such as sign-in have a
+// The panel's own icon (web/src/app/icon.svg, drawn in unicorn-site's src/lib/brand.ts), inlined so Worker pages such as sign-in have a
 // tab icon even when no asset bundle is attached.
-const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="s" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff5c4f"/><stop offset="0.3" stop-color="#ffa833"/><stop offset="0.55" stop-color="#5cdb78"/><stop offset="0.8" stop-color="#4a9eff"/><stop offset="1" stop-color="#a875ff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="#030304"/><g fill="none" stroke="url(#s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z"/><path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5"/></g></svg>`)}`;
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7.5" fill="#0a0a0a"/><path d="M16 6.2C17.3 11 19.6 18.4 21.1 24.1a5.1 1.9 0 0 1-10.2 0C12.4 18.4 14.7 11 16 6.2Z" fill="#ffffff"/><g fill="none" stroke="#0a0a0a" stroke-width="1.35" stroke-linecap="round"><path d="M10.6 22.2Q15.6 23.4 21.6 19.2"/><path d="M12.2 16.9Q16 17.6 20 14.2"/><path d="M13.7 11.9Q16.2 12.2 18.6 9.7"/></g></svg>`)}`;
+// The link card and touch icon are the brand's own, hosted with the landing page so every
+// instance, self-hosted ones included, shares one copy.
+const BRAND_ASSETS = "https://unicorn.tuuhub.com/brand/unicorn";
 
 function head(title: string, includePanelCss = false): string {
   return `<!doctype html>
@@ -519,6 +522,13 @@ function head(title: string, includePanelCss = false): string {
   <meta name="robots" content="noindex">
   <title>${title}</title>
   <link rel="icon" type="image/svg+xml" href="${FAVICON}">
+  <link rel="apple-touch-icon" href="${BRAND_ASSETS}/apple-icon.png">
+  <meta property="og:title" content="Unicorn">
+  <meta property="og:description" content="Deadlines, what your agents remember, and every call they made.">
+  <meta property="og:image" content="${BRAND_ASSETS}/panel-card.jpg">
+  <meta property="og:image:width" content="1800">
+  <meta property="og:image:height" content="945">
+  <meta name="twitter:card" content="summary_large_image">
   <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
