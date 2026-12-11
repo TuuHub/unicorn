@@ -2,6 +2,7 @@
 // and keep or skip what was staged. The parsing, checks and staging live in memory-import.ts and
 // are shared with the import_memory tool, so both ways in behave the same.
 
+import { InstructionsError, INSTRUCTIONS_MAX, readInstructions, saveInstructions } from "./agent-instructions";
 import { localDay } from "./memory";
 import { blockedPreview, decideImports, stageStaff, staffSeen, exportPrompt, IMPORT_MAX_CHARS, IMPORT_QUESTIONS, listImports, questionsPrompt, runImport, serializeImport } from "./memory-import";
 import type { PanelRuntime } from "./panel";
@@ -111,4 +112,25 @@ export async function handleStaffImport(runtime: PanelRuntime): Promise<Response
     { ok: true, staged: staged?.waiting.length ?? 0, alreadyKept: staged?.alreadyKept ?? 0, pending: pending.map(serializeImport) },
     { headers: HEADERS },
   );
+}
+
+/** GET /panel/api/instructions: the student's own instructions for every agent. */
+export async function handleInstructionsApi(runtime: PanelRuntime): Promise<Response> {
+  const own = await readInstructions(runtime.db);
+  return Response.json({ ok: true, instructions: own, max: INSTRUCTIONS_MAX }, { headers: HEADERS });
+}
+
+/** POST /panel/memory/instructions: replace them (an empty text clears them). */
+export async function handleInstructionsPost(runtime: PanelRuntime, form: FormData): Promise<Response> {
+  const now = runtime.now ? runtime.now() : new Date();
+  try {
+    const saved = await saveInstructions(runtime.db, String(form.get("text") ?? ""), now);
+    await runtime.activity
+      .record({ kind: "action", name: "instructions.save", status: "ok", via: "panel", detail: { chars: saved.text.length } })
+      .catch(() => undefined);
+    return Response.json({ ok: true, instructions: saved, message: saved.text ? "Saved. Your agents read these from their next chat." : "Instructions cleared." }, { headers: HEADERS });
+  } catch (error) {
+    if (error instanceof InstructionsError) return Response.json({ ok: false, error: error.message }, { status: 400, headers: HEADERS });
+    return Response.json({ ok: false, error: "Instructions could not be saved." }, { status: 500, headers: HEADERS });
+  }
 }

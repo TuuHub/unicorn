@@ -5,7 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { ClientLogo } from "@/components/BrandMark";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/Menu";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
@@ -15,15 +15,10 @@ import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types"
 // knows them. They copy a prompt into it, paste the reply here, and keep what is true: every
 // entry is checked here first, and nothing reaches memory until they press Keep.
 
-type Mode = "questions" | "export";
 type Target = ImportEntryView["target"];
 
-const MODES: Array<{ value: Mode; label: string; hint: string }> = [
-  { value: "questions", label: "Quick questions", hint: "It answers a few questions about you from what it remembers, including who teaches your units." },
-  { value: "export", label: "Everything it remembers", hint: "It lists every fact it keeps about you that a study assistant can use." },
-];
-
 const TARGETS: Array<{ value: Target; label: string }> = [
+  { value: "instructions", label: "Instructions" },
   { value: "user", label: "You" },
   { value: "corrections", label: "Rules" },
   { value: "notes", label: "Notes" },
@@ -104,50 +99,82 @@ function StepNo({ n, done = false }: { n: number; done?: boolean }) {
   );
 }
 
-/** Step 1: open the prompt in the student's assistant, or copy it. */
+const APP_KEY = "unicorn.onboarding.app";
+
+/** Step 1: open the prompt in the student's assistant. One button; the other apps and Copy sit in its menu. */
 export function PromptStep({ api, n = 1, onOpened }: { api: ImportApiView; n?: number; onOpened?: () => void }) {
-  const [mode, setMode] = useState<Mode>("questions");
   const [showPrompt, setShowPrompt] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
-  const prompt = api.prompts[mode];
-  const open = (app: (typeof APPS)[number]) => {
+  const [copied, setCopied] = useState(false);
+  const [appId, setAppId] = useState(APPS[0]!.id);
+  useEffect(() => {
+    const saved = window.localStorage.getItem(APP_KEY);
+    if (saved && APPS.some((a) => a.id === saved)) setAppId(saved);
+  }, []);
+  const app = APPS.find((a) => a.id === appId) ?? APPS[0]!;
+  const prompt = api.prompts.questions;
+  const open = (target: (typeof APPS)[number]) => {
     // Copy first, while this tab still has focus; the new tab takes it.
     void copy(prompt);
-    window.open(app.url(prompt), "_blank", "noopener,noreferrer");
-    setOpened(app.label);
+    window.open(target.url(prompt), "_blank", "noopener,noreferrer");
+    window.localStorage.setItem(APP_KEY, target.id);
+    setAppId(target.id);
+    setOpened(target.label);
+    setCopied(false);
     onOpened?.();
+  };
+  const copyOnly = async () => {
+    if (await copy(prompt)) {
+      setCopied(true);
+      setOpened(null);
+      onOpened?.();
+    }
   };
   return (
     <div {...stylex.props(s.step)}>
-      <StepNo n={n} done={opened !== null} />
+      <StepNo n={n} done={opened !== null || copied} />
       <div {...stylex.props(s.stepBody)}>
         <h3 {...stylex.props(s.stepTitle)}>Ask the AI that knows you best</h3>
-        <p {...stylex.props(s.stepText)}>{MODES.find((m) => m.value === mode)!.hint}</p>
+        <p {...stylex.props(s.stepText)}>It answers {api.questions.length} questions about you from what it remembers, including who teaches your units and any custom instructions you gave it.</p>
         <div {...stylex.props(s.row)}>
-          <SegmentedControl ariaLabel="Which prompt" value={mode} onChange={(v) => setMode(v as Mode)} options={MODES.map((m) => ({ value: m.value, label: m.label }))} />
-        </div>
-        <div {...stylex.props(s.row)}>
-          {APPS.map((app) => (
-            <button key={app.id} type="button" onClick={() => open(app)} title={`Opens ${app.label} in a new tab with the prompt${app.prefills ? "" : " copied"}`} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-              <ClientLogo actorId={app.id} size={14} />
+          <div {...stylex.props(s.split)}>
+            <button type="button" onClick={() => open(app)} title={`Opens ${app.label} in a new tab with the prompt${app.prefills ? "" : " copied"}`} {...stylex.props(ui.btn, ui.btnSecondary, s.splitMain)}>
+              <ClientLogo actorId={app.id} size={15} />
               Open in {app.label}
             </button>
-          ))}
-          <CopyButton text={prompt} label="Copy prompt" />
+            <Menu>
+              <MenuTrigger aria-label="Other ways to send the prompt" title="Other apps, or copy the prompt" {...stylex.props(ui.btn, ui.btnSecondary, s.splitMore)}>
+                <ChevronDown size={14} aria-hidden />
+              </MenuTrigger>
+              <MenuPopup align="start">
+                {APPS.map((a) => (
+                  <MenuItem key={a.id} onClick={() => open(a)}>
+                    <ClientLogo actorId={a.id} size={14} />
+                    <span style={{ flex: 1 }}>Open in {a.label}</span>
+                    {a.id === app.id ? <Check size={13} aria-hidden /> : null}
+                  </MenuItem>
+                ))}
+                <MenuSeparator />
+                <MenuItem onClick={() => void copyOnly()}>
+                  <Copy size={14} aria-hidden />
+                  Copy prompt for another app
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </div>
           <button type="button" aria-expanded={showPrompt} onClick={() => setShowPrompt((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-            {showPrompt ? "Hide prompt" : "Read it first"}
-            <ChevronDown size={13} aria-hidden style={{ transform: showPrompt ? "rotate(180deg)" : "none" }} />
+            {showPrompt ? "Hide the prompt" : "Read the prompt"}
           </button>
         </div>
-        {opened ? (
+        {opened || copied ? (
           <p {...stylex.props(s.stepText)} role="status">
-            {opened === "ChatGPT" ? "ChatGPT opened with the prompt in its box. Press send there." : `${opened} opened and the prompt is copied. Paste it into a new chat and send.`} Use the account that remembers you.
+            {copied
+              ? "Copied. Paste it into a new chat in the app that remembers you, and send."
+              : opened === "ChatGPT"
+                ? "ChatGPT opened with the prompt in its box. Press send there."
+                : `${opened} opened and the prompt is copied. Paste it into a new chat and send.`}
           </p>
-        ) : (
-          <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
-            Any assistant works: the prompt is copied too.
-          </p>
-        )}
+        ) : null}
         {showPrompt ? <pre {...stylex.props(s.prompt)}>{prompt}</pre> : null}
       </div>
     </div>
@@ -326,6 +353,22 @@ function PasteReport({ result }: { result: ImportPasteResult }) {
   );
 }
 
+interface ReviewGroup {
+  key: string;
+  label: string;
+  items: ImportEntryView[];
+}
+
+// Grouped the way the Memory page files entries, so a student reads one subject at a time.
+function groupKey(e: ImportEntryView, target: Target): { key: string; label: string; rank: number } {
+  if (target === "instructions") return { key: "instructions", label: "Instructions", rank: 0 };
+  if (target === "user") return { key: "user", label: "You", rank: 1 };
+  if (target === "corrections") return { key: "rules", label: "Rules", rank: 2 };
+  if (e.kind === "staff") return { key: "staff", label: "Teaching staff", rank: 4 };
+  if (e.course) return { key: `unit:${e.course}`, label: e.course, rank: 3 };
+  return { key: "notes", label: "Notes", rank: 5 };
+}
+
 function ReviewRow({
   entry,
   ticked,
@@ -345,34 +388,49 @@ function ReviewRow({
   const content = edit.content ?? entry.content;
   const target = edit.target ?? entry.target;
   const warns = entry.issues.filter((i) => i.level === "warn");
-  const infos = entry.issues.filter((i) => i.level === "info");
   const id = `imp-${entry.id}`;
-  const meta = [entry.course, entry.date ? `said ${entry.date}` : null, entry.expires ? `until ${entry.expires}` : null].filter(Boolean).join(" · ");
+  const when = [entry.date ? `Said ${entry.date}` : null, entry.expires ? `until ${entry.expires}` : null].filter(Boolean).join(", ");
   return (
     <li {...stylex.props(s.item)}>
       <input id={id} type="checkbox" checked={ticked} onChange={(e) => onTick(e.target.checked)} aria-label={`Keep: ${content}`} {...stylex.props(s.check)} />
       <div {...stylex.props(s.itemBody)}>
         {editing ? (
-          <textarea
-            autoFocus
-            value={content}
-            onChange={(e) => onEdit({ ...edit, content: e.target.value })}
-            onBlur={() => setEditing(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                setEditing(false);
-              }
-              if (e.key === "Escape") {
-                onEdit({ ...edit, content: undefined });
-                setEditing(false);
-              }
-            }}
-            aria-label="Edit before keeping"
-            {...stylex.props(ui.textarea, s.editBox)}
-          />
+          <div {...stylex.props(s.editor)}>
+            <textarea
+              autoFocus
+              value={content}
+              onChange={(e) => onEdit({ ...edit, content: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && target !== "instructions") {
+                  e.preventDefault();
+                  setEditing(false);
+                }
+                if (e.key === "Escape") {
+                  onEdit({});
+                  setEditing(false);
+                }
+              }}
+              aria-label="Edit before keeping"
+              {...stylex.props(ui.textarea, s.editBox)}
+            />
+            <div {...stylex.props(s.row)}>
+              <label {...stylex.props(s.goes)}>
+                <span>Goes to</span>
+                <select value={target} onChange={(e) => onEdit({ ...edit, target: e.target.value as Target })} {...stylex.props(s.select)}>
+                  {TARGETS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" onClick={() => setEditing(false)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm, s.done)}>
+                Done
+              </button>
+            </div>
+          </div>
         ) : (
-          <label htmlFor={id} {...stylex.props(s.itemText, !ticked && s.itemOff)}>
+          <label htmlFor={id} title={when || undefined} {...stylex.props(s.itemText, target === "instructions" && s.itemBlock, !ticked && s.itemOff)}>
             {content}
           </label>
         )}
@@ -382,23 +440,9 @@ function ReviewRow({
           </p>
         ))}
         {failed ? <p {...stylex.props(s.issue, s.issueDanger)}>{failed}</p> : null}
-        <div {...stylex.props(s.itemMeta)}>
-          <label {...stylex.props(s.goes)}>
-            <span>Goes to</span>
-            <select value={target} onChange={(e) => onEdit({ ...edit, target: e.target.value as Target })} {...stylex.props(s.select)}>
-              {TARGETS.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {meta ? <span>{meta}</span> : null}
-          {infos.length ? <span title={infos.map((i) => i.message).join(" ")}>{infos[0]!.message}</span> : null}
-        </div>
       </div>
       {!editing ? (
-        <button type="button" onClick={() => setEditing(true)} title="Edit before keeping" aria-label="Edit before keeping" {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}>
+        <button type="button" onClick={() => setEditing(true)} title="Edit, or move it elsewhere" aria-label="Edit before keeping" {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon, s.pencil)}>
           <Pencil size={13} aria-hidden />
         </button>
       ) : null}
@@ -406,7 +450,60 @@ function ReviewRow({
   );
 }
 
-/** Step 3: the student goes through what was staged, ticks what is true, and keeps it in one go. */
+function GroupRow({
+  group,
+  open,
+  onToggle,
+  isTicked,
+  setMany,
+  children,
+}: {
+  group: ReviewGroup;
+  open: boolean;
+  onToggle: () => void;
+  isTicked: (e: ImportEntryView) => boolean;
+  setMany: (ids: string[], v: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const on = group.items.filter(isTicked).length;
+  const toCheck = group.items.filter((e) => !isTicked(e) && e.issues.some((i) => i.level === "warn")).length;
+  const all = on === group.items.length;
+  const boxRef = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (boxRef.current) boxRef.current.indeterminate = on > 0 && !all;
+  }, [on, all]);
+  const panelId = `imp-group-${group.key}`;
+  return (
+    <li {...stylex.props(s.group)}>
+      <div {...stylex.props(s.groupHead)}>
+        <input
+          ref={boxRef}
+          type="checkbox"
+          checked={all}
+          onChange={() => setMany(group.items.map((e) => e.id), !all)}
+          aria-label={`Keep everything in ${group.label}`}
+          {...stylex.props(s.check)}
+        />
+        <button type="button" aria-expanded={open} aria-controls={panelId} onClick={onToggle} {...stylex.props(s.groupToggle)}>
+          <span {...stylex.props(s.groupName)}>{group.label}</span>
+          <span {...stylex.props(s.groupSummary)}>{open ? "" : group.items[0]!.content}</span>
+          <span {...stylex.props(s.groupCount)}>
+            {toCheck ? <span {...stylex.props(s.toCheck)}>{toCheck} to check · </span> : null}
+            {on === group.items.length ? `${on}` : `${on} of ${group.items.length}`}
+          </span>
+          <ChevronDown size={15} aria-hidden {...stylex.props(s.chevron, open && s.chevronOpen)} />
+        </button>
+      </div>
+      {open ? (
+        <ul id={panelId} {...stylex.props(s.list)}>
+          {children}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** Step 3: the student goes through what was staged, one subject at a time, and keeps it in one go. */
 export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; onDone: (pending: ImportEntryView[]) => void }) {
   const { data, pushToast, refreshBootstrap } = usePanel();
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
@@ -418,14 +515,23 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
   const keep = pending.filter(isTicked);
   const skip = pending.filter((e) => !isTicked(e));
   const sources = [...new Set(pending.map((e) => e.source))];
-  const flagged = pending.filter((e) => e.issues.some((i) => i.level === "warn")).length;
 
   const groups = useMemo(() => {
-    const order: Target[] = ["user", "corrections", "notes"];
-    return order
-      .map((t) => ({ target: t, items: pending.filter((e) => (edits[e.id]?.target ?? e.target) === t) }))
-      .filter((g) => g.items.length);
+    const map = new Map<string, ReviewGroup & { rank: number }>();
+    for (const e of pending) {
+      const g = groupKey(e, edits[e.id]?.target ?? e.target);
+      const hit = map.get(g.key) ?? { ...g, items: [] };
+      hit.items.push(e);
+      map.set(g.key, hit);
+    }
+    return [...map.values()].sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
   }, [pending, edits]);
+
+  // Open what needs a look; a group whose entries all passed stays one line until asked.
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(groups.map((g) => [g.key, groups.length <= 2 || g.items.some((e) => !e.selected) || g.key === "instructions"])),
+  );
+  const flagged = pending.filter((e) => !e.selected).length;
 
   const decide = async () => {
     if (busy) return;
@@ -447,15 +553,17 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
         left = body.pending ?? left;
       }
       const kept = outcomes.filter((o) => o.ok && keep.some((e) => e.id === o.id)).length;
-      const moved = outcomes.filter((o) => o.movedTo).length;
+      const moved = outcomes.filter((o) => o.movedTo === "notes").length;
+      const own = outcomes.some((o) => o.movedTo === "instructions");
       const bad = outcomes.filter((o) => !o.ok);
       setFailed(Object.fromEntries(bad.map((o) => [o.id, o.error ?? "Couldn't keep this one."])));
       pushToast(
         bad.length
           ? `Kept ${kept}. ${bad.length} couldn't be kept; they are still here.`
-          : `Kept ${kept} in memory${moved ? `, ${moved} in Notes because that part was full` : ""}.`,
+          : `Kept ${kept}${moved ? `, ${moved} in Notes because that part was full` : ""}${own ? ". Your instructions are updated" : ""}.`,
         bad.length ? { tone: "error" } : undefined,
       );
+      if (own) window.dispatchEvent(new Event("unicorn:instructions"));
       onDone(left);
       void refreshBootstrap();
     } catch (err) {
@@ -465,33 +573,27 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
     }
   };
 
-  const allOn = keep.length === pending.length;
   return (
     <section aria-label="Check before it is saved" {...stylex.props(ui.card, s.card)}>
-      <div {...stylex.props(ui.cardHeadRow)}>
-        <div>
-          <h2 {...stylex.props(ui.cardTitle)}>
-            Check what {sources.length === 1 ? sources[0] : "your AI"} knows about you
-          </h2>
-          <p {...stylex.props(ui.cardSub)}>
-            {pending.length} entr{pending.length === 1 ? "y" : "ies"}
-            {flagged ? `, ${flagged} unticked for a closer look` : ""}. Untick what is wrong, edit what is nearly right.
-          </p>
-        </div>
-        <button type="button" onClick={() => setTicked(Object.fromEntries(pending.map((e) => [e.id, !allOn])))} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-          {allOn ? "Untick all" : "Tick all"}
-        </button>
+      <div {...stylex.props(ui.cardHead)}>
+        <h2 {...stylex.props(ui.cardTitle)}>Check what {sources.length === 1 ? sources[0] : "your AI"} knows about you</h2>
+        <p {...stylex.props(ui.cardSub)}>
+          {pending.length} entr{pending.length === 1 ? "y" : "ies"} in {groups.length} group{groups.length === 1 ? "" : "s"}.{" "}
+          {flagged ? `${flagged} need${flagged === 1 ? "s" : ""} a look and ${flagged === 1 ? "is" : "are"} left unticked. ` : ""}
+          Untick what is wrong; the pencil edits or moves an entry.
+        </p>
       </div>
       <div {...stylex.props(ui.cardBody)}>
-        {groups.map((g) => (
-          <div key={g.target} {...stylex.props(s.group)}>
-            <h3 {...stylex.props(s.groupTitle)}>
-              {TARGETS.find((t) => t.value === g.target)!.label}
-              <span {...stylex.props(s.groupHint)}>
-                {g.target === "user" ? "Who you are and how you work" : g.target === "corrections" ? "Things your agent must always or never do" : "Units, projects and follow-ups"}
-              </span>
-            </h3>
-            <ul {...stylex.props(s.list)}>
+        <ul {...stylex.props(s.groups)}>
+          {groups.map((g) => (
+            <GroupRow
+              key={g.key}
+              group={g}
+              open={open[g.key] ?? false}
+              onToggle={() => setOpen((m) => ({ ...m, [g.key]: !(m[g.key] ?? false) }))}
+              isTicked={isTicked}
+              setMany={(ids, v) => setTicked((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, v])) }))}
+            >
               {g.items.map((e) => (
                 <ReviewRow
                   key={e.id}
@@ -503,14 +605,14 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
                   failed={failed[e.id] ?? null}
                 />
               ))}
-            </ul>
-          </div>
-        ))}
+            </GroupRow>
+          ))}
+        </ul>
         <div {...stylex.props(s.actions)}>
           <button type="button" disabled={busy} onClick={() => void decide()} {...stylex.props(ui.btn)}>
             {busy ? "Saving…" : keep.length === 0 ? `Skip all ${skip.length}` : skip.length ? `Keep ${keep.length}, skip ${skip.length}` : `Keep all ${keep.length}`}
           </button>
-          <span {...stylex.props(ui.muted, ui.small)}>Kept entries show up in Changes, where you can undo each one.</span>
+          <span {...stylex.props(ui.muted, ui.small)}>You can undo each one later under Changes.</span>
         </div>
       </div>
     </section>
@@ -614,6 +716,23 @@ const s = stylex.create({
     color: colors.fg2,
     textWrap: "pretty",
   },
+  split: {
+    display: "inline-flex",
+    alignItems: "stretch",
+    gap: 1,
+  },
+  splitMain: {
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  splitMore: {
+    width: 32,
+    paddingLeft: 0,
+    paddingRight: 0,
+    justifyContent: "center",
+    borderTopLeftRadius: 0,
+    borderBottomLeftRadius: 0,
+  },
   row: {
     display: "flex",
     alignItems: "center",
@@ -700,43 +819,89 @@ const s = stylex.create({
   close: {
     marginLeft: "auto",
   },
-  group: {
-    paddingTop: 6,
-    paddingBottom: 10,
-  },
-  groupTitle: {
-    display: "flex",
-    alignItems: "baseline",
-    gap: 8,
+  groups: {
+    listStyle: "none",
     margin: 0,
-    paddingBottom: 4,
-    fontSize: 13,
-    fontWeight: 500,
-    color: colors.fg,
+    marginInline: -8,
+    padding: 0,
   },
-  groupHint: {
-    fontSize: 12,
-    fontWeight: 400,
+  group: {
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+    ":first-child": { borderTopWidth: 0 },
+  },
+  groupHead: {
+    display: "grid",
+    gridTemplateColumns: "16px minmax(0, 1fr)",
+    columnGap: 12,
+    alignItems: "center",
+    paddingInline: 8,
+  },
+  groupToggle: {
+    display: "grid",
+    gridTemplateColumns: "minmax(96px, 160px) minmax(0, 1fr) auto 16px",
+    columnGap: 16,
+    alignItems: "center",
+    minHeight: 48,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: colors.fg,
+    textAlign: "left",
+    cursor: "pointer",
+    fontFamily: fonts.sans,
+  },
+  groupName: {
+    fontSize: 14,
+    fontWeight: 500,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  groupSummary: {
+    fontSize: 14,
     color: colors.muted,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  groupCount: {
+    fontSize: 13,
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+  },
+  toCheck: {
+    color: colors.warningText,
+  },
+  chevron: {
+    color: colors.muted,
+    transitionProperty: "transform",
+    transitionDuration: "160ms",
+  },
+  chevronOpen: {
+    transform: "rotate(180deg)",
   },
   list: {
     listStyle: "none",
     margin: 0,
-    padding: 0,
+    paddingTop: 0,
+    paddingBottom: 10,
+    paddingLeft: 36,
+    paddingRight: 8,
   },
   item: {
     display: "grid",
-    gridTemplateColumns: "18px minmax(0, 1fr) auto",
-    columnGap: 10,
+    gridTemplateColumns: "16px minmax(0, 1fr) 28px",
+    columnGap: 12,
     alignItems: "start",
-    paddingBlock: 10,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: colors.separator,
+    paddingBlock: 7,
   },
   check: {
     width: 16,
     height: 16,
+    margin: 0,
     marginTop: 2,
     accentColor: colors.fg,
     cursor: "pointer",
@@ -745,7 +910,7 @@ const s = stylex.create({
     minWidth: 0,
     display: "flex",
     flexDirection: "column",
-    gap: 3,
+    gap: 4,
   },
   itemText: {
     fontSize: 14,
@@ -755,49 +920,55 @@ const s = stylex.create({
     overflowWrap: "anywhere",
     textWrap: "pretty",
   },
+  itemBlock: {
+    whiteSpace: "pre-wrap",
+  },
   itemOff: {
     color: colors.muted,
   },
+  pencil: {
+    marginTop: -4,
+  },
+  editor: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+  },
   editBox: {
-    minHeight: 60,
+    minHeight: 64,
     fontSize: 14,
+  },
+  done: {
+    marginLeft: "auto",
   },
   issue: {
     margin: 0,
     fontSize: 13,
-    lineHeight: 1.5,
+    lineHeight: 1.45,
     color: colors.warningText,
   },
   issueDanger: {
     color: colors.dangerText,
   },
-  itemMeta: {
-    display: "flex",
-    alignItems: "center",
-    flexWrap: "wrap",
-    columnGap: 10,
-    rowGap: 2,
-    fontSize: 12,
-    lineHeight: 1.5,
-    color: colors.muted,
-  },
   goes: {
     display: "inline-flex",
     alignItems: "center",
-    gap: 4,
+    gap: 6,
+    fontSize: 13,
+    color: colors.fg2,
   },
   select: {
-    height: 22,
-    paddingLeft: 4,
-    paddingRight: 2,
+    height: 26,
+    paddingLeft: 6,
+    paddingRight: 4,
     borderWidth: 0,
-    borderRadius: radii.xs,
+    borderRadius: radii.sm,
     backgroundColor: {
       default: colors.control,
       ":hover": colors.controlHover,
     },
     color: colors.fg,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: 500,
     cursor: "pointer",
   },

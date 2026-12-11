@@ -79,6 +79,7 @@ import { blockedPreview, IMPORT_KINDS, IMPORT_MAX_ENTRIES, IMPORT_QUESTIONS, IMP
 import { loadTermCourses } from "../term";
 import { studentDeadlines } from "../deadline-marks";
 import { SOUL } from "../soul.generated";
+import { INSTRUCTIONS_MAX, instructionsSection, readInstructions } from "../agent-instructions";
 import { PLAYBOOK_NAMES } from "./door-contracts";
 
 const READ_ONLY = { destructiveHint: false, readOnlyHint: true } as const;
@@ -128,13 +129,16 @@ export function buildInstructions(
   views: MemoryView[],
   now: Date,
   rejections: Rejection[] = [],
-  options: { focus?: string[]; timeZone?: string; unreadBriefs?: number; lastPanelEditAt?: string | null } = {},
+  options: { focus?: string[]; timeZone?: string; unreadBriefs?: number; lastPanelEditAt?: string | null; userInstructions?: string } = {},
 ): string {
   const timeZone = options.timeZone ?? "UTC";
   const lastEdit = lastMemoryEdit(views, options.lastPanelEditAt);
+  // The student's own instructions (ADR-0061) follow unicorn's rules and come before memory.
+  const own = instructionsSection(options.userInstructions ?? "");
   return [
     sessionHeader(now, timeZone),
     SOUL,
+    ...(own ? ["---", own] : []),
     "---",
     memorySnapshotSection(views, now, timeZone, rejections, options.focus ?? [], lastEdit),
     sessionTail(now, timeZone, options.unreadBriefs),
@@ -632,13 +636,14 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       staleOnly: z.boolean().optional().default(false).describe("Only return entries marked MAY BE STALE."),
       expiredOnly: z.boolean().optional().default(false).describe("Only return entries past their expiry date."),
       summaryOnly: z.boolean().optional().default(false).describe("Return counts and stale/expired summaries instead of every entry."),
-      snapshot: z.boolean().optional().default(false).describe("Return the session-start snapshot (the same text as the end of the server instructions), for a client that cut the instructions short."),
+      snapshot: z.boolean().optional().default(false).describe("Return the session-start snapshot (the user's own instructions and memory, the same text as the end of the server instructions), for a client that cut the instructions short."),
     },
     async execute({ target, course, staleOnly, expiredOnly, summaryOnly, snapshot }, { deps, now }) {
       const currentNow = now();
       if (snapshot) {
-        const [views, feedback, focus, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), focusCourses(deps.repo, currentNow), timezoneOf(deps)]);
-        return toolResult({ memory: views, undoneByUser: feedback.rejections }, [`Now: ${formatLocalNow(currentNow, tz)}.`, memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus, lastMemoryEdit(views, feedback.lastPanelEditAt))].join("\n\n"));
+        const [views, feedback, focus, tz, own] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), focusCourses(deps.repo, currentNow), timezoneOf(deps), readInstructions(deps.db)]);
+        const ownSection = instructionsSection(own.text);
+        return toolResult({ memory: views, undoneByUser: feedback.rejections, ...(own.text ? { instructions: own.text } : {}) }, [`Now: ${formatLocalNow(currentNow, tz)}.`, ...(ownSection ? [ownSection] : []), memorySnapshotSection(views, currentNow, tz, feedback.rejections, focus, lastMemoryEdit(views, feedback.lastPanelEditAt))].join("\n\n"));
       }
       const [allViews, live, tz] = await Promise.all([readAllMemory(deps.memory), readMemoryFeedback(deps.activity), timezoneOf(deps)]);
       const courseUpper = course?.trim().toUpperCase() || null;
@@ -776,7 +781,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         .array(
           z.object({
             kind: z.enum(IMPORT_KINDS).describe("profile, goal, preference (go to USER PROFILE); rule (CORRECTIONS: something they told you to always or never do, in their words); course, staff (who teaches a unit and how to reach them: name, role, work email, consultation), project, followup (NOTES)."),
-            text: z.string().trim().min(1).max(IMPORT_TEXT_MAX).describe("One fact as one short sentence about the user, without their name."),
+            text: z.string().trim().min(1).max(INSTRUCTIONS_MAX).describe(`One fact as one short sentence about the user, without their name (at most ${IMPORT_TEXT_MAX} characters). For kind instructions: the user's custom instructions word for word.`),
             course: z.string().trim().max(24).nullable().optional().describe("Unit code the fact is about, e.g. FIT2004."),
             date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("When they said it or it was last true."),
             expires: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD after which it no longer holds."),
@@ -1232,12 +1237,13 @@ export async function handleDoorStatelessRequest(
     }
     const requestedVersion = parsedInit.data.params.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOL_SET.has(requestedVersion) ? requestedVersion : LATEST_PROTOCOL_VERSION;
-    const [memoryViews, feedback, unreadBriefs, focus, tz] = await Promise.all([
+    const [memoryViews, feedback, unreadBriefs, focus, tz, own] = await Promise.all([
       ctx.getMemoryViews(),
       ctx.getFeedback(),
       deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
       focusCourses(deps.repo, ctx.now()),
       timezoneOf(deps),
+      readInstructions(deps.db),
     ]);
     return jsonRpcResultResponse(id, {
       protocolVersion,
@@ -1247,7 +1253,7 @@ export async function handleDoorStatelessRequest(
         resources: { listChanged: true },
       },
       serverInfo: { name: "unicorn-door", version: "0.4.0" },
-      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt }),
+      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, userInstructions: own.text }),
     });
   }
 
@@ -1417,16 +1423,17 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   const needsInstructions = !deps.rpcMethod || deps.rpcMethod === "initialize";
   let server: McpServer;
   if (needsInstructions) {
-    const [memoryViews, feedback, unreadBriefs, focus, tz] = await Promise.all([
+    const [memoryViews, feedback, unreadBriefs, focus, tz, own] = await Promise.all([
       ctx.getMemoryViews(),
       ctx.getFeedback(),
       deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
       focusCourses(deps.repo, ctx.now()),
       timezoneOf(deps),
+      readInstructions(deps.db),
     ]);
     server = new McpServer(
       { name: "unicorn-door", version: "0.4.0" },
-      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt }) },
+      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, userInstructions: own.text }) },
     );
   } else {
     server = new McpServer({ name: "unicorn-door", version: "0.4.0" });

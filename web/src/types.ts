@@ -155,6 +155,7 @@ export interface MemoryItemView {
   tags?: string[];
   /** In the snapshot agents read when a session starts; false means only memory search finds it. */
   inSnapshot?: boolean;
+  updatedAt?: string | null;
 }
 
 export interface MemoryStoreView {
@@ -428,7 +429,7 @@ export interface SerializedSuggestion {
 /** One entry from an onboarding import, waiting for the student to keep or skip it (ADR-0061). */
 export interface ImportEntryView {
   id: string;
-  target: "user" | "notes" | "corrections";
+  target: "user" | "notes" | "corrections" | "instructions";
   content: string;
   source: string;
   batch: string;
@@ -463,4 +464,9 @@ export interface ImportPasteResult {
   blocked: Array<{ text: string; issues: Array<{ code: string; message: string }> }>;
   repairPrompt: string | null;
   pending: ImportEntryView[];
+}
+
+export interface InstructionsView {
+  text: string;
+  updatedAt: string | null;
 }

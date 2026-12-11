@@ -8,14 +8,13 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { Suggestions } from "@/components/Suggestions";
 import { MemoryImport } from "@/components/MemoryImport";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
-import type { MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
+import type { InstructionsView, MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 1080px)";
 
@@ -115,38 +114,130 @@ const s = stylex.create({
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
   },
-  topicBar: {
-    overflowX: "auto",
+  topicsCard: {
+    paddingTop: 6,
   },
-  addTop: {
-    marginTop: 12,
-  },
-  topic: {
-    paddingTop: 28,
-  },
-  unitGroup: {
-    paddingTop: 14,
-  },
-  unitHead: {
+  sectionLabel: {
     display: "flex",
     alignItems: "baseline",
     gap: 10,
-    paddingBottom: 2,
+    margin: 0,
+    paddingTop: 22,
+    paddingBottom: 8,
+    fontSize: 15,
+    fontWeight: 600,
+    letterSpacing: "-0.02em",
+    color: colors.fg,
   },
-  unitCode: {
-    fontFamily: fonts.mono,
+  sectionNote: {
     fontSize: 12,
-    fontWeight: 500,
-    color: { default: colors.fg, ":hover": colors.brand },
-    textDecorationLine: "none",
-  },
-  unitName: {
-    fontSize: 12,
+    fontWeight: 400,
+    letterSpacing: "normal",
     color: colors.muted,
-    minWidth: 0,
+  },
+  topicRow: {
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: colors.separator,
+  },
+  topicBtn: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "minmax(120px, 200px) minmax(0, 1fr) auto 16px",
+      "@media (max-width: 640px)": "minmax(0, 1fr) auto 16px",
+    },
+    columnGap: 20,
+    alignItems: "center",
+    width: "calc(100% + 20px)",
+    minHeight: 52,
+    marginInline: -10,
+    paddingInline: 10,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: { default: "transparent", ":hover": colors.surface2 },
+    color: colors.fg,
+    fontFamily: fonts.sans,
+    textAlign: "left",
+    cursor: "pointer",
+    transitionProperty: "background-color",
+    transitionDuration: "120ms",
+  },
+  topicBtnOpen: {},
+  topicName: {
+    fontSize: 14,
+    fontWeight: 500,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  topicSummary: {
+    display: { default: "block", "@media (max-width: 640px)": "none" },
+    fontSize: 14,
+    color: colors.fg2,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  topicSummaryEmpty: {
+    color: colors.muted,
+  },
+  topicMeta: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 10,
+    fontSize: 13,
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+  },
+  topicCheck: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    color: colors.warningText,
+  },
+  topicChevron: {
+    color: colors.muted,
+    transitionProperty: "transform",
+    transitionDuration: "160ms",
+  },
+  topicChevronOpen: {
+    transform: "rotate(180deg)",
+  },
+  topicBody: {
+    paddingBottom: 14,
+  },
+  topicFoot: {
+    display: "flex",
+    alignItems: "flex-end",
+    gap: 8,
+  },
+  addInTopic: {
+    flex: 1,
+    marginTop: 8,
+    paddingTop: 10,
+  },
+  instrForm: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    paddingTop: 2,
+  },
+  instrHint: {
+    margin: 0,
+    fontSize: 13,
+    lineHeight: 1.5,
+    color: colors.fg2,
+  },
+  instrBox: {
+    fontSize: 14,
+    lineHeight: 1.55,
+  },
+  instrBar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
   },
   unitEmpty: {
     margin: 0,
@@ -154,45 +245,6 @@ const s = stylex.create({
     paddingBottom: 6,
     fontSize: 13,
     color: colors.faint,
-  },
-  topicHead: {
-    display: "flex",
-    alignItems: "baseline",
-    gap: 8,
-    paddingBottom: 8,
-    marginBottom: 2,
-    minWidth: 0,
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
-  },
-  topicTitle: {
-    margin: 0,
-    fontSize: 13,
-    fontWeight: 500,
-    color: colors.fg,
-    flexShrink: 0,
-  },
-  topicCount: {
-    fontSize: 12,
-    color: colors.faint,
-    fontVariantNumeric: "tabular-nums",
-    flexShrink: 0,
-  },
-  topicHint: {
-    fontSize: 12,
-    color: colors.muted,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    minWidth: 0,
-  },
-  topicWhen: {
-    marginLeft: "auto",
-    fontSize: 12,
-    color: colors.faint,
-    fontVariantNumeric: "tabular-nums",
-    flexShrink: 0,
   },
   topicEmpty: {
     display: "flex",
@@ -551,24 +603,11 @@ interface LinkState {
 const LinkContext = React.createContext<LinkState>({ key: null, ids: [], from: null, set: () => undefined, changes: [], reveal: () => undefined });
 
 // Memory is atomic: one fact per entry. The panel files entries by what a student would look
-// for, not by store: You (the profile), Rules (standing instructions), Units (everything tied to
-// one unit, under that unit) and Notes (the rest). The stores stay as they are underneath.
+// for, the way Claude's memory page does: one line per subject with what it holds, opened in place
+// to show its entries. You (instructions, profile, rules), each unit, the teaching staff, and the
+// rest. The stores stay as they are underneath.
 type Topic = MemoryStoreView["target"];
-type TopicId = "you" | "rules" | "units" | "notes";
-const TOPICS: Array<{ id: TopicId; label: string; hint: string }> = [
-  { id: "you", label: "You", hint: "Who you are, your goals, how you like to work." },
-  { id: "rules", label: "Rules", hint: "Standing instructions your agent always follows." },
-  { id: "units", label: "Units", hint: "What your agent knows about each unit." },
-  { id: "notes", label: "Notes", hint: "Follow-ups and decisions not tied to one unit." },
-];
 const TOPIC_LABEL: Record<Topic, string> = { user: "You", corrections: "Rules", notes: "Notes", term: "Units" };
-
-const EMPTY: Record<TopicId, [string, string]> = {
-  you: ["Nothing yet. Your agent writes this as it gets to know you.", "Get to know me."],
-  rules: ["No rules yet. Tell your agent when it gets something wrong.", "Remember that I never want reminders on Sundays."],
-  units: ["Filled after the first sync.", ""],
-  notes: ["No follow-ups or decisions yet.", "What should you keep track of for me this week?"],
-};
 
 interface UnitGroup {
   code: string;
@@ -580,6 +619,174 @@ interface UnitGroup {
 function parseTermLine(text: string): { code: string; name: string } | null {
   const m = text.match(/^([A-Z]{2,5}\d{3,5}[A-Z]?)\s+[—-]\s+(.+?)(?:\s+\([^)]*\))?$/);
   return m ? { code: m[1]!, name: m[2]! } : null;
+}
+
+const isStaff = (item: MemoryItemView) => (item.tags ?? []).some((t) => t.toLowerCase() === "teaching staff");
+
+function shortDay(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function latest(items: MemoryItemView[]): string | null {
+  return items.map((i) => i.updatedAt ?? null).filter((x): x is string => Boolean(x)).sort().at(-1) ?? null;
+}
+
+const INSTRUCTIONS_MAX = 3000;
+
+/** The student's own instructions: one block, read word for word at the start of every chat. */
+function InstructionsTopic({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { data, pushToast } = usePanel();
+  const [saved, setSaved] = useState<InstructionsView | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = React.useCallback(() => {
+    fetch("/panel/api/instructions", { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ instructions: InstructionsView }>) : null))
+      .then((json) => {
+        if (!json) return;
+        setSaved(json.instructions);
+        setDraft(json.instructions.text);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+    window.addEventListener("unicorn:instructions", load);
+    return () => window.removeEventListener("unicorn:instructions", load);
+  }, [load]);
+  const text = saved?.text ?? "";
+  const dirty = draft.trim() !== text;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/panel/memory/instructions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+        body: new URLSearchParams({ csrf: data?.meta.csrf ?? "", text: draft }).toString(),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string; message?: string; instructions?: InstructionsView };
+      if (!json.ok || !json.instructions) throw new Error(json.error ?? "Couldn't save your instructions.");
+      setSaved(json.instructions);
+      setDraft(json.instructions.text);
+      pushToast(json.message ?? "Saved.");
+    } catch (err) {
+      pushToast(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't save your instructions.", { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <TopicShell
+      id="instructions"
+      name="Instructions"
+      summary={text ? text.split("\n")[0]! : null}
+      empty="How every agent should work with you, in your words"
+      meta={text ? `Updated ${shortDay(saved?.updatedAt) ?? ""}` : null}
+      open={open}
+      onToggle={onToggle}
+    >
+      <form onSubmit={(e) => void save(e)} {...stylex.props(s.instrForm)}>
+        <p {...stylex.props(s.instrHint)}>Every agent reads these word for word at the start of every chat, before what it remembers about you. Write them like custom instructions in ChatGPT or Claude.</p>
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={INSTRUCTIONS_MAX}
+          rows={Math.min(14, Math.max(5, draft.split("\n").length + 1))}
+          placeholder={"Reply in the language I write in.\nKeep answers short; give me a checklist when I plan.\nQuiz me before you explain a topic."}
+          aria-label="Your instructions for every agent"
+          {...stylex.props(ui.textarea, s.instrBox)}
+        />
+        <div {...stylex.props(s.instrBar)}>
+          <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
+            {draft.length.toLocaleString()} / {INSTRUCTIONS_MAX.toLocaleString()}
+          </span>
+          {dirty ? (
+            <button type="button" onClick={() => setDraft(text)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Discard
+            </button>
+          ) : null}
+          <button type="submit" disabled={busy || !dirty} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+            {busy ? "Saving…" : dirty ? "Save" : "Saved"}
+          </button>
+        </div>
+      </form>
+    </TopicShell>
+  );
+}
+
+/** One subject: a line with what it holds, opened in place. */
+function TopicShell({
+  id,
+  name,
+  summary,
+  empty,
+  meta,
+  toCheck = 0,
+  open,
+  onToggle,
+  children,
+}: {
+  id: string;
+  name: React.ReactNode;
+  summary: string | null;
+  empty: string;
+  meta: string | null;
+  toCheck?: number;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const panelId = `topic-${id.replace(/[^a-z0-9-]/gi, "-")}`;
+  return (
+    <div {...stylex.props(s.topicRow)} data-topic={id}>
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={onToggle} {...stylex.props(s.topicBtn, open && s.topicBtnOpen)}>
+        <span {...stylex.props(s.topicName)}>{name}</span>
+        <span {...stylex.props(s.topicSummary, !summary && s.topicSummaryEmpty)}>{summary ?? empty}</span>
+        <span {...stylex.props(s.topicMeta)}>
+          {toCheck ? (
+            <span {...stylex.props(s.topicCheck)}>
+              <AlertTriangle size={12} aria-hidden /> {toCheck} to check
+            </span>
+          ) : null}
+          {meta}
+        </span>
+        <ChevronDown size={15} aria-hidden {...stylex.props(s.topicChevron, open && s.topicChevronOpen)} />
+      </button>
+      {open ? (
+        <div id={panelId} {...stylex.props(s.topicBody)}>
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AddEntry({ placeholder, onAdd, extra }: { placeholder: string; onAdd: (content: string) => Promise<boolean>; extra?: React.ReactNode }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const content = text.trim();
+        if (!content) return;
+        setBusy(true);
+        if (await onAdd(content)) setText("");
+        setBusy(false);
+      }}
+      {...stylex.props(s.addRow, s.addInTopic)}
+    >
+      <input type="text" value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} placeholder={placeholder} aria-label={placeholder} {...stylex.props(ui.input, ui.inputInset)} style={{ flex: 1 }} />
+      <button type="submit" disabled={busy || !text.trim()} {...stylex.props(ui.btn, ui.btnSecondary)}>
+        {busy ? "Adding…" : "Add"}
+      </button>
+      {extra}
+    </form>
+  );
 }
 
 function MemoryTopics({
@@ -594,74 +801,48 @@ function MemoryTopics({
   setEditingId: (id: string | null) => void;
 }) {
   const { mutateMemory } = usePanel();
-  const [topic, setTopic] = useState<"all" | TopicId>("all");
-  const [addTo, setAddTo] = useState<string>("notes");
-  const [newText, setNewText] = useState("");
-  const [savingAdd, setSavingAdd] = useState(false);
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem("unicorn.memory.view");
-    if (saved === "all" || TOPICS.some((t) => t.id === saved)) setTopic(saved as "all" | TopicId);
-  }, []);
-
-  // A search hit or a "to check" jump can name an entry the current topic filters away.
-  useEffect(() => {
-    if (!editingId) return;
-    if (!document.getElementById(editingId)) setTopic("all");
-    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
-  }, [editingId]);
-
   const byTarget = new Map(stores.map((store) => [store.target, store]));
   const items = (t: Topic) => byTarget.get(t)?.items ?? [];
   const term = byTarget.get("term");
   const termLines = items("term").map((item) => parseTermLine(item.text)).filter((x): x is { code: string; name: string } => x !== null);
   const notes = items("notes");
-  const codes = [...new Set([...termLines.map((t) => t.code), ...notes.map((n) => n.course?.toUpperCase()).filter((c): c is string => Boolean(c))])];
+  const staff = notes.filter(isStaff);
+  const unitNotes = notes.filter((n) => !isStaff(n));
+  const codes = [...new Set([...termLines.map((t) => t.code), ...unitNotes.map((n) => n.course?.toUpperCase()).filter((c): c is string => Boolean(c))])];
   const units: UnitGroup[] = codes.map((code) => ({
     code,
     name: termLines.find((t) => t.code === code)?.name ?? null,
-    items: notes.filter((n) => n.course?.toUpperCase() === code),
+    items: unitNotes.filter((n) => n.course?.toUpperCase() === code),
   }));
-  const loose = notes.filter((n) => !n.course);
-  const counts: Record<TopicId, number> = {
-    you: items("user").length,
-    rules: items("corrections").length,
-    units: units.reduce((n, u) => n + u.items.length, 0),
-    notes: loose.length,
-  };
-  const total = counts.you + counts.rules + counts.units + counts.notes;
+  const loose = unitNotes.filter((n) => !n.course);
   const termSummary = items("term").find((item) => !parseTermLine(item.text))?.text.replace(/^\(auto[^)]*\)\s*/, "") ?? null;
 
-  const choose = (next: "all" | TopicId) => {
-    setTopic(next);
-    window.localStorage.setItem("unicorn.memory.view", next);
-    if (next === "you" || next === "rules" || next === "notes") setAddTo(next);
-    if (next === "units" && !addTo.startsWith("unit:") && codes[0]) setAddTo(`unit:${codes[0]}`);
+  // Which topic holds an entry, so a search hit or a "to check" jump opens it.
+  const topicOf = (id: string): string | null => {
+    if (items("user").some((i) => i.id === id)) return "you";
+    if (items("corrections").some((i) => i.id === id)) return "rules";
+    if (staff.some((i) => i.id === id)) return "staff";
+    const unit = units.find((u) => u.items.some((i) => i.id === id));
+    if (unit) return `unit:${unit.code}`;
+    return loose.some((i) => i.id === id) ? "notes" : null;
   };
+  const [open, setOpen] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    for (const store of stores) for (const item of store.items) if (item.stale) {
+      const t = topicOf(item.id);
+      if (t) init[t] = true;
+    }
+    return init;
+  });
+  const toggle = (key: string) => setOpen((m) => ({ ...m, [key]: !m[key] }));
 
-  const destLabel = addTo === "you" ? "You" : addTo === "rules" ? "Rules" : addTo === "notes" ? "Notes" : addTo.slice(5);
-  const onAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const content = newText.trim();
-    if (!content) return;
-    setSavingAdd(true);
-    const ok =
-      addTo === "you"
-        ? await mutateMemory("user", { op: "add", content })
-        : addTo === "rules"
-          ? await mutateMemory("corrections", { op: "add", content })
-          : addTo.startsWith("unit:")
-            ? await mutateMemory("notes", { op: "add", content, course: addTo.slice(5) })
-            : await mutateMemory("notes", { op: "add", content });
-    setSavingAdd(false);
-    if (ok) setNewText("");
-  };
-  const destinations = [
-    ...(topic === "all" || topic === "you" ? ["you"] : []),
-    ...(topic === "all" || topic === "rules" ? ["rules"] : []),
-    ...(topic === "all" || topic === "notes" ? ["notes"] : []),
-    ...(topic === "all" || topic === "units" ? codes.map((c) => `unit:${c}`) : []),
-  ];
+  useEffect(() => {
+    if (!editingId) return;
+    const t = topicOf(editingId);
+    if (t) setOpen((m) => (m[t] ? m : { ...m, [t]: true }));
+    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId]);
 
   const rows = (list: MemoryItemView[], target: Topic, inUnit = false) =>
     list.map((item, idx) => (
@@ -678,105 +859,78 @@ function MemoryTopics({
         onClose={() => setEditingId(null)}
       />
     ));
-  const empty = (id: TopicId) => (
-    <div {...stylex.props(s.topicEmpty)}>
-      <span>{EMPTY[id][0]}</span>
-      {EMPTY[id][1] ? <AskChip line={EMPTY[id][1]} /> : null}
-    </div>
-  );
-  const head = (id: TopicId, extra?: React.ReactNode) => {
-    const t = TOPICS.find((x) => x.id === id)!;
-    return (
-      <header {...stylex.props(s.topicHead)}>
-        <h2 {...stylex.props(s.topicTitle)}>{t.label}</h2>
-        <span {...stylex.props(s.topicCount)}>{counts[id]}</span>
-        <span {...stylex.props(s.topicHint)}>{t.hint}</span>
-        {extra}
-      </header>
-    );
+  const metaOf = (list: MemoryItemView[]) => {
+    if (!list.length) return null;
+    const day = shortDay(latest(list));
+    return `${list.length} entr${list.length === 1 ? "y" : "ies"}${day ? ` · ${day}` : ""}`;
   };
+  const stale = (list: MemoryItemView[]) => list.filter((i) => i.stale).length;
+  const staffUnits = new Set(staff.map((i) => i.course).filter(Boolean)).size;
 
   return (
-    <section aria-label="Memory" {...stylex.props(ui.card)}>
-      <div {...stylex.props(s.topicBar)}>
-        <SegmentedControl
-          layoutKey="memory-topic"
-          value={topic}
-          onChange={choose}
-          ariaLabel="Memory topic"
-          options={[{ value: "all", label: `All ${total}` }, ...TOPICS.map((t) => ({ value: t.id, label: `${t.label} ${counts[t.id]}` }))]}
-        />
-      </div>
+    <section aria-label="Memory" {...stylex.props(ui.card, s.topicsCard)}>
+      <h2 {...stylex.props(s.sectionLabel)}>You</h2>
+      <InstructionsTopic open={Boolean(open.instructions)} onToggle={() => toggle("instructions")} />
+      <TopicShell id="you" name="Profile" summary={items("user")[0]?.text ?? null} empty="Who you are, your goals, how you like to work" meta={metaOf(items("user"))} toCheck={stale(items("user"))} open={Boolean(open.you)} onToggle={() => toggle("you")}>
+        {items("user").length ? rows(items("user"), "user") : <div {...stylex.props(s.topicEmpty)}><span>Your agent writes this as it gets to know you.</span><AskChip line="Get to know me." /></div>}
+        <AddEntry placeholder="Add something about you…" onAdd={(content) => mutateMemory("user", { op: "add", content })} />
+      </TopicShell>
+      <TopicShell id="rules" name="Rules" summary={items("corrections")[0]?.text ?? null} empty="What your agent must always or never do" meta={metaOf(items("corrections"))} toCheck={stale(items("corrections"))} open={Boolean(open.rules)} onToggle={() => toggle("rules")}>
+        {items("corrections").length ? rows(items("corrections"), "corrections") : <div {...stylex.props(s.topicEmpty)}><span>Tell your agent when it gets something wrong.</span><AskChip line="Remember that I never want reminders on Sundays." /></div>}
+        <AddEntry placeholder="Add a rule for your agent…" onAdd={(content) => mutateMemory("corrections", { op: "add", content })} />
+      </TopicShell>
 
-      <form onSubmit={(e) => void onAdd(e)} {...stylex.props(s.addRow, s.addTop)}>
-        <input
-          type="text"
-          value={newText}
-          onChange={(e) => setNewText(e.target.value)}
-          maxLength={1000}
-          placeholder={addTo === "rules" ? "Add a rule for your agent…" : addTo === "you" ? "Add something about you…" : addTo === "notes" ? "Add a follow-up or decision…" : `Add something about ${destLabel}…`}
-          aria-label={`New entry in ${destLabel}`}
-          {...stylex.props(ui.input, ui.inputInset)}
-          style={{ flex: 1 }}
-        />
-        {destinations.length > 1 ? (
-          <Menu>
-            <MenuTrigger aria-label="Where the new entry goes" {...stylex.props(ui.btn, ui.btnGhost)}>
-              {destLabel}
-              <ChevronDown size={13} strokeWidth={1.75} />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {destinations.map((d) => (
-                <MenuItem key={d} onClick={() => setAddTo(d)}>
-                  {d === addTo ? <Check size={14} /> : <span style={{ width: 14 }} />}
-                  {d === "you" ? "You" : d === "rules" ? "Rules" : d === "notes" ? "Notes" : d.slice(5)}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
+      <h2 {...stylex.props(s.sectionLabel)}>
+        Units
+        {termSummary ? (
+          <span {...stylex.props(s.sectionNote)} title={term?.updatedAt ? `Synced ${shortAgo(term.updatedAt, nowMs)} ago` : undefined}>
+            {termSummary}
+          </span>
         ) : null}
-        <button type="submit" disabled={savingAdd || !newText.trim()} {...stylex.props(ui.btn, ui.btnSecondary)}>
-          {savingAdd ? "Adding…" : "Add"}
-        </button>
-      </form>
+      </h2>
+      {units.length === 0 ? <p {...stylex.props(s.unitEmpty)}>Filled after the first sync.</p> : null}
+      {units.map((unit) => (
+        <TopicShell
+          key={unit.code}
+          id={`unit:${unit.code}`}
+          name={unit.code}
+          summary={unit.name ?? unit.items[0]?.text ?? null}
+          empty="Nothing noted yet"
+          meta={metaOf(unit.items) ?? "No entries"}
+          toCheck={stale(unit.items)}
+          open={Boolean(open[`unit:${unit.code}`])}
+          onToggle={() => toggle(`unit:${unit.code}`)}
+        >
+          {unit.items.length ? rows(unit.items, "notes", true) : <p {...stylex.props(s.unitEmpty)}>Nothing noted yet.</p>}
+          <AddEntry
+            placeholder={`Add something about ${unit.code}…`}
+            onAdd={(content) => mutateMemory("notes", { op: "add", content, course: unit.code })}
+            extra={
+              <Link href={`/panel/units/?code=${encodeURIComponent(unit.code)}`} {...stylex.props(ui.btn, ui.btnGhost)}>
+                Open {unit.code}
+              </Link>
+            }
+          />
+        </TopicShell>
+      ))}
+      <TopicShell
+        id="staff"
+        name="Teaching staff"
+        summary={staff.length ? `${staff.length} ${staff.length === 1 ? "person or address" : "people and addresses"}${staffUnits ? ` across ${staffUnits} unit${staffUnits === 1 ? "" : "s"}` : ""}` : null}
+        empty="Who teaches each unit and how to reach them"
+        meta={staff.length ? shortDay(latest(staff)) : null}
+        toCheck={stale(staff)}
+        open={Boolean(open.staff)}
+        onToggle={() => toggle("staff")}
+      >
+        {staff.length ? rows(staff, "notes") : <div {...stylex.props(s.topicEmpty)}><span>Ask your agent, or import from another AI above.</span><AskChip line="Find out who teaches each of my units and how to contact them." /></div>}
+      </TopicShell>
 
-      {topic === "all" || topic === "you" ? (
-        <section aria-label="You" {...stylex.props(s.topic)}>
-          {head("you")}
-          {counts.you ? rows(items("user"), "user") : empty("you")}
-        </section>
-      ) : null}
-      {topic === "all" || topic === "rules" ? (
-        <section aria-label="Rules" {...stylex.props(s.topic)}>
-          {head("rules")}
-          {counts.rules ? rows(items("corrections"), "corrections") : empty("rules")}
-        </section>
-      ) : null}
-      {topic === "all" || topic === "units" ? (
-        <section aria-label="Units" {...stylex.props(s.topic)}>
-          {head("units", termSummary ? <span {...stylex.props(s.topicWhen)} title={term?.updatedAt ? `Synced ${shortAgo(term.updatedAt, nowMs)} ago` : undefined}>{termSummary}</span> : null)}
-          {units.length === 0
-            ? empty("units")
-            : units.map((unit) => (
-                <div key={unit.code} {...stylex.props(s.unitGroup)}>
-                  <div {...stylex.props(s.unitHead)}>
-                    <Link href={`/panel/units/?code=${encodeURIComponent(unit.code)}`} {...stylex.props(s.unitCode)}>
-                      {unit.code}
-                    </Link>
-                    {unit.name ? <span {...stylex.props(s.unitName)}>{unit.name}</span> : null}
-                    <span {...stylex.props(s.topicCount)}>{unit.items.length || ""}</span>
-                  </div>
-                  {unit.items.length ? rows(unit.items, "notes", true) : <p {...stylex.props(s.unitEmpty)}>Nothing noted yet.</p>}
-                </div>
-              ))}
-        </section>
-      ) : null}
-      {topic === "all" || topic === "notes" ? (
-        <section aria-label="Notes" {...stylex.props(s.topic)}>
-          {head("notes")}
-          {counts.notes ? rows(loose, "notes") : empty("notes")}
-        </section>
-      ) : null}
+      <h2 {...stylex.props(s.sectionLabel)}>Notes</h2>
+      <TopicShell id="notes" name="Follow-ups" summary={loose[0]?.text ?? null} empty="Follow-ups and decisions not tied to one unit" meta={metaOf(loose)} toCheck={stale(loose)} open={Boolean(open.notes)} onToggle={() => toggle("notes")}>
+        {loose.length ? rows(loose, "notes") : <div {...stylex.props(s.topicEmpty)}><span>No follow-ups or decisions yet.</span><AskChip line="What should you keep track of for me this week?" /></div>}
+        <AddEntry placeholder="Add a follow-up or decision…" onAdd={(content) => mutateMemory("notes", { op: "add", content })} />
+      </TopicShell>
     </section>
   );
 }

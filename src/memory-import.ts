@@ -22,6 +22,7 @@
 // Worker for any of this (ADR-0034).
 
 import type { ActivityLog } from "./activity";
+import { appendInstructions, InstructionsError, INSTRUCTIONS_MAX } from "./agent-instructions";
 import { MemoryOperationError, type MemoryTarget, readAllMemory, screenEntry } from "./agent-memory";
 import { detectCourse, type MemoryItem, type MemoryStore } from "./memory";
 import {
@@ -45,15 +46,19 @@ export const IMPORT_TEXT_MAX = 400;
 /** Past this an entry still goes in, but reads as several facts that search would rather have apart. */
 export const IMPORT_TEXT_LONG = 300;
 
-export const IMPORT_KINDS = ["profile", "goal", "preference", "rule", "course", "staff", "project", "followup"] as const;
+export const IMPORT_KINDS = ["profile", "goal", "preference", "rule", "instructions", "course", "staff", "project", "followup"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
+/** Where a kept entry goes: a memory store, or the student's own instructions (agent-instructions.ts). */
+export type ImportTarget = Exclude<MemoryTarget, "term"> | "instructions";
+
 /** Which memory store each kind lands in. */
-export const KIND_TARGET: Record<ImportKind, Exclude<MemoryTarget, "term">> = {
+export const KIND_TARGET: Record<ImportKind, ImportTarget> = {
   profile: "user",
   goal: "user",
   preference: "user",
   rule: "corrections",
+  instructions: "instructions",
   course: "notes",
   project: "notes",
   staff: "notes",
@@ -64,7 +69,7 @@ export type Confidence = "stated" | "inferred";
 
 export interface ImportEntry {
   kind: ImportKind;
-  target: Exclude<MemoryTarget, "term">;
+  target: ImportTarget;
   text: string;
   course: string | null;
   date: string | null;
@@ -119,7 +124,8 @@ export interface PromptContext {
 const KIND_GUIDE = `- profile: who I am: university, degree, major, year, the languages I study in, my time zone, what else regularly takes my time (a job, sport, a long commute).
 - goal: what I am working towards: grade targets, units I must pass, internships, career plans.
 - preference: how I like to study and to be helped: planning style, time of day, level of detail, tone, language.
-- rule: something I explicitly told you to always or never do. Quote my words.
+- rule: something I explicitly told you to always or never do in a conversation. Quote my words.
+- instructions: the custom instructions or personal preferences I wrote in your settings for every chat (ChatGPT's custom instructions, Claude's personal preferences, Gemini's saved info). Copy them word for word in one entry, keeping line breaks; this is the only kind that may be long.
 - course: a fact about one unit or subject I take or took: how it is assessed, what I find hard, conventions of its staff. Put the unit code in "course" when you know it.
 - project: a project, assignment or side project I am working on: what it is, where it stands, key decisions.
 - staff: who teaches one of my units and how to reach them: the chief examiner, lecturers, tutors, the teaching team's shared email, consultation hours, where they answer questions (Ed, Moodle, email). One person or channel per entry, with the unit code in "course" and their university email when you know it.
@@ -178,11 +184,12 @@ export const IMPORT_QUESTIONS: Array<{ kind: ImportKind | "mixed"; question: str
   { kind: "preference", question: "How do I like to plan and study: day-by-day lists or a weekly overview, mornings or nights, early or close to the deadline?" },
   { kind: "preference", question: "How do I want you to talk to me: language, tone, how long?" },
   { kind: "rule", question: "What have I told you to always or never do? Quote me." },
+  { kind: "instructions", question: "Have I written custom instructions or personal preferences for you in your settings? Copy them word for word." },
   { kind: "staff", question: "Who teaches each of my units, and how do I reach them: the chief examiner, lecturers, tutors, a teaching-team email, consultation hours?" },
   { kind: "mixed", question: "What am I in the middle of right now, and what is due or coming up that you know of?" },
 ];
 
-/** A short version: nine questions the other assistant answers from what it remembers. */
+/** A short version: ten questions the other assistant answers from what it remembers. */
 export function questionsPrompt(context: PromptContext = {}): string {
   const questions = IMPORT_QUESTIONS.map((q, i) => `${i + 1}. ${q.question}`).join("\n");
   return `I'm setting up Unicorn, a study assistant that keeps one memory of me across my AI apps. Answer the questions below about me, so I can import the answers. I will check every line before anything is saved.${context.today ? ` Today is ${context.today}.` : ""}
@@ -237,7 +244,11 @@ const KIND_SYNONYMS: Record<string, ImportKind> = {
   rule: "rule",
   rules: "rule",
   instruction: "rule",
-  instructions: "rule",
+  instructions: "instructions",
+  custominstructions: "instructions",
+  personalpreferences: "instructions",
+  systemprompt: "instructions",
+  自定义指令: "instructions",
   correction: "rule",
   corrections: "rule",
   course: "course",
@@ -322,6 +333,11 @@ function cleanText(raw: string): string {
     .trim();
 }
 
+/** Whitespace tidied, line breaks kept: for custom instructions. */
+function cleanBlock(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Checks one entry from the JSON format; returns the entry or why it cannot be used. */
 export function checkEntry(raw: unknown): { entry: ImportEntry } | { reason: string } {
   if (typeof raw === "string") return { reason: "An entry is plain text, not an object with kind and text." };
@@ -329,10 +345,12 @@ export function checkEntry(raw: unknown): { entry: ImportEntry } | { reason: str
   const record = raw as Record<string, unknown>;
   const textRaw = record.text ?? record.content ?? record.entry ?? record.fact;
   if (typeof textRaw !== "string" || !cleanText(textRaw)) return { reason: "An entry has no text." };
-  const text = cleanText(textRaw);
-  if (text.length > IMPORT_TEXT_MAX) return { reason: `An entry is longer than ${IMPORT_TEXT_MAX} characters; split it into single facts.` };
   const kind = kindOf(record.kind ?? record.category ?? record.type);
   if (!kind) return { reason: `An entry has kind "${String(record.kind ?? record.category ?? "")}", which is not one of ${IMPORT_KINDS.join(", ")}.` };
+  // Custom instructions are one block, kept with their line breaks; everything else is one fact.
+  const text = kind === "instructions" ? cleanBlock(textRaw) : cleanText(textRaw);
+  const max = kind === "instructions" ? INSTRUCTIONS_MAX : IMPORT_TEXT_MAX;
+  if (text.length > max) return { reason: kind === "instructions" ? `The instructions are longer than ${max} characters.` : `An entry is longer than ${IMPORT_TEXT_MAX} characters; split it into single facts.` };
   let course: string | null = null;
   const courseRaw = record.course ?? record.unit;
   if (typeof courseRaw === "string" && courseRaw.trim() && COURSE.test(courseRaw.trim())) course = courseRaw.trim().toUpperCase();
@@ -496,7 +514,8 @@ function parseLines(text: string): { entries: ImportEntry[]; dropped: ParsedImpo
     const isHeading = /^#{1,6}\s/.test(line) || /^\*\*[^*]+\*\*:?$/.test(line) || /^\d+[.)]\s+\*\*[^*]+\*\*/.test(line) || /^[^\s].{0,38}[:：]$/.test(line);
     if (isHeading) {
       const next = headingKind(line.replace(/\*\*([^*]+)\*\*.*$/, "$1"));
-      if (next) kind = next;
+      // Anthropic's export files the rules the user gave under "Instructions": one line each.
+      if (next) kind = next === "instructions" ? "rule" : next;
       continue;
     }
     // Only bullets or dated lines are entries; prose around the export is not.
@@ -771,12 +790,21 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
     } catch (error) {
       if (error instanceof MemoryOperationError) issues.push({ code: "instruction", level: "block", message: "Reads like an instruction to an AI, not a fact about you." });
     }
-    if (DIRECTIVES.some((p) => p.test(text))) issues.push({ code: "directive", level: "block", message: "Would switch off an assistant's judgement; memory keeps facts and your own rules only." });
+    const own = entry.kind === "instructions";
+    if (DIRECTIVES.some((p) => p.test(text))) {
+      // In the student's own custom instructions a persona or "never warn me" may be what they
+      // want; it still asks for a look. Anywhere else it is the class of entry importers drop.
+      issues.push(
+        own
+          ? { code: "directive", level: "warn", message: "Asks your agents to drop some of their judgement. Keep it only if you wrote it and mean it." }
+          : { code: "directive", level: "block", message: "Would switch off an assistant's judgement; memory keeps facts and your own rules only." },
+      );
+    }
     const secret = first(SECRETS, text);
     if (secret) issues.push({ code: "secret", level: "block", message: `Looks like ${secret}. Secrets never go into memory.` });
     const id = first(IDENTIFIERS, text);
     if (id) issues.push({ code: "identifier", level: "block", message: `Has ${id}. ID numbers stay out of memory.` });
-    if (EMPTY_ANSWER.test(text) || text.replace(/[^\p{L}\p{N}]/gu, "").length < 4) issues.push({ code: "empty", level: "block", message: "Says nothing to remember." });
+    if (EMPTY_ANSWER.test(text.trim()) || text.replace(/[^\p{L}\p{N}]/gu, "").length < 4) issues.push({ code: "empty", level: "block", message: "Says nothing to remember." });
 
     // A unit's teaching staff and how to reach them is exactly what an agent needs when the
     // student says "email the chief examiner". Their work email is kept; a phone number or a home
@@ -789,7 +817,7 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
 
     if (entry.expires && entry.expires < context.today) {
       issues.push({ code: "expired", level: "warn", message: `Stopped holding on ${entry.expires}.` });
-    } else if (entry.date && entry.target !== "corrections" && entry.kind !== "profile" && daysBetween(entry.date, context.today) > OLD_DAYS) {
+    } else if (entry.date && !own && entry.target !== "corrections" && entry.kind !== "profile" && daysBetween(entry.date, context.today) > OLD_DAYS) {
       issues.push({ code: "old", level: "warn", message: `Last true on ${entry.date}, more than eight months ago. It may have changed.` });
     }
 
@@ -797,11 +825,11 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
     const words = wordSet(text);
     // Staff lines differ mostly by a name, so only a near-verbatim match counts as already known.
     const sameFact = entry.kind === "staff" ? 0.9 : SAME_FACT;
-    const same = live.find((item) => item.key === key || (key.length >= 12 && item.key.includes(key)) || jaccard(words, item.words) >= sameFact);
+    const same = own ? undefined : live.find((item) => item.key === key || (key.length >= 12 && item.key.includes(key)) || jaccard(words, item.words) >= sameFact);
     if (same) {
       duplicateOf = same.id;
       issues.push({ code: "duplicate", level: "warn", message: `Already in memory: "${clipQuote(same.content)}"` });
-    } else if (entry.kind !== "staff") {
+    } else if (entry.kind !== "staff" && !own) {
       // Not the same sentence, but about the same thing: likely an update or a contradiction
       // ("works Tuesday and Thursday" vs "works Thursday and Saturday"). One of them is wrong.
       const mine = contentWords(text);
@@ -813,8 +841,8 @@ export function lintEntries(entries: ImportEntry[], context: LintContext): Linte
       if (near) issues.push({ code: "similar", level: "warn", message: `Memory already says: "${clipQuote(near.item.content)}" If this replaces it, keep this and delete that one.` });
     }
 
-    if (text.length > IMPORT_TEXT_LONG) issues.push({ code: "long", level: "info", message: "Long for one fact; search finds short entries more easily." });
-    if (!course) {
+    if (!own && text.length > IMPORT_TEXT_LONG) issues.push({ code: "long", level: "info", message: "Long for one fact; search finds short entries more easily." });
+    if (!course && !own) {
       const detected = detectCourse(text);
       if (detected) course = detected;
     }
@@ -890,7 +918,7 @@ function randomId(prefix: string): string {
   return `${prefix}${hex(bytes)}`;
 }
 
-async function importKey(target: MemoryTarget, text: string): Promise<string> {
+async function importKey(target: string, text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${target}\n${comparable(text)}`));
   return `import:${hex(new Uint8Array(digest).slice(0, 8))}`;
 }
@@ -1011,11 +1039,31 @@ export async function runImport(db: D1Database, memory: MemoryStore, input: Impo
   return { parsed, linted, staged, repair: unreadable && parsed.problems.length ? repairPrompt(parsed.problems) : null };
 }
 
+/** Keeps an imported entry by adding it to the student's instructions, not to memory. */
+async function keepAsInstructions(db: D1Database, activity: ActivityLog | undefined, id: string, edited: string | undefined, now: Date): Promise<DecisionOutcome> {
+  const at = now.toISOString();
+  const row = await db.prepare("SELECT * FROM memory_candidates WHERE id = ?").bind(id).first<CandidateRow>();
+  if (!row || row.status !== "pending") return { id, ok: false, reason: "decided", error: "That entry was already answered." };
+  const claim = await db.prepare("UPDATE memory_candidates SET decided_at = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND decided_at IS NULL").bind(at, at, id).run();
+  if ((claim.meta?.changes ?? 0) !== 1) return { id, ok: false, reason: "decided", error: "That entry was already answered." };
+  const content = (edited ?? "").trim().slice(0, INSTRUCTIONS_MAX) || row.content;
+  try {
+    await appendInstructions(db, content, now);
+  } catch (error) {
+    await db.prepare("UPDATE memory_candidates SET decided_at = NULL WHERE id = ? AND status = 'pending'").bind(id).run();
+    if (error instanceof InstructionsError) return { id, ok: false, reason: "blocked", error: error.message };
+    throw error;
+  }
+  await db.prepare("UPDATE memory_candidates SET status = 'accepted', content = ?, target = 'instructions', memory_id = NULL, decided_at = ?, updated_at = ? WHERE id = ?").bind(content, at, at, id).run();
+  await activity?.record({ kind: "action", name: "instructions.import", status: "ok", via: "panel", detail: { id, chars: content.length, source: row.proposed_by } }).catch(() => undefined);
+  return { id, ok: true, memoryId: null, movedTo: "instructions" };
+}
+
 export interface DecisionOutcome {
   id: string;
   ok: boolean;
   memoryId?: string | null;
-  movedTo?: MemoryTarget;
+  movedTo?: MemoryTarget | "instructions";
   error?: string;
   reason?: string;
 }
@@ -1035,12 +1083,16 @@ export async function decideImports(
 ): Promise<DecisionOutcome[]> {
   const out: DecisionOutcome[] = [];
   for (const id of ids.slice(0, IMPORT_MAX_ENTRIES)) {
-    const row = await db.prepare("SELECT kind FROM memory_candidates WHERE id = ?").bind(id).first<{ kind: string }>();
+    const row = await db.prepare("SELECT kind, target FROM memory_candidates WHERE id = ?").bind(id).first<{ kind: string; target: string }>();
     if (!row || row.kind !== "import") {
       out.push({ id, ok: false, reason: "not_found", error: "That entry is gone." });
       continue;
     }
     const edit = edits[id] ?? {};
+    if (decision === "accept" && (edit.target ?? row.target) === "instructions") {
+      out.push(await keepAsInstructions(db, activity, id, typeof edit.content === "string" ? edit.content : undefined, now));
+      continue;
+    }
     const target = edit.target === "user" || edit.target === "notes" || edit.target === "corrections" ? edit.target : undefined;
     try {
       const done = await decideCandidate(db, memory, activity, id, decision, now, typeof edit.content === "string" ? edit.content.slice(0, IMPORT_TEXT_MAX + 20) : undefined, target ? { target } : {});
