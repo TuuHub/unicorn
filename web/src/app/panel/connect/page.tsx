@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/BrandMark";
+import { WakeHooks } from "@/components/connect/WakeHooks";
 import { shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
@@ -274,6 +275,26 @@ export default function ConnectPage() {
                 </div>
               ))}
             </>
+          ) : null}
+        </div>
+      </section>
+
+      <section id="wake" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
+        <div {...stylex.props(ui.cardHead)}>
+          <h2 {...stylex.props(ui.cardTitle)}>4. Wake it when you leave a note (optional)</h2>
+          <p {...stylex.props(ui.cardSub)}>
+            Your app only hears from Unicorn when you open a chat. Add a hook, and a note you mark “For my agent” starts a run right away; the agent replies under the note and you get a notification.
+          </p>
+        </div>
+        <div {...stylex.props(ui.cardBody)}>
+          {info ? (
+            info.demo ? (
+              <p {...stylex.props(ui.muted, ui.small)} style={{ margin: 0 }}>
+                The demo doesn&apos;t call out to other services.
+              </p>
+            ) : (
+              <WakeHooks csrf={info.csrf} initial={info.hooks ?? []} nowMs={nowMs} />
+            )
           ) : null}
         </div>
       </section>

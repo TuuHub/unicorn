@@ -1339,10 +1339,29 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 4. **Two door tools.** `notebook` reads (list, search, one note). `write_note` writes: `add` a note of its own, `append` to any note (signed with its name and date), `reply` to a message, `edit` and `archive` only notes it wrote, `pin`/`unpin`. An agent never rewrites or removes what the student wrote.
 5. **The panel** gets a Notes page (list with search and All / For your agent / Archived, an editor that saves as you type, the reply under the note) and a Notes widget for quick capture: one line, Enter to save, a "For my agent" switch, the latest four notes. The sidebar's Notes item counts messages waiting for the agent.
 
-**Not yet.** Waking the agent when a message is left. The plan is a generic outbound webhook (a JSON POST with the message and a reply link), with Claude Code Routines' API trigger as one preset, plus a push through the existing notification channels for apps that nothing outside can start (claude.ai, chatgpt.com). The webhook secret is entered on the panel only.
+**Not yet.** Waking the agent when a message is left: ADR-0062.
 
 **Consequences.**
 - The door has 21 tools.
 - Notes are no longer private from agents. The widget no longer says "Only you see these"; a note is shown to any agent the student connected.
 - A CLI in a recycled sandbox is not the path for these apps; the MCP connector is, because it lives in the student's account, not in the sandbox.
 
+## ADR-0062 — Waking the student's agent when they leave it a message
+
+**Status:** Accepted (2026-12-11). Builds on ADR-0061.
+
+**Context.** A message left in the notebook waits until the student next opens a chat, because an MCP server cannot start one (ADR-0061). Lucian asked for both directions now: unicorn should start the agent when the student leaves a message, and the student should hear when the agent answers. It has to work beyond Claude Code, and for apps whose sandboxes are recycled.
+
+**Decision.**
+
+1. **Hooks.** A hook is what unicorn calls to start an agent run. Two kinds, nothing app-specific beyond them:
+   - *Claude Code routine*: the routine's API trigger (`POST https://api.anthropic.com/v1/claude_code/routines/trig_…/fire`, its own bearer token, `{"text": …}`). The text names the note and says how to answer (`notebook({id})`, then `write_note({action:"reply", id})`); Claude Code hands it to the run as untrusted payload, so the panel gives the student a routine prompt that says to act on it. The response's session URL is kept and shown under the note. A routine is never retried: the endpoint has no idempotency and each fire starts a session.
+   - *Webhook*: any public HTTPS URL. A JSON POST (`type`, `id`, `timestamp`, `data.note`, `data.reply`, `data.mcpUrl`, `data.text`) signed the Standard Webhooks way (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,…` with a `whsec_` secret unicorn generates and shows once), plus an optional Authorization header. n8n, Zapier, Make, a GitHub Action or a script starts whatever agent the student uses. Network errors, 429 and 5xx are retried twice with the same `webhook-id`. A receiver may answer `{"link": "https://…"}` to have the run linked under the note.
+2. **Credentials stay on the panel.** Hooks are set up on Connect (step 4) only. URLs, tokens and signing secrets are encrypted with the key notification channels use (ADR-0022); the panel sees a name, the host or routine id, and the last outcome. No agent tool reads or writes hooks, and the public demo refuses them. Up to five.
+3. **When a message wakes the agent.** Once it is written: when a note is created as a message (the Overview widget), when the student leaves a message they wrote on the Notes page (or presses "Wake now"), and on "Ask again". Autosaves never wake anyone, so the agent never gets half a sentence. A message is woken once; a failed wake can be tried again, and asking again is a new question. The outcome (`woke_at`, `wake_status`, `wake_link` on `notebook`, migration 0024) is shown under the note.
+4. **The other direction goes through notification channels.** When an agent replies to a message, leaves a note, or adds to one of the student's notes, unicorn queues a message on every configured channel (ADR-0055's outbox) and delivers it at once, outside quiet hours. A new preference, "Notes from your agent" (`agentNote`, on by default), turns it off, on the panel and through `update_settings`.
+
+**Consequences.**
+- claude.ai, chatgpt.com and other hosted apps still can't be started from outside; their students hear about replies on their phone and see open messages when they next open a chat. A Claude Code routine or a webhook covers the rest.
+- A routine run costs the student a run of their plan; the routine limits (30 fires an hour per routine) apply, and a 429 is shown under the note.
+- The panel's notification switches now send the keys the server reads (`deadlineChanged`, `grade`, `notice`); before, saving them from the React panel turned those three off.

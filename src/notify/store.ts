@@ -16,6 +16,7 @@ export interface NotificationPrefs {
   grade: boolean; // a grade is released or changes
   notice: boolean; // teaching staff post
   syncProblem: boolean; // a source stops syncing (sign-in expired, token revoked)
+  agentNote: boolean; // an agent replies to a message, adds a note, or adds to one of the student's (ADR-0062)
   remindHours: RemindHour[]; // reminders before an unsubmitted deadline
   // Quiet hours in the user's timezone; messages wait in the outbox until they end. null = off.
   quietStart: number | null;
@@ -30,6 +31,7 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   grade: true,
   notice: true,
   syncProblem: true,
+  agentNote: true,
   remindHours: [48, 24],
   quietStart: 23,
   quietEnd: 8,
@@ -54,6 +56,7 @@ export function parsePrefs(value: unknown): NotificationPrefs {
     grade: bool("grade"),
     notice: bool("notice"),
     syncProblem: bool("syncProblem"),
+    agentNote: bool("agentNote"),
     remindHours: remind,
     // Quiet hours are a pair or nothing.
     quietStart: quietStart !== null && quietEnd !== null && quietStart !== quietEnd ? quietStart : null,

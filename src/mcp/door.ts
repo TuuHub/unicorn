@@ -32,7 +32,7 @@ import { PLAYBOOKS, type Playbook, type PlaybookArgument } from "../playbooks";
 import { toJson } from "../plugins/source-values";
 import type { SettingsRepository } from "../settings";
 import { renderPlan, renderSettings, SettingsError, type SettingsRegistry } from "../agent-settings";
-import { D1Notebook, NotebookError, noteHeading, YOU, type Note } from "../notebook";
+import { D1Notebook, NotebookError, noteHeading, YOU, type AgentNoteEvent, type Note } from "../notebook";
 import {
   type Brief,
   type BriefList,
@@ -114,6 +114,22 @@ export interface DoorDeps {
   // ADR-0060: every setting the student can change, for get_settings / update_settings. Optional
   // so tests that don't touch settings stay unchanged; without it both tools say so.
   agentSettings?: { registry: SettingsRegistry; panelUrl: string | null };
+  // ADR-0062: called after an agent replies to a message, adds a note, or adds to one, so the
+  // student hears about it on their notification channels. Runs after the response when it can.
+  onNoteWritten?: (event: AgentNoteEvent) => Promise<unknown>;
+}
+
+function noteWritten(deps: DoorDeps, event: AgentNoteEvent): Promise<void> {
+  if (!deps.onNoteWritten) return Promise.resolve();
+  const pending = deps.onNoteWritten(event).then(
+    () => undefined,
+    () => undefined,
+  );
+  if (deps.waitUntil) {
+    deps.waitUntil(pending);
+    return Promise.resolve();
+  }
+  return pending;
 }
 
 // ADR-0047: the door's system prompt is prompts/SOUL.md (compiled to src/soul.generated.ts)
@@ -673,6 +689,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         if (action === "add") {
           if (!title?.trim() && !body?.trim()) return errorResult("note_empty", "A note needs a title or a body.", 'write_note({action:"add", title:"...", body:"..."})');
           const note = await book.create({ title, body, author });
+          await noteWritten(deps, { kind: "add", note, by: author, text: note.body });
           return toolResult({ note }, `Added ${note.id} "${noteHeading(note)}". The student sees it under Notes.`);
         }
         if (!id) return errorResult("note_id_required", `${action} needs the note's id.`, "notebook({}) lists the notes with their ids.");
@@ -682,11 +699,13 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         if (action === "append") {
           if (!text?.trim()) return errorResult("note_empty", "append needs text.", 'write_note({action:"append", id, text:"..."})');
           const saved = await book.append(id, text, author);
+          await noteWritten(deps, { kind: "append", note: saved, by: author, text });
           return toolResult({ note: saved }, `Added to ${id} "${noteHeading(saved)}".`);
         }
         if (action === "reply") {
           if (!reply?.trim()) return errorResult("note_empty", "reply needs text.", 'write_note({action:"reply", id, reply:"..."})');
           const saved = await book.answer(id, reply, author);
+          await noteWritten(deps, { kind: "reply", note: saved, by: author, text: reply });
           return toolResult({ note: saved }, `Replied to ${id} "${noteHeading(saved)}". The student sees your reply under the note.`);
         }
         if (action === "edit" || action === "archive") {
