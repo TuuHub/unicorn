@@ -1300,3 +1300,25 @@ Hosted mode has no Cloudflare runtime around it. ADR-0043's `global_fetch_strict
 - A bug report can name a version instead of a SHA, and the CLI will be able to tell a student their Worker is out of date.
 - A PR that changes memory behaviour has to decide whether it bumps `MEMORY_VERSION`; release notes name any internal version that moved.
 - `/health` now discloses the version. It carries no personal data, and the code is open source, so the version only says which public code runs; the sign-in page already exposed the build.
+
+---
+
+## ADR-0060 — The student's agent configures unicorn: one settings registry, plan then confirm
+
+**Status:** Accepted (2026-12-11). Narrows ADR-0022 for agents; extends ADR-0030's door.
+
+**Context.** unicorn is meant to be run from the student's own agent, yet every setting (time zone, which sources sync, which mail Gmail reads, notification rules, the Overview board) could only be changed by clicking through the panel. The settings also live in several places: `settings` rows `app`, `notifications` and `overview_board`, plus Gmail's manifest switch. The CLI's `/mcp/admin` tools (PR #24) cover four of them with the ADMIN_TOKEN, which a client agent never holds.
+
+**Decision.**
+
+1. **One registry** (`src/agent-settings.ts`). A section owns a group of settings: how to read it, which fields an agent may change and how each is checked, and how to save it to the same store the panel writes. The built-in sections are `general` (timezone, gradeScale, syncEnabled, retentionDays), `sources` (each source's `enabled`), `gmail` (domains, allowlist), `notifications` (the five rules, remindHours, quietHours) and `overview` (the widget board). A new setting is a new section or field, not a new tool.
+2. **Two door tools.** `get_settings({section?})` returns the values and, for each editable field, its type and meaning. `update_settings({changes, confirm?})` takes `{section: {field: value}}`. Unknown sections or fields, read-only fields and bad values are refused with the field named.
+3. **Plan, then confirm**, as the CLI's write gate does. Without `confirm` nothing is saved: the result is each change as old → new, warnings (sync stops, retention deletes history, no notification channel yet, a source with no sign-in) and a token. The token is a hash of the plan itself, so it needs no storage and goes stale by itself: if anything moved between the two calls, the second call saves nothing and returns the plan as it is now. A saved change returns the `changes` argument that undoes it. The tool tells the agent to show the plan and wait for the student's yes; the door's activity log already records every call and its caller.
+4. **Credentials stay out (ADR-0022).** Source sign-ins and tokens, notification channel secrets, the sign-in page's options and connected apps are never read or written through an agent. The registry shows them as status at most (`connected`, a channel `configured`) and points to the panel. An agent never asks the student to paste a secret into a chat.
+
+**Consequences.**
+- The student can say "use Shanghai time, pause Canvas, stop grade notifications, put the plan first" to any connected agent.
+- The door has 19 tools. Two more was preferred over one tool with a mode, so read-only calls stay auto-approvable in clients.
+- Hosted mode gets the same tools through `handleDoor`, per tenant.
+- To do: the settings added by PR #31 (term weeks and breaks, the timetable feed, per-widget options) become sections when it merges; the CLI's `/mcp/admin` `get_settings` / `update_settings` should be rebuilt on this registry so both faces share one set of checks.
+
