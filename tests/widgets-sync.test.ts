@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — plain .mjs build script, no type declarations.
-import { buildWidgets } from "../scripts/build-widgets.mjs";
+import { buildPreviewHtml, buildWidgets, inlineWidget, minifyHtml } from "../scripts/build-widgets.mjs";
 import { WIDGET_HTML } from "../src/widgets.generated";
 import { WIDGET_URIS } from "../src/mcp/door-contracts";
 
@@ -37,4 +37,29 @@ describe("every widget is fully self-contained", () => {
       expect(widget.html).not.toMatch(EXTERNAL_URL_RE);
     },
   );
+
+  it.each(widgets.map((widget) => [widget.name, widget] as const))(
+    "%s's HTML does not use content-visibility:auto on auto-height cards",
+    (_name, widget) => {
+      expect(widget.html).not.toContain("content-visibility");
+    },
+  );
+});
+
+describe("build-widgets.mjs safety invariants", () => {
+  it("escapes < as \\u003c in buildPreviewHtml so fixture payloads cannot break out of <script>", () => {
+    const out = buildPreviewHtml("<head></head>", { title: "</script><img src=x onerror=alert(1)>" }, "light");
+    expect(out).not.toContain("</script><img");
+    expect(out).toContain("\\u003c/script>");
+  });
+
+  it("uses function replacers in inlineWidget so $& and $$ in assets are preserved literally", () => {
+    const out = inlineWidget("<style>/* UNICORN:THEME */</style><script>/* UNICORN:SHARED */</script>", "a{$&}", "b='$$';");
+    expect(out).toBe("<style>a{$&}</style><script>b='$$';</script>");
+  });
+
+  it("collapses HTML whitespace outside <pre>/<code> without altering preformatted content", () => {
+    const out = minifyHtml("<div>\n  <p>a    b</p>\n  <pre>  a   b\n  c</pre>\n  <p><code>x  y</code></p>\n</div>");
+    expect(out).toBe("<div><p>a b</p><pre>  a   b\n  c</pre><p><code>x  y</code></p></div>");
+  });
 });

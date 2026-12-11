@@ -22,10 +22,12 @@
         margin: var(--u-space-2) 0 var(--u-space-1);
       }
       .progress-fill {
+        width: 100%;
         height: 100%;
         background: var(--u-accent);
         border-radius: 999px;
-        transition: width 200ms ease;
+        transform-origin: left center;
+        transition: transform 200ms ease;
       }
       .progress-text {
         font-size: 12.5px;
@@ -48,151 +50,252 @@
       }
       #plan-body .task-list input {
         margin-top: 2px;
+        flex: none;
+      }
+      #plan-body .task-list li[data-status="done"] label {
+        color: var(--u-text-muted);
+        text-decoration: line-through;
+      }
+      #plan-body .task-list li[data-status="doing"] label {
+        color: var(--u-accent);
+      }
+      #plan-body .task-list li[data-status="doing"] label::after {
+        content: "In progress";
+        font-size: 11px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid color-mix(in srgb, var(--u-accent) 35%, var(--u-border));
+        background: var(--u-bg);
+        color: var(--u-accent);
+        white-space: nowrap;
+        flex: none;
       }
       .save-status {
         margin-top: var(--u-space-3);
         font-size: 12.5px;
-        min-height: 1.2em;
+        min-height: 1.5em;
+        display: flex;
+        align-items: center;
+        gap: var(--u-space-2);
+      }
+      #retry-save {
+        padding: 2px 8px;
+        font-size: 12px;
       }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <main id="root"></main>
 
     <script>
       /* UNICORN:SHARED */
     </script>
     <script>
-      (function () {
-        const { bridge } = window.Unicorn;
-        const { renderMarkdown, escapeHtml: esc } = window.Unicorn.markdown;
-        const { listChecklistItems, toggleChecklistLine, checklistProgress } = window.Unicorn.checklist;
-        const { formatRelativeTime } = window.Unicorn.format;
-        const { replanRestPrompt, checklistToggleSummary } = window.Unicorn.prompts;
+      import { renderMarkdown, escapeHtml as esc } from "./markdown.js";
+      import { listChecklistItems, toggleChecklistLine } from "./checklist.js";
+      import { formatRelativeTime } from "./format.js";
+      import { replanRestPrompt, checklistToggleSummary } from "./prompts.js";
 
-        const root = document.getElementById("root");
-        let plan = null;
-        let saveTimer = null;
+      const { bridge } = window.Unicorn;
+      const root = document.getElementById("root");
 
-        function subjectLabel(planData) {
-          if (planData.kind === "weekly") return `Week of ${planData.subject}`;
-          // Assignment plans have a raw composite id ("campus-moodle:assessment:123",
-          // per door-contracts.ts) that isn't meant for display — the content's own
-          // first heading already gives the reader a human title, so don't repeat
-          // the id here.
-          return null;
+      let plan = null;
+      let lastSaved = "";
+      let saveTimer = null;
+      let saving = false;
+      let pendingResave = false;
+      let rev = 0;
+      let pendingSummaries = [];
+      let failedContent = null;
+      let failedSummaries = [];
+      let items = [];
+      const itemMap = new Map();
+
+      function syncItems() {
+        items = plan ? listChecklistItems(plan.content) : [];
+        itemMap.clear();
+        let done = 0;
+        for (const item of items) {
+          itemMap.set(item.line, item);
+          if (item.checked) done++;
         }
+        return { done, total: items.length };
+      }
 
-        function render() {
+      function hydrateBoxes() {
+        root.querySelectorAll("#plan-body .task-list li[data-line]").forEach((li) => {
+          const line = Number(li.dataset.line);
+          const item = itemMap.get(line);
+          const box = li.querySelector('input[type="checkbox"]');
+          if (!box || !item) return;
+          box.disabled = false;
+          box.checked = item.checked;
+          box.indeterminate = item.status === "doing";
+          box.dataset.focusKey = `task-${line}`;
+          li.dataset.status = item.status;
+        });
+      }
+
+      function updateProgress(done, total) {
+        const track = root.querySelector(".progress-track");
+        const fill = root.querySelector(".progress-fill");
+        const text = root.querySelector(".progress-text");
+        if (track) {
+          track.setAttribute("aria-valuemax", String(total));
+          track.setAttribute("aria-valuenow", String(done));
+        }
+        if (fill) fill.style.transform = `scaleX(${total ? done / total : 0})`;
+        if (text) text.innerHTML = `<span class="u-num">${done}/${total}</span> done`;
+      }
+
+      function setStatus(state, msg) {
+        const el = document.getElementById("save-status");
+        if (!el) return;
+        if (state === "error") {
+          el.innerHTML = `<span class="u-danger">${esc(msg || "Could not save changes.")}</span><button type="button" class="u-quiet" id="retry-save" data-focus-key="retry-save">Retry</button>`;
+        } else {
+          el.textContent = state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "";
+        }
+      }
+
+      function render() {
+        bridge.preserveRender(root, () => {
           if (!plan) {
-            root.innerHTML = `
-              <div class="u-empty">
-                <div class="u-empty-title">No plan yet</div>
-                <div>Ask your agent to plan the week or break down an assignment.</div>
-              </div>
-            `;
+            items = [];
+            itemMap.clear();
+            root.innerHTML =
+              '<div class="u-empty"><div class="u-empty-title">No plan yet</div><div>Ask your agent to plan the week or break down an assignment.</div></div>';
             return;
           }
-
-          const { done, total } = checklistProgress(plan.content);
-          const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-
-          root.innerHTML = `
-            <div class="plan-header">
-              <div class="u-between">
-                <h1>${esc(plan.kind === "weekly" ? "Weekly plan" : "Assignment plan")}</h1>
-                ${
-                  total > 0 && bridge.capabilities.message
-                    ? '<button type="button" class="u-quiet" id="replan-rest">Replan the rest</button>'
-                    : ""
-                }
-              </div>
-              <div class="plan-subject u-muted">${subjectLabel(plan) ? `${esc(subjectLabel(plan))} · ` : ""}updated ${esc(formatRelativeTime(plan.updatedAt, new Date(), undefined, true) || "just now")}</div>
-              ${
-                total > 0
-                  ? `
-                    <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-                    <div class="progress-text u-muted"><span class="u-num">${done}/${total}</span> done</div>
-                  `
-                  : ""
-              }
-            </div>
-            <div id="plan-body"></div>
-            <div id="save-status" class="save-status u-muted"></div>
-          `;
-
-          document.getElementById("plan-body").innerHTML = renderMarkdown(plan.content);
-          bindCheckboxes();
-
-          const replanButton = document.getElementById("replan-rest");
-          if (replanButton) {
-            replanButton.addEventListener("click", () => {
-              const remaining = listChecklistItems(plan.content)
-                .filter((item) => !item.checked)
-                .map((item) => item.text);
-              bridge.sendMessage(replanRestPrompt(plan, remaining)).catch(() => {});
-            });
-          }
-        }
-
-        function bindCheckboxes() {
-          const items = listChecklistItems(plan.content);
-          const boxes = document.querySelectorAll("#plan-body .task-list input[type=checkbox]");
-          boxes.forEach((box, index) => {
-            const item = items[index];
-            if (!item) return;
-            box.disabled = false;
-            box.addEventListener("change", () => onToggle(item));
-          });
-        }
-
-        function setStatus(state, message) {
-          const el = document.getElementById("save-status");
-          if (!el) return;
-          if (state === "saving") el.textContent = "Saving…";
-          else if (state === "saved") el.textContent = "Saved";
-          else if (state === "error") el.innerHTML = `<span class="u-danger">${esc(message || "Could not save. Retrying on the next change.")}</span>`;
-          else el.textContent = "";
-        }
-
-        function onToggle(item) {
-          plan.content = toggleChecklistLine(plan.content, item.line);
-          const updated = listChecklistItems(plan.content).find((candidate) => candidate.line === item.line);
-          const { done, total } = checklistProgress(plan.content);
-          const fill = document.querySelector(".progress-fill");
-          const text = document.querySelector(".progress-text");
-          if (fill && total > 0) fill.style.width = `${Math.round((done / total) * 100)}%`;
-          if (text) text.innerHTML = `<span class="u-num">${done}/${total}</span> done`;
-          if (updated) bridge.updateModelContext(checklistToggleSummary(plan, updated, updated.checked, done, total));
-          scheduleSave();
-        }
-
-        function scheduleSave() {
-          clearTimeout(saveTimer);
-          setStatus("saving");
-          saveTimer = setTimeout(save, 600);
-        }
-
-        async function save() {
-          try {
-            await bridge.callTool("save_plan", { kind: plan.kind, subject: plan.subject, content: plan.content });
-            setStatus("saved");
-          } catch (err) {
-            setStatus("error", err && err.message);
-          }
-        }
-
-        bridge.init({
-          onToolResult(structuredContent) {
-            plan = structuredContent ? structuredContent.plan : null;
-            render();
-          },
-          onHostContext(context) {
-            if (context && context.theme) document.documentElement.dataset.theme = context.theme;
-          },
+          const { done, total } = syncItems();
+          const rel = formatRelativeTime(plan.updatedAt, new Date(), undefined, true);
+          const updated = rel ? `<time datetime="${esc(plan.updatedAt)}">${esc(rel)}</time>` : "just now";
+          const subj = plan.kind === "weekly" ? `${esc(`Week of ${plan.subject}`)} · ` : "";
+          root.innerHTML = `<div class="plan-header"><div class="u-between"><h1>${plan.kind === "weekly" ? "Weekly plan" : "Assignment plan"}</h1>${total && bridge.capabilities.message ? '<button type="button" class="u-quiet" id="replan-rest" data-focus-key="replan-rest">Replan the rest</button>' : ""}</div><div class="plan-subject u-muted">${subj}updated ${updated}</div>${total ? `<div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-label="Plan progress"><div class="progress-fill" style="transform:scaleX(${done / total})"></div></div><div class="progress-text u-muted"><span class="u-num">${done}/${total}</span> done</div>` : ""}</div><div id="plan-body">${renderMarkdown(plan.content)}</div><div id="save-status" class="save-status u-muted" role="status" aria-live="polite"></div>`;
+          hydrateBoxes();
         });
-        bridge.watchSize();
-      })();
+      }
+
+      function scheduleSave() {
+        clearTimeout(saveTimer);
+        setStatus("saving");
+        saveTimer = setTimeout(() => {
+          saveTimer = null;
+          flushSave();
+        }, 500);
+      }
+
+      async function flushSave() {
+        if (!plan) return;
+        if (saving) {
+          pendingResave = true;
+          return;
+        }
+        saving = true;
+        const myRev = rev;
+        const content = plan.content;
+        const summaries = pendingSummaries.splice(0);
+        setStatus("saving");
+        try {
+          await bridge.callTool("save_plan", { kind: plan.kind, subject: plan.subject, content });
+          saving = false;
+          if (myRev !== rev || !plan) {
+            if (pendingResave && plan) {
+              pendingResave = false;
+              flushSave();
+            }
+            return;
+          }
+          lastSaved = content;
+          failedContent = null;
+          failedSummaries = [];
+          summaries.length && bridge.updateModelContext(summaries.join("\n"));
+          if (pendingResave || plan.content !== lastSaved) {
+            pendingResave = false;
+            flushSave();
+          } else {
+            setStatus("saved");
+          }
+        } catch (err) {
+          saving = false;
+          if (myRev !== rev || !plan) {
+            if (pendingResave && plan) {
+              pendingResave = false;
+              flushSave();
+            }
+            return;
+          }
+          pendingResave = false;
+          failedContent = plan.content;
+          failedSummaries = summaries.concat(pendingSummaries);
+          pendingSummaries = [];
+          plan.content = lastSaved;
+          const { done, total } = syncItems();
+          hydrateBoxes();
+          updateProgress(done, total);
+          setStatus("error", err?.message);
+        }
+      }
+
+      root.addEventListener("change", (ev) => {
+        const box = ev.target.closest('#plan-body .task-list input[type="checkbox"]');
+        const li = box?.closest("li[data-line]");
+        const item = li && plan && itemMap.get(Number(li.dataset.line));
+        if (!item) return;
+        failedContent = null;
+        failedSummaries = [];
+        const next = toggleChecklistLine(plan.content, item.line);
+        if (next === plan.content) return;
+        plan.content = next;
+        item.checked = !item.checked;
+        item.status = item.checked ? "done" : "todo";
+        box.checked = item.checked;
+        box.indeterminate = false;
+        li.dataset.status = item.status;
+        const done = items.reduce((n, it) => n + (it.checked ? 1 : 0), 0);
+        updateProgress(done, items.length);
+        pendingSummaries.push(checklistToggleSummary(plan, item, item.checked, done, items.length));
+        scheduleSave();
+      });
+
+      root.addEventListener("click", (ev) => {
+        const link = ev.target.closest("#plan-body a[href]");
+        if (link) {
+          ev.preventDefault();
+          const href = link.getAttribute("href");
+          href && bridge.openLink(href).catch(() => {});
+          return;
+        }
+        const el = ev.target.closest("#replan-rest,#retry-save");
+        if (!el || !plan) return;
+        if (el.id === "replan-rest") {
+          bridge.sendPrompt(el, replanRestPrompt(plan, items.filter((i) => !i.checked).map((i) => i.text)));
+        } else if (failedContent !== null) {
+          plan.content = failedContent;
+          pendingSummaries = failedSummaries.slice();
+          const { done, total } = syncItems();
+          hydrateBoxes();
+          updateProgress(done, total);
+          flushSave();
+        }
+      });
+
+      bridge.init({
+        onToolResult(sc) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+          pendingResave = false;
+          pendingSummaries = [];
+          failedContent = null;
+          failedSummaries = [];
+          rev++;
+          plan = sc?.plan ?? null;
+          lastSaved = plan ? plan.content : "";
+          render();
+        },
+      });
+      bridge.watchSize();
     </script>
   </body>
 </html>
