@@ -25,6 +25,8 @@ import { createBrowserRunLogin } from "./moodle-browser";
 import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, isValidTimeZone, parseSettings, type LastCycleInfo } from "./settings";
 import { builtinSections, SettingsRegistry } from "./agent-settings";
 import { NotificationStore } from "./notify/store";
+import { notifyNow } from "./notify/run";
+import { agentNoteMessage } from "./notebook";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, PLUGIN_ID, resolveEdCredentials, SOURCE_PRESETS } from "./sources";
 import { etagMatches } from "./ui";
@@ -213,6 +215,12 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     rpcMethod,
     rpcToolName,
     agentSettings: agentSettings(env, new URL(request.url).origin),
+    onNoteWritten: async (event) => {
+      const message = agentNoteMessage(event);
+      if (!message) return;
+      const { timezone } = await new D1SettingsRepository(env.DB).get();
+      await notifyNow({ db: env.DB, adminToken: env.ADMIN_TOKEN, timeZone: timezone, now: new Date(), key: message.key, message });
+    },
     waitUntil: typeof ctx?.waitUntil === "function" ? (promise) => ctx.waitUntil(promise) : undefined,
   };
 

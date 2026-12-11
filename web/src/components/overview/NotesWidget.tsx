@@ -143,7 +143,7 @@ export function NotesWidget({ title }: { title: string }) {
     input.current?.focus();
   };
 
-  const meta = open ? `${open} waiting for your agent` : notes.length ? `${notes.length} note${notes.length === 1 ? "" : "s"}` : null;
+  const meta = open ? `${open} waiting` : null;
 
   return (
     <>
@@ -171,7 +171,7 @@ export function NotesWidget({ title }: { title: string }) {
             value={draft}
             rows={1}
             maxLength={20_000}
-            placeholder={forAgent ? "Ask your agent to do something…" : "Jot something down…"}
+            placeholder={forAgent ? "Ask your agent…" : "Jot something…"}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -185,7 +185,7 @@ export function NotesWidget({ title }: { title: string }) {
             <button
               type="button"
               aria-pressed={forAgent}
-              title="Your agent sees it the next time it connects, does it, and replies here"
+              title="Your agent does it and replies under the note"
               onClick={() => setForAgent((v) => !v)}
               {...stylex.props(s.toggle, forAgent && s.toggleOn)}
             >
@@ -213,7 +213,7 @@ export function NotesWidget({ title }: { title: string }) {
             ))}
           </div>
         ) : (
-          <p {...stylex.props(s.empty)}>A room number, a question for your tutor, or something for your agent to do. Your agent can read and add to these too.</p>
+          <p {...stylex.props(s.empty)}>No notes yet.</p>
         )}
       </div>
     </>

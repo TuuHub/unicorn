@@ -416,6 +416,7 @@ function notificationsSection(deps: BuiltinSectionDeps): SettingsSection {
       { key: "grade", type: "boolean", about: "A grade is released or changes." },
       { key: "notice", type: "boolean", about: "Teaching staff post." },
       { key: "syncProblem", type: "boolean", about: "A source stops syncing (sign-in expired)." },
+      { key: "agentNote", type: "boolean", about: "An agent replies to the student's message, leaves a note, or adds to one of theirs. Sent right away, outside quiet hours." },
       { key: "remindHours", type: `subset of ${REMIND_HOURS.join(", ")}`, about: "Reminders this many hours before an unsubmitted deadline." },
       { key: "quietHours", type: "{start, end} hours 0–23, or null", about: "Messages wait until quiet hours end, in the student's time zone. null turns them off." },
       { key: "channels", type: "per channel: configured", about: "Where messages go. Channels are set up on the panel (Notifications); their secrets never go through an agent.", readOnly: true },
@@ -428,6 +429,7 @@ function notificationsSection(deps: BuiltinSectionDeps): SettingsSection {
         grade: prefs.grade,
         notice: prefs.notice,
         syncProblem: prefs.syncProblem,
+        agentNote: prefs.agentNote,
         remindHours: prefs.remindHours,
         quietHours: prefs.quietStart === null || prefs.quietEnd === null ? null : { start: prefs.quietStart, end: prefs.quietEnd },
         channels: Object.fromEntries(channels.map((channel) => [channel.id, channel.configured])),
@@ -439,6 +441,7 @@ function notificationsSection(deps: BuiltinSectionDeps): SettingsSection {
       grade: z.boolean().optional(),
       notice: z.boolean().optional(),
       syncProblem: z.boolean().optional(),
+      agentNote: z.boolean().optional(),
       remindHours: z
         .array(z.number().int())
         .refine((hours) => hours.every((h) => (REMIND_HOURS as readonly number[]).includes(h)), `each must be one of ${REMIND_HOURS.join(", ")}`)
@@ -467,6 +470,7 @@ function notificationsSection(deps: BuiltinSectionDeps): SettingsSection {
         grade: next.grade as boolean,
         notice: next.notice as boolean,
         syncProblem: next.syncProblem as boolean,
+        agentNote: next.agentNote as boolean,
         remindHours: next.remindHours as RemindHour[],
         quietStart: quiet?.start ?? null,
         quietEnd: quiet?.end ?? null,

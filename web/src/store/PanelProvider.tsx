@@ -762,10 +762,11 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       setData((prev) => (prev ? { ...prev, notifications: { ...prev.notifications, prefs } } : prev));
       const body = new URLSearchParams({ csrf });
       if (prefs.newDeadline) body.set("newDeadline", "1");
-      if (prefs.deadlineMoved) body.set("deadlineMoved", "1");
-      if (prefs.gradeChanged) body.set("gradeChanged", "1");
-      if (prefs.staffPost) body.set("staffPost", "1");
+      if (prefs.deadlineChanged) body.set("deadlineChanged", "1");
+      if (prefs.grade) body.set("grade", "1");
+      if (prefs.notice) body.set("notice", "1");
       if (prefs.syncProblem) body.set("syncProblem", "1");
+      if (prefs.agentNote) body.set("agentNote", "1");
       for (const h of prefs.remindHours) body.append("remindHours", String(h));
       if (prefs.quietStart !== null && prefs.quietEnd !== null) {
         body.set("quiet", "1");

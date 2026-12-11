@@ -40,6 +40,18 @@ const s = stylex.create({
     transitionDuration: "120ms",
     zIndex: 1,
   },
+  // fill: the control spans its container and the segments share the width evenly, so a
+  // stretched control never leaves an empty tail beside its last segment.
+  groupFill: {
+    display: "flex",
+    width: "100%",
+    flexWrap: "nowrap",
+  },
+  btnFill: {
+    flex: "1 1 0",
+    justifyContent: "center",
+    minWidth: 0,
+  },
   btnActive: {
     color: colors.fg,
   },
@@ -71,17 +83,19 @@ export function SegmentedControl<T extends string>({
   onChange,
   layoutKey,
   ariaLabel,
+  fill = false,
 }: {
   options: SegmentOption<T>[];
   value: T;
   onChange: (next: T) => void;
   layoutKey?: string;
   ariaLabel?: string;
+  fill?: boolean;
 }) {
   const autoId = useId();
   const groupId = layoutKey ?? autoId;
   return (
-    <div {...stylex.props(s.group)} role="tablist" aria-label={ariaLabel}>
+    <div {...stylex.props(s.group, fill && s.groupFill)} role="tablist" aria-label={ariaLabel}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -91,7 +105,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            {...stylex.props(s.btn, active && s.btnActive)}
+            {...stylex.props(s.btn, fill && s.btnFill, active && s.btnActive)}
           >
             {active ? (
               <motion.span layoutId={`seg-${groupId}`} transition={SPRING_SNAPPY} {...stylex.props(s.thumb)} aria-hidden="true" />

@@ -217,7 +217,7 @@ export default function NotificationsPage() {
     <PageFrame title="Settings" wide={false}>
       <SettingsTabs active="notifications" />
       <p {...stylex.props(ui.cardSub)} style={{ margin: "-8px 0 20px" }}>
-        Unicorn tells you when deadlines appear or move, grades come out, or staff post. Turn on at least one channel.
+        Unicorn tells you when deadlines appear or move, grades come out, staff post, or your agent writes back. Turn on at least one channel.
       </p>
       <div {...stylex.props(s.grid)}>
         <div {...stylex.props(s.col)}>
@@ -355,10 +355,11 @@ export default function NotificationsPage() {
               {(
                 [
                   ["newDeadline", "New deadlines", "An assignment, quiz or task with a due date appears."],
-                  ["deadlineMoved", "Moved deadlines", "A due date changes, with the old and new time."],
-                  ["gradeChanged", "Grades", "A mark is released or changes."],
-                  ["staffPost", "Staff posts", "A lecturer or tutor posts on Ed, Moodle or Canvas."],
+                  ["deadlineChanged", "Moved deadlines", "A due date changes, with the old and new time."],
+                  ["grade", "Grades", "A mark is released or changes."],
+                  ["notice", "Staff posts", "A lecturer or tutor posts on Ed, Moodle or Canvas."],
                   ["syncProblem", "Sync problems", "A source stops syncing, for example when a sign-in expires."],
+                  ["agentNote", "Notes from your agent", "Your agent replies to a message you left it, leaves you a note, or adds to one of yours."],
                 ] as const
               ).map(([key, title, desc], idx) => (
                 <div key={key} onClick={() => setPrefs((p) => (p ? { ...p, [key]: !p[key] } : p))} {...stylex.props(s.toggleRow, idx === 0 && s.toggleRowFirst)}>

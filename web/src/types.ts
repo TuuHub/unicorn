@@ -70,6 +70,15 @@ export interface Note {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  /** The last time unicorn woke the student's agent for this message. */
+  wake: NoteWake | null;
+}
+
+export interface NoteWake {
+  at: string;
+  ok: boolean;
+  text: string;
+  link: string | null;
 }
 
 export interface WidgetState {
@@ -287,10 +296,11 @@ export interface PlaybookView {
 
 export interface NotificationPrefs {
   newDeadline: boolean;
-  deadlineMoved: boolean;
-  gradeChanged: boolean;
-  staffPost: boolean;
+  deadlineChanged: boolean;
+  grade: boolean;
+  notice: boolean;
   syncProblem: boolean;
+  agentNote: boolean;
   remindHours: number[];
   quietStart: number | null;
   quietEnd: number | null;
@@ -350,7 +360,7 @@ export interface PanelBootstrap {
     widgetsMeta: Record<WidgetId, string>;
     widgets: WidgetState;
     timetable?: Timetable | null;
-    notebook?: { notes: Note[]; openForAgent: number };
+    notebook?: { notes: Note[]; openForAgent: number; wakeTargets?: string[] };
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];
@@ -491,6 +501,22 @@ export interface ConnectPayload {
     scope: string[];
     clientName: string | null;
   }>;
+  hooks?: AgentHook[];
+}
+
+/** Something unicorn calls to wake the student's agent (ADR-0063). Its secrets never reach the panel. */
+export interface AgentHook {
+  id: string;
+  kind: "routine" | "webhook";
+  name: string;
+  hint: string;
+  enabled: boolean;
+  lastAt: string | null;
+  lastOk: boolean | null;
+  lastText: string | null;
+  lastLink: string | null;
+  createdAt: string;
+  invalid?: boolean;
 }
 
 export interface SerializedSuggestion {

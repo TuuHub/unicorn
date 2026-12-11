@@ -11,6 +11,7 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
+import { AgentHooks, createWaker, handleAgentHooksPost } from "./agent-hooks";
 import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
@@ -164,7 +165,16 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
         ),
       );
     }
-    if (path === "/panel/notes") return handleNotesPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
+    if (path === "/panel/notes") {
+      const now = runtime.now ?? (() => new Date());
+      const waker = runtime.demo ? undefined : createWaker({ db: runtime.db, adminToken: runtime.adminToken, now, mcpUrl: runtime.doorUrl, panelUrl: url.origin, background: runtime.waitUntil });
+      return handleNotesPost(runtime.db, form, now(), waker);
+    }
+    if (path === "/panel/agent-hooks") {
+      // The public demo never calls out to an address a visitor typed.
+      if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
+      return handleAgentHooksPost(new AgentHooks(runtime.db, runtime.adminToken, runtime.now), form, { mcpUrl: runtime.doorUrl, panelUrl: url.origin });
+    }
     if (path === "/panel/timetable") {
       return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
     }
