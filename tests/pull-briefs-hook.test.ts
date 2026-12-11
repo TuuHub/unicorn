@@ -4,14 +4,14 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-// Exercises claude-plugin/hooks/pull-briefs.mjs the way Claude Code actually
+// Exercises plugin/hooks/pull-briefs.mjs the way Claude Code actually
 // runs a SessionStart hook: as a child process reading CLAUDE_PLUGIN_OPTION_*
 // env vars and writing JSON to stdout. A fake node:http server stands in for
 // the door, so these cover the wire format (JSON-RPC, plain JSON vs
 // SSE-framed) and every "stay silent" path without touching a real Worker.
 
 const execFileAsync = promisify(execFile);
-const SCRIPT = path.resolve(__dirname, "../claude-plugin/hooks/pull-briefs.mjs");
+const SCRIPT = path.resolve(__dirname, "../plugin/hooks/pull-briefs.mjs");
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 

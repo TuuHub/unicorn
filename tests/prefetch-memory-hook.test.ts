@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SCRIPT = path.resolve(__dirname, "../claude-plugin/hooks/prefetch-memory.mjs");
+const SCRIPT = path.resolve(__dirname, "../plugin/hooks/prefetch-memory.mjs");
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
