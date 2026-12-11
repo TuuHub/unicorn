@@ -1,17 +1,19 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
-import { dayKey, formatIn, internalHref } from "@/lib/date";
-import { addDays, mondayOf, termWeek, weekLabel, weekStart, type TermDates } from "@/lib/term-week";
+import { dayKey, formatIn, internalHref, relativeTime } from "@/lib/date";
+import { addDays, mondayOf, termDates, weekLabel } from "@/lib/term-week";
+import { useNow } from "@/lib/use-now";
+import { glance as g, shortDay } from "@/styles/glance";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
-import type { SerializedItem, TermSetting } from "@/types";
+import type { SerializedItem, TermSetting, TimetableClass } from "@/types";
 
 const NOTES_LIMIT = 4000;
 const REDUCED = "@media (prefers-reduced-motion: reduce)";
@@ -22,15 +24,6 @@ const sweep = stylex.keyframes({
 });
 
 const s = stylex.create({
-  body: {
-    paddingTop: 14,
-    paddingBottom: 14,
-  },
-  headTools: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 2,
-  },
 
   // Clock
   clock: {
@@ -44,6 +37,7 @@ const s = stylex.create({
     color: colors.fg,
   },
   faceRing: {
+    fill: colors.surface2,
     color: colors.border,
   },
   faceTick: {
@@ -51,6 +45,10 @@ const s = stylex.create({
   },
   faceTickMajor: {
     color: colors.fg2,
+  },
+  hub: {
+    fill: colors.inset,
+    color: colors.fg,
   },
   secondHand: {
     color: colors.muted,
@@ -61,135 +59,6 @@ const s = stylex.create({
     animationTimingFunction: "linear",
     animationIterationCount: "infinite",
     display: { default: null, [REDUCED]: "none" },
-  },
-  readout: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 4,
-    minWidth: 0,
-  },
-  big: {
-    margin: 0,
-    display: "flex",
-    alignItems: "baseline",
-    gap: 6,
-    fontSize: 28,
-    lineHeight: "32px",
-    fontWeight: 600,
-    letterSpacing: "-0.04em",
-    color: colors.fg,
-    fontVariantNumeric: "tabular-nums",
-    whiteSpace: "nowrap",
-  },
-  bigUnit: {
-    fontSize: 15,
-    fontWeight: 500,
-    letterSpacing: "-0.02em",
-    color: colors.muted,
-  },
-  line: {
-    margin: 0,
-    fontSize: 13,
-    lineHeight: "18px",
-    color: colors.fg2,
-  },
-  meta: {
-    margin: 0,
-    fontSize: 12,
-    lineHeight: "16px",
-    color: colors.muted,
-    fontVariantNumeric: "tabular-nums",
-  },
-
-  // Semester week
-  week: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "space-between",
-    gap: 14,
-  },
-  segments: {
-    display: "flex",
-    alignItems: "center",
-    gap: 3,
-  },
-  segment: {
-    position: "relative",
-    flex: 1,
-    height: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.control,
-    overflow: "hidden",
-  },
-  segmentDone: {
-    backgroundColor: colors.fg,
-  },
-  segmentFill: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: 0,
-    borderRadius: radii.pill,
-    backgroundColor: colors.fg,
-  },
-  // The mid-semester break: a wider gap with a small mark in it.
-  breakMark: {
-    flexShrink: 0,
-    width: 3,
-    height: 3,
-    marginLeft: 2,
-    marginRight: 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.faint,
-  },
-  form: {
-    flex: 1,
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-    gap: 10,
-    alignContent: "start",
-  },
-  field: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 5,
-    minWidth: 0,
-  },
-  fieldWide: {
-    gridColumn: "1 / -1",
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: 500,
-    color: colors.fg2,
-  },
-  // A select drawn like the other fields, with its own chevron instead of the platform's.
-  select: {
-    appearance: "none",
-    WebkitAppearance: "none",
-    paddingRight: 30,
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
-    backgroundRepeat: "no-repeat",
-    backgroundPosition: "right 11px center",
-    cursor: "pointer",
-  },
-  formActions: {
-    gridColumn: "1 / -1",
-    display: "flex",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 2,
-  },
-  push: {
-    marginLeft: "auto",
-  },
-  prompt: {
-    margin: 0,
-    fontSize: 13,
-    lineHeight: "19px",
-    color: colors.fg2,
-    textWrap: "pretty",
   },
 
   // Calendar
@@ -339,19 +208,6 @@ const s = stylex.create({
     fontSize: 12,
     color: colors.muted,
   },
-  iconBtn: {
-    display: "grid",
-    placeItems: "center",
-    width: 26,
-    height: 26,
-    padding: 0,
-    borderWidth: 0,
-    borderRadius: radii.sm,
-    backgroundColor: { default: "transparent", ":hover": colors.control },
-    color: { default: colors.muted, ":hover": colors.fg },
-    cursor: "pointer",
-    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
-  },
 
   // Notes
   notesBody: {
@@ -392,40 +248,7 @@ const s = stylex.create({
   saveError: {
     color: colors.dangerText,
   },
-  linkBtn: {
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    color: colors.fg,
-    fontSize: 12,
-    fontWeight: 500,
-    textDecorationLine: "underline",
-    textUnderlineOffset: 2,
-    cursor: "pointer",
-  },
 });
-
-/** The current time, ticking once a minute on the minute. */
-function useMinute(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const d = new Date();
-      setNow(d);
-      timer = setTimeout(tick, 60_000 - (d.getSeconds() * 1000 + d.getMilliseconds()) + 20);
-    };
-    tick();
-    // A laptop waking from sleep has the wrong minute until the next tick; catch up at once.
-    const wake = () => document.visibilityState === "visible" && setNow(new Date());
-    document.addEventListener("visibilitychange", wake);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", wake);
-    };
-  }, []);
-  return now;
-}
 
 function cityOf(zone: string): string {
   return zone.split("/").pop()!.replace(/_/g, " ");
@@ -454,37 +277,40 @@ function Face({ date, zone }: { date: Date; zone: string }) {
   const delay = useMemo(() => `-${new Date().getSeconds() + new Date().getMilliseconds() / 1000}s`, [date]);
   return (
     <svg width="92" height="92" viewBox="0 0 100 100" aria-hidden="true" {...stylex.props(s.face)}>
-      <circle cx="50" cy="50" r="48.5" fill="none" stroke="currentColor" strokeWidth="1" {...stylex.props(s.faceRing)} />
+      <circle cx="50" cy="50" r="48.5" stroke="currentColor" strokeWidth="1" {...stylex.props(s.faceRing)} />
       {Array.from({ length: 60 }, (_, i) => {
         const major = i % 5 === 0;
+        const quarter = i % 15 === 0;
         return (
           <line
             key={i}
             x1="50"
-            y1={major ? 6 : 6.5}
+            y1="5.5"
             x2="50"
-            y2={major ? 13 : 9.5}
+            y2={quarter ? 14 : major ? 11.5 : 8.5}
             stroke="currentColor"
-            strokeWidth={major ? 1.6 : 0.8}
+            strokeWidth={quarter ? 2 : major ? 1.4 : 0.7}
             strokeLinecap="round"
             transform={`rotate(${i * 6} 50 50)`}
             {...stylex.props(major ? s.faceTickMajor : s.faceTick)}
           />
         );
       })}
-      <line x1="50" y1="54" x2="50" y2="28" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" transform={`rotate(${hourAngle} 50 50)`} />
-      <line x1="50" y1="56" x2="50" y2="15" stroke="currentColor" strokeWidth="2" strokeLinecap="round" transform={`rotate(${minuteAngle} 50 50)`} />
+      {/* Tapered hands, wide at the hub and narrowing to the tip, with a short tail past it. */}
+      <path d="M47.9 56 L52.1 56 L51.1 27.5 Q50 26 48.9 27.5 Z" fill="currentColor" stroke="currentColor" strokeWidth="0.6" strokeLinejoin="round" transform={`rotate(${hourAngle} 50 50)`} />
+      <path d="M48.7 57.5 L51.3 57.5 L50.6 13.5 Q50 12.4 49.4 13.5 Z" fill="currentColor" stroke="currentColor" strokeWidth="0.5" strokeLinejoin="round" transform={`rotate(${minuteAngle} 50 50)`} />
       <g style={{ animationDelay: delay }} {...stylex.props(s.secondHand)}>
-        <line x1="50" y1="60" x2="50" y2="12" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" />
+        <line x1="50" y1="63" x2="50" y2="10" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" />
+        <circle cx="50" cy="60.5" r="1.8" fill="currentColor" />
       </g>
-      <circle cx="50" cy="50" r="2.6" fill="currentColor" />
+      <circle cx="50" cy="50" r="2.4" stroke="currentColor" strokeWidth="1.2" {...stylex.props(s.hub)} />
     </svg>
   );
 }
 
 /** The time where the student studies, as a face and in words. */
 export function ClockWidget({ zone, title }: { zone: string; title: string }) {
-  const now = useMinute();
+  const now = useNow();
   const iso = now.toISOString();
   const time = formatIn(iso, zone, { hour: "numeric", minute: "2-digit", hour12: true });
   const [clock, half] = time.split(/\s+/);
@@ -498,185 +324,21 @@ export function ClockWidget({ zone, title }: { zone: string; title: string }) {
           <span {...stylex.props(w.meta)}>{cityOf(zone)}</span>
         </div>
       </div>
-      <div {...stylex.props(w.body, s.body)}>
+      <div {...stylex.props(w.body, g.body)}>
         <div {...stylex.props(s.clock)}>
           <Face date={now} zone={zone} />
-          <div {...stylex.props(s.readout)}>
-            <p {...stylex.props(s.big)} aria-live="off">
+          <div {...stylex.props(g.readout)}>
+            <p {...stylex.props(g.big)} aria-live="off">
               <time dateTime={iso}>{clock}</time>
-              <span {...stylex.props(s.bigUnit)}>{half?.toLowerCase()}</span>
+              <span {...stylex.props(g.bigUnit)}>{half?.toLowerCase()}</span>
             </p>
-            <p {...stylex.props(s.line)}>{formatIn(iso, zone, { weekday: "long", day: "numeric", month: "long" })}</p>
-            <p {...stylex.props(s.meta)}>
+            <p {...stylex.props(g.line)}>{formatIn(iso, zone, { weekday: "long", day: "numeric", month: "long" })}</p>
+            <p {...stylex.props(g.meta)}>
               {zoneName(now, zone)}
               {elsewhere ? ` · ${formatIn(iso, device, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()} on this device` : ""}
             </p>
           </div>
         </div>
-      </div>
-    </>
-  );
-}
-
-function termDates(term: TermSetting): TermDates | null {
-  return term.start ? { start: term.start, weeks: term.weeks, breakAfter: term.breakAfter } : null;
-}
-
-function shortDay(day: string): string {
-  return formatIn(`${day}T12:00:00Z`, "UTC", { weekday: "short", day: "numeric", month: "short" });
-}
-
-function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
-  const { saveWidgets, pushToast } = usePanel();
-  const id = useId();
-  const [start, setStart] = useState(term.start ?? "");
-  const [weeks, setWeeks] = useState(String(term.weeks));
-  const [brk, setBrk] = useState(term.breakAfter ? String(term.breakAfter) : "none");
-  const [saving, setSaving] = useState(false);
-  const n = Math.min(26, Math.max(1, Number(weeks) || 12));
-  const save = async (fields: Record<string, string>) => {
-    setSaving(true);
-    const saved = await saveWidgets(fields);
-    setSaving(false);
-    if (saved) onDone();
-    else pushToast("Couldn't save the semester dates.", { tone: "error" });
-  };
-  return (
-    <form
-      {...stylex.props(s.form)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save({ termStart: start, termWeeks: String(n), termBreak: brk });
-      }}
-    >
-      <label htmlFor={`${id}-start`} {...stylex.props(s.field, s.fieldWide)}>
-        <span {...stylex.props(s.label)}>Week 1 starts on</span>
-        <input id={`${id}-start`} type="date" required value={start} onChange={(e) => setStart(e.target.value)} {...stylex.props(ui.input)} />
-      </label>
-      <label htmlFor={`${id}-weeks`} {...stylex.props(s.field)}>
-        <span {...stylex.props(s.label)}>Teaching weeks</span>
-        <input id={`${id}-weeks`} type="number" inputMode="numeric" min={1} max={26} value={weeks} onChange={(e) => setWeeks(e.target.value)} {...stylex.props(ui.input)} />
-      </label>
-      <label htmlFor={`${id}-break`} {...stylex.props(s.field)}>
-        <span {...stylex.props(s.label)}>Break after week</span>
-        <select id={`${id}-break`} value={brk} onChange={(e) => setBrk(e.target.value)} {...stylex.props(ui.input, s.select)}>
-          <option value="none">No break</option>
-          {Array.from({ length: Math.max(0, n - 1) }, (_, i) => (
-            <option key={i + 1} value={String(i + 1)}>
-              Week {i + 1}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div {...stylex.props(s.formActions)}>
-        <button type="submit" disabled={saving || !start} {...stylex.props(ui.btn, ui.btnSm)}>
-          {saving ? "Saving…" : "Save"}
-        </button>
-        {term.source ? (
-          <button type="button" onClick={onDone} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-            Cancel
-          </button>
-        ) : null}
-        {term.source === "you" ? (
-          <button type="button" disabled={saving} onClick={() => void save({ termStart: "" })} title="Forget this date and read week 1 off Moodle again" {...stylex.props(s.linkBtn, s.push)}>
-            Use Moodle’s date
-          </button>
-        ) : null}
-      </div>
-    </form>
-  );
-}
-
-/** Which teaching week it is, how far through the semester, and where that came from. */
-export function WeekWidget({ term, today, title }: { term: TermSetting; today: string; title: string }) {
-  const [editing, setEditing] = useState(false);
-  const dates = termDates(term);
-  const showForm = editing || !dates;
-  const state = dates ? termWeek(today, dates) : null;
-
-  let headline: React.ReactNode = null;
-  let line = "";
-  if (state?.phase === "teaching") {
-    headline = (
-      <>
-        Week {state.week}
-        <span {...stylex.props(s.bigUnit)}>of {state.weeks}</span>
-      </>
-    );
-    const left = state.weeks - state.week;
-    line = left === 0 ? "The last teaching week" : `${left} teaching week${left === 1 ? "" : "s"} after this one`;
-  } else if (state?.phase === "break") {
-    headline = "Break week";
-    line = `Week ${state.after + 1} starts ${shortDay(weekStart(state.after + 1, dates!))}`;
-  } else if (state?.phase === "before") {
-    headline = (
-      <>
-        {state.daysUntil}
-        <span {...stylex.props(s.bigUnit)}>day{state.daysUntil === 1 ? "" : "s"} to week 1</span>
-      </>
-    );
-    line = `Week 1 starts ${shortDay(mondayOf(dates!.start))}`;
-  } else if (state?.phase === "after") {
-    headline = "Teaching is over";
-    line = `Week ${state.weeks} ended ${shortDay(addDays(weekStart(state.weeks, dates!), 6))}`;
-  }
-
-  // One cell per teaching week; the current one fills as the week goes on.
-  const segments = dates
-    ? Array.from({ length: dates.weeks }, (_, i) => {
-        const n = i + 1;
-        let fill = 0;
-        if (state?.phase === "after") fill = 1;
-        else if (state?.phase === "teaching") fill = n < state.week ? 1 : n === state.week ? (state.day + 1) / 7 : 0;
-        else if (state?.phase === "break") fill = n <= state.after ? 1 : 0;
-        return { n, fill };
-      })
-    : [];
-
-  return (
-    <>
-      <div {...stylex.props(w.head)}>
-        <div {...stylex.props(w.titleRow)}>
-          <h2 {...stylex.props(w.title)}>{title}</h2>
-          {term.name ? <span {...stylex.props(w.meta)}>{term.name}</span> : null}
-        </div>
-        {dates && !editing ? (
-          <button type="button" onClick={() => setEditing(true)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-            Edit dates
-          </button>
-        ) : null}
-      </div>
-      <div {...stylex.props(w.body, s.body)}>
-        {showForm ? (
-          <>
-            {!dates ? <p {...stylex.props(s.prompt)}>Tell Unicorn when week 1 starts, and it counts the weeks for you.</p> : null}
-            <TermForm term={term} onDone={() => setEditing(false)} />
-          </>
-        ) : (
-          <div {...stylex.props(s.week)}>
-            <div {...stylex.props(s.readout)}>
-              <p {...stylex.props(s.big)}>{headline}</p>
-              <p {...stylex.props(s.line)}>{line}</p>
-            </div>
-            <div>
-              <div {...stylex.props(s.segments)} role="img" aria-label={state?.phase === "teaching" ? `Week ${state.week} of ${state.weeks}` : String(headline)}>
-                {segments.map((seg) => (
-                  <React.Fragment key={seg.n}>
-                    <span title={`Week ${seg.n} · ${shortDay(weekStart(seg.n, dates!))}`} {...stylex.props(s.segment, seg.fill >= 1 && s.segmentDone)}>
-                      {seg.fill > 0 && seg.fill < 1 ? <span style={{ width: `${Math.round(seg.fill * 100)}%` }} {...stylex.props(s.segmentFill)} /> : null}
-                    </span>
-                    {dates!.breakAfter === seg.n ? <span title="Mid-semester break" {...stylex.props(s.breakMark)} /> : null}
-                  </React.Fragment>
-                ))}
-              </div>
-              <p {...stylex.props(s.meta)} style={{ marginTop: 10 }}>
-                Week 1 began {shortDay(mondayOf(dates!.start))}
-                {term.source === "moodle" ? " · from Moodle" : ""}
-                {dates!.breakAfter ? ` · break after week ${dates!.breakAfter}` : ""}
-              </p>
-            </div>
-          </div>
-        )}
       </div>
     </>
   );
@@ -700,12 +362,14 @@ export function CalendarWidget({
   zone,
   nowIso,
   term,
+  classes,
   title,
 }: {
   items: SerializedItem[];
   zone: string;
   nowIso: string;
   term: TermSetting;
+  classes: TimetableClass[];
   title: string;
 }) {
   const today = dayKey(nowIso, zone);
@@ -725,6 +389,15 @@ export function CalendarWidget({
     return map;
   }, [items, zone]);
 
+  const classDays = useMemo(() => {
+    const map = new Map<string, TimetableClass[]>();
+    for (const c of classes) {
+      const key = dayKey(c.start, zone);
+      map.set(key, [...(map.get(key) ?? []), c]);
+    }
+    return map;
+  }, [classes, zone]);
+
   const first = `${month}-01`;
   const gridStart = mondayOf(first);
   const rows: string[][] = [];
@@ -736,6 +409,8 @@ export function CalendarWidget({
   }
   const monthLabel = formatIn(`${first}T12:00:00Z`, "UTC", { month: "long", year: "numeric" });
   const picked = byDay.get(selected) ?? [];
+  const pickedClasses = classDays.get(selected) ?? [];
+  const selectedWeek = weekLabel(selected, dates);
   const away = month !== monthKey(today);
 
   const onKey = (e: React.KeyboardEvent, day: string) => {
@@ -755,7 +430,7 @@ export function CalendarWidget({
           <h2 {...stylex.props(w.title)}>{title}</h2>
           <span {...stylex.props(w.meta)}>{monthLabel}</span>
         </div>
-        <div {...stylex.props(s.headTools)}>
+        <div {...stylex.props(g.headTools)}>
           {away ? (
             <button
               type="button"
@@ -768,10 +443,10 @@ export function CalendarWidget({
               Today
             </button>
           ) : null}
-          <button type="button" aria-label="Previous month" title="Previous month" onClick={() => setMonth(shiftMonth(month, -1))} {...stylex.props(s.iconBtn)}>
+          <button type="button" aria-label="Previous month" title="Previous month" onClick={() => setMonth(shiftMonth(month, -1))} {...stylex.props(g.iconBtn)}>
             <ChevronLeft size={15} strokeWidth={1.8} />
           </button>
-          <button type="button" aria-label="Next month" title="Next month" onClick={() => setMonth(shiftMonth(month, 1))} {...stylex.props(s.iconBtn)}>
+          <button type="button" aria-label="Next month" title="Next month" onClick={() => setMonth(shiftMonth(month, 1))} {...stylex.props(g.iconBtn)}>
             <ChevronRight size={15} strokeWidth={1.8} />
           </button>
         </div>
@@ -796,8 +471,8 @@ export function CalendarWidget({
             return (
               <div role="row" key={row[0]} style={{ display: "contents" }}>
                 {dates ? (
-                  <span role="rowheader" title={wk === "Break" ? "Mid-semester break" : wk ? `Teaching week ${wk}` : "Outside teaching weeks"} {...stylex.props(s.wk, isNow && s.wkNow)}>
-                    {wk === "Break" ? "–" : (wk ?? "")}
+                  <span role="rowheader" title={wk?.long ?? "Outside the semester"} {...stylex.props(s.wk, isNow && s.wkNow)}>
+                    {wk?.short ?? ""}
                   </span>
                 ) : null}
                 {row.map((day) => {
@@ -836,7 +511,7 @@ export function CalendarWidget({
         <div {...stylex.props(s.agenda)} aria-live="polite">
           <p {...stylex.props(s.agendaHead)}>
             {selected === today ? "Today" : shortDay(selected)}
-            {dates && weekLabel(selected, dates) && weekLabel(selected, dates) !== "Break" ? ` · week ${weekLabel(selected, dates)}` : ""}
+            {selectedWeek ? ` · ${selectedWeek.long.replace(/^Teaching week/, "week")}` : ""}
           </p>
           {picked.length === 0 ? (
             <p {...stylex.props(s.agendaEmpty)}>Nothing due.</p>
@@ -867,6 +542,13 @@ export function CalendarWidget({
               <span>{picked.length - 3} more</span>
             </Link>
           ) : null}
+          {pickedClasses.length ? (
+            <p {...stylex.props(s.agendaEmpty)}>
+              {pickedClasses.length} class{pickedClasses.length === 1 ? "" : "es"} ·{" "}
+              {formatIn(pickedClasses[0]!.start, zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()} –{" "}
+              {formatIn(pickedClasses.at(-1)!.end, zone, { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()}
+            </p>
+          ) : null}
         </div>
       </div>
     </>
@@ -876,7 +558,7 @@ export function CalendarWidget({
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
 /** A scratchpad that saves as you type. Only the student reads it; agents never see it. */
-export function NotesWidget({ notes, title }: { notes: string; title: string }) {
+export function NotesWidget({ notes, updatedAt, title }: { notes: string; updatedAt: string | null; title: string }) {
   const { saveWidgets } = usePanel();
   const [text, setText] = useState(notes);
   const [state, setState] = useState<SaveState>("idle");
@@ -934,12 +616,14 @@ export function NotesWidget({ notes, title }: { notes: string; title: string }) 
     ) : state === "error" ? (
       <>
         <span {...stylex.props(s.saveError)}>Not saved</span>{" "}
-        <button type="button" onClick={() => void flush()} {...stylex.props(s.linkBtn)}>
+        <button type="button" onClick={() => void flush()} {...stylex.props(g.linkBtn)}>
           Retry
         </button>
       </>
     ) : null;
   const near = text.length > NOTES_LIMIT - 400;
+  const now = useNow();
+  const edited = state === "idle" && updatedAt && text ? `Edited ${relativeTime(updatedAt, now.getTime())}` : null;
 
   return (
     <>
@@ -949,7 +633,7 @@ export function NotesWidget({ notes, title }: { notes: string; title: string }) 
           <span {...stylex.props(w.meta)}>Only you see these</span>
         </div>
         <span role="status" {...stylex.props(s.saveState)}>
-          {status}
+          {status ?? edited}
           {near ? ` · ${text.length.toLocaleString()} / ${NOTES_LIMIT.toLocaleString()}` : ""}
         </span>
       </div>

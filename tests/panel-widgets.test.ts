@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_WIDGETS, NOTES_LIMIT, handleWidgetsPost, inferTermStart, loadWidgetState, mondayOf, parseWidgetState } from "../src/panel-widgets";
+import { EMPTY_WIDGETS, NOTES_LIMIT, handleWidgetsPost, inferTermStart, loadWidgetState, mondayOf, parseWidgetState, resolveTerm, type TermView } from "../src/panel-widgets";
+import { loadTimetable } from "../src/timetable";
 import { parseBoard } from "../src/panel-board";
 import { createTestDb } from "./support/sqlite-d1";
 
@@ -13,8 +14,8 @@ function form(fields: Record<string, string>): FormData {
 }
 
 async function post(db: D1Database, fields: Record<string, string>) {
-  const res = await handleWidgetsPost(db, form(fields), NOW, ZONE, async () => "S2 2026");
-  return { status: res.status, body: (await res.json()) as { ok: boolean; error?: string; widgets?: { notes: string; term: { start: string | null; source: string | null; weeks: number; breakAfter: number | null; name: string | null } } } };
+  const res = await handleWidgetsPost(db, form(fields), NOW, async (state) => resolveTerm(db, state, await loadTimetable(db), ZONE, NOW, "S2 2026"));
+  return { status: res.status, body: (await res.json()) as { ok: boolean; error?: string; widgets?: { notes: string; term: TermView } } };
 }
 
 async function addMoodleUnit(db: D1Database, id: string, code: string, startsAt: string) {
@@ -30,9 +31,20 @@ async function addMoodleUnit(db: D1Database, id: string, code: string, startsAt:
 
 describe("parseWidgetState", () => {
   it("keeps valid values and drops the rest", () => {
-    expect(parseWidgetState({ notes: "hi", term: { start: "2026-07-27", weeks: 12, breakAfter: 6 } }).term).toEqual({ start: "2026-07-27", weeks: 12, breakAfter: 6 });
-    expect(parseWidgetState({ term: { start: "2026-02-30", weeks: 99, breakAfter: 40 } }).term).toEqual({ start: null, weeks: 12, breakAfter: null });
+    expect(parseWidgetState({ notes: "hi", term: { start: "2026-07-27", weeks: 13, breaks: [{ after: 9, weeks: 2 }, { after: 40, weeks: 1 }], swotWeeks: 1, examWeeks: 3 } }).term).toEqual({
+      start: "2026-07-27",
+      weeks: 13,
+      breaks: [{ after: 9, weeks: 2 }],
+      swotWeeks: 1,
+      examWeeks: 3,
+    });
+    expect(parseWidgetState({ term: { start: "2026-02-30", weeks: 99, breaks: "x", examWeeks: 9 } }).term).toEqual({ start: null, weeks: null, breaks: null, swotWeeks: null, examWeeks: null });
     expect(parseWidgetState("nope")).toEqual(EMPTY_WIDGETS);
+  });
+
+  it("reads the first version's one-week break", () => {
+    expect(parseWidgetState({ term: { start: "2026-07-27", weeks: 12, breakAfter: 6 } }).term).toMatchObject({ weeks: null, breaks: [{ after: 6, weeks: 1 }] });
+    expect(parseWidgetState({ term: { start: null, weeks: 12, breakAfter: null } }).term).toMatchObject({ weeks: null, breaks: null });
   });
 });
 
@@ -66,13 +78,32 @@ describe("handleWidgetsPost", () => {
     expect((await loadWidgetState(db)).notes).toBe("");
   });
 
-  it("snaps the start to its Monday and keeps the break inside the teaching weeks", async () => {
+  it("snaps the start to its Monday and keeps breaks inside the teaching weeks", async () => {
     const db = await createTestDb();
-    const { body } = await post(db, { termStart: "2026-07-29", termWeeks: "12", termBreak: "6" });
+    const { body } = await post(db, { termStart: "2026-07-29", termWeeks: "12", termBreaks: JSON.stringify([{ after: 9, weeks: 2 }, { after: 6, weeks: 1 }]) });
 
-    expect(body.widgets?.term).toEqual({ start: "2026-07-27", source: "you", weeks: 12, breakAfter: 6, name: "S2 2026" });
-    const shorter = await post(db, { termWeeks: "5" });
-    expect(shorter.body.widgets?.term.breakAfter).toBeNull();
+    expect(body.widgets?.term).toMatchObject({ start: "2026-07-27", source: "you", weeks: 12, breaks: [{ after: 6, weeks: 1 }, { after: 9, weeks: 2 }], name: "S2 2026" });
+    const shorter = await post(db, { termWeeks: "8" });
+    expect(shorter.body.widgets?.term.breaks).toEqual([{ after: 6, weeks: 1 }]);
+  });
+
+  it("keeps worked-out values until the student sets them, and forgets all of them on reset", async () => {
+    const db = await createTestDb();
+    const first = await post(db, { termStart: "2026-07-27" });
+    expect(first.body.widgets?.term).toMatchObject({ weeks: 12, breaks: [], swotWeeks: 1, examWeeks: 3 });
+    expect(first.body.widgets?.term.set).toEqual({ start: true, weeks: false, breaks: false, swotWeeks: false, examWeeks: false });
+
+    const exams = await post(db, { termExams: "2", termSwot: "0" });
+    expect(exams.body.widgets?.term).toMatchObject({ swotWeeks: 0, examWeeks: 2 });
+
+    const reset = await post(db, { termReset: "1" });
+    expect(reset.body.widgets?.term).toMatchObject({ start: null, source: null, swotWeeks: 1, examWeeks: 3 });
+  });
+
+  it("rejects teaching weeks out of range and breaks that are not JSON", async () => {
+    const db = await createTestDb();
+    expect((await post(db, { termWeeks: "40" })).status).toBe(400);
+    expect((await post(db, { termBreaks: "after 9" })).status).toBe(400);
   });
 
   it("goes back to Moodle's date when the start is cleared", async () => {
@@ -110,6 +141,29 @@ describe("inferTermStart", () => {
   it("is null without Moodle units", async () => {
     const db = await createTestDb();
     expect(await inferTermStart(db, ZONE)).toBeNull();
+  });
+});
+
+describe("resolveTerm", () => {
+  it("prefers the timetable's weeks and breaks to Moodle's start date", async () => {
+    const db = await createTestDb();
+    await addMoodleUnit(db, "course:1", "FIT2004_S2_2026", "2026-07-19T14:00:00.000Z");
+    const classes = [];
+    // Twelve teaching weeks from 27 July with a week off after week 9.
+    for (let i = 0; i < 13; i++) {
+      if (i === 9) continue;
+      const day = new Date(Date.parse("2026-07-28T00:00:00.000Z") + i * 7 * 86_400_000).toISOString();
+      classes.push({ id: String(i), title: "FIT2004 Lecture", unit: "FIT2004", kind: "Lecture", start: day, end: day, location: null });
+    }
+    const term = await resolveTerm(db, EMPTY_WIDGETS, { source: { kind: "demo" }, importedAt: NOW.toISOString(), classes }, ZONE, new Date("2026-08-20T00:00:00Z"), null);
+
+    expect(term).toMatchObject({ start: "2026-07-27", source: "timetable", weeks: 12, breaks: [{ after: 9, weeks: 1 }] });
+  });
+
+  it("falls back to Moodle when there is no timetable", async () => {
+    const db = await createTestDb();
+    await addMoodleUnit(db, "course:1", "FIT2004_S2_2026", "2026-07-26T14:00:00.000Z");
+    expect(await resolveTerm(db, EMPTY_WIDGETS, null, ZONE, NOW, null)).toMatchObject({ start: "2026-07-27", source: "moodle", weeks: 12, breaks: [] });
   });
 });
 

@@ -25,7 +25,10 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { UnitsList } from "@/components/overview/UnitsList";
 import { PlanBoard } from "@/components/overview/PlanBoard";
-import { CalendarWidget, ClockWidget, NotesWidget, WeekWidget } from "@/components/overview/SmallWidgets";
+import { ClassesWidget } from "@/components/overview/ClassesWidget";
+import { FocusWidget } from "@/components/overview/FocusWidget";
+import { CalendarWidget, ClockWidget, NotesWidget } from "@/components/overview/SmallWidgets";
+import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
 import { SPRING_GENTLE } from "@/lib/motion";
@@ -533,12 +536,25 @@ const s = stylex.create({
   },
 });
 
-const ALL_WIDGET_IDS: WidgetId[] = ["clock", "week", "notes", "calendar", "due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
+const ALL_WIDGET_IDS: WidgetId[] = ["clock", "week", "classes", "focus", "notes", "calendar", "due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
 const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];
 const SIZE_LABEL: Record<WidgetSize, string> = { xs: "Compact", s: "Narrow", m: "Wide", l: "Full" };
 // The size a widget comes back at when it is added from Hidden widgets.
-const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", notes: "xs", calendar: "s", units: "m", due: "m" };
-const NO_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: { start: null, source: null, weeks: 12, breakAfter: null, name: null } };
+const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", focus: "xs", classes: "m", notes: "s", calendar: "s", units: "m", due: "m" };
+const NO_WIDGETS: WidgetState = {
+  notes: "",
+  notesUpdatedAt: null,
+  term: {
+    start: null,
+    source: null,
+    weeks: 12,
+    breaks: [],
+    swotWeeks: 1,
+    examWeeks: 3,
+    set: { start: false, weeks: false, breaks: false, swotWeeks: false, examWeeks: false },
+    name: null,
+  },
+};
 
 interface BoardDrag {
   lift: (id: WidgetId, lift: DragLift) => void;
@@ -1077,9 +1093,22 @@ export default function OverviewPage() {
       case "week":
         return <WeekWidget term={widgets.term} today={todayKey} title={data.overview.widgetsMeta.week} />;
       case "calendar":
-        return <CalendarWidget items={data.deadlines} zone={zone} nowIso={data.meta.now} term={widgets.term} title={data.overview.widgetsMeta.calendar} />;
+        return (
+          <CalendarWidget
+            items={data.deadlines}
+            zone={zone}
+            nowIso={data.meta.now}
+            term={widgets.term}
+            classes={data.overview.timetable?.classes ?? []}
+            title={data.overview.widgetsMeta.calendar}
+          />
+        );
       case "notes":
-        return <NotesWidget notes={widgets.notes} title={data.overview.widgetsMeta.notes} />;
+        return <NotesWidget notes={widgets.notes} updatedAt={widgets.notesUpdatedAt} title={data.overview.widgetsMeta.notes} />;
+      case "classes":
+        return <ClassesWidget timetable={data.overview.timetable ?? null} zone={zone} title={data.overview.widgetsMeta.classes} />;
+      case "focus":
+        return <FocusWidget zone={zone} title={data.overview.widgetsMeta.focus} />;
       case "calls": {
         const list = data.overview.recentActivity.slice(0, 5);
         return (

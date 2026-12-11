@@ -6,38 +6,53 @@
 
 import { bumpDataEpoch } from "./db-cache";
 import { normalizeCourseCode, parseTerm, termOrder } from "./kernel/courses";
+import { type InferredTerm, inferTermFromClasses, type TimetableState } from "./timetable";
 
 export const NOTES_LIMIT = 4000;
 export const DEFAULT_TEACHING_WEEKS = 12;
+export const DEFAULT_SWOT_WEEKS = 1;
+export const DEFAULT_EXAM_WEEKS = 3;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export interface TermBreak {
+  /** The break starts after this teaching week. */
+  after: number;
+  weeks: number;
+}
+
+/** What the student set. Null means "work it out": from the timetable, then Moodle, then defaults. */
+export interface TermSettings {
+  /** Monday of week 1 as YYYY-MM-DD. */
+  start: string | null;
+  weeks: number | null;
+  breaks: TermBreak[] | null;
+  swotWeeks: number | null;
+  examWeeks: number | null;
+}
 
 export interface WidgetState {
   notes: string;
   notesUpdatedAt: string | null;
-  term: {
-    /** Monday of week 1 as YYYY-MM-DD, when the student set it. */
-    start: string | null;
-    weeks: number;
-    /** A one-week mid-semester break after this teaching week; null when there is none. */
-    breakAfter: number | null;
-  };
+  term: TermSettings;
 }
 
 export interface TermView {
   start: string | null;
   /** Who said when week 1 starts. */
-  source: "you" | "moodle" | null;
+  source: "you" | "timetable" | "moodle" | null;
   weeks: number;
-  breakAfter: number | null;
+  breaks: TermBreak[];
+  swotWeeks: number;
+  examWeeks: number;
+  /** Which of the above the student set themselves; the rest are worked out. */
+  set: { start: boolean; weeks: boolean; breaks: boolean; swotWeeks: boolean; examWeeks: boolean };
   /** "S2 2026", when the units say. */
   name: string | null;
 }
 
-export const EMPTY_WIDGETS: WidgetState = {
-  notes: "",
-  notesUpdatedAt: null,
-  term: { start: null, weeks: DEFAULT_TEACHING_WEEKS, breakAfter: null },
-};
+const NO_TERM: TermSettings = { start: null, weeks: null, breaks: null, swotWeeks: null, examWeeks: null };
+
+export const EMPTY_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: NO_TERM };
 
 function validDate(value: unknown): string | null {
   if (typeof value !== "string" || !DATE_RE.test(value)) return null;
@@ -45,26 +60,44 @@ function validDate(value: unknown): string | null {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value ? value : null;
 }
 
-function clampWeeks(value: unknown): number {
+function intIn(value: unknown, min: number, max: number): number | null {
+  if (value === null || value === undefined || value === "") return null;
   const n = Math.round(Number(value));
-  return Number.isFinite(n) && n >= 1 && n <= 26 ? n : DEFAULT_TEACHING_WEEKS;
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
 }
 
-function clampBreak(value: unknown, weeks: number): number | null {
-  if (value === null || value === undefined || value === "" || value === "none") return null;
-  const n = Math.round(Number(value));
-  return Number.isFinite(n) && n >= 1 && n < weeks ? n : null;
+/** At most two breaks of one or two weeks, inside the teaching weeks, one per week, in order. */
+export function cleanBreaks(value: unknown, weeks: number): TermBreak[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<number>();
+  const out: TermBreak[] = [];
+  for (const raw of value) {
+    const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const after = intIn(b.after, 1, weeks - 1);
+    const length = intIn(b.weeks, 1, 2);
+    if (after === null || length === null || seen.has(after)) continue;
+    seen.add(after);
+    out.push({ after, weeks: length });
+  }
+  return out.sort((a, b) => a.after - b.after).slice(0, 2);
 }
 
 /** Keeps what is valid; anything else falls back to empty. */
 export function parseWidgetState(value: unknown): WidgetState {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const term = (raw.term && typeof raw.term === "object" ? raw.term : {}) as Record<string, unknown>;
-  const weeks = clampWeeks(term.weeks);
+  let weeks = intIn(term.weeks, 1, 26);
+  let breaks: TermBreak[] | null = Array.isArray(term.breaks) ? cleanBreaks(term.breaks, weeks ?? 26) : null;
+  if ("breakAfter" in term) {
+    // The first version always stored 12 weeks and one optional one-week break.
+    if (weeks === DEFAULT_TEACHING_WEEKS) weeks = null;
+    const after = intIn(term.breakAfter, 1, 25);
+    breaks = after === null ? null : [{ after, weeks: 1 }];
+  }
   return {
     notes: typeof raw.notes === "string" ? raw.notes.slice(0, NOTES_LIMIT) : "",
     notesUpdatedAt: typeof raw.notesUpdatedAt === "string" ? raw.notesUpdatedAt : null,
-    term: { start: validDate(term.start), weeks, breakAfter: clampBreak(term.breakAfter, weeks) },
+    term: { start: validDate(term.start), weeks, breaks, swotWeeks: intIn(term.swotWeeks, 0, 3), examWeeks: intIn(term.examWeeks, 0, 4) },
   };
 }
 
@@ -136,26 +169,51 @@ export async function inferTermStart(db: D1Database, zone: string): Promise<stri
   }
 }
 
-export function termView(state: WidgetState, inferred: string | null, name: string | null): TermView {
-  const start = state.term.start ?? inferred;
+export function termView(state: WidgetState, moodleStart: string | null, timetable: InferredTerm | null, name: string | null): TermView {
+  const t = state.term;
+  const start = t.start ?? timetable?.start ?? moodleStart;
+  const weeks = t.weeks ?? timetable?.weeks ?? DEFAULT_TEACHING_WEEKS;
   return {
     start,
-    source: state.term.start ? "you" : inferred ? "moodle" : null,
-    weeks: state.term.weeks,
-    breakAfter: state.term.breakAfter,
+    source: t.start ? "you" : timetable ? "timetable" : moodleStart ? "moodle" : null,
+    weeks,
+    breaks: cleanBreaks(t.breaks ?? timetable?.breaks ?? [], weeks),
+    swotWeeks: t.swotWeeks ?? DEFAULT_SWOT_WEEKS,
+    examWeeks: t.examWeeks ?? DEFAULT_EXAM_WEEKS,
+    set: { start: t.start !== null, weeks: t.weeks !== null, breaks: t.breaks !== null, swotWeeks: t.swotWeeks !== null, examWeeks: t.examWeeks !== null },
     name,
   };
 }
 
+/** The term the Overview shows: what the student set, else the timetable, else Moodle. */
+export async function resolveTerm(
+  db: D1Database,
+  state: WidgetState,
+  timetable: TimetableState | null,
+  zone: string,
+  now: Date,
+  name: string | null,
+): Promise<TermView> {
+  const fromTimetable = timetable ? inferTermFromClasses(timetable.classes, zone, localDay(now.toISOString(), zone)) : null;
+  const moodle = state.term.start || fromTimetable ? null : await inferTermStart(db, zone);
+  return termView(state, moodle, fromTimetable, name);
+}
+
 /**
  * POST /panel/widgets. Each field present is changed and the rest kept: `notes`; `termStart`
- * (YYYY-MM-DD, or empty to go back to Moodle's date), `termWeeks`, `termBreak` (a week number
- * or "none").
+ * (YYYY-MM-DD), `termWeeks`, `termBreaks` (JSON, [{after, weeks}]), `termSwot`, `termExams`.
+ * An empty value goes back to working that one out; `termReset=1` does it for all of them.
  */
-export async function handleWidgetsPost(db: D1Database, form: FormData, now: Date, zone: string, termName: () => Promise<string | null>): Promise<Response> {
+export async function handleWidgetsPost(
+  db: D1Database,
+  form: FormData,
+  now: Date,
+  term: (state: WidgetState) => Promise<TermView>,
+): Promise<Response> {
   const state = await loadWidgetState(db);
   const next: WidgetState = { notes: state.notes, notesUpdatedAt: state.notesUpdatedAt, term: { ...state.term } };
   const bad = (error: string) => Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
+  const field = (name: string) => (form.has(name) ? String(form.get(name) ?? "").trim() : undefined);
 
   if (form.has("notes")) {
     const notes = String(form.get("notes") ?? "");
@@ -163,24 +221,45 @@ export async function handleWidgetsPost(db: D1Database, form: FormData, now: Dat
     next.notes = notes;
     next.notesUpdatedAt = now.toISOString();
   }
-  if (form.has("termStart")) {
-    const raw = String(form.get("termStart") ?? "").trim();
-    if (raw === "") next.term.start = null;
+  if (form.get("termReset")) next.term = NO_TERM;
+
+  const start = field("termStart");
+  if (start !== undefined) {
+    if (start === "") next.term.start = null;
     else {
-      const date = validDate(raw);
+      const date = validDate(start);
       if (!date) return bad("Pick the date week 1 starts.");
       next.term.start = mondayOf(date);
     }
   }
-  if (form.has("termWeeks")) next.term.weeks = clampWeeks(form.get("termWeeks"));
-  if (form.has("termBreak") || form.has("termWeeks")) {
-    next.term.breakAfter = clampBreak(form.has("termBreak") ? form.get("termBreak") : next.term.breakAfter, next.term.weeks);
+  const weeks = field("termWeeks");
+  if (weeks !== undefined) {
+    next.term.weeks = weeks === "" ? null : intIn(weeks, 1, 26);
+    if (weeks !== "" && next.term.weeks === null) return bad("Teaching weeks go from 1 to 26.");
   }
+  const breaks = field("termBreaks");
+  if (breaks !== undefined) {
+    if (breaks === "") next.term.breaks = null;
+    else {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(breaks);
+      } catch {
+        return bad("Those breaks don't make sense.");
+      }
+      next.term.breaks = cleanBreaks(parsed, next.term.weeks ?? 26);
+    }
+  } else if (next.term.breaks && next.term.weeks) {
+    next.term.breaks = cleanBreaks(next.term.breaks, next.term.weeks);
+  }
+  const swot = field("termSwot");
+  if (swot !== undefined) next.term.swotWeeks = swot === "" ? null : intIn(swot, 0, 3);
+  const exams = field("termExams");
+  if (exams !== undefined) next.term.examWeeks = exams === "" ? null : intIn(exams, 0, 4);
 
   await saveWidgetState(db, next, now);
-  const inferred = next.term.start ? null : await inferTermStart(db, zone);
   return Response.json(
-    { ok: true, widgets: { notes: next.notes, notesUpdatedAt: next.notesUpdatedAt, term: termView(next, inferred, await termName()) } },
+    { ok: true, widgets: { notes: next.notes, notesUpdatedAt: next.notesUpdatedAt, term: await term(next) } },
     { headers: { "cache-control": "no-store" } },
   );
 }

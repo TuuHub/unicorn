@@ -29,19 +29,24 @@ export const WIDGETS = {
   week: "Semester week",
   calendar: "Calendar",
   notes: "Notes",
+  classes: "Classes",
+  focus: "Focus",
 } as const;
 export type WidgetId = keyof typeof WIDGETS;
 
-// What is due and what changed first, then a glance row (the time, the week, a note to self).
+// What is due and what changed first, then a glance row (the time, the week, a focus timer),
+// the plan, the day's classes beside the month, and the units beside a note to self.
 export const DEFAULT_BOARD: BoardSlot[] = [
   { id: "due", size: "m" },
   { id: "changes", size: "s" },
   { id: "clock", size: "xs" },
   { id: "week", size: "xs" },
-  { id: "notes", size: "xs" },
+  { id: "focus", size: "xs" },
   { id: "plan", size: "l" },
+  { id: "classes", size: "m" },
   { id: "calendar", size: "s" },
   { id: "units", size: "m" },
+  { id: "notes", size: "s" },
 ];
 
 const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];

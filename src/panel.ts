@@ -73,7 +73,8 @@ import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePa
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
-import { handleWidgetsPost } from "./panel-widgets";
+import { handleWidgetsPost, resolveTerm } from "./panel-widgets";
+import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
 
@@ -145,9 +146,20 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/memory/suggestion") return handleCandidatePost(runtime.db, runtime.memory, runtime.activity, form, runtime.now ? runtime.now() : new Date());
     if (path === "/panel/board") return handleBoardPost(runtime.db, form, url, ajax);
     if (path === "/panel/widgets") {
-      return handleWidgetsPost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone), async () =>
-        (await loadTermCourses(runtime.db).catch((): TermCourse[] => [])).find((course) => course.term)?.term ?? null,
+      const now = runtime.now ? runtime.now() : new Date();
+      return handleWidgetsPost(runtime.db, form, now, async (state) =>
+        resolveTerm(
+          runtime.db,
+          state,
+          await loadTimetable(runtime.db),
+          safeZone(runtime.timezone),
+          now,
+          (await loadTermCourses(runtime.db).catch((): TermCourse[] => [])).find((course) => course.term)?.term ?? null,
+        ),
       );
+    }
+    if (path === "/panel/timetable") {
+      return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
     }
     if (path === "/panel/access" && runtime.deployment) return saveEmailSignIn(runtime, form, url);
     if (path.startsWith("/panel/notifications/")) return handleNotificationsPost(runtime, path, form, url, ajax);

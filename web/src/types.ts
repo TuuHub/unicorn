@@ -12,15 +12,44 @@ export type WidgetId =
   | "clock"
   | "week"
   | "calendar"
-  | "notes";
+  | "notes"
+  | "classes"
+  | "focus";
 
-/** When the semester's week 1 starts, and who said so. */
+export interface TermBreak {
+  /** The break starts after this teaching week. */
+  after: number;
+  weeks: number;
+}
+
+/** The semester's shape: when week 1 starts and who said so, the breaks, SWOT vac and exams. */
 export interface TermSetting {
   start: string | null;
-  source: "you" | "moodle" | null;
+  source: "you" | "timetable" | "moodle" | null;
   weeks: number;
-  breakAfter: number | null;
+  breaks: TermBreak[];
+  swotWeeks: number;
+  examWeeks: number;
+  /** Which values the student set themselves; the rest are worked out. */
+  set: { start: boolean; weeks: boolean; breaks: boolean; swotWeeks: boolean; examWeeks: boolean };
   name: string | null;
+}
+
+export interface TimetableClass {
+  id: string;
+  title: string;
+  unit: string | null;
+  kind: string | null;
+  start: string;
+  end: string;
+  location: string | null;
+}
+
+/** The imported class timetable; a linked feed shows only its host. */
+export interface Timetable {
+  source: { kind: "url" | "file" | "demo"; label: string };
+  importedAt: string;
+  classes: TimetableClass[];
 }
 
 export interface WidgetState {
@@ -299,6 +328,7 @@ export interface PanelBootstrap {
     boardLayout: BoardSlot[];
     widgetsMeta: Record<WidgetId, string>;
     widgets: WidgetState;
+    timetable?: Timetable | null;
     asks: string[];
     overdue: SerializedItem[];
     ahead: SerializedItem[];
