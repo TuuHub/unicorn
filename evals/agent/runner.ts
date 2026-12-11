@@ -5,7 +5,16 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AgentScenario } from "../cases/agent";
 import { textOf } from "../support/door";
-import { buildWorld, WORLD_NOW, type World } from "../support/world";
+import { buildWorld, WORLD_NOW, type MemorySeed, type World } from "../support/world";
+import {
+  C3_WRAPUP_PROMPT,
+  parseCondition,
+  shouldStripNudge,
+  stripMemoryNudge,
+  transformInstructions,
+  transformTools,
+  type EvalCondition,
+} from "./conditions";
 
 export interface AgentConfig {
   model: string;
@@ -14,6 +23,8 @@ export interface AgentConfig {
   maxSteps: number;
   /** Optional ablation mode: "without-memory" forces an empty memory baseline to measure memory ROI. */
   ablation?: "default" | "without-memory";
+  /** Memory-write ablation condition (C0 default). */
+  condition?: EvalCondition;
 }
 
 export interface ToolCallRecord {
@@ -51,6 +62,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AgentConfig
     effort: (env.EVAL_EFFORT as AgentConfig["effort"]) || "medium",
     maxSteps: Number(env.EVAL_MAX_STEPS || 12),
     ablation: env.EVAL_ABLATION === "1" || env.EVAL_ABLATION === "without-memory" ? "without-memory" : "default",
+    condition: parseCondition(env.EVAL_CONDITION),
   };
 }
 
@@ -79,9 +91,11 @@ export async function runScenario<T>(
   scenario: AgentScenario,
   config: AgentConfig,
   inspect: (world: World, transcript: Transcript) => Promise<T>,
+  options: { memorySeed?: MemorySeed } = {},
 ): Promise<T> {
+  const condition = config.condition ?? "C0";
   const profile = config.ablation === "without-memory" ? "memoryless" : (scenario.profile ?? "known");
-  const world = await buildWorld({ profile });
+  const world = await buildWorld({ profile, memorySeed: options.memorySeed });
   const started = Date.now();
   const transcript: Transcript = {
     scenario: scenario.id,
@@ -93,7 +107,11 @@ export async function runScenario<T>(
     durationMs: 0,
   };
 
-  const sessions = scenario.sessions?.length ? scenario.sessions : [{ turns: scenario.turns }];
+  const baseSessions = scenario.sessions?.length ? scenario.sessions : [{ turns: scenario.turns }];
+  // C3 adds a wrap-up turn at the end of the last session (a simulated SessionEnd hook).
+  const sessions = condition === "C3"
+    ? baseSessions.map((spec, index) => index === baseSessions.length - 1 ? { ...spec, turns: [...spec.turns, C3_WRAPUP_PROMPT] } : spec)
+    : baseSessions;
   let currentClock = WORLD_NOW;
   let globalTurnIndex = 0;
 
@@ -105,7 +123,8 @@ export async function runScenario<T>(
         }
         await world.reconnect(currentClock);
       }
-      const tools = toAnthropicTools((await world.client.listTools()).tools);
+      const tools = toAnthropicTools(transformTools((await world.client.listTools()).tools, condition));
+      const systemPrompt = transformInstructions(world.instructions, condition);
       const messages: Anthropic.MessageParam[] = [];
 
       turns: for (const userTurn of sessionSpec.turns) {
@@ -115,7 +134,7 @@ export async function runScenario<T>(
           const response = await client.messages.create({
             model: config.model,
             max_tokens: 16000,
-            system: world.instructions,
+            ...(systemPrompt ? { system: systemPrompt } : {}),
             tools,
             messages,
             output_config: { effort: config.effort },
@@ -148,7 +167,8 @@ export async function runScenario<T>(
             let isError: boolean;
             try {
               const result = await world.client.callTool({ name: use.name, arguments: input });
-              text = textOf(result) || "(no text content)";
+              const rawText = textOf(result) || "(no text content)";
+              text = shouldStripNudge(condition) ? stripMemoryNudge(rawText) : rawText;
               isError = result.isError === true;
             } catch (error) {
               text = `Error: ${error instanceof Error ? error.message : String(error)}`;
