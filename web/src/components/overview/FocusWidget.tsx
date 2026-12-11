@@ -85,11 +85,13 @@ const s = stylex.create({
     overflow: "hidden",
   },
   indicator: {
+    width: "100%",
     height: "100%",
     borderRadius: 999,
     backgroundColor: colors.fg,
-    transitionProperty: "width",
-    transitionDuration: "1s",
+    transformOrigin: "left center",
+    transitionProperty: "transform",
+    transitionDuration: "950ms",
     transitionTimingFunction: "linear",
   },
   indicatorBreak: {
@@ -218,9 +220,28 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
   const running = Boolean(timer?.endsAt);
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    setNow(Date.now());
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setInterval> | null = null;
+    const startTick = () => {
+      if (id !== null || document.hidden) return;
+      setNow(Date.now());
+      id = setInterval(() => setNow(Date.now()), 1000);
+    };
+    const stopTick = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stopTick();
+      else startTick();
+    };
+    startTick();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopTick();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [running]);
 
   // A block ran out: a focus block counts and turns into a break (started at once if the student
@@ -269,13 +290,25 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
         </div>
         <div {...stylex.props(g.headTools)}>
           {idle && t.phase === "focus" ? (
-            <div role="radiogroup" aria-label="Focus length" {...stylex.props(s.seg)}>
+            <div
+              role="radiogroup"
+              aria-label="Focus length"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const next = t.length === LENGTHS[0] ? LENGTHS[1] : LENGTHS[0];
+                  update({ ...t, length: next });
+                }
+              }}
+              {...stylex.props(s.seg)}
+            >
               {LENGTHS.map((n) => (
                 <button
                   key={n}
                   type="button"
                   role="radio"
                   aria-checked={t.length === n}
+                  tabIndex={t.length === n ? 0 : -1}
                   onClick={() => update({ ...t, length: n })}
                   {...stylex.props(s.segBtn, t.length === n && s.segOn)}
                 >
@@ -341,7 +374,10 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
           <div>
             <Progress.Root value={Math.round(fraction * 1000)} max={1000} aria-label={t.phase === "focus" ? "Focus block" : "Break"}>
               <Progress.Track {...stylex.props(s.track)}>
-                <Progress.Indicator {...stylex.props(s.indicator, t.phase === "break" && s.indicatorBreak)} />
+                <div
+                  {...stylex.props(s.indicator, t.phase === "break" && s.indicatorBreak)}
+                  style={{ transform: `scaleX(${fraction})` }}
+                />
               </Progress.Track>
             </Progress.Root>
             <div {...stylex.props(s.foot)}>

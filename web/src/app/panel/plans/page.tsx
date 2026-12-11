@@ -5,13 +5,13 @@ import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { ArrowLeft, ArrowRight, ListTodo } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
-import { StatusGlyph, tasksOf, type Task } from "@/components/overview/PlanBoard";
+import { StatusGlyph, tasksOf, type Task } from "@/lib/plan-tasks";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { dayKey, formatIn, formatWeekRange, labelForIsoWeek, mondayOfWeek, relativeTime, shiftIsoWeek } from "@/lib/date";
 import { dissolve, settle, wait } from "@/lib/dissolve";
 import { InlineMarkdown, MarkdownText } from "@/lib/markdown";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData, usePanelOverlays } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { PlanTaskStatus, SerializedPlan } from "@/types";
@@ -93,10 +93,12 @@ const s = stylex.create({
   },
   progressFill: {
     display: "block",
+    width: "100%",
     height: "100%",
     borderRadius: radii.pill,
     backgroundColor: colors.fg2,
-    transitionProperty: "width, background-color",
+    transformOrigin: "left center",
+    transitionProperty: "transform, background-color",
     transitionDuration: "300ms",
     transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
   },
@@ -293,7 +295,7 @@ function finishedLast<T extends { status?: PlanTaskStatus; checked: boolean }>(i
  * group. Shared by the list and the week table so finishing feels the same in both.
  */
 function useFinish(plan: SerializedPlan | null, onLanded: (line: number) => void) {
-  const { setPlanTaskStatus } = usePanel();
+  const { setPlanTaskStatus } = usePanelActions();
   return useCallback(
     async (line: number, text: string, status: PlanTaskStatus, el: HTMLElement | null, gap: number, setFinishing: (v: boolean) => void) => {
       if (!plan) return;
@@ -325,7 +327,7 @@ function ListRow({
   landed: boolean;
   onLanded: (line: number) => void;
 }) {
-  const { setPlanTaskStatus } = usePanel();
+  const { setPlanTaskStatus } = usePanelActions();
   const el = useRef<HTMLLIElement | null>(null);
   const [finishing, setFinishing] = useState(false);
   const status = statusOf(item);
@@ -427,36 +429,47 @@ function WeekView({ plan, week, todayKey, zone }: { plan: SerializedPlan; week: 
     const date = new Date(monday.getTime() + i * 86_400_000 + 12 * 3_600_000).toISOString();
     return { name, date, key: dayKey(date, zone) };
   });
-  const dayIndex = (t: Task) => (t.day ? DAY_NAMES.indexOf(t.day.trim().slice(0, 3).toLowerCase()) : -1);
-  const unplaced = tasks.filter((t) => dayIndex(t) < 0);
+  const { unplaced, byDayIndex } = useMemo(() => {
+    const loose: Array<Task & { checked: boolean }> = [];
+    const buckets: Array<Array<Task & { checked: boolean }>> = Array.from({ length: 7 }, () => []);
+    for (const t of tasks) {
+      const idx = t.day ? DAY_NAMES.indexOf(t.day.trim().slice(0, 3).toLowerCase()) : -1;
+      const item = { ...t, checked: t.status === "done" };
+      if (idx < 0) loose.push(item);
+      else buckets[idx]!.push(item);
+    }
+    return { unplaced: finishedLast(loose), byDayIndex: buckets.map((b) => finishedLast(b)) };
+  }, [tasks]);
   return (
     <>
       {unplaced.length ? (
         <div {...stylex.props(s.anytime)}>
           <span>Any day</span>
-          {finishedLast(unplaced.map((t) => ({ ...t, checked: t.status === "done" }))).map((t) => (
+          {unplaced.map((t) => (
             <WeekCell key={t.id} plan={plan} task={t} landed={landed === t.line} onLanded={setLanded} />
           ))}
         </div>
       ) : null}
       <div {...stylex.props(s.weekScroll)}>
         <div {...stylex.props(s.weekGrid)} role="table" aria-label="Plan by day">
-          {days.map((d, i) => {
-            const today = d.key === todayKey;
-            const cells = finishedLast(tasks.filter((t) => dayIndex(t) === i).map((t) => ({ ...t, checked: t.status === "done" })));
-            return (
-              <div key={d.name} role="cell" {...stylex.props(s.dayCol, i === 0 && s.dayColFirst, today && s.dayColToday)}>
-                <div {...stylex.props(s.dayHead)}>
-                  <span>{formatIn(d.date, zone, { weekday: "short" })}</span>
-                  <span {...stylex.props(s.dayNum, today && s.todayNum)}>{formatIn(d.date, zone, { day: "numeric" })}</span>
+          <div role="row" style={{ display: "contents" }}>
+            {days.map((d, i) => {
+              const today = d.key === todayKey;
+              const cells = byDayIndex[i]!;
+              return (
+                <div key={d.name} role="cell" {...stylex.props(s.dayCol, i === 0 && s.dayColFirst, today && s.dayColToday)}>
+                  <div {...stylex.props(s.dayHead)}>
+                    <span>{formatIn(d.date, zone, { weekday: "short" })}</span>
+                    <span {...stylex.props(s.dayNum, today && s.todayNum)}>{formatIn(d.date, zone, { day: "numeric" })}</span>
+                  </div>
+                  {cells.length === 0 ? <span {...stylex.props(s.emptyDay)}>—</span> : null}
+                  {cells.map((t) => (
+                    <WeekCell key={t.id} plan={plan} task={t} landed={landed === t.line} onLanded={setLanded} />
+                  ))}
                 </div>
-                {cells.length === 0 ? <span {...stylex.props(s.emptyDay)}>—</span> : null}
-                {cells.map((t) => (
-                  <WeekCell key={t.id} plan={plan} task={t} landed={landed === t.line} onLanded={setLanded} />
-                ))}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </div>
     </>
@@ -465,7 +478,9 @@ function WeekView({ plan, week, todayKey, zone }: { plan: SerializedPlan; week: 
 
 function PlansContent() {
   const searchParams = useSearchParams();
-  const { data, setPlanTaskStatus, cmdOpen, shortcutsOpen } = usePanel();
+  const { data } = usePanelData();
+  const { setPlanTaskStatus } = usePanelActions();
+  const { cmdOpen, shortcutsOpen } = usePanelOverlays();
 
   const currentWeek = data?.plans.currentWeek ?? "2026-W50";
   const initialAssignment = searchParams.get("assignment");
@@ -661,7 +676,7 @@ function PlansContent() {
                   aria-valuemax={selectedPlan.total}
                   aria-valuenow={selectedPlan.done}
                 >
-                  <span {...stylex.props(s.progressFill, complete && s.progressDone)} style={{ width: `${pct}%` }} />
+                  <span {...stylex.props(s.progressFill, complete && s.progressDone)} style={{ transform: `scaleX(${pct / 100})` }} />
                 </div>
               ) : null}
             </div>

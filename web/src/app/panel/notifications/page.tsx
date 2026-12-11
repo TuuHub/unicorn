@@ -2,13 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
 import { Bell, Send } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
-import { SPRING_SNAPPY } from "@/lib/motion";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii } from "@/styles/tokens.stylex";
 import type { NotificationPrefs } from "@/types";
@@ -75,9 +73,14 @@ const s = stylex.create({
     borderRadius: radii.pill,
     backgroundColor: colors.muted,
     display: "block",
+    transform: "translateX(0) scale(0.82)",
+    transitionProperty: "transform, background-color",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
   },
   switchThumbOn: {
     backgroundColor: colors.accentFg,
+    transform: "translateX(14px) scale(1)",
   },
   chips: {
     display: "flex",
@@ -138,11 +141,7 @@ function PearlSwitch({ checked, onChange, label }: { checked: boolean; onChange:
       onClick={() => onChange(!checked)}
       {...stylex.props(s.switchTrack, checked && s.switchTrackOn)}
     >
-      <motion.span
-        animate={{ x: checked ? 14 : 0, scale: checked ? 1 : 0.82 }}
-        transition={SPRING_SNAPPY}
-        {...stylex.props(s.switchThumb, checked && s.switchThumbOn)}
-      />
+      <span {...stylex.props(s.switchThumb, checked && s.switchThumbOn)} />
     </button>
   );
 }
@@ -162,7 +161,8 @@ const CHANNEL_META = [
 ] as const;
 
 export default function NotificationsPage() {
-  const { data, saveNotificationPrefs, postNotificationChannel } = usePanel();
+  const { data } = usePanelData();
+  const { saveNotificationPrefs, postNotificationChannel } = usePanelActions();
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(() => data?.notifications.prefs ?? null);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [openChannel, setOpenChannel] = useState<string | null>(null);
@@ -172,6 +172,18 @@ export default function NotificationsPage() {
   useEffect(() => {
     if (data?.notifications.prefs) setPrefs(data.notifications.prefs);
   }, [data?.notifications.prefs]);
+
+  const dirty = Boolean(data && prefs && JSON.stringify(prefs) !== JSON.stringify(data.notifications.prefs));
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [dirty]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -210,8 +222,6 @@ export default function NotificationsPage() {
   };
 
   const quietEnabled = prefs.quietStart !== null && prefs.quietEnd !== null;
-  // The switches only take effect once saved, so say when there is something to save.
-  const dirty = JSON.stringify(prefs) !== JSON.stringify(data.notifications.prefs);
 
   return (
     <PageFrame title="Settings" wide={false}>
@@ -264,6 +274,7 @@ export default function NotificationsPage() {
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button
                       type="button"
+                      aria-expanded={expanded}
                       onClick={() => setOpenChannel(expanded ? null : ch.id)}
                       {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
                     >
@@ -405,6 +416,7 @@ export default function NotificationsPage() {
                   />
                   <span>Hold messages from</span>
                   <select
+                    aria-label="Quiet hours start"
                     disabled={!quietEnabled}
                     value={prefs.quietStart ?? 23}
                     onChange={(e) => setPrefs((p) => (p ? { ...p, quietStart: Number(e.target.value) } : p))}
@@ -419,6 +431,7 @@ export default function NotificationsPage() {
                   </select>
                   <span>to</span>
                   <select
+                    aria-label="Quiet hours end"
                     disabled={!quietEnabled}
                     value={prefs.quietEnd ?? 8}
                     onChange={(e) => setPrefs((p) => (p ? { ...p, quietEnd: Number(e.target.value) } : p))}

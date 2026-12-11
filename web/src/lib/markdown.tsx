@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colors, fonts } from "@/styles/tokens.stylex";
 
@@ -51,13 +51,20 @@ const s = stylex.create({
   },
 });
 
+// Hoisted module-level regexes (avoids recompiling on every paragraph/list item).
+const INLINE_TOKEN_RE = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\)|\*[^*]+\*)/g;
+const LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/;
+const HEADING_RE = /^(#{1,4})\s+(.+)$/;
+const LIST_ITEM_RE = /^[-*•]\s+(.+)$/;
+const CRLF_RE = /\r\n/g;
+
 function renderInline(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\)|\*[^*]+\*)/g;
+  INLINE_TOKEN_RE.lastIndex = 0;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
-  while ((match = tokenRe.exec(text)) !== null) {
+  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
     if (match.index > last) nodes.push(text.slice(last, match.index));
     const tok = match[0];
     if (tok.startsWith("**") && tok.endsWith("**")) {
@@ -69,7 +76,7 @@ function renderInline(text: string): React.ReactNode[] {
         </code>,
       );
     } else if (tok.startsWith("[")) {
-      const m = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
+      const m = LINK_RE.exec(tok);
       if (m) {
         nodes.push(
           <a key={key++} href={m[2]} target="_blank" rel="noopener noreferrer" {...stylex.props(s.link)}>
@@ -88,72 +95,84 @@ function renderInline(text: string): React.ReactNode[] {
   return nodes;
 }
 
-export function MarkdownText({ markdown }: { markdown: string }) {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const out: React.ReactNode[] = [];
-  let listBuf: string[] = [];
-  let paraBuf: string[] = [];
-  let key = 0;
+export const MarkdownText = React.memo(function MarkdownText({ markdown }: { markdown: string }) {
+  const out = useMemo(() => {
+    const lines = markdown.replace(CRLF_RE, "\n").split("\n");
+    const blocks: React.ReactNode[] = [];
+    let listBuf: string[] = [];
+    let paraBuf: string[] = [];
+    let key = 0;
 
-  const flushPara = () => {
-    const joined = paraBuf.join(" ").trim();
-    if (joined) {
-      out.push(
-        <p key={key++} {...stylex.props(s.p)}>
-          {renderInline(joined)}
-        </p>,
-      );
-    }
-    paraBuf = [];
-  };
-  const flushList = () => {
-    if (listBuf.length) {
-      out.push(
-        <ul key={key++} {...stylex.props(s.ul)}>
-          {listBuf.map((item, idx) => (
-            <li key={idx} {...stylex.props(s.li)}>
-              {renderInline(item)}
-            </li>
-          ))}
-        </ul>,
-      );
-      listBuf = [];
-    }
-  };
+    const flushPara = () => {
+      const joined = paraBuf.join(" ").trim();
+      if (joined) {
+        blocks.push(
+          <p key={key++} {...stylex.props(s.p)}>
+            {renderInline(joined)}
+          </p>,
+        );
+      }
+      paraBuf = [];
+    };
+    const flushList = () => {
+      if (listBuf.length) {
+        blocks.push(
+          <ul key={key++} {...stylex.props(s.ul)}>
+            {listBuf.map((item, idx) => (
+              <li key={idx} {...stylex.props(s.li)}>
+                {renderInline(item)}
+              </li>
+            ))}
+          </ul>,
+        );
+        listBuf = [];
+      }
+    };
 
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) {
-      flushPara();
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) {
+        flushPara();
+        flushList();
+        continue;
+      }
+      const hm = HEADING_RE.exec(line);
+      if (hm) {
+        flushPara();
+        flushList();
+        const headingProps = stylex.props(s.h, blocks.length === 0 && s.hFirst);
+        const content = renderInline(hm[2]);
+        blocks.push(
+          hm[1].length >= 4 ? (
+            <h4 key={key++} {...headingProps}>
+              {content}
+            </h4>
+          ) : (
+            <h3 key={key++} {...headingProps}>
+              {content}
+            </h3>
+          ),
+        );
+        continue;
+      }
+      const lm = LIST_ITEM_RE.exec(line);
+      if (lm) {
+        flushPara();
+        listBuf.push(lm[1]);
+        continue;
+      }
       flushList();
-      continue;
+      paraBuf.push(line);
     }
-    const hm = line.match(/^#{1,4}\s+(.+)$/);
-    if (hm) {
-      flushPara();
-      flushList();
-      out.push(
-        <h3 key={key++} {...stylex.props(s.h, out.length === 0 && s.hFirst)}>
-          {renderInline(hm[1])}
-        </h3>,
-      );
-      continue;
-    }
-    const lm = line.match(/^[-*•]\s+(.+)$/);
-    if (lm) {
-      flushPara();
-      listBuf.push(lm[1]);
-      continue;
-    }
+    flushPara();
     flushList();
-    paraBuf.push(line);
-  }
-  flushPara();
-  flushList();
+    return blocks;
+  }, [markdown]);
 
   return <div {...stylex.props(s.prose)}>{out}</div>;
-}
+});
 
-export function InlineMarkdown({ text }: { text: string }) {
-  return <>{renderInline(text)}</>;
-}
+export const InlineMarkdown = React.memo(function InlineMarkdown({ text }: { text: string }) {
+  const nodes = useMemo(() => renderInline(text), [text]);
+  return <>{nodes}</>;
+});

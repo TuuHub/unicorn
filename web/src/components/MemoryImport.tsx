@@ -5,7 +5,8 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { PromptButton } from "@/components/PromptMenu";
-import { usePanel } from "@/store/PanelProvider";
+import { fetchCachedJson, getCachedQuery, invalidateQuery } from "@/lib/query-cache";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types";
@@ -60,14 +61,14 @@ function post(csrf: string, path: string, fields: Record<string, string>) {
   });
 }
 
-/** The prompts and what waits for review; null until loaded. */
+/** The prompts and what waits for review; null until loaded. Backed by shared query cache so nav hover prefetch works. */
 export function useImportApi() {
-  const [api, setApi] = useState<ImportApiView | null>(null);
-  const [pending, setPending] = useState<ImportEntryView[]>([]);
+  const cached = getCachedQuery<ImportApiView>("/panel/api/memory-import");
+  const [api, setApi] = useState<ImportApiView | null>(cached);
+  const [pending, setPending] = useState<ImportEntryView[]>(() => cached?.pending ?? []);
   useEffect(() => {
     let cancelled = false;
-    fetch("/panel/api/memory-import", { credentials: "same-origin" })
-      .then((r) => (r.ok ? (r.json() as Promise<ImportApiView>) : null))
+    fetchCachedJson<ImportApiView>("/panel/api/memory-import", { staleMs: 30_000 })
       .then((json) => {
         if (cancelled || !json) return;
         setApi(json);
@@ -127,7 +128,7 @@ export function PromptStep({ api, n = 1, onOpened }: { api: ImportApiView; n?: n
 
 /** Step 2: paste the reply back and have it checked. */
 export function PasteStep({ api, n = 2, onPasted }: { api: ImportApiView; n?: number; onPasted: (result: ImportPasteResult) => void }) {
-  const { data } = usePanel();
+  const { data } = usePanelData();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportPasteResult | null>(null);
@@ -191,7 +192,8 @@ export function PasteStep({ api, n = 2, onPasted }: { api: ImportApiView; n?: nu
 
 /** Teaching staff unicorn already saw on Ed, offered for the same review. */
 export function StaffOffer({ count, onStaged }: { count: number; onStaged: (pending: ImportEntryView[]) => void }) {
-  const { data, pushToast } = usePanel();
+  const { data } = usePanelData();
+  const { pushToast } = usePanelActions();
   const [busy, setBusy] = useState(false);
   if (count === 0) return null;
   const add = async () => {
@@ -449,7 +451,8 @@ function GroupRow({
 
 /** Step 3: the student goes through what was staged, one subject at a time, and keeps it in one go. */
 export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; onDone: (pending: ImportEntryView[]) => void }) {
-  const { data, pushToast, refreshBootstrap } = usePanel();
+  const { data } = usePanelData();
+  const { pushToast, refreshBootstrap } = usePanelActions();
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, { content?: string; target?: Target }>>({});
   const [failed, setFailed] = useState<Record<string, string>>({});
@@ -484,28 +487,47 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
     const outcomes: Array<{ id: string; ok: boolean; error?: string; movedTo?: string }> = [];
     let left = pending;
     try {
-      for (const [decision, list] of [
-        ["accept", keep],
-        ["reject", skip],
-      ] as const) {
-        if (!list.length) continue;
-        const payload = Object.fromEntries(list.filter((e) => edits[e.id]).map((e) => [e.id, { content: edits[e.id]!.content?.trim() || undefined, target: edits[e.id]!.target }]));
-        const res = await post(csrf, "/panel/memory/import/decide", { decision, ids: list.map((e) => e.id).join(","), edits: JSON.stringify(payload) });
-        const body = (await res.json()) as { results?: typeof outcomes; pending?: ImportEntryView[]; error?: string };
-        if (!body.results) throw new Error(body.error ?? "Couldn't save that. Try again.");
-        outcomes.push(...body.results);
-        left = body.pending ?? left;
+      const batches = (
+        [
+          ["accept", keep],
+          ["reject", skip],
+        ] as const
+      ).filter(([, list]) => list.length > 0);
+      const settled = await Promise.allSettled(
+        batches.map(async ([decision, list]) => {
+          const payload = Object.fromEntries(list.filter((e) => edits[e.id]).map((e) => [e.id, { content: edits[e.id]!.content?.trim() || undefined, target: edits[e.id]!.target }]));
+          const res = await post(csrf, "/panel/memory/import/decide", { decision, ids: list.map((e) => e.id).join(","), edits: JSON.stringify(payload) });
+          const body = (await res.json()) as { results?: typeof outcomes; pending?: ImportEntryView[]; error?: string };
+          if (!body.results) throw new Error(body.error ?? "Couldn't save that. Try again.");
+          return body.results;
+        }),
+      );
+      const batchErrors: string[] = [];
+      for (const result of settled) {
+        if (result.status === "fulfilled") outcomes.push(...result.value);
+        else {
+          const err = result.reason;
+          batchErrors.push(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't save some decisions. Try again.");
+        }
       }
+      if (outcomes.length === 0 && batchErrors.length > 0) {
+        throw new Error(batchErrors[0]);
+      }
+      const decidedIds = new Set(outcomes.filter((o) => o.ok).map((o) => o.id));
+      left = pending.filter((e) => !decidedIds.has(e.id));
       const kept = outcomes.filter((o) => o.ok && keep.some((e) => e.id === o.id)).length;
       const moved = outcomes.filter((o) => o.movedTo === "notes").length;
       const own = outcomes.some((o) => o.movedTo === "instructions");
       const bad = outcomes.filter((o) => !o.ok);
+      invalidateQuery("/panel/api/memory-import");
       setFailed(Object.fromEntries(bad.map((o) => [o.id, o.error ?? "Couldn't keep this one."])));
       pushToast(
-        bad.length
-          ? `Kept ${kept}. ${bad.length} couldn't be kept; they are still here.`
-          : `Kept ${kept}${moved ? `, ${moved} in Notes because that part was full` : ""}${own ? ". Your instructions are updated" : ""}.`,
-        bad.length ? { tone: "error" } : undefined,
+        batchErrors.length > 0
+          ? `Saved ${decidedIds.size}, but another part failed (${batchErrors[0]}). Remaining items are still here.`
+          : bad.length
+            ? `Kept ${kept}. ${bad.length} couldn't be kept; they are still here.`
+            : `Kept ${kept}${moved ? `, ${moved} in Notes because that part was full` : ""}${own ? ". Your instructions are updated" : ""}.`,
+        bad.length || batchErrors.length ? { tone: "error" } : undefined,
       );
       if (own) window.dispatchEvent(new Event("unicorn:instructions"));
       onDone(left);
@@ -570,7 +592,7 @@ export function MemoryImport({ entryCount }: { entryCount: number }) {
   const compact = entryCount >= 5 || pending.length > 0;
   return (
     <div {...stylex.props(s.wrap)}>
-      {pending.length ? <ReviewCard key={pending.map((p) => p.id).join(",")} pending={pending} onDone={setPending} /> : null}
+      {pending.length ? <ReviewCard pending={pending} onDone={setPending} /> : null}
       <PasteCard api={api} compact={compact} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
     </div>
   );

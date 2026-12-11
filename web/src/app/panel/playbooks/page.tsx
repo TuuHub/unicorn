@@ -5,7 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { AskChip } from "@/components/AskChip";
 import { PageFrame } from "@/components/Shell";
 import { relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors } from "@/styles/tokens.stylex";
 
@@ -58,7 +58,7 @@ const s = stylex.create({
 });
 
 export default function PlaybooksPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
   if (!data) return null;
 
   const nowMs = Date.parse(data.meta.now);

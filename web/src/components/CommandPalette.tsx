@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
   Bell,
@@ -23,12 +22,12 @@ import {
   Server,
   Sliders,
   Sparkles,
-  Sun,
   StickyNote,
+  Sun,
+  X,
 } from "lucide-react";
-import { EASE_OUT } from "@/lib/motion";
 import { formatWeekRange, internalHref, labelForIsoWeek } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData, usePanelOverlays, usePanelTheme } from "@/store/PanelProvider";
 import { colors, radii } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 
@@ -40,12 +39,15 @@ const s = stylex.create({
     display: "flex",
     alignItems: "flex-start",
     justifyContent: "center",
-    paddingTop: "min(14vh, 116px)",
-    paddingLeft: 16,
-    paddingRight: 16,
-    paddingBottom: 24,
+    paddingTop: "max(min(14vh, 116px), env(safe-area-inset-top))",
+    paddingLeft: "max(16px, env(safe-area-inset-left))",
+    paddingRight: "max(16px, env(safe-area-inset-right))",
+    paddingBottom: "max(24px, env(safe-area-inset-bottom))",
     backgroundColor: colors.backdrop,
     backdropFilter: "blur(6px)",
+    animationName: "unicorn-fade-in",
+    animationDuration: "120ms",
+    animationFillMode: "both",
   },
   dialog: {
     width: "min(580px, 100%)",
@@ -57,6 +59,11 @@ const s = stylex.create({
     color: colors.fg,
     boxShadow: colors.shadowFloat,
     overflow: "hidden",
+    outline: "none",
+    animationName: "unicorn-modal-in",
+    animationDuration: "150ms",
+    animationTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+    animationFillMode: "both",
   },
   head: {
     display: "flex",
@@ -81,6 +88,23 @@ const s = stylex.create({
     height: 28,
     padding: 0,
     outline: "none",
+  },
+  closeBtn: {
+    display: "grid",
+    placeItems: "center",
+    width: 28,
+    height: 28,
+    borderWidth: 0,
+    borderRadius: radii.sm,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors.control,
+    },
+    color: {
+      default: colors.muted,
+      ":hover": colors.fg,
+    },
+    cursor: "pointer",
   },
   list: {
     overflowY: "auto",
@@ -164,6 +188,8 @@ const s = stylex.create({
     gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
     gap: 18,
     padding: 16,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
   },
   kbdColTitle: {
     marginTop: 0,
@@ -184,7 +210,8 @@ const s = stylex.create({
   chordHud: {
     position: "fixed",
     left: "50%",
-    bottom: 22,
+    bottom: "max(22px, env(safe-area-inset-bottom))",
+    transform: "translateX(-50%)",
     zIndex: 105,
     display: "flex",
     alignItems: "center",
@@ -199,6 +226,10 @@ const s = stylex.create({
     boxShadow: colors.shadowFloat,
     fontSize: 13,
     fontWeight: 500,
+    maxWidth: "calc(100vw - 24px)",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
   },
   iconMuted: {
     color: colors.muted,
@@ -224,6 +255,7 @@ const G_ROUTES: Record<string, string> = {
   u: "/panel/units/",
   b: "/panel/briefs/",
   p: "/panel/plans/",
+  t: "/panel/notes/",
   a: "/panel/activity/",
   m: "/panel/memory/",
   l: "/panel/playbooks/",
@@ -238,15 +270,53 @@ function isEditableTarget(el: Element | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable;
 }
 
+function trapTabFocus(container: HTMLElement | null, e: React.KeyboardEvent) {
+  if (e.key !== "Tab" || !container) return;
+  const focusables = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+  if (!focusables.length) {
+    e.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey && (!active || active === first || active === container || !container.contains(active))) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (!active || active === last || active === container || !container.contains(active))) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 export function CommandPalette() {
   const router = useRouter();
-  const { data, cmdOpen, setCmdOpen, shortcutsOpen, setShortcutsOpen, theme, setTheme, syncNow } = usePanel();
+  const { data } = usePanelData();
+  const { cmdOpen, setCmdOpen, shortcutsOpen, setShortcutsOpen } = usePanelOverlays();
+  const { theme, setTheme } = usePanelTheme();
+  const { syncNow } = usePanelActions();
+
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const [remoteItems, setRemoteItems] = useState<Array<{ title: string; course: string | null; source: string; href: string | null; external?: boolean; due?: string }>>([]);
   const [chordG, setChordG] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const cmdDialogRef = useRef<HTMLDivElement>(null);
+  const shortcutsDialogRef = useRef<HTMLDivElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const chordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (chordTimer.current) clearTimeout(chordTimer.current);
+    };
+  }, []);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K, ?, /, and G-chord navigation
   useEffect(() => {
@@ -254,7 +324,7 @@ export function CommandPalette() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShortcutsOpen(false);
-        setCmdOpen(!cmdOpen);
+        setCmdOpen((v) => !v);
         return;
       }
       if (e.key === "Escape") {
@@ -301,19 +371,28 @@ export function CommandPalette() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [chordG, cmdOpen, router, setCmdOpen, setShortcutsOpen, shortcutsOpen]);
 
-  // Reset & focus on open
+  // Capture & restore focus cleanly across modal open/close transitions.
   useEffect(() => {
     if (cmdOpen) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setActiveIdx(0);
       setRemoteItems([]);
       requestAnimationFrame(() => inputRef.current?.focus());
-    } else if (document.activeElement && inputRef.current === document.activeElement) {
-      inputRef.current.blur();
+      return;
     }
-  }, [cmdOpen]);
+    if (shortcutsOpen) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      requestAnimationFrame(() => shortcutsDialogRef.current?.focus());
+      return;
+    }
+    if (prevFocusRef.current && prevFocusRef.current.isConnected) {
+      prevFocusRef.current.focus();
+      prevFocusRef.current = null;
+    }
+  }, [cmdOpen, shortcutsOpen]);
 
-  // Live remote search when query >= 2 chars
+  // Live remote search with AbortController when query >= 2 chars
   useEffect(() => {
     if (!cmdOpen) return;
     const trimmed = query.trim();
@@ -321,52 +400,58 @@ export function CommandPalette() {
       setRemoteItems([]);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/panel/api/search?limit=6&q=${encodeURIComponent(trimmed)}`, { credentials: "same-origin" })
-        .then((r) => r.json())
-        .then((json: { items?: typeof remoteItems }) => {
-          if (!cancelled) setRemoteItems(json.items ?? []);
+      fetch(`/panel/api/search?limit=6&q=${encodeURIComponent(trimmed)}`, {
+        credentials: "same-origin",
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json: { items?: typeof remoteItems } | null) => {
+          if (json) setRemoteItems(json.items ?? []);
         })
         .catch(() => {});
     }, 150);
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [cmdOpen, query]);
 
-  const go = (href: string, hard = false) => {
-    setCmdOpen(false);
-    if (hard) window.location.assign(href);
-    else router.push(href);
-  };
+  const go = useCallback(
+    (href: string) => {
+      setCmdOpen(false);
+      router.push(href);
+    },
+    [router, setCmdOpen],
+  );
 
   const entries = useMemo<CmdEntry[]>(() => {
     const needle = query.trim().toLowerCase();
+    const parts = needle ? needle.split(/\s+/) : [];
     const match = (hay: string) => {
-      if (!needle) return true;
+      if (!parts.length) return true;
       const lower = hay.toLowerCase();
-      return needle.split(/\s+/).every((part) => lower.includes(part));
+      return parts.every((part) => lower.includes(part));
     };
     const out: CmdEntry[] = [];
-    const views: Array<{ label: string; href: string; keys?: string[]; icon: React.ReactNode; hard?: boolean }> = [
-      { label: "Overview", href: "/panel/", keys: ["G", "O"], icon: <LayoutGrid size={15} strokeWidth={1.6} /> },
-      { label: "Plans", href: "/panel/plans/", keys: ["G", "P"], icon: <ListTodo size={15} strokeWidth={1.6} /> },
-      { label: "Notes", href: "/panel/notes/", icon: <StickyNote size={15} strokeWidth={1.6} /> },
-      { label: "Deadlines", href: "/panel/due/", keys: ["G", "D"], icon: <Calendar size={15} strokeWidth={1.6} /> },
-      { label: "Changes", href: "/panel/changes/", keys: ["G", "C"], icon: <Sparkles size={15} strokeWidth={1.6} /> },
-      { label: "Grades", href: "/panel/grades/", keys: ["G", "G"], icon: <CheckCircle2 size={15} strokeWidth={1.6} /> },
-      { label: "Units", href: "/panel/units/", keys: ["G", "U"], icon: <GraduationCap size={15} strokeWidth={1.6} /> },
-      { label: "Briefs", href: "/panel/briefs/", keys: ["G", "B"], icon: <FileText size={15} strokeWidth={1.6} /> },
-      { label: "Activity", href: "/panel/activity/", keys: ["G", "A"], icon: <Activity size={15} strokeWidth={1.6} /> },
-      { label: "Memory", href: "/panel/memory/", keys: ["G", "M"], icon: <Brain size={15} strokeWidth={1.6} /> },
-      { label: "Playbooks", href: "/panel/playbooks/", keys: ["G", "L"], icon: <BookOpen size={15} strokeWidth={1.6} /> },
-      { label: "Notifications", href: "/panel/notifications/", keys: ["G", "N"], icon: <Bell size={15} strokeWidth={1.6} /> },
-      { label: "Connect your AI", href: "/panel/connect/", keys: ["G", "K"], icon: <Plug size={15} strokeWidth={1.6} /> },
-      { label: "Sources & Settings", href: "/panel/settings/", keys: ["G", "S"], icon: <Sliders size={15} strokeWidth={1.6} /> },
+    const views: Array<{ label: string; href: string; keys?: string[]; icon: React.ReactNode }> = [
+      { label: "Overview", href: "/panel/", keys: ["G", "O"], icon: <LayoutGrid size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Plans", href: "/panel/plans/", keys: ["G", "P"], icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Notes", href: "/panel/notes/", keys: ["G", "T"], icon: <StickyNote size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Deadlines", href: "/panel/due/", keys: ["G", "D"], icon: <Calendar size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Changes", href: "/panel/changes/", keys: ["G", "C"], icon: <Sparkles size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Grades", href: "/panel/grades/", keys: ["G", "G"], icon: <CheckCircle2 size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Units", href: "/panel/units/", keys: ["G", "U"], icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Briefs", href: "/panel/briefs/", keys: ["G", "B"], icon: <FileText size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Activity", href: "/panel/activity/", keys: ["G", "A"], icon: <Activity size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Memory", href: "/panel/memory/", keys: ["G", "M"], icon: <Brain size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Playbooks", href: "/panel/playbooks/", keys: ["G", "L"], icon: <BookOpen size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Notifications", href: "/panel/notifications/", keys: ["G", "N"], icon: <Bell size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Connect your AI", href: "/panel/connect/", keys: ["G", "K"], icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
+      { label: "Sources & Settings", href: "/panel/settings/", keys: ["G", "S"], icon: <Sliders size={15} strokeWidth={1.6} aria-hidden="true" /> },
       ...(data?.meta.deployment
-        ? [{ label: "Deployment", href: "/panel/deployment/", icon: <Server size={15} strokeWidth={1.6} /> }]
+        ? [{ label: "Deployment", href: "/panel/deployment/", icon: <Server size={15} strokeWidth={1.6} aria-hidden="true" /> }]
         : []),
     ];
     for (const v of views) {
@@ -377,7 +462,7 @@ export function CommandPalette() {
           label: v.label,
           keys: v.keys,
           icon: v.icon,
-          run: () => go(v.href, v.hard),
+          run: () => go(v.href),
         });
       }
     }
@@ -391,7 +476,7 @@ export function CommandPalette() {
             group: "Units",
             label: `${u.code}${u.shortName ? ` — ${u.shortName}` : ""}`,
             meta: `${u.due30d} due`,
-            icon: <GraduationCap size={15} strokeWidth={1.6} />,
+            icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" />,
             run: () => go(`/panel/units/?code=${encodeURIComponent(u.code)}`),
           });
         }
@@ -411,7 +496,7 @@ export function CommandPalette() {
             group: "Plans",
             label,
             meta: p.total ? `${p.done}/${p.total}` : undefined,
-            icon: <ListTodo size={15} strokeWidth={1.6} />,
+            icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" />,
             run: () => go(href),
           });
         }
@@ -425,7 +510,7 @@ export function CommandPalette() {
               group: "Deadlines",
               label: `${d.course ? `${d.course} · ` : ""}${d.title}`,
               meta: d.sourceName,
-              icon: <Calendar size={15} strokeWidth={1.6} />,
+              icon: <Calendar size={15} strokeWidth={1.6} aria-hidden="true" />,
               run: () => {
                 setCmdOpen(false);
                 if (target && d.external) window.open(target, "_blank", "noopener,noreferrer");
@@ -445,7 +530,7 @@ export function CommandPalette() {
         group: "Search results",
         label: `${r.course ? `${r.course} · ` : ""}${r.title}`,
         meta: r.due ? `due ${r.due}` : r.source,
-        icon: <Search size={15} strokeWidth={1.6} />,
+        icon: <Search size={15} strokeWidth={1.6} aria-hidden="true" />,
         run: () => {
           setCmdOpen(false);
           if (target && r.external) window.open(target, "_blank", "noopener,noreferrer");
@@ -460,7 +545,7 @@ export function CommandPalette() {
         id: "act-sync",
         group: "Actions",
         label: "Sync now",
-        icon: <RefreshCw size={15} strokeWidth={1.6} />,
+        icon: <RefreshCw size={15} strokeWidth={1.6} aria-hidden="true" />,
         run: () => {
           setCmdOpen(false);
           void syncNow();
@@ -473,7 +558,7 @@ export function CommandPalette() {
         id: "act-theme",
         group: "Actions",
         label: `Switch to ${nextTheme} mode`,
-        icon: nextTheme === "dark" ? <Moon size={15} strokeWidth={1.6} /> : <Sun size={15} strokeWidth={1.6} />,
+        icon: nextTheme === "dark" ? <Moon size={15} strokeWidth={1.6} aria-hidden="true" /> : <Sun size={15} strokeWidth={1.6} aria-hidden="true" />,
         run: () => {
           setCmdOpen(false);
           setTheme(nextTheme);
@@ -486,7 +571,7 @@ export function CommandPalette() {
         group: "Actions",
         label: "Keyboard shortcuts",
         keys: ["?"],
-        icon: <Keyboard size={15} strokeWidth={1.6} />,
+        icon: <Keyboard size={15} strokeWidth={1.6} aria-hidden="true" />,
         run: () => {
           setCmdOpen(false);
           setShortcutsOpen(true);
@@ -498,16 +583,22 @@ export function CommandPalette() {
         id: "act-search-all",
         group: "Search",
         label: `Search everything for “${query.trim()}”`,
-        icon: <Search size={15} strokeWidth={1.6} />,
+        icon: <Search size={15} strokeWidth={1.6} aria-hidden="true" />,
         run: () => go(`/panel/search/?q=${encodeURIComponent(query.trim())}`),
       });
     }
     return out.slice(0, 18);
-  }, [data, query, remoteItems, router, setCmdOpen, setShortcutsOpen, setTheme, syncNow, theme]);
+  }, [data, go, query, remoteItems, router, setCmdOpen, setShortcutsOpen, setTheme, syncNow, theme]);
 
   useEffect(() => {
     setActiveIdx((idx) => (entries.length ? Math.min(idx, entries.length - 1) : 0));
   }, [entries.length]);
+
+  // Keep keyboard-highlighted option scrolled cleanly into view.
+  useEffect(() => {
+    if (!cmdOpen) return;
+    optionRefs.current[activeIdx]?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, cmdOpen]);
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || (e.key === "n" && e.ctrlKey)) {
@@ -516,202 +607,217 @@ export function CommandPalette() {
     } else if (e.key === "ArrowUp" || (e.key === "p" && e.ctrlKey)) {
       e.preventDefault();
       if (entries.length) setActiveIdx((i) => (i - 1 + entries.length) % entries.length);
+    } else if (e.key === "Home") {
+      if (entries.length) {
+        e.preventDefault();
+        setActiveIdx(0);
+      }
+    } else if (e.key === "End") {
+      if (entries.length) {
+        e.preventDefault();
+        setActiveIdx(entries.length - 1);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
       entries[activeIdx]?.run();
     }
   };
 
+  const activeOptionId = entries[activeIdx] ? `cmd-opt-${entries[activeIdx].id}` : undefined;
+
   return (
     <>
-      <AnimatePresence>
-        {chordG ? (
-          <motion.div
-            initial={{ opacity: 0, y: 10, x: "-50%" }}
-            animate={{ opacity: 1, y: 0, x: "-50%" }}
-            exit={{ opacity: 0, y: 8, x: "-50%" }}
-            transition={{ duration: 0.14, ease: EASE_OUT }}
-            {...stylex.props(s.chordHud)}
-          >
-            <kbd {...stylex.props(ui.kbd)}>G</kbd>
-            <span {...stylex.props(ui.muted)}>then</span>
-            <span>O Overview · P Plans · D Deadlines · M Memory · B Briefs</span>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {chordG ? (
+        <div role="status" aria-live="polite" {...stylex.props(s.chordHud)}>
+          <kbd {...stylex.props(ui.kbd)}>G</kbd>
+          <span {...stylex.props(ui.muted)}>then</span>
+          <span>O Overview · P Plans · T Notes · D Deadlines · M Memory · S Settings</span>
+        </div>
+      ) : null}
 
-      <AnimatePresence>
-        {cmdOpen ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.14, ease: EASE_OUT }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCmdOpen(false);
-            }}
-            {...stylex.props(s.backdrop)}
+      {cmdOpen ? (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCmdOpen(false);
+          }}
+          {...stylex.props(s.backdrop)}
+        >
+          <div
+            ref={cmdDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command palette"
+            onKeyDown={(e) => trapTabFocus(cmdDialogRef.current, e)}
+            {...stylex.props(s.dialog)}
           >
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Command palette"
-              initial={{ opacity: 0, scale: 0.97, y: -8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: -6 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              {...stylex.props(s.dialog)}
-            >
-              <div {...stylex.props(s.head)}>
-                <Search size={17} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />
-                <input
-                  ref={inputRef}
-                  type="search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setActiveIdx(0);
-                  }}
-                  onKeyDown={onInputKey}
-                  placeholder="Jump to a view, unit, plan, or search…"
-                  autoComplete="off"
-                  {...stylex.props(s.input)}
-                />
-                <kbd {...stylex.props(ui.kbd)}>Esc</kbd>
-              </div>
-              <div {...stylex.props(s.list)} role="listbox">
-                {entries.length === 0 ? (
-                  <div {...stylex.props(ui.empty)}>Nothing matches.</div>
-                ) : (
-                  entries.map((entry, idx) => {
-                    const showGroup = idx === 0 || entries[idx - 1].group !== entry.group;
-                    return (
-                      <React.Fragment key={entry.id}>
-                        {showGroup ? <div {...stylex.props(s.group)}>{entry.group}</div> : null}
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={idx === activeIdx}
-                          onMouseEnter={() => setActiveIdx(idx)}
-                          onClick={entry.run}
-                          {...stylex.props(s.item, idx === activeIdx && s.itemSelected)}
-                        >
-                          <span {...stylex.props(s.iconMuted)}>{entry.icon}</span>
-                          <span {...stylex.props(s.itemLabel)}>{entry.label}</span>
-                          {entry.meta ? <span {...stylex.props(s.itemMeta)}>{entry.meta}</span> : null}
-                          {entry.keys ? (
-                            <span {...stylex.props(s.keys)}>
-                              {entry.keys.map((k) => (
-                                <kbd key={k} {...stylex.props(ui.kbd)}>
-                                  {k}
-                                </kbd>
-                              ))}
-                            </span>
-                          ) : null}
-                        </button>
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </div>
-              <div {...stylex.props(s.foot)}>
-                <span {...stylex.props(s.footPair)}>
-                  <kbd {...stylex.props(ui.kbd)}>↑</kbd>
-                  <kbd {...stylex.props(ui.kbd)}>↓</kbd> navigate
-                </span>
-                <span {...stylex.props(s.footPair)}>
-                  <kbd {...stylex.props(ui.kbd)}>↵</kbd> open
-                </span>
-                <span {...stylex.props(s.footPair)}>
-                  <kbd {...stylex.props(ui.kbd)}>?</kbd> shortcuts
-                </span>
-              </div>
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+            <div {...stylex.props(s.head)}>
+              <Search size={17} strokeWidth={1.6} aria-hidden="true" {...stylex.props(s.iconMuted)} />
+              <input
+                ref={inputRef}
+                type="search"
+                role="combobox"
+                aria-label="Jump to a view, unit, plan, or search"
+                aria-expanded="true"
+                aria-controls="cmd-listbox"
+                aria-autocomplete="list"
+                aria-activedescendant={activeOptionId}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActiveIdx(0);
+                }}
+                onKeyDown={onInputKey}
+                placeholder="Jump to a view, unit, plan, or search…"
+                autoComplete="off"
+                spellCheck={false}
+                {...stylex.props(s.input)}
+              />
+              <button type="button" onClick={() => setCmdOpen(false)} aria-label="Close command palette" {...stylex.props(s.closeBtn)}>
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+            <div id="cmd-listbox" {...stylex.props(s.list)} role="listbox" aria-label="Commands">
+              {entries.length === 0 ? (
+                <div {...stylex.props(ui.empty)}>Nothing matches.</div>
+              ) : (
+                entries.map((entry, idx) => {
+                  const showGroup = idx === 0 || entries[idx - 1].group !== entry.group;
+                  const selected = idx === activeIdx;
+                  return (
+                    <React.Fragment key={entry.id}>
+                      {showGroup ? (
+                        <div role="presentation" {...stylex.props(s.group)}>
+                          {entry.group}
+                        </div>
+                      ) : null}
+                      <button
+                        ref={(el) => {
+                          optionRefs.current[idx] = el;
+                        }}
+                        id={`cmd-opt-${entry.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        tabIndex={-1}
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={entry.run}
+                        {...stylex.props(s.item, selected && s.itemSelected)}
+                      >
+                        <span {...stylex.props(s.iconMuted)}>{entry.icon}</span>
+                        <span {...stylex.props(s.itemLabel)}>{entry.label}</span>
+                        {entry.meta ? <span {...stylex.props(s.itemMeta)}>{entry.meta}</span> : null}
+                        {entry.keys ? (
+                          <span {...stylex.props(s.keys)} aria-hidden="true">
+                            {entry.keys.map((k) => (
+                              <kbd key={k} {...stylex.props(ui.kbd)}>
+                                {k}
+                              </kbd>
+                            ))}
+                          </span>
+                        ) : null}
+                      </button>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </div>
+            <div {...stylex.props(s.foot)}>
+              <span {...stylex.props(s.footPair)}>
+                <kbd {...stylex.props(ui.kbd)}>↑</kbd>
+                <kbd {...stylex.props(ui.kbd)}>↓</kbd> navigate
+              </span>
+              <span {...stylex.props(s.footPair)}>
+                <kbd {...stylex.props(ui.kbd)}>↵</kbd> open
+              </span>
+              <span {...stylex.props(s.footPair)}>
+                <kbd {...stylex.props(ui.kbd)}>?</kbd> shortcuts
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
-      <AnimatePresence>
-        {shortcutsOpen ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.14, ease: EASE_OUT }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setShortcutsOpen(false);
-            }}
-            {...stylex.props(s.backdrop)}
+      {shortcutsOpen ? (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          }}
+          {...stylex.props(s.backdrop)}
+        >
+          <div
+            ref={shortcutsDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kbd-dialog-title"
+            onKeyDown={(e) => trapTabFocus(shortcutsDialogRef.current, e)}
+            {...stylex.props(s.dialog)}
           >
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Keyboard shortcuts"
-              initial={{ opacity: 0, scale: 0.97, y: -8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: -6 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              {...stylex.props(s.dialog)}
-            >
-              <div {...stylex.props(s.head)}>
-                <Keyboard size={17} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />
-                <strong style={{ flex: 1, fontSize: 15 }}>Keyboard shortcuts</strong>
-                <kbd {...stylex.props(ui.kbd)}>Esc</kbd>
+            <div {...stylex.props(s.head)}>
+              <Keyboard size={17} strokeWidth={1.6} aria-hidden="true" {...stylex.props(s.iconMuted)} />
+              <h2 id="kbd-dialog-title" style={{ flex: 1, margin: 0, fontSize: 15, fontWeight: 600 }}>
+                Keyboard shortcuts
+              </h2>
+              <button type="button" onClick={() => setShortcutsOpen(false)} aria-label="Close keyboard shortcuts" {...stylex.props(s.closeBtn)}>
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+            <div {...stylex.props(s.kbdGrid)}>
+              <div>
+                <h3 {...stylex.props(s.kbdColTitle)}>Navigation</h3>
+                {[
+                  ["Command palette", ["⌘", "K"]],
+                  ["Overview", ["G", "O"]],
+                  ["Plans", ["G", "P"]],
+                  ["Notes", ["G", "T"]],
+                  ["Deadlines", ["G", "D"]],
+                  ["Changes", ["G", "C"]],
+                  ["Grades", ["G", "G"]],
+                  ["Units", ["G", "U"]],
+                  ["Briefs", ["G", "B"]],
+                ].map(([label, keys]) => (
+                  <div key={String(label)} {...stylex.props(s.kbdRow)}>
+                    <span>{label}</span>
+                    <span {...stylex.props(s.keys)}>
+                      {(keys as string[]).map((k) => (
+                        <kbd key={k} {...stylex.props(ui.kbd)}>
+                          {k}
+                        </kbd>
+                      ))}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div {...stylex.props(s.kbdGrid)}>
-                <div>
-                  <h3 {...stylex.props(s.kbdColTitle)}>Navigation</h3>
-                  {[
-                    ["Command palette", ["⌘", "K"]],
-                    ["Overview", ["G", "O"]],
-                    ["Plans", ["G", "P"]],
-                    ["Deadlines", ["G", "D"]],
-                    ["Changes", ["G", "C"]],
-                    ["Grades", ["G", "G"]],
-                    ["Units", ["G", "U"]],
-                    ["Briefs", ["G", "B"]],
-                  ].map(([label, keys]) => (
-                    <div key={String(label)} {...stylex.props(s.kbdRow)}>
-                      <span>{label}</span>
-                      <span {...stylex.props(s.keys)}>
-                        {(keys as string[]).map((k) => (
-                          <kbd key={k} {...stylex.props(ui.kbd)}>
-                            {k}
-                          </kbd>
-                        ))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div>
-                  <h3 {...stylex.props(s.kbdColTitle)}>Workspace & Plans</h3>
-                  {[
-                    ["Activity", ["G", "A"]],
-                    ["Memory", ["G", "M"]],
-                    ["Playbooks", ["G", "L"]],
-                    ["Notifications", ["G", "N"]],
-                    ["Previous / next week", ["[", "]"]],
-                    ["Jump to this week", ["T"]],
-                    ["Move task focus", ["J", "K"]],
-                    ["Toggle focused task", ["X"]],
-                  ].map(([label, keys]) => (
-                    <div key={String(label)} {...stylex.props(s.kbdRow)}>
-                      <span>{label}</span>
-                      <span {...stylex.props(s.keys)}>
-                        {(keys as string[]).map((k) => (
-                          <kbd key={k} {...stylex.props(ui.kbd)}>
-                            {k}
-                          </kbd>
-                        ))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              <div>
+                <h3 {...stylex.props(s.kbdColTitle)}>Workspace & Plans</h3>
+                {[
+                  ["Activity", ["G", "A"]],
+                  ["Memory", ["G", "M"]],
+                  ["Playbooks", ["G", "L"]],
+                  ["Connect", ["G", "K"]],
+                  ["Notifications", ["G", "N"]],
+                  ["Settings", ["G", "S"]],
+                  ["Previous / next week", ["[", "]"]],
+                  ["Jump to this week", ["T"]],
+                  ["Move task focus", ["J", "K"]],
+                  ["Toggle focused task", ["X"]],
+                ].map(([label, keys]) => (
+                  <div key={String(label)} {...stylex.props(s.kbdRow)}>
+                    <span>{label}</span>
+                    <span {...stylex.props(s.keys)}>
+                      {(keys as string[]).map((k) => (
+                        <kbd key={k} {...stylex.props(ui.kbd)}>
+                          {k}
+                        </kbd>
+                      ))}
+                    </span>
+                  </div>
+                ))}
               </div>
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

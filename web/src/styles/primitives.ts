@@ -192,7 +192,11 @@ export const ui = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface,
     color: colors.fg,
-    outline: "none",
+    outline: {
+      default: "none",
+      ":focus-visible": `2px solid ${colors.fg}`,
+    },
+    outlineOffset: -1,
     boxShadow: {
       default: "none",
       ":focus": `0 0 0 3px ${colors.brandSoft}`,
@@ -224,10 +228,20 @@ export const ui = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface,
     color: colors.fg,
-    outline: "none",
+    outline: {
+      default: "none",
+      ":focus-visible": `2px solid ${colors.fg}`,
+    },
+    outlineOffset: -1,
+    boxShadow: {
+      default: "none",
+      ":focus": `0 0 0 3px ${colors.brandSoft}`,
+    },
     fontSize: 13,
     lineHeight: 1.55,
     resize: "vertical",
+    transitionProperty: "border-color, box-shadow",
+    transitionDuration: "140ms",
   },
 
   // Typography utilities

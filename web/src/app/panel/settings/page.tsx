@@ -1,9 +1,8 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   Check,
@@ -12,7 +11,6 @@ import {
   Plug,
   Plus,
   RefreshCw,
-  Sliders,
   Trash2,
   X,
 } from "lucide-react";
@@ -22,8 +20,8 @@ import { SettingsTabs } from "@/components/SettingsTabs";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, type TaskStatusKind } from "@/components/StatusIcon";
 import { relativeTime } from "@/lib/date";
-import { EASE_OUT, SPRING_SNAPPY } from "@/lib/motion";
-import { usePanel } from "@/store/PanelProvider";
+import { fetchCachedJson, getCachedQuery, invalidateQuery } from "@/lib/query-cache";
+import { usePanelActions, usePanelSelector, usePanelTheme } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii } from "@/styles/tokens.stylex";
 import type { AskClient, SettingsApiPayload, SettingsPluginItem, SettingsSourceItem } from "@/types";
@@ -243,9 +241,14 @@ const s = stylex.create({
     borderRadius: radii.pill,
     backgroundColor: colors.muted,
     display: "block",
+    transform: "translateX(0) scale(0.84)",
+    transitionProperty: "transform, background-color",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
   },
   switchThumbOn: {
     backgroundColor: colors.accentFg,
+    transform: "translateX(14px) scale(1)",
   },
 
   // Catalog panel (+ Add source)
@@ -254,6 +257,10 @@ const s = stylex.create({
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
+    animationName: "unicorn-pop-in",
+    animationDuration: "150ms",
+    animationTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+    animationFillMode: "both",
   },
   catalogHead: {
     display: "flex",
@@ -357,7 +364,8 @@ const s = stylex.create({
     backgroundColor: colors.surface,
     color: colors.fg,
     fontSize: 13,
-    outline: "none",
+    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
+    outlineOffset: 1,
   },
   bandRow: {
     display: "flex",
@@ -405,11 +413,7 @@ function LinearSwitch({
       onClick={() => onChange(!checked)}
       {...stylex.props(s.switchTrack, checked && s.switchTrackOn)}
     >
-      <motion.span
-        animate={{ x: checked ? 14 : 0, scale: checked ? 1 : 0.84 }}
-        transition={SPRING_SNAPPY}
-        {...stylex.props(s.switchThumb, checked && s.switchThumbOn)}
-      />
+      <span {...stylex.props(s.switchThumb, checked && s.switchThumbOn)} />
     </button>
   );
 }
@@ -421,13 +425,15 @@ function toneToRing(tone: "ok" | "warn" | "bad" | "idle"): TaskStatusKind {
   return "upcoming";
 }
 
-let cachedSettings: SettingsApiPayload | null = null;
-
 function SettingsContent() {
   const params = useSearchParams();
-  const { data: panelData, pushToast, refreshBootstrap, theme, setTheme, saveAskClient } = usePanel();
-  const [payload, setPayload] = useState<SettingsApiPayload | null>(() => cachedSettings);
-  const [loading, setLoading] = useState(() => cachedSettings === null);
+  const { pushToast, refreshBootstrap, saveAskClient } = usePanelActions();
+  const { theme, setTheme } = usePanelTheme();
+  const askClient = usePanelSelector((st) => st.data?.meta.askClient ?? null);
+  const initialCached = getCachedQuery<SettingsApiPayload>("/settings/api");
+  const [payload, setPayload] = useState<SettingsApiPayload | null>(initialCached);
+  const [loading, setLoading] = useState(() => initialCached === null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const tab: "sources" | "preferences" = params.get("tab") === "preferences" ? "preferences" : "sources";
   const [showCatalog, setShowCatalog] = useState<boolean>(() => params.get("add") === "1");
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
@@ -439,51 +445,102 @@ function SettingsContent() {
   const [syncing, setSyncing] = useState(false);
 
   // Preference local form state
-  const [timezone, setTimezone] = useState("Australia/Melbourne");
-  const [gradeScale, setGradeScale] = useState("au");
-  const [syncEnabled, setSyncEnabled] = useState(true);
-  const [retentionDays, setRetentionDays] = useState("180");
-  const [gmailDomains, setGmailDomains] = useState("");
-  const [gmailAllowlist, setGmailAllowlist] = useState("");
+  const [timezone, setTimezone] = useState(() => initialCached?.settings.timezone ?? "Australia/Melbourne");
+  const [gradeScale, setGradeScale] = useState(() => initialCached?.settings.gradeScale ?? "au");
+  const [syncEnabled, setSyncEnabled] = useState(() => initialCached?.settings.syncEnabled ?? true);
+  const [retentionDays, setRetentionDays] = useState(() => String(initialCached?.settings.retentionDays ?? 180));
+  const [gmailDomains, setGmailDomains] = useState(() => initialCached?.settings.gmailDomains.join("\n") ?? "");
+  const [gmailAllowlist, setGmailAllowlist] = useState(() => initialCached?.settings.gmailAllowlist.join("\n") ?? "");
   const [detectedTz, setDetectedTz] = useState<string | null>(null);
 
   // Custom manifest add state
   const [newManifest, setNewManifest] = useState("");
   const [manifestError, setManifestError] = useState<string | null>(null);
-  const [editManifests, setEditManifests] = useState<Record<string, string>>({});
-
-  const hydrateFromPayload = useCallback((next: SettingsApiPayload) => {
-    cachedSettings = next;
-    setPayload(next);
-    setTimezone(next.settings.timezone);
-    setGradeScale(next.settings.gradeScale);
-    setSyncEnabled(next.settings.syncEnabled);
-    setRetentionDays(String(next.settings.retentionDays));
-    setGmailDomains(next.settings.gmailDomains.join("\n"));
-    setGmailAllowlist(next.settings.gmailAllowlist.join("\n"));
+  const [editManifests, setEditManifests] = useState<Record<string, string>>(() => {
     const drafts: Record<string, string> = {};
-    for (const p of next.plugins) drafts[p.id] = p.manifestJson;
-    setEditManifests(drafts);
+    if (initialCached) for (const p of initialCached.plugins) drafts[p.id] = p.manifestJson;
+    return drafts;
+  });
+
+  const prevPayloadRef = useRef<SettingsApiPayload | null>(initialCached);
+  const hydrateFromPayload = useCallback((next: SettingsApiPayload, preserveDirty = false) => {
+    const prev = prevPayloadRef.current;
+    prevPayloadRef.current = next;
+    setPayload(next);
+    setLoadError(null);
+    if (!preserveDirty || !prev) {
+      setTimezone(next.settings.timezone);
+      setGradeScale(next.settings.gradeScale);
+      setSyncEnabled(next.settings.syncEnabled);
+      setRetentionDays(String(next.settings.retentionDays));
+      setGmailDomains(next.settings.gmailDomains.join("\n"));
+      setGmailAllowlist(next.settings.gmailAllowlist.join("\n"));
+      const drafts: Record<string, string> = {};
+      for (const p of next.plugins) drafts[p.id] = p.manifestJson;
+      setEditManifests(drafts);
+      return;
+    }
+    // During background SWR revalidation, only update fields the user has not edited locally.
+    setTimezone((cur) => (cur === prev.settings.timezone ? next.settings.timezone : cur));
+    setGradeScale((cur) => (cur === prev.settings.gradeScale ? next.settings.gradeScale : cur));
+    setSyncEnabled((cur) => (cur === prev.settings.syncEnabled ? next.settings.syncEnabled : cur));
+    setRetentionDays((cur) => (cur === String(prev.settings.retentionDays) ? String(next.settings.retentionDays) : cur));
+    setGmailDomains((cur) => (cur === prev.settings.gmailDomains.join("\n") ? next.settings.gmailDomains.join("\n") : cur));
+    setGmailAllowlist((cur) => (cur === prev.settings.gmailAllowlist.join("\n") ? next.settings.gmailAllowlist.join("\n") : cur));
+    setEditManifests((cur) => {
+      const prevMap = new Map(prev.plugins.map((p) => [p.id, p.manifestJson]));
+      const nextDrafts: Record<string, string> = {};
+      for (const p of next.plugins) {
+        const curVal = cur[p.id];
+        const prevVal = prevMap.get(p.id);
+        nextDrafts[p.id] = curVal !== undefined && curVal !== prevVal ? curVal : p.manifestJson;
+      }
+      return nextDrafts;
+    });
   }, []);
 
-  const loadSettings = useCallback(async () => {
-    try {
-      const res = await fetch("/settings/api", { credentials: "same-origin", cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as SettingsApiPayload;
-      hydrateFromPayload(json);
-    } finally {
-      setLoading(false);
-    }
-  }, [hydrateFromPayload]);
+  const loadSeqRef = useRef(0);
+  const loadSettings = useCallback(
+    async (force = false) => {
+      const seq = ++loadSeqRef.current;
+      setLoadError(null);
+      const hadCache = Boolean(getCachedQuery<SettingsApiPayload>("/settings/api"));
+      if (!hadCache) setLoading(true);
+      try {
+        const json = await fetchCachedJson<SettingsApiPayload>("/settings/api", { force, staleMs: 15_000 });
+        if (seq !== loadSeqRef.current) return;
+        hydrateFromPayload(json, !force && hadCache);
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return;
+        setLoadError(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't load settings. Check your connection and try again.");
+      } finally {
+        if (seq === loadSeqRef.current) setLoading(false);
+      }
+    },
+    [hydrateFromPayload],
+  );
 
   useEffect(() => {
-    void loadSettings();
+    void loadSettings(false);
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (tz) setDetectedTz(tz);
     } catch {}
   }, [loadSettings]);
+
+  const maintDirty = Boolean(
+    payload && (syncEnabled !== payload.settings.syncEnabled || retentionDays !== String(payload.settings.retentionDays)),
+  );
+
+  useEffect(() => {
+    if (!maintDirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [maintDirty]);
 
   const postAction = useCallback(
     async (
@@ -514,11 +571,15 @@ function SettingsContent() {
           cardResult?: { id: string; ok: boolean; text: string };
           payload?: SettingsApiPayload;
         };
-        if (json.payload) hydrateFromPayload(json.payload);
+        if (json.payload) {
+          loadSeqRef.current += 1;
+          hydrateFromPayload(json.payload);
+        }
         if (json.cardResult) {
           setCardResults((cur) => ({ ...cur, [json.cardResult!.id]: { ok: json.cardResult!.ok, text: json.cardResult!.text } }));
         }
         if (json.ok) {
+          invalidateQuery("/settings/api");
           if (!opts?.silentToast && json.message) pushToast(json.message, { tone: "success" });
           void refreshBootstrap();
         } else if (json.error && !opts?.silentToast) {
@@ -541,7 +602,7 @@ function SettingsContent() {
       const res = await postAction("/settings/sync-now", {}, { silentToast: true });
       if (res.ok) {
         pushToast("Sync completed.", { tone: "success" });
-        await loadSettings();
+        await loadSettings(true);
       } else {
         pushToast(res.error ?? "Sync failed.", { tone: "error" });
       }
@@ -625,7 +686,14 @@ function SettingsContent() {
       }
     >
       <SettingsTabs active={tab} />
-      {loading || !payload ? (
+      {loadError && !payload ? (
+        <div {...stylex.props(ui.empty)} role="alert">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => void loadSettings(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+            Retry
+          </button>
+        </div>
+      ) : loading || !payload ? (
         <div {...stylex.props(ui.empty)}>Loading sources…</div>
       ) : (
         <>
@@ -650,16 +718,8 @@ function SettingsContent() {
 
           {tab === "sources" ? (
             <>
-              <AnimatePresence>
-                {showCatalog || (shownSources.length === 0 && payload.plugins.length === 0) ? (
-                  <motion.section
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.14, ease: EASE_OUT }}
-                    {...stylex.props(s.catalogWrap)}
-                    data-source-catalog
-                  >
+              {showCatalog || (shownSources.length === 0 && payload.plugins.length === 0) ? (
+                <section {...stylex.props(s.catalogWrap)} data-source-catalog>
                     <div {...stylex.props(s.catalogHead)}>
                       <div>
                         <h2 {...stylex.props(ui.cardTitle)}>
@@ -714,6 +774,8 @@ function SettingsContent() {
                           </div>
                         </div>
                         <textarea
+                          aria-label="Custom source manifest JSON"
+                          spellCheck={false}
                           value={newManifest}
                           onChange={(e) => {
                             setNewManifest(e.target.value);
@@ -744,9 +806,8 @@ function SettingsContent() {
                         </div>
                       </div>
                     ) : null}
-                  </motion.section>
-                ) : null}
-              </AnimatePresence>
+                </section>
+              ) : null}
 
               {shownSources.length === 0 && payload.plugins.length === 0 ? null : (
                 <div {...stylex.props(s.srcGrid)} data-sources-grid>
@@ -808,6 +869,7 @@ function SettingsContent() {
                             <>
                               <button
                                 type="button"
+                                aria-expanded={isOpen}
                                 onClick={() => setExpandedCards((c) => ({ ...c, [src.id]: !isOpen }))}
                                 {...stylex.props(s.configToggle)}
                               >
@@ -856,23 +918,23 @@ function SettingsContent() {
                                     >
                                       {!src.configured ? (
                                         <div {...stylex.props(s.field)}>
-                                          <label {...stylex.props(s.label)}>Moodle address</label>
-                                          <input name="baseUrl" defaultValue={src.prefill.baseUrl ?? ""} placeholder="https://learning.monash.edu" {...stylex.props(ui.input)} />
+                                          <label htmlFor="moodle-okta-url" {...stylex.props(s.label)}>Moodle address</label>
+                                          <input id="moodle-okta-url" name="baseUrl" type="url" defaultValue={src.prefill.baseUrl ?? ""} placeholder="https://learning.monash.edu" spellCheck={false} autoCapitalize="off" {...stylex.props(ui.input)} />
                                         </div>
                                       ) : (
                                         <input type="hidden" name="baseUrl" value={src.prefill.baseUrl ?? ""} />
                                       )}
                                       <div {...stylex.props(s.field)}>
-                                        <label {...stylex.props(s.label)}>Okta username</label>
-                                        <input name="oktaUsername" placeholder={src.okta?.state === "off" ? "you@student.monash.edu" : "Saved — type to replace"} {...stylex.props(ui.input)} />
+                                        <label htmlFor="moodle-okta-user" {...stylex.props(s.label)}>Okta username</label>
+                                        <input id="moodle-okta-user" name="oktaUsername" autoComplete="username" spellCheck={false} autoCapitalize="off" placeholder={src.okta?.state === "off" ? "you@student.monash.edu" : "Saved — type to replace"} {...stylex.props(ui.input)} />
                                       </div>
                                       <div {...stylex.props(s.field)}>
-                                        <label {...stylex.props(s.label)}>Okta password</label>
-                                        <input name="oktaPassword" type="password" placeholder={src.okta?.state === "off" ? "" : "Saved — type to replace"} {...stylex.props(ui.input)} />
+                                        <label htmlFor="moodle-okta-pass" {...stylex.props(s.label)}>Okta password</label>
+                                        <input id="moodle-okta-pass" name="oktaPassword" type="password" autoComplete="current-password" placeholder={src.okta?.state === "off" ? "" : "Saved — type to replace"} {...stylex.props(ui.input)} />
                                       </div>
                                       <div {...stylex.props(s.field)}>
-                                        <label {...stylex.props(s.label)}>Authenticator setup key (TOTP)</label>
-                                        <input name="oktaTotpSecret" type="password" placeholder="Base32 setup key" {...stylex.props(ui.input)} />
+                                        <label htmlFor="moodle-okta-totp" {...stylex.props(s.label)}>Authenticator setup key (TOTP)</label>
+                                        <input id="moodle-okta-totp" name="oktaTotpSecret" type="password" autoComplete="off" spellCheck={false} placeholder="Base32 setup key" {...stylex.props(ui.input)} />
                                       </div>
                                       <div {...stylex.props(s.rowEnd)}>
                                         <button type="submit" disabled={busyKey === "okta-moodle"} {...stylex.props(ui.btn, ui.btnSm)}>
@@ -895,26 +957,31 @@ function SettingsContent() {
                                     }}
                                     style={{ display: "flex", flexDirection: "column", gap: 8 }}
                                   >
-                                    {src.fields.map((field) => (
-                                      <div key={field.key} {...stylex.props(s.field)}>
-                                        <label {...stylex.props(s.label)}>{field.label}</label>
-                                        <input
-                                          name={field.key}
-                                          type={field.type === "password" ? "password" : "text"}
-                                          defaultValue={field.type === "password" ? "" : src.prefill[field.key] ?? ""}
-                                          placeholder={
-                                            field.type === "password"
-                                              ? src.configured
-                                                ? "Saved — paste to replace"
-                                                : "Paste credential"
-                                              : field.placeholder ?? ""
-                                          }
-                                          autoComplete="off"
-                                          spellCheck={false}
-                                          {...stylex.props(ui.input)}
-                                        />
-                                      </div>
-                                    ))}
+                                    {src.fields.map((field) => {
+                                      const fieldId = `src-${src.id}-${field.key}`;
+                                      return (
+                                        <div key={field.key} {...stylex.props(s.field)}>
+                                          <label htmlFor={fieldId} {...stylex.props(s.label)}>{field.label}</label>
+                                          <input
+                                            id={fieldId}
+                                            name={field.key}
+                                            type={field.type === "password" ? "password" : "text"}
+                                            defaultValue={field.type === "password" ? "" : src.prefill[field.key] ?? ""}
+                                            placeholder={
+                                              field.type === "password"
+                                                ? src.configured
+                                                  ? "Saved — paste to replace"
+                                                  : "Paste credential"
+                                                : field.placeholder ?? ""
+                                            }
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                            autoCapitalize="off"
+                                            {...stylex.props(ui.input)}
+                                          />
+                                        </div>
+                                      );
+                                    })}
                                     <div {...stylex.props(s.rowEnd)}>
                                       <button type="submit" disabled={busyKey === `save-${src.id}`} {...stylex.props(ui.btn, src.configured ? ui.btnSecondary : undefined, ui.btnSm)}>
                                         {busyKey === `save-${src.id}` ? "Saving…" : src.configured ? "Save changes" : "Connect"}
@@ -1012,6 +1079,7 @@ function SettingsContent() {
                           {pl.lastError ? <div {...stylex.props(s.srcError)}>{pl.lastError}</div> : null}
                           <button
                             type="button"
+                            aria-expanded={isOpen}
                             onClick={() => setExpandedCards((c) => ({ ...c, [`pl-${pl.id}`]: !isOpen }))}
                             {...stylex.props(s.configToggle)}
                           >
@@ -1021,6 +1089,8 @@ function SettingsContent() {
                           {isOpen ? (
                             <div {...stylex.props(s.configBox)}>
                               <textarea
+                                aria-label={`Manifest JSON for ${pl.name}`}
+                                spellCheck={false}
                                 value={editManifests[pl.id] ?? pl.manifestJson}
                                 onChange={(e) => setEditManifests((c) => ({ ...c, [pl.id]: e.target.value }))}
                                 {...stylex.props(ui.textarea, s.manifestArea)}
@@ -1185,7 +1255,7 @@ function SettingsContent() {
                   </div>
                   <div {...stylex.props(s.prefControl)}>
                     <select
-                      value={panelData?.meta.askClient ?? ""}
+                      value={askClient ?? ""}
                       onChange={(e) => void saveAskClient((e.target.value || null) as AskClient | null)}
                       aria-label="Open prompts in"
                       {...stylex.props(s.select)}
@@ -1233,7 +1303,7 @@ function SettingsContent() {
                     <span {...stylex.props(ui.muted, ui.small)}>days</span>
                     <button
                       type="button"
-                      disabled={busyKey === "maint"}
+                      disabled={busyKey === "maint" || !maintDirty}
                       onClick={() =>
                         postAction(
                           "/settings",
@@ -1241,9 +1311,9 @@ function SettingsContent() {
                           { key: "maint" },
                         )
                       }
-                      {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+                      {...stylex.props(ui.btn, !maintDirty && ui.btnSecondary, ui.btnSm)}
                     >
-                      Save
+                      {busyKey === "maint" ? "Saving…" : maintDirty ? "Save changes" : "Saved"}
                     </button>
                   </div>
                 </div>
@@ -1256,12 +1326,12 @@ function SettingsContent() {
                   </div>
                   <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
                     <div {...stylex.props(s.field)}>
-                      <label {...stylex.props(s.label)}>University domains (one per line)</label>
-                      <textarea value={gmailDomains} onChange={(e) => setGmailDomains(e.target.value)} placeholder="monash.edu" {...stylex.props(ui.textarea)} />
+                      <label htmlFor="gmail-domains-input" {...stylex.props(s.label)}>University domains (one per line)</label>
+                      <textarea id="gmail-domains-input" spellCheck={false} value={gmailDomains} onChange={(e) => setGmailDomains(e.target.value)} placeholder="monash.edu" {...stylex.props(ui.textarea)} />
                     </div>
                     <div {...stylex.props(s.field)}>
-                      <label {...stylex.props(s.label)}>Allowed senders (one per line)</label>
-                      <textarea value={gmailAllowlist} onChange={(e) => setGmailAllowlist(e.target.value)} placeholder="convenor@monash.edu" {...stylex.props(ui.textarea)} />
+                      <label htmlFor="gmail-allowlist-input" {...stylex.props(s.label)}>Allowed senders (one per line)</label>
+                      <textarea id="gmail-allowlist-input" spellCheck={false} value={gmailAllowlist} onChange={(e) => setGmailAllowlist(e.target.value)} placeholder="convenor@monash.edu" {...stylex.props(ui.textarea)} />
                     </div>
                     <div {...stylex.props(s.rowEnd)}>
                       <button
