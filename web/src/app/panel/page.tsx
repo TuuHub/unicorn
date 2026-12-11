@@ -805,9 +805,12 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
   if (!dueAt) return "";
   const ms = Date.parse(dueAt);
   if (ms < nowMs) return `${relativeTime(dueAt, nowMs).replace(/ ago$/, "")} late`;
+  // Within the hour the minutes are what matter; today and tomorrow need the time, not just the day.
+  if (ms - nowMs < 3_600_000) return `in ${Math.max(1, Math.round((ms - nowMs) / 60_000))} min`;
   const dk = dayKey(dueAt, zone);
-  if (dk === todayKey) return `Today ${formatIn(dueAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  if (dk === tomorrowKey) return "Tomorrow";
+  const at = formatIn(dueAt, zone, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (dk === todayKey) return `Today ${at}`;
+  if (dk === tomorrowKey) return `Tomorrow ${at}`;
   return formatIn(dueAt, zone, { weekday: "short", day: "numeric" });
 }
 

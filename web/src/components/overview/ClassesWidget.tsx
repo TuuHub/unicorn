@@ -131,6 +131,78 @@ const s = stylex.create({
     paddingLeft: 8,
     paddingRight: 8,
   },
+  // The time between two classes: a dotted rule in line with the classes' rules.
+  gapRow: {
+    display: "grid",
+    gridTemplateColumns: "52px 3px minmax(0, 1fr) auto",
+    alignItems: "center",
+    columnGap: 10,
+    minHeight: 26,
+    paddingLeft: 6,
+    paddingRight: 8,
+  },
+  gapRule: {
+    alignSelf: "stretch",
+    justifySelf: "center",
+    width: 0,
+    borderLeftWidth: 1.5,
+    borderLeftStyle: "dotted",
+    borderLeftColor: colors.border,
+  },
+  gapRuleNow: {
+    borderLeftStyle: "solid",
+    borderLeftWidth: 2,
+    borderLeftColor: colors.fg,
+  },
+  gapText: {
+    fontSize: 12,
+    lineHeight: "16px",
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  gapTextNow: {
+    color: colors.fg,
+    fontWeight: 500,
+  },
+  // A short walk to another building: worth noticing.
+  gapTextTight: {
+    color: colors.fg2,
+  },
+  nowLabel: {
+    justifySelf: "end",
+    fontSize: 11,
+    fontWeight: 600,
+    letterSpacing: "0.02em",
+    textTransform: "uppercase",
+    color: colors.fg,
+  },
+  ruleLive: {
+    backgroundColor: colors.border,
+  },
+  liveCol: {
+    alignSelf: "center",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: 3,
+  },
+  nowTag: {
+    paddingTop: 1,
+    paddingBottom: 1,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.fg,
+    color: colors.surface,
+    fontSize: 11,
+    lineHeight: "14px",
+    fontWeight: 600,
+    letterSpacing: "0.02em",
+    textTransform: "uppercase",
+  },
   // Compact rows drop the status column and put it under the name.
   rowXs: {
     gridTemplateColumns: "48px 3px minmax(0, 1fr)",
@@ -243,6 +315,38 @@ const s = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
+  weekGap: {
+    paddingLeft: 8,
+    paddingTop: 1,
+    paddingBottom: 1,
+    fontSize: 11,
+    lineHeight: "14px",
+    color: colors.muted,
+    fontVariantNumeric: "tabular-nums",
+  },
+  weekNow: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 6,
+    paddingTop: 2,
+    paddingBottom: 2,
+    paddingLeft: 6,
+    borderLeftWidth: 2,
+    borderLeftStyle: "solid",
+    borderLeftColor: colors.fg,
+  },
+  weekNowLabel: {
+    fontSize: 11,
+    fontWeight: 600,
+    letterSpacing: "0.02em",
+    textTransform: "uppercase",
+    color: colors.fg,
+  },
+  weekNowText: {
+    fontSize: 12,
+    color: colors.fg2,
+    fontVariantNumeric: "tabular-nums",
+  },
   weekEmpty: {
     paddingLeft: 4,
     fontSize: 12,
@@ -295,6 +399,12 @@ function minutes(ms: number): string {
   const h = Math.floor(m / 60);
   const r = m % 60;
   return r ? `${h} h ${r} min` : `${h} h`;
+}
+
+/** "Rotunda R1" from "Clayton, Rotunda R1": the campus is the same all day. */
+function placeOf(location: string): string {
+  const parts = location.split(",").map((x) => x.trim()).filter(Boolean);
+  return parts.length > 1 ? parts.slice(1).join(", ") : location;
 }
 
 function dayName(day: string, today: string): string {
@@ -460,39 +570,126 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
   }, [monday, byDay]);
 
   const compact = fit === "xs";
-  const dayList = (d: string, items: TimetableClass[]) => (
-    <ol aria-label={`Classes, ${dayName(d, today)}`} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-      {items.map((c) => {
-        const start = Date.parse(c.start);
-        const end = Date.parse(c.end);
-        const live = start <= nowMs && nowMs < end;
-        const past = end <= nowMs;
-        const upNext = c.id === nextClass?.id && !live;
-        let status = "";
-        if (live) status = `${minutes(end - nowMs)} left`;
-        else if (upNext && start - nowMs < 12 * 3_600_000) status = `in ${minutes(start - nowMs)}`;
-        const progress = live ? (nowMs - start) / (end - start) : past ? 1 : 0;
-        // Compact: the status takes the room's line; there is no room for both.
-        const sub = compact ? status || (prefs.rooms ? c.location : null) : prefs.rooms ? c.location : null;
-        return (
-          <li key={c.id} aria-current={live ? "true" : undefined} {...stylex.props(s.row, compact && s.rowXs, live && s.rowNow, past && d === today && s.rowPast)}>
-            <span {...stylex.props(s.times)}>
-              <span {...stylex.props(s.from)}>{timeOf(c.start, zone)}</span>
-              {prefs.ends ? <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span> : null}
+  // A day of the week view: cards, the free time between them, and a now line on today.
+  const weekColumn = (d: string, unsorted: TimetableClass[]) => {
+    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    const out: React.ReactNode[] = [];
+    const nowLine = (key: string, text: string) => (
+      <div key={key} {...stylex.props(s.weekNow)} aria-current="time">
+        <span {...stylex.props(s.weekNowLabel)}>Now</span>
+        <span {...stylex.props(s.weekNowText)}>{text}</span>
+      </div>
+    );
+    const isToday = d === today;
+    if (isToday && items.length && nowMs < Date.parse(items[0]!.start)) out.push(nowLine("first", `first class in ${minutes(Date.parse(items[0]!.start) - nowMs)}`));
+    items.forEach((c, k) => {
+      const live = isToday && Date.parse(c.start) <= nowMs && nowMs < Date.parse(c.end);
+      const past = isToday && Date.parse(c.end) <= nowMs;
+      out.push(
+        <div key={c.id} title={c.title} {...stylex.props(s.card, live && s.cardNow, past && s.cardPast)}>
+          <span {...stylex.props(s.cardTime)}>
+            {live ? `Now · ${minutes(Date.parse(c.end) - nowMs)} left` : `${timeOf(c.start, zone)}${prefs.ends ? `–${timeOf(c.end, zone)}` : ""} ${halfOf(prefs.ends ? c.end : c.start, zone)}`}
+          </span>
+          <span {...stylex.props(s.cardName)}>
+            {c.unit ?? c.title}
+            {c.unit && c.kind ? <span {...stylex.props(s.cardKind)}> {c.kind}</span> : null}
+          </span>
+          {c.location && prefs.rooms ? <span {...stylex.props(s.cardWhere)}>{placeOf(c.location)}</span> : null}
+        </div>,
+      );
+      const next = items[k + 1];
+      if (!next) return;
+      const from = Date.parse(c.end);
+      const to = Date.parse(next.start);
+      if (isToday && from <= nowMs && nowMs < to) {
+        out.push(nowLine(`gap-${c.id}`, `free for ${minutes(to - nowMs)}`));
+        return;
+      }
+      const moving = Boolean(c.location && next.location && placeOf(c.location) !== placeOf(next.location));
+      if (to - from >= 15 * 60_000) out.push(<span key={`gap-${c.id}`} {...stylex.props(s.weekGap, isToday && to <= nowMs && s.cardPast)}>{minutes(to - from)} free</span>);
+      else if (moving) out.push(<span key={`gap-${c.id}`} {...stylex.props(s.weekGap)}>{to > from ? `${minutes(to - from)} to walk` : "Straight on"}</span>);
+    });
+    return out;
+  };
+
+  // One day as the student lives it: each class, the time between two classes (and the walk when
+  // the room changes), and where "now" is, during a class or between two.
+  const dayList = (d: string, unsorted: TimetableClass[]) => {
+    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    const isToday = d === today;
+    const rows: React.ReactNode[] = [];
+    const nowRow = (key: string, text: string) => (
+      <li key={key} {...stylex.props(s.gapRow, compact && s.rowXs)} aria-current="time">
+        <span {...stylex.props(s.nowLabel)}>Now</span>
+        <span {...stylex.props(s.gapRule, s.gapRuleNow)} aria-hidden="true" />
+        <span {...stylex.props(s.gapText, s.gapTextNow)}>{text}</span>
+      </li>
+    );
+    if (isToday && items.length && nowMs < Date.parse(items[0]!.start)) {
+      rows.push(nowRow("now-first", `First class in ${minutes(Date.parse(items[0]!.start) - nowMs)}`));
+    }
+    items.forEach((c, k) => {
+      const start = Date.parse(c.start);
+      const end = Date.parse(c.end);
+      const live = isToday && start <= nowMs && nowMs < end;
+      const past = isToday && end <= nowMs;
+      const progress = live ? (nowMs - start) / (end - start) : past ? 1 : 0;
+      // A future day has no "now" to count from, so its next class says nothing about time.
+      const soon = !isToday && c.id === nextClass?.id && start - nowMs < 12 * 3_600_000 ? `in ${minutes(start - nowMs)}` : "";
+      const sub = compact ? (live ? `Now · ${minutes(end - nowMs)} left` : soon) || (prefs.rooms ? c.location : null) : prefs.rooms ? c.location : null;
+      rows.push(
+        <li key={c.id} aria-current={live ? "true" : undefined} {...stylex.props(s.row, compact && s.rowXs, live && s.rowNow, past && s.rowPast)}>
+          <span {...stylex.props(s.times)}>
+            <span {...stylex.props(s.from)}>{timeOf(c.start, zone)}</span>
+            {prefs.ends ? <span {...stylex.props(s.to)}>{timeOf(c.end, zone)}</span> : null}
+          </span>
+          <span {...stylex.props(s.rule, live && s.ruleLive)} aria-hidden="true">
+            {progress > 0 ? <span style={{ height: `${Math.round(progress * 100)}%` }} {...stylex.props(s.ruleFill)} /> : null}
+          </span>
+          <span {...stylex.props(s.text)}>
+            <ClassName c={c} />
+            {sub ? <span {...stylex.props(s.where, compact && live && s.statusNow)}>{sub}</span> : null}
+          </span>
+          {compact ? null : live ? (
+            <span {...stylex.props(s.liveCol)}>
+              <span {...stylex.props(s.nowTag)}>Now</span>
+              <span {...stylex.props(s.status, s.statusNow)}>{minutes(end - nowMs)} left</span>
             </span>
-            <span {...stylex.props(s.rule)} aria-hidden="true">
-              {progress > 0 ? <span style={{ height: `${Math.round(progress * 100)}%` }} {...stylex.props(s.ruleFill)} /> : null}
-            </span>
-            <span {...stylex.props(s.text)}>
-              <ClassName c={c} />
-              {sub ? <span {...stylex.props(s.where, compact && live && s.statusNow)}>{sub}</span> : null}
-            </span>
-            {compact ? null : <span {...stylex.props(s.status, live && s.statusNow)}>{status}</span>}
-          </li>
-        );
-      })}
-    </ol>
-  );
+          ) : (
+            <span {...stylex.props(s.status)}>{soon}</span>
+          )}
+        </li>,
+      );
+      const next = items[k + 1];
+      if (!next) return;
+      const gapFrom = end;
+      const gapTo = Date.parse(next.start);
+      const gap = gapTo - gapFrom;
+      const moving = Boolean(c.location && next.location && placeOf(c.location) !== placeOf(next.location));
+      const inGap = isToday && gapFrom <= nowMs && nowMs < gapTo;
+      if (inGap) {
+        const left = minutes(gapTo - nowMs);
+        rows.push(nowRow(`gap-${c.id}`, moving && gapTo - nowMs < 20 * 60_000 ? `${left} to get to ${placeOf(next.location!)}` : `Free for ${left}`));
+        return;
+      }
+      let text = "";
+      if (gap >= 15 * 60_000) text = `${minutes(gap)} free`;
+      if (moving && gap < 20 * 60_000) text = gap > 0 ? `${minutes(gap)} to get to ${placeOf(next.location!)}` : `Straight on to ${placeOf(next.location!)}`;
+      if (!text) return;
+      rows.push(
+        <li key={`gap-${c.id}`} {...stylex.props(s.gapRow, compact && s.rowXs, isToday && gapTo <= nowMs && s.rowPast)}>
+          <span />
+          <span {...stylex.props(s.gapRule)} aria-hidden="true" />
+          <span {...stylex.props(s.gapText, moving && gap < 20 * 60_000 && s.gapTextTight)}>{text}</span>
+        </li>,
+      );
+    });
+    return (
+      <ol aria-label={`Classes, ${dayName(d, today)}`} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        {rows}
+      </ol>
+    );
+  };
 
   const refresh = async () => {
     const result = await saveTimetable({ refresh: "1" });
@@ -580,27 +777,11 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
               return (
                 <section key={d} aria-label={dayName(d, today)} {...stylex.props(s.weekCol, d === today && s.weekColToday)}>
                   <div {...stylex.props(s.weekHead)}>
-                    <span {...stylex.props(s.weekDow)}>{shortDay(d).split(" ")[0]!.replace(",", "")}</span>
+                    <span {...stylex.props(s.weekDow)}>{d === today ? "Today" : shortDay(d).split(" ")[0]!.replace(",", "")}</span>
                     <span {...stylex.props(s.weekNum)}>{Number(d.slice(8))}</span>
                   </div>
                   {items.length === 0 ? <span {...stylex.props(s.weekEmpty)}>–</span> : null}
-                  {items.map((c) => {
-                    const live = Date.parse(c.start) <= nowMs && nowMs < Date.parse(c.end);
-                    const past = Date.parse(c.end) <= nowMs;
-                    return (
-                      <div key={c.id} title={c.title} {...stylex.props(s.card, live && s.cardNow, past && s.cardPast)}>
-                        <span {...stylex.props(s.cardTime)}>
-                          {timeOf(c.start, zone)}
-                          {prefs.ends ? `–${timeOf(c.end, zone)}` : ""} {halfOf(prefs.ends ? c.end : c.start, zone)}
-                        </span>
-                        <span {...stylex.props(s.cardName)}>
-                          {c.unit ?? c.title}
-                          {c.unit && c.kind ? <span {...stylex.props(s.cardKind)}> {c.kind}</span> : null}
-                        </span>
-                        {c.location && prefs.rooms ? <span {...stylex.props(s.cardWhere)}>{c.location}</span> : null}
-                      </div>
-                    );
-                  })}
+                  {weekColumn(d, items)}
                 </section>
               );
             })}

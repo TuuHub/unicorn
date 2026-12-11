@@ -154,7 +154,7 @@ const s = stylex.create({
     width: 2,
     marginLeft: -1,
     borderRadius: 1,
-    backgroundColor: colors.dangerText,
+    backgroundColor: colors.fg,
   },
   hours: {
     position: "relative",
