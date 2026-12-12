@@ -120,7 +120,7 @@ describe("applyHostContext", () => {
 });
 
 describe("sendMessage & sendPrompt — MCP Apps ui/message schema & error handling", () => {
-  it("sends ui/message content as an array per MCP Apps schema and treats { isError: true } as failure", async () => {
+  it("handles same-id host requests during initialization and reports ui/message failures", async () => {
     const fs = await import("node:fs");
     const urlMod = await import("node:url");
     const vm = await import("node:vm");
@@ -165,7 +165,20 @@ describe("sendMessage & sendPrompt — MCP Apps ui/message schema & error handli
       Set,
       Promise,
     });
-    const b = (fakeWin.Unicorn as { bridge: { sendPrompt: (btn: unknown, text: string) => Promise<void> } }).bridge;
+    const b = (fakeWin.Unicorn as { bridge: { init(): Promise<void>; sendPrompt(btn: unknown, text: string): Promise<void> } }).bridge;
+    const init = b.init();
+    const first = posted[0]!;
+    expect(first).toMatchObject({ method: "ui/initialize", params: INITIALIZE_PARAMS });
+    const receive = (message: Record<string, unknown>) => {
+      for (const fn of listeners.get("message") ?? []) {
+        fn({ source: parentWin, data: { jsonrpc: "2.0", id: first.id, ...message } });
+      }
+    };
+    receive({ method: "ping" });
+    expect(posted[1]).toEqual({ jsonrpc: "2.0", id: first.id, result: {} });
+    receive({ result: { hostCapabilities: { message: {} } } });
+    await init;
+    expect(posted[2]?.method).toBe("ui/notifications/initialized");
     const btn = {
       dataset: {} as Record<string, string>,
       disabled: false,
@@ -178,6 +191,8 @@ describe("sendMessage & sendPrompt — MCP Apps ui/message schema & error handli
     expect(msgReq?.params).toEqual({ role: "user", content: [{ type: "text", text: "Tell me more" }] });
     expect(btn.textContent).toBe("Failed — retry");
     expect(btn.disabled).toBe(false);
+    receive({ method: "ui/resource-teardown" });
+    expect(posted.at(-1)).toEqual({ jsonrpc: "2.0", id: first.id, result: {} });
   });
 });
 
