@@ -1,0 +1,104 @@
+name: Release
+
+# Publishes @tuuhub/unicorn to npm from a v* tag. `Tag release` (workflow_dispatch) creates the
+# tag from Actions and starts this workflow on it, so a release never needs a laptop.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@tuuhub/unicorn
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.19
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      - name: Verify tag matches package version
+        run: |
+          node - <<'JS'
+          const pkg = require("./package.json");
+          if (pkg.name !== "@tuuhub/unicorn") throw new Error(`Refusing to release ${pkg.name}`);
+          if (process.env.RELEASE_TAG !== `v${pkg.version}`) throw new Error(`Tag ${process.env.RELEASE_TAG} does not match v${pkg.version}`);
+          JS
+
+      - name: Typecheck and test
+        run: npm run check
+
+      - name: Build the CLI
+        run: npm run cli:build
+
+      - name: Check the tarball
+        run: npm run pack:check
+
+      - name: Smoke test the packed CLI
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          npm install -g --prefix "$RUNNER_TEMP/g" "$RUNNER_TEMP"/tuuhub-unicorn-*.tgz
+          "$RUNNER_TEMP/g/bin/unicorn" --version
+          "$RUNNER_TEMP/g/bin/unicorn" commands > /dev/null
+          HOME="$RUNNER_TEMP" "$RUNNER_TEMP/g/bin/unicorn" auth status --json
+
+      - name: Check npm publication state
+        id: npm
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "@tuuhub/unicorn@${version}" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Use npm with trusted publishing support
+        if: steps.npm.outputs.published != 'true'
+        run: npm install -g npm@11.17.0
+
+      # Trusted publishing (OIDC) once npm has the GitHub publisher configured. Until then, an
+      # NPM_TOKEN repository secret (an automation token with publish rights on @tuuhub) is used.
+      - name: Publish to npm
+        if: steps.npm.outputs.published != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tag="$(node -p "const v = require('./package.json').version; v.includes('-') ? v.split('-')[1].split('.')[0] : 'latest'")"
+          npm publish --access public --tag "$tag" --ignore-scripts
+
+      - name: Resolve release notes
+        id: notes
+        run: |
+          file=".github/release-notes/${RELEASE_TAG#v}.md"
+          if [ -f "$file" ]; then echo "file=$file" >> "$GITHUB_OUTPUT"; fi
+
+      - name: GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          body_path: ${{ steps.notes.outputs.file }}
+          generate_release_notes: ${{ steps.notes.outputs.file == '' }}

@@ -1,18 +1,59 @@
 {
-  "name": "unicorn",
+  "name": "@tuuhub/unicorn",
   "version": "0.1.0",
-  "private": true,
+  "description": "Moodle, Ed Discussion and OnTrack in one CLI, plus a personal Cloudflare Worker that remembers your units.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TuuHub/unicorn.git"
+  },
+  "homepage": "https://unicorn.tuuhub.com/docs",
+  "bugs": {
+    "url": "https://github.com/TuuHub/unicorn/issues"
+  },
+  "keywords": [
+    "moodle",
+    "edstem",
+    "ontrack",
+    "monash",
+    "student",
+    "cli",
+    "mcp",
+    "cloudflare-workers"
+  ],
   "type": "module",
+  "bin": {
+    "unicorn": "dist/unicorn.mjs"
+  },
+  "files": [
+    "dist/unicorn.mjs",
+    "src",
+    "migrations",
+    "scripts",
+    "playbooks",
+    "prompts",
+    "library-seed",
+    "wrangler.jsonc",
+    "tsconfig.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
   "dependencies": {
+    "@bunizao/cli-kit": "^0.12.0",
     "@cloudflare/workers-oauth-provider": "^1.1.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "commander": "^13.1.0",
     "edstem-cli": "^0.9.0",
     "fast-xml-parser": "^5.10.0",
     "moodle-cli": "^0.14.0",
     "okta-auth-cli": "^0.4.0",
+    "ontrack": "^0.6.0",
     "zod": "^4.4.3"
   },
   "scripts": {
@@ -35,7 +76,10 @@
     "eval:memory": "vitest run --config vitest.eval.config.ts evals/memory.eval.ts",
     "bench:memory": "node evals/memory/run-bench.mjs",
     "eval:agent": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts",
-    "eval:write-ab": "node evals/run-claude-write-ab.mjs"
+    "eval:write-ab": "node evals/run-claude-write-ab.mjs",
+    "cli:build": "node scripts/build-cli.mjs",
+    "pack:check": "node scripts/pack-check.mjs",
+    "prepublishOnly": "npm run check && npm run cli:build && npm run pack:check"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
