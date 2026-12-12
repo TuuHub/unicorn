@@ -48,15 +48,20 @@ Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`
    - **Read soon** — staff answers on threads in an assessment bucket the user has work in, new lecture
      material for an upcoming assessment.
    - **Background** — everything else (student questions, minor edits, life items).
-3. For each **Act now** item give one line: what changed, the unit, the deadline in the user's timezone and
-   weekday, and the link. Group **Read soon** by unit. Collapse **Background** into a count per unit.
+3. Keep the answer short enough to read in one glance, about 150 words. **Act now**: at most five lines,
+   one per item: what changed, the unit, the deadline in the user's timezone and weekday, and the link.
+   **Read soon**: one line per unit. **Background**: one line of counts per unit, never the items.
+   If a card already shows the items (the client rendered \`changes_since\` or \`upcoming\` as a widget),
+   do not list them again: say what matters in them.
 4. If anything is overdue, say so plainly first, and suggest the concrete next step (ask for special
    consideration, email the unit's staff) — never draft a fake reason for them.
-5. Offer a recovery plan for the next 7 days. If accepted, save it with \`save_plan({kind:"weekly",
-   subject:<ISO week>, content:...})\` using \`- [ ]\` lines, respecting CORRECTIONS (e.g. no-Sunday rules).
+5. Offer a recovery plan for the next 7 days in one sentence; do not draft it until the user says yes.
+   If accepted, save it with \`save_plan({kind:"weekly", subject:<ISO week>, content:...})\` using \`- [ ]\`
+   lines, respecting CORRECTIONS (e.g. no-Sunday rules).
 6. File the summary: \`write_brief({kind:"catch-up", subject:<since>, title:"While you were away",
    body:..., idempotencyKey:"catch-up-<since>-<nextCursor>"})\`, and end the body with \`cursor: <nextCursor>\`.
-7. Add one dated entry to \`notes\` with \`memory\` naming the follow-ups the user committed to.`,
+   Do this quietly: no need to tell the user, and never list stale notes or ISO-week details in the reply.
+7. Only if the user committed to a follow-up, add one dated entry to \`notes\` with \`memory\` naming it.`,
   },
   {
     id: "consolidate",
