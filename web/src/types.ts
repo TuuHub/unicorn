@@ -517,6 +517,30 @@ export interface ConnectPayload {
     clientName: string | null;
   }>;
   hooks?: AgentHook[];
+  dreams?: DreamsInfo | null;
+}
+
+export type DreamLevel = "off" | "light" | "standard" | "deep";
+
+/** One time unicorn woke the agent to dream (src/dreams.ts). */
+export interface DreamRun {
+  id: string;
+  at: string;
+  via: "scheduled" | "manual";
+  jobs: Array<{ name: string; course?: string; why: string; tokens: number }>;
+  tokens: number;
+  ok: boolean;
+  text: string;
+  link: string | null;
+  finished: boolean;
+}
+
+export interface DreamsInfo {
+  level: DreamLevel;
+  hour: number;
+  levels: Array<{ id: DreamLevel; label: string; about: string; weeklyTokens: number }>;
+  weekTokens: number;
+  history: DreamRun[];
 }
 
 /** Something unicorn calls to wake the student's agent (ADR-0063). Its secrets never reach the panel. */

@@ -37,6 +37,8 @@ const KNOWN_IDS = [
   "exam-prep",
   "consolidate",
   "learn-habits",
+  "zoom-out",
+  "dream",
 ];
 
 function parseHeaderFields(header, file) {
