@@ -505,6 +505,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -554,6 +564,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -586,11 +601,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
@@ -1772,6 +1783,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -1821,6 +1842,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -1853,11 +1879,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
@@ -3139,6 +3161,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -3188,6 +3220,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -3220,11 +3257,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
@@ -4457,6 +4490,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -4506,6 +4549,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -4538,11 +4586,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
@@ -5755,6 +5799,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -5804,6 +5858,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -5836,11 +5895,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
@@ -7009,6 +7064,16 @@ function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
 
 // Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
@@ -7058,6 +7123,11 @@ function isSafeLinkUrl(url) {
         else resolve(data.result);
         return;
       }
+      // Requests from the host need an answer, or the host waits on it.
+      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: data.id, result: {} });
+        return;
+      }
       if (data.method === "ui/notifications/tool-result") {
         bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
       } else if (data.method === "ui/notifications/host-context-changed") {
@@ -7090,11 +7160,7 @@ function isSafeLinkUrl(url) {
         return;
       }
 
-      const result = await request("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const result = await request("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
       notify("ui/notifications/initialized", {});
       // The initial structuredContent is not in this response — it arrives via
