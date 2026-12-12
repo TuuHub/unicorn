@@ -10,7 +10,7 @@ import { relativeTime } from "@/lib/date";
 import { SPRING_SNAPPY } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { NotificationPrefs } from "@/types";
 
 const SPLIT = "@media (max-width: 960px)";
@@ -99,7 +99,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
     color: colors.fg2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     transitionProperty: "background-color, border-color, color",
@@ -115,7 +115,7 @@ const s = stylex.create({
     flexDirection: "column",
     gap: 5,
     marginTop: 10,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
   },
   statusDot: {
@@ -249,7 +249,7 @@ export default function NotificationsPage() {
                     <h2 {...stylex.props(ui.cardTitle)}>{ch.name}</h2>
                     <p {...stylex.props(ui.cardSub)}>{ch.blurb}</p>
                   </div>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, whiteSpace: "nowrap" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: text.small, whiteSpace: "nowrap" }}>
                     <span
                       {...stylex.props(s.statusDot)}
                       style={{
@@ -364,7 +364,7 @@ export default function NotificationsPage() {
               ).map(([key, title, desc], idx) => (
                 <div key={key} onClick={() => setPrefs((p) => (p ? { ...p, [key]: !p[key] } : p))} {...stylex.props(s.toggleRow, idx === 0 && s.toggleRowFirst)}>
                   <div>
-                    <div style={{ fontWeight: 500, fontSize: 14 }}>{title}</div>
+                    <div style={{ fontWeight: 500, fontSize: text.body }}>{title}</div>
                     <div {...stylex.props(ui.muted, ui.small)}>{desc}</div>
                   </div>
                   <div onClick={(e) => e.stopPropagation()}>
@@ -374,7 +374,7 @@ export default function NotificationsPage() {
               ))}
 
               <div style={{ marginTop: 14 }}>
-                <div style={{ fontSize: 13, fontWeight: 500 }}>Remind me before an unsubmitted deadline</div>
+                <div style={{ fontSize: text.small, fontWeight: 500 }}>Remind me before an unsubmitted deadline</div>
                 <div {...stylex.props(s.chips)}>
                   {REMIND_OPTIONS.map((opt) => {
                     const active = prefs.remindHours.includes(opt.hours);
@@ -394,8 +394,8 @@ export default function NotificationsPage() {
               </div>
 
               <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>Quiet hours ({data.meta.timezone})</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 13 }}>
+                <div style={{ fontSize: text.small, fontWeight: 500, marginBottom: 8 }}>Quiet hours ({data.meta.timezone})</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: text.small }}>
                   <PearlSwitch
                     checked={quietEnabled}
                     label="Quiet hours"
@@ -467,7 +467,7 @@ export default function NotificationsPage() {
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 500, fontSize: 14 }}>{msg.title}</div>
+                      <div style={{ fontWeight: 500, fontSize: text.body }}>{msg.title}</div>
                       <div {...stylex.props(ui.muted, ui.small)}>
                         {msg.channel} · {relativeTime(msg.sent_at ?? msg.created_at, nowMs)}
                       </div>

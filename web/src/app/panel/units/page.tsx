@@ -11,7 +11,7 @@ import { UnitDetail } from "@/components/units/UnitDetail";
 import { relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const SPLIT_BREAK = "@media (max-width: 1020px)";
 
@@ -25,13 +25,13 @@ const s = stylex.create({
     width: "100%",
     borderCollapse: "separate",
     borderSpacing: 0,
-    fontSize: 14,
+    fontSize: text.body,
   },
   th: {
     textAlign: "left",
     fontWeight: 500,
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
     paddingTop: 0,
     paddingBottom: 8,
     paddingLeft: 8,
@@ -124,7 +124,7 @@ const s = stylex.create({
       ":hover": colors.control,
     },
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
     cursor: "pointer",
   },
   srcRow: {
@@ -145,7 +145,7 @@ const s = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: colors.border,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
   },
 });

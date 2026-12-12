@@ -10,7 +10,7 @@ import { PageFrame } from "@/components/Shell";
 import { formatIn, dayKey, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text, leading } from "@/styles/tokens.stylex";
 import type { SerializedActivity } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 960px)";
@@ -86,8 +86,8 @@ const s = stylex.create({
   summary: {
     margin: 0,
     marginBottom: 22,
-    fontSize: 14,
-    lineHeight: "22px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.muted,
     maxWidth: 760,
   },
@@ -114,7 +114,7 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    fontSize: 13,
+    fontSize: text.small,
   },
   toolbar: {
     display: "flex",
@@ -128,7 +128,7 @@ const s = stylex.create({
     marginTop: 22,
     marginBottom: 2,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -146,18 +146,18 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    fontSize: 14,
+    fontSize: text.body,
   },
   rowText: { flex: 1, minWidth: 0 },
   who: { fontWeight: 500 },
   tech: {
     fontFamily: "var(--font-paper-mono), ui-monospace, monospace",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
     whiteSpace: "nowrap",
   },
-  err: { display: "block", fontSize: 12, color: colors.dangerText, marginTop: 2 },
-  when: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" },
+  err: { display: "block", fontSize: text.caption, color: colors.dangerText, marginTop: 2 },
+  when: { flexShrink: 0, fontSize: text.caption, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" },
   syncIcon: { display: "inline-flex", gap: 4, alignItems: "center", verticalAlign: "top" },
 });
 

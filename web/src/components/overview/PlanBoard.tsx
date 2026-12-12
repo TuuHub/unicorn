@@ -8,7 +8,7 @@ import { ArrowUpRight, Check, CircleDashed, Ellipsis, LoaderCircle } from "lucid
 import { AskChip } from "@/components/AskChip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
 import { usePanel } from "@/store/PanelProvider";
 import { dissolve, settle, wait } from "@/lib/dissolve";
@@ -108,7 +108,7 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
     fontFamily: fonts.sans,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     cursor: "pointer",
@@ -167,12 +167,12 @@ const s = stylex.create({
   },
   columnTitle: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
   },
   count: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -186,7 +186,7 @@ const s = stylex.create({
     paddingLeft: 12,
     paddingRight: 12,
     color: colors.faint,
-    fontSize: 12,
+    fontSize: text.caption,
     textAlign: "center",
     textWrap: "pretty",
   },
@@ -278,8 +278,8 @@ const s = stylex.create({
   },
   label: {
     margin: 0,
-    fontSize: 13,
-    lineHeight: "19px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.fg,
     textWrap: "pretty",
     overflowWrap: "anywhere",
@@ -295,7 +295,7 @@ const s = stylex.create({
     gap: 6,
     marginTop: 3,
     marginBottom: 0,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -322,7 +322,7 @@ const s = stylex.create({
     paddingLeft: 8,
     paddingRight: 8,
     fontFamily: fonts.sans,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   menuCheck: {
@@ -348,7 +348,7 @@ const s = stylex.create({
   emptyText: {
     margin: 0,
     maxWidth: 340,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     textWrap: "pretty",
   },

@@ -14,7 +14,7 @@ import { MarkdownText } from "@/lib/markdown";
 import { useNow } from "@/lib/use-now";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { Note } from "@/types";
 
 type Filter = "all" | "agent" | "archived";
@@ -68,8 +68,8 @@ const s = stylex.create({
   itemActive: { backgroundColor: { default: colors.control, ":hover": colors.control } },
   // The note shown by default on a wide screen; on a narrow one nothing is open yet.
   itemDefault: { backgroundColor: { default: colors.control, [SPLIT]: "transparent" } },
-  itemTitle: { fontSize: 13, fontWeight: 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  listEmpty: { paddingTop: 10, paddingLeft: 10, fontSize: 13, color: colors.muted },
+  itemTitle: { fontSize: text.small, fontWeight: 500, lineHeight: leading.small, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  listEmpty: { paddingTop: 10, paddingLeft: 10, fontSize: text.small, color: colors.muted },
   editor: { minWidth: 0, display: "flex", flexDirection: "column" },
   head: {
     display: "flex",
@@ -85,7 +85,7 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
   },
-  headMeta: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: 12, color: colors.muted },
+  headMeta: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: text.caption, color: colors.muted },
   tools: { display: "flex", alignItems: "center", gap: 4, flexShrink: 0 },
   toggleOn: { backgroundColor: colors.control, color: colors.fg },
   title: {
@@ -99,10 +99,10 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.fg,
     fontFamily: "inherit",
-    fontSize: 20,
-    lineHeight: "28px",
+    fontSize: text.heading,
+    lineHeight: leading.heading,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     outline: "none",
     "::placeholder": { color: colors.faint },
   },
@@ -119,8 +119,8 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.fg,
     fontFamily: "inherit",
-    fontSize: 14,
-    lineHeight: "23px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     outline: "none",
     fieldSizing: "content",
     "::placeholder": { color: colors.faint },
@@ -135,8 +135,8 @@ const s = stylex.create({
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
-    fontSize: 13,
-    lineHeight: "19px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.muted,
   },
   reply: {
@@ -151,20 +151,20 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
   },
-  replyHead: { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: colors.muted },
+  replyHead: { display: "flex", alignItems: "center", gap: 8, fontSize: text.small, color: colors.muted },
   replyWho: { color: colors.fg, fontWeight: 500 },
-  replyBody: { maxWidth: "66ch", fontSize: 14, lineHeight: "23px", color: colors.fg },
-  foot: { display: "flex", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 14, fontSize: 12, color: colors.muted },
+  replyBody: { maxWidth: "66ch", fontSize: text.body, lineHeight: leading.prose, color: colors.fg },
+  foot: { display: "flex", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 14, fontSize: text.caption, color: colors.muted },
   error: { color: colors.dangerText },
   push: { marginLeft: "auto" },
-  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, lineHeight: "16px", color: colors.muted },
+  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: text.caption, lineHeight: leading.caption, color: colors.muted },
   privateBody: {
     paddingTop: 18,
     paddingBottom: 24,
     paddingLeft: 24,
     paddingRight: 24,
-    fontSize: 14,
-    lineHeight: "23px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.fg,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",

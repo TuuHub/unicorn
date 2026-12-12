@@ -27,7 +27,7 @@ import { SPRING_SNAPPY } from "@/lib/motion";
 import { shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 import { BrandBadge, Wordmark } from "./BrandMark";
 import { Menu, MenuItem, MenuNote, MenuPopup, MenuSeparator, MenuTrigger } from "./Menu";
@@ -164,14 +164,14 @@ const s = stylex.create({
     borderWidth: 0,
     cursor: "pointer",
     fontFamily: "inherit",
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     backgroundColor: colors.control,
     paddingLeft: 6,
     paddingRight: 6,
     height: 17,
-    lineHeight: "17px",
+    lineHeight: leading.caption,
     borderRadius: radii.pill,
   },
   cmdTrigger: {
@@ -193,7 +193,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.muted,
-    fontSize: 14,
+    fontSize: text.body,
     cursor: "pointer",
     textAlign: "left",
     transitionProperty: "background-color, color",
@@ -243,7 +243,7 @@ const s = stylex.create({
     marginBottom: 4,
     marginLeft: 10,
     marginRight: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 400,
     color: colors.faint,
   },
@@ -264,7 +264,7 @@ const s = stylex.create({
       ":hover": colors.fg,
     },
     backgroundColor: "transparent",
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 400,
     letterSpacing: "-0.006em",
     whiteSpace: "nowrap",
@@ -297,7 +297,7 @@ const s = stylex.create({
   },
   navCount: {
     marginLeft: "auto",
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
@@ -348,7 +348,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 13,
+    fontSize: text.small,
     cursor: "pointer",
     textAlign: "left",
   },
@@ -434,22 +434,16 @@ const s = stylex.create({
   },
   topTitle: {
     margin: 0,
-    fontSize: {
-      default: 28,
-      [MOBILE]: 24,
-    },
-    lineHeight: {
-      default: "34px",
-      [MOBILE]: "30px",
-    },
+    fontSize: text.page,
+    lineHeight: leading.page,
     fontWeight: 600,
-    letterSpacing: "-0.04em",
+    letterSpacing: tracking.page,
     color: colors.fg,
   },
   topSub: {
     margin: 0,
-    fontSize: 14,
-    lineHeight: "21px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.muted,
   },
   topActions: {
@@ -551,7 +545,7 @@ function SyncStatus() {
     <Link href="/panel/settings/" title={detail} {...stylex.props(s.footLink)}>
       <span aria-hidden {...stylex.props(s.syncDot, tone)} />
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 12, opacity: 0.8 }}>Hourly off</span> : null}
+      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: text.caption, opacity: 0.8 }}>Hourly off</span> : null}
     </Link>
   );
 }

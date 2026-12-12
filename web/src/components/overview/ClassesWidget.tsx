@@ -11,7 +11,7 @@ import { useNow } from "@/lib/use-now";
 import { usePanel } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { Timetable, TimetableClass } from "@/types";
 import { SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -56,14 +56,14 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   from: {
-    fontSize: 13,
-    lineHeight: "18px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     fontWeight: 500,
     color: colors.fg,
   },
   to: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   // A rule beside each class; the current one fills from the top as the class goes on.
@@ -89,8 +89,8 @@ const s = stylex.create({
     minWidth: 0,
   },
   name: {
-    fontSize: 14,
-    lineHeight: "19px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.fg,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -103,8 +103,8 @@ const s = stylex.create({
     color: colors.fg2,
   },
   where: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -112,7 +112,7 @@ const s = stylex.create({
   },
   status: {
     alignSelf: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     whiteSpace: "nowrap",
     fontVariantNumeric: "tabular-nums",
@@ -155,8 +155,8 @@ const s = stylex.create({
     borderLeftColor: colors.fg,
   },
   gapText: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -173,9 +173,9 @@ const s = stylex.create({
   },
   nowLabel: {
     justifySelf: "end",
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
     color: colors.fg,
   },
@@ -197,10 +197,10 @@ const s = stylex.create({
     borderRadius: radii.pill,
     backgroundColor: colors.fg,
     color: colors.surface,
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
   },
   // Compact rows drop the status column and put it under the name.
@@ -218,7 +218,7 @@ const s = stylex.create({
     paddingTop: 4,
     paddingBottom: 4,
     paddingLeft: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -256,13 +256,13 @@ const s = stylex.create({
     paddingBottom: 6,
   },
   weekDow: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   weekNum: {
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
   },
@@ -288,16 +288,16 @@ const s = stylex.create({
     opacity: 0.5,
   },
   cardTime: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: "inherit",
     opacity: 0.7,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
   cardName: {
-    fontSize: 13,
-    lineHeight: "17px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -308,8 +308,8 @@ const s = stylex.create({
     opacity: 0.75,
   },
   cardWhere: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     opacity: 0.7,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -319,8 +319,8 @@ const s = stylex.create({
     paddingLeft: 8,
     paddingTop: 1,
     paddingBottom: 1,
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -336,20 +336,20 @@ const s = stylex.create({
     borderLeftColor: colors.fg,
   },
   weekNowLabel: {
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
     color: colors.fg,
   },
   weekNowText: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
   },
   weekEmpty: {
     paddingLeft: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
   },
   importBody: {
@@ -369,7 +369,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     "::before": { content: '""', flex: 1, height: 1, backgroundColor: colors.separator },
     "::after": { content: '""', flex: 1, height: 1, backgroundColor: colors.separator },

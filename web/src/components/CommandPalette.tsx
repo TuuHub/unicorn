@@ -29,7 +29,7 @@ import {
 import { EASE_OUT } from "@/lib/motion";
 import { formatWeekRange, internalHref, labelForIsoWeek } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 
 const s = stylex.create({
@@ -76,8 +76,8 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 15,
-    lineHeight: "24px",
+    fontSize: text.title,
+    lineHeight: leading.title,
     height: 28,
     padding: 0,
     outline: "none",
@@ -94,7 +94,7 @@ const s = stylex.create({
     paddingBottom: 4,
     paddingLeft: 10,
     paddingRight: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -110,7 +110,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 14,
+    fontSize: text.body,
     textAlign: "left",
     cursor: "pointer",
     transitionProperty: "background-color",
@@ -127,7 +127,7 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   itemMeta: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     whiteSpace: "nowrap",
     flexShrink: 0,
@@ -152,7 +152,7 @@ const s = stylex.create({
     borderTopColor: colors.separator,
     backgroundColor: colors.surface2,
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
   },
   footPair: {
     display: "inline-flex",
@@ -168,7 +168,7 @@ const s = stylex.create({
   kbdColTitle: {
     marginTop: 0,
     marginBottom: 8,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 600,
     color: colors.muted,
   },
@@ -179,7 +179,7 @@ const s = stylex.create({
     gap: 10,
     paddingTop: 5,
     paddingBottom: 5,
-    fontSize: 13,
+    fontSize: text.small,
   },
   chordHud: {
     position: "fixed",
@@ -197,7 +197,7 @@ const s = stylex.create({
     backgroundColor: colors.float,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
   },
   iconMuted: {
@@ -655,7 +655,7 @@ export function CommandPalette() {
             >
               <div {...stylex.props(s.head)}>
                 <Keyboard size={17} strokeWidth={1.6} {...stylex.props(s.iconMuted)} />
-                <strong style={{ flex: 1, fontSize: 15 }}>Keyboard shortcuts</strong>
+                <strong style={{ flex: 1, fontSize: text.title }}>Keyboard shortcuts</strong>
                 <kbd {...stylex.props(ui.kbd)}>Esc</kbd>
               </div>
               <div {...stylex.props(s.kbdGrid)}>

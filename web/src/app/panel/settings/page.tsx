@@ -25,7 +25,7 @@ import { relativeTime } from "@/lib/date";
 import { EASE_OUT, SPRING_SNAPPY } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import type { AskClient, SettingsApiPayload, SettingsPluginItem, SettingsSourceItem } from "@/types";
 import { ASK_APPS } from "@/lib/ask-apps";
 
@@ -46,7 +46,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
     color: colors.fg2,
-    fontSize: 13,
+    fontSize: text.small,
   },
   warnIcon: {
     color: colors.warning,
@@ -100,17 +100,17 @@ const s = stylex.create({
   },
   srcName: {
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 600,
     color: colors.fg,
-    lineHeight: "18px",
+    lineHeight: leading.body,
   },
   srcState: {
     display: "flex",
     alignItems: "center",
     gap: 6,
     marginTop: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -125,8 +125,8 @@ const s = stylex.create({
   },
   srcDesc: {
     margin: 0,
-    fontSize: 13,
-    lineHeight: "18px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.muted,
   },
   srcError: {
@@ -137,8 +137,8 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.dangerSoft,
     color: colors.dangerText,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
   },
   srcResultOk: {
     paddingTop: 8,
@@ -148,7 +148,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.successSoft,
     color: colors.successText,
-    fontSize: 12,
+    fontSize: text.caption,
     display: "flex",
     alignItems: "center",
     gap: 6,
@@ -178,7 +178,7 @@ const s = stylex.create({
       default: colors.fg2,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },
@@ -197,14 +197,14 @@ const s = stylex.create({
     gap: 4,
   },
   label: {
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg2,
   },
   hint: {
     margin: 0,
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   rowEnd: {
@@ -336,7 +336,7 @@ const s = stylex.create({
     flex: 1,
   },
   prefLabel: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
   },
@@ -356,7 +356,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     outline: "none",
   },
   bandRow: {
@@ -367,7 +367,7 @@ const s = stylex.create({
   },
   manifestArea: {
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     minHeight: 112,
   },
   linkInline: {
@@ -680,7 +680,7 @@ function SettingsContent() {
                           <SourceDot hue={src.hue} size={8} />
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 14, fontWeight: 500 }}>{src.label}</div>
+                          <div style={{ fontSize: text.body, fontWeight: 500 }}>{src.label}</div>
                           <div {...stylex.props(ui.muted, ui.small)}>{src.description}</div>
                         </div>
                         {src.shown ? (
@@ -709,7 +709,7 @@ function SettingsContent() {
                       <div {...stylex.props(s.catalogRow)} style={{ flexDirection: "column", alignItems: "stretch" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 500 }}>Custom source manifest</div>
+                            <div style={{ fontSize: text.small, fontWeight: 500 }}>Custom source manifest</div>
                             <div {...stylex.props(ui.muted, ui.small)}>Add an RSS feed, HTTPS JSON endpoint, or MCP tool manifest.</div>
                           </div>
                         </div>

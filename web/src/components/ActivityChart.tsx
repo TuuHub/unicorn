@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { motion } from "motion/react";
 import { EASE_OUT } from "@/lib/motion";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   chart: {
@@ -21,7 +21,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     justifyContent: "space-between",
-    fontSize: 11,
+    fontSize: text.caption,
     color: colors.muted,
     textAlign: "right",
     paddingBottom: 22,
@@ -87,7 +87,7 @@ const s = stylex.create({
   },
   label: {
     height: 16,
-    fontSize: 11,
+    fontSize: text.caption,
     color: colors.muted,
   },
   labelToday: {
@@ -104,7 +104,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.fg,
     color: colors.surface,
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 500,
     whiteSpace: "nowrap",
     pointerEvents: "none",

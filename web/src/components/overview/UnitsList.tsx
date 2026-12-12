@@ -9,7 +9,7 @@ import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
 import { formatIn, relativeTime } from "@/lib/date";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import type { PanelBootstrap } from "@/types";
@@ -37,7 +37,7 @@ const s = stylex.create({
   itemOpen: {
     backgroundColor: colors.surface2,
   },
-  header: { margin: 0, fontSize: 13, fontWeight: 400 },
+  header: { margin: 0, fontSize: text.small, fontWeight: 400 },
   trigger: {
     display: "grid",
     gridTemplateColumns: {
@@ -87,12 +87,12 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
   name: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -103,7 +103,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     minWidth: 0,
-    fontSize: 13,
+    fontSize: text.small,
   },
   nextTitle: {
     whiteSpace: "nowrap",
@@ -112,7 +112,7 @@ const s = stylex.create({
   },
   when: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -121,7 +121,7 @@ const s = stylex.create({
   avg: {
     textAlign: "right",
     whiteSpace: "nowrap",
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -153,7 +153,7 @@ const s = stylex.create({
   sectionTitle: {
     marginTop: 0,
     marginBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -170,7 +170,7 @@ const s = stylex.create({
     alignItems: "baseline",
     justifyContent: "space-between",
     gap: 12,
-    fontSize: 13,
+    fontSize: text.small,
     minWidth: 0,
   },
   block: {
@@ -179,9 +179,9 @@ const s = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
-  sub: { fontSize: 12, color: colors.muted },
-  text: { margin: 0, fontSize: 13, color: colors.fg },
-  textQuiet: { margin: 0, fontSize: 13, color: colors.muted },
+  sub: { fontSize: text.caption, color: colors.muted },
+  text: { margin: 0, fontSize: text.small, color: colors.fg },
+  textQuiet: { margin: 0, fontSize: text.small, color: colors.muted },
   num: { fontFamily: fonts.mono, fontVariantNumeric: "tabular-nums" },
   open: {
     display: "inline-flex",
@@ -190,7 +190,7 @@ const s = stylex.create({
     alignSelf: "flex-start",
     marginTop: "auto",
     paddingTop: 12,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg,
     textDecorationLine: { default: "none", ":hover": "underline" },
@@ -201,7 +201,7 @@ const s = stylex.create({
     paddingTop: 36,
     paddingBottom: 36,
     textAlign: "center",
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
   },
 });
