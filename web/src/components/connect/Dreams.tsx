@@ -3,19 +3,18 @@
 import React, { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Moon } from "lucide-react";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import { Select } from "@/components/Select";
 import { relativeTime } from "@/lib/date";
 import { ui } from "@/styles/primitives";
 import { colors } from "@/styles/tokens.stylex";
 import type { DreamLevel, DreamRun, DreamsInfo } from "@/types";
 
 const s = stylex.create({
-  stack: { display: "flex", flexDirection: "column", gap: 12 },
+  stack: { display: "flex", flexDirection: "column", gap: 8 },
   about: { margin: 0, fontSize: 14, color: colors.fg2 },
   meta: { margin: 0, fontSize: 12, color: colors.muted },
   controls: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  field: { display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 },
-  select: { width: "auto", paddingRight: 28 },
+  push: { marginLeft: "auto" },
   error: { margin: 0, fontSize: 13, color: colors.dangerText },
   done: { margin: 0, fontSize: 13, color: colors.fg2 },
   runs: { listStyle: "none", margin: 0, padding: 0 },
@@ -24,7 +23,7 @@ const s = stylex.create({
   runTitle: { fontSize: 14, fontWeight: 500 },
   runMeta: { fontSize: 12, color: colors.muted },
   runFailed: { color: colors.dangerText },
-  heading: { margin: "8px 0 2px", fontSize: 13, fontWeight: 500 },
+  heading: { margin: "14px 0 2px", fontSize: 13, fontWeight: 500 },
 });
 
 // The jobs in the student's words; the playbook ids stay out of the panel.
@@ -78,15 +77,11 @@ async function post(csrf: string, fields: Record<string, string>): Promise<Respo
 /** Connect, step 5: how much the agent does on its own while the student is away. */
 export function Dreams({ csrf, initial, hasHook, nowMs }: { csrf: string; initial: DreamsInfo; hasHook: boolean; nowMs: number }) {
   const [info, setInfo] = useState(initial);
-  const [level, setLevel] = useState<DreamLevel>(initial.level);
-  const [hour, setHour] = useState(initial.hour);
   const [busy, setBusy] = useState<"save" | "run" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
-  const chosen = info.levels.find((l) => l.id === level) ?? info.levels[0]!;
-  const dirty = level !== info.level || hour !== info.hour;
-  const allowance = info.levels.find((l) => l.id === info.level)?.weeklyTokens ?? 0;
+  const chosen = info.levels.find((l) => l.id === info.level) ?? info.levels[0]!;
 
   const act = async (kind: "save" | "run", fields: Record<string, string>) => {
     setBusy(kind);
@@ -98,54 +93,55 @@ export function Dreams({ csrf, initial, hasHook, nowMs }: { csrf: string; initia
     if (!res.ok) setError(res.error ?? "That didn't work.");
     else setNote(res.text ?? null);
   };
+  // A pick saves at once (shown before the server answers); the list says what each level does.
+  const save = (next: { level?: DreamLevel; hour?: number }) => {
+    const level = next.level ?? info.level;
+    const hour = next.hour ?? info.hour;
+    setInfo({ ...info, level, hour });
+    void act("save", { action: "save", level, hour: String(hour) });
+  };
 
   return (
     <div {...stylex.props(s.stack)}>
-      <SegmentedControl<DreamLevel>
-        layoutKey="dream-level"
-        fill
-        ariaLabel="How much your agent does on its own"
-        value={level}
-        onChange={setLevel}
-        options={info.levels.map((l) => ({ value: l.id, label: l.label }))}
-      />
-      <p {...stylex.props(s.about)}>{chosen.about}</p>
-      {chosen.weeklyTokens > 0 ? (
-        <p {...stylex.props(s.meta)}>
-          Up to about {tokens(chosen.weeklyTokens)} tokens a week, an estimate, from your agent's own plan or API account. Quiet nights use none: Unicorn only wakes your agent when it finds work.
-        </p>
-      ) : null}
-      {level !== "off" && !hasHook ? <p {...stylex.props(s.error)}>Add a hook in step 4 first, so Unicorn can wake your agent.</p> : null}
-
       <div {...stylex.props(s.controls)}>
-        {level !== "off" ? (
-          <label {...stylex.props(s.field)}>
-            <span>Start after</span>
-            <select value={hour} onChange={(e) => setHour(Number(e.target.value))} {...stylex.props(ui.input, s.select)}>
-              {Array.from({ length: 24 }, (_, h) => (
-                <option key={h} value={h}>
-                  {hourLabel(h)}
-                </option>
-              ))}
-            </select>
-          </label>
+        <Select<DreamLevel>
+          ariaLabel="How much your agent does on its own"
+          value={info.level}
+          disabled={busy !== null}
+          onChange={(level) => save({ level })}
+          options={info.levels.map((l) => ({ value: l.id, label: l.label, about: l.weeklyTokens ? `${l.about} About ${tokens(l.weeklyTokens)} tokens a week at most.` : l.about }))}
+        />
+        {info.level !== "off" ? (
+          <Select<string>
+            ariaLabel="Earliest time a night's run starts"
+            prefix="After"
+            value={String(info.hour)}
+            disabled={busy !== null}
+            onChange={(hour) => save({ hour: Number(hour) })}
+            options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourLabel(h) }))}
+          />
         ) : null}
-        <button type="button" disabled={busy !== null || !dirty} onClick={() => void act("save", { action: "save", level, hour: String(hour) })} {...stylex.props(ui.btn, ui.btnSm)}>
-          {busy === "save" ? "Saving…" : dirty ? "Save" : "Saved"}
-        </button>
         {info.level !== "off" ? (
           <button
             type="button"
             disabled={busy !== null || !hasHook}
             title="Wakes your agent now for whatever needs doing"
             onClick={() => void act("run", { action: "run" })}
-            {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+            {...stylex.props(ui.btn, ui.btnSecondary, s.push)}
           >
-            <Moon size={12} />
+            <Moon size={13} />
             <span>{busy === "run" ? "Waking…" : "Dream now"}</span>
           </button>
         ) : null}
       </div>
+
+      <p {...stylex.props(s.about)}>{chosen.about}</p>
+      {chosen.weeklyTokens > 0 ? (
+        <p {...stylex.props(s.meta)}>
+          This week about {tokens(info.weekTokens)} of {tokens(chosen.weeklyTokens)} tokens (an estimate), from your agent&apos;s own plan. Quiet nights use none.
+        </p>
+      ) : null}
+      {info.level !== "off" && !hasHook ? <p {...stylex.props(s.error)}>Add a hook in step 4 first, so Unicorn can wake your agent.</p> : null}
       {error ? (
         <p role="alert" {...stylex.props(s.error)}>
           {error}
@@ -153,12 +149,6 @@ export function Dreams({ csrf, initial, hasHook, nowMs }: { csrf: string; initia
       ) : note ? (
         <p role="status" {...stylex.props(s.done)}>
           {note}
-        </p>
-      ) : null}
-
-      {info.level !== "off" && allowance > 0 ? (
-        <p {...stylex.props(s.meta)}>
-          This week: about {tokens(info.weekTokens)} of {tokens(allowance)} tokens.
         </p>
       ) : null}
 
