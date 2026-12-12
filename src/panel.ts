@@ -12,6 +12,8 @@
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
 import { AgentHooks, createWaker, handleAgentHooksPost } from "./agent-hooks";
+import { handleDreamsPost } from "./dreams";
+import { D1MemoryStore } from "./memory";
 import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
@@ -188,6 +190,19 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
       // The public demo never calls out to an address a visitor typed.
       if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
       return handleAgentHooksPost(new AgentHooks(runtime.db, runtime.adminToken, runtime.now), form, { mcpUrl: runtime.doorUrl, panelUrl: url.origin });
+    }
+    if (path === "/panel/dreams") {
+      // The demo never calls out, and has no agent to wake.
+      if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
+      const now = runtime.now ? runtime.now() : new Date();
+      return handleDreamsPost(form, {
+        db: runtime.db,
+        adminToken: runtime.adminToken,
+        now,
+        timeZone: safeZone(runtime.timezone),
+        origin: url.origin,
+        health: async () => new D1MemoryStore(runtime.db, () => now).health(now),
+      });
     }
     if (path === "/panel/timetable") {
       return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
