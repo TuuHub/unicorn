@@ -90,6 +90,7 @@ async function main(): Promise<void> {
       assets,
       demo: demoEnabled,
       demoTtlMs: demoEnabled ? demoTtlMs : undefined,
+      publicUrl,
     },
     control.kv(),
   );

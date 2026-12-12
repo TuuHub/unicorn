@@ -58,6 +58,8 @@ export interface Env {
   // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
   // (src/demo/seed.ts) once a day so its dates always read as now.
   UNICORN_DEMO?: string;
+  /** The demo deployment's public origin: its made-up items link into its own panel. */
+  DEMO_ORIGIN?: string;
   // Optional ISO timestamp when a per-visitor demo copy expires (set by server/tenants.ts).
   DEMO_EXPIRES_AT?: string;
   // Optional non-secret 8-hex public reference handle shown in the demo UI footer.
@@ -109,7 +111,7 @@ export class Scheduler {
     if (request.method === "POST" && url.pathname === "/demo-seed" && this.env.UNICORN_DEMO === "1") {
       await this.state.storage.deleteAll();
       const at = url.searchParams.get("at");
-      const result = await seedDemoVia(this.env.DB, scratchD1(this.state.storage), at ? new Date(at) : new Date());
+      const result = await seedDemoVia(this.env.DB, scratchD1(this.state.storage), at ? new Date(at) : new Date(), { origin: this.env.DEMO_ORIGIN });
       await this.state.storage.deleteAll();
       return Response.json(result);
     }

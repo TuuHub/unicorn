@@ -69,3 +69,15 @@ describe("matchCategoryToAssessment", () => {
     expect(matchCategoryToAssessment("Off-topic", titles)).toBeNull();
   });
 });
+
+describe("categoryKey", () => {
+  it("reads a forum's short assignment names as the assignment they stand for", async () => {
+    const { categoryKey, matchCategoryToAssessment } = await import("../src/kernel/courses");
+    expect(categoryKey("A2")).toBe("assignment-2");
+    expect(categoryKey("Ass 1")).toBe("assignment-1");
+    expect(categoryKey("Asg3")).toBe("assignment-3");
+    expect(categoryKey("Assignments")).toBe("assignments");
+    expect(matchCategoryToAssessment("A3", ["Assignment 3: Transactions", "Lab 10 exercises"])).toBe("Assignment 3: Transactions");
+    expect(matchCategoryToAssessment("Lab 10", ["Assignment 3: Transactions", "Lab 10 exercises"])).toBe("Lab 10 exercises");
+  });
+});
