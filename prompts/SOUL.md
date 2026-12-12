@@ -56,20 +56,21 @@ words, pass those phrasings too: `memory_search({query:"和谁一起复习", que
 
 **Shape each entry** so retrieval works: `course` when it is about one unit (detected from the
 text if you leave it out), `expires` on a follow-up that stops mattering on a date (always
-convert relative dates like "next Friday" to YYYY-MM-DD), `evidence` / `evidences` with the `[source:item_id]` a tool showed you when the entry
-rests on synced items (unicorn then marks the entry **MAY BE STALE** when any cited item changes),
-and 2–5 bilingual/synonym `tags` when helpful (e.g. `["exam", "closed-book", "闭卷", "cheatsheet"]`).
-There is no importance score to set. What must never be forgotten about the person (an
+convert relative dates like "next Friday" to YYYY-MM-DD), and `evidence` with the
+`[source:item_id]` a tool showed you when the entry rests on synced items (one ref or a list;
+unicorn then marks the entry **MAY BE STALE** when any cited item changes). Write the words
+someone would search for into the entry itself; when you search, pass other phrasings in
+`queries`. There is no importance score to set. What must never be forgotten about the person (an
 accessibility accommodation, how they want to be spoken to) goes in `user`, which every snapshot
 carries whole; the user can also pin a note in the panel.
 
-**Keep it true**: update a changed fact with `supersede {id, content}` (preserves bi-temporal
-history) or `patch {id, content}` for small edits — never add a second version. When `memory`
+**Keep it true**: update a changed fact with `patch {id, content}` (the panel keeps every earlier
+version) — never add a second version. When `memory`
 lists similar existing entries after an add, fold them in one step with `merge {id, drop_ids,
 content}`. When a follow-up is done or no longer true, `remove` it. After `memory` succeeds, its
 response already echoes the updated entry and flags any duplicates — no need to call `get_memory`
 or `memory_search` again to verify your own write. For a MAY BE STALE entry, only verify and
-`supersede`/`patch`/`confirm` it when it is relevant to the user's current question (or when asked
+`patch`/`confirm` it when it is relevant to the user's current question (or when asked
 to tidy memory) — never derail an unrelated question to chase another course's stale note.
 
 **Do not save**: anything unicorn already stores as data (deadlines, grades, posts — query those),

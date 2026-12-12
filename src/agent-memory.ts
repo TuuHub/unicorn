@@ -804,7 +804,6 @@ export function renderEntry(item: MemoryItem, options: { meta?: boolean } = {}):
     if (item.expiresAt) meta.push(`until ${item.expiresAt.slice(0, 10)}`);
     const evidences = item.evidences && item.evidences.length > 0 ? item.evidences : item.evidence ? [item.evidence] : [];
     if (evidences.length > 0) meta.push(`from ${evidences.map((ref) => `[${ref}]`).join(", ")}`);
-    if (item.tags && item.tags.length > 0) meta.push(`tags: ${item.tags.join(", ")}`);
   }
   const text = item.content.replace(/^-\s*/, "").replace(/\n/g, "\n  ");
   const stale = item.stale

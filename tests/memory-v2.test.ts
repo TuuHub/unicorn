@@ -197,7 +197,7 @@ describe("door memory tools and instructions", () => {
     expect(lines.at(-1)!.startsWith("Next:")).toBe(true);
     expect(lines.at(-2)!.startsWith("Memory:")).toBe(true);
 
-    const failed = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "remove", old_text: "does not exist" }] } });
+    const failed = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "remove", id: "m_ffffffff" }] } });
     expect(failed.isError).toBe(true);
 
     const entries = await activity.list();
@@ -235,6 +235,11 @@ describe("door memory tools and instructions", () => {
     expect(memTool.description).toContain("who they study with");
     expect(memTool.description).toContain("without being asked");
     expect(remTool.description).toContain("Use this, not memory()");
+    // Agents fill only what unicorn can check or the user can see: no importance, tags or supersede.
+    const op = (memTool.inputSchema.properties as Record<string, { items?: { properties?: Record<string, { enum?: string[] }> } }>).operations!.items!;
+    expect(Object.keys(op.properties!).sort()).toEqual(["action", "content", "course", "drop_ids", "evidence", "expires", "id", "old_text"]);
+    expect(op.properties!.action!.enum).toEqual(["add", "patch", "remove", "confirm", "merge"]);
+    if (process.env.PRINT_SCHEMA) console.log("memory tool chars", JSON.stringify(memTool).length);
   });
 
   it("tells agents what the user undid, refuses to re-add it, and flags the stale snapshot", async () => {
