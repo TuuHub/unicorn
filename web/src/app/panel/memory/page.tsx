@@ -13,7 +13,7 @@ import { MemoryImport } from "@/components/MemoryImport";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { InstructionsView, MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 1080px)";
@@ -36,7 +36,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 14,
+    fontSize: text.body,
     outline: "none",
   },
   // The counts give way to the search field on a phone.
@@ -108,8 +108,8 @@ const s = stylex.create({
   },
   entryStale: {},
   entryText: {
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.fg,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
@@ -124,13 +124,13 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 22,
     paddingBottom: 8,
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
   },
   sectionNote: {
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 400,
     letterSpacing: "normal",
     color: colors.muted,
@@ -164,7 +164,7 @@ const s = stylex.create({
   },
   topicBtnOpen: {},
   topicName: {
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -172,7 +172,7 @@ const s = stylex.create({
   },
   topicSummary: {
     display: { default: "block", "@media (max-width: 640px)": "none" },
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.fg2,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -185,7 +185,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 10,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -225,12 +225,12 @@ const s = stylex.create({
   },
   instrHint: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
   },
   instrBox: {
-    fontSize: 14,
+    fontSize: text.body,
     lineHeight: 1.55,
   },
   instrBar: {
@@ -243,7 +243,7 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 4,
     paddingBottom: 6,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.faint,
   },
   topicEmpty: {
@@ -253,7 +253,7 @@ const s = stylex.create({
     flexWrap: "wrap",
     paddingTop: 8,
     paddingBottom: 10,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
   },
   meta: {
@@ -263,7 +263,7 @@ const s = stylex.create({
     columnGap: 6,
     rowGap: 2,
     marginTop: 3,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
     color: colors.muted,
   },
@@ -295,7 +295,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.surface2,
     color: colors.muted,
-    fontSize: 11,
+    fontSize: text.caption,
   },
   staleActions: { display: "inline-flex", gap: 4, flexShrink: 0, marginTop: -3 },
   staleNote: {
@@ -305,8 +305,8 @@ const s = stylex.create({
     marginTop: -4,
     paddingBottom: 10,
     paddingRight: 8,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   staleIcon: { flexShrink: 0, marginTop: 1.5, color: colors.warning },
@@ -321,7 +321,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: colors.warningSoft, ":hover": colors.control },
     color: colors.warningText,
-    fontSize: 12,
+    fontSize: text.caption,
     whiteSpace: "nowrap",
     cursor: "pointer",
   },
@@ -352,8 +352,8 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     outline: "none",
     resize: "none",
     fieldSizing: "content",
@@ -362,7 +362,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 13,
+    fontSize: text.small,
   },
   fieldInput: {
     height: 26,
@@ -372,7 +372,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontVariantNumeric: "tabular-nums",
   },
   pastList: {
@@ -385,7 +385,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
@@ -418,12 +418,12 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     cursor: "pointer",
   },
   importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
   importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
-  importanceHint: { fontSize: 12, color: colors.muted },
+  importanceHint: { fontSize: text.caption, color: colors.muted },
   linked: {
     backgroundColor: colors.surface2,
   },
@@ -437,7 +437,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 11,
+    fontSize: text.caption,
     cursor: "pointer",
     textDecorationLine: { default: "none", ":hover": "underline" },
     textUnderlineOffset: 3,
@@ -453,7 +453,7 @@ const s = stylex.create({
   },
   saveHint: {
     marginLeft: 6,
-    fontSize: 11,
+    fontSize: text.caption,
     opacity: 0.6,
   },
   addRow: {
@@ -493,7 +493,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 9,
-    fontSize: 13,
+    fontSize: text.small,
   },
   diffList: {
     listStyle: "none",
@@ -502,7 +502,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 3,
-    fontSize: 13,
+    fontSize: text.small,
   },
   diffDel: {
     color: colors.muted,
@@ -1372,7 +1372,7 @@ export default function MemoryPage() {
                       <span {...stylex.props(s.scoreBar)}>
                         <span style={{ display: "block", height: "100%", width: `${pct}%`, backgroundColor: "currentColor", borderRadius: 3 }} />
                       </span>
-                      <strong style={{ fontSize: 13, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
+                      <strong style={{ fontSize: text.small, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
                     </div>
                   </div>
                 );

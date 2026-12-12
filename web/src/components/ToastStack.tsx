@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check } from "lucide-react";
 import { EASE_OUT } from "@/lib/motion";
 import { usePanel } from "@/store/PanelProvider";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   host: {
@@ -34,9 +34,9 @@ const s = stylex.create({
     backgroundColor: colors.float,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
-    lineHeight: "19px",
+    lineHeight: leading.small,
   },
   toastError: {
     backgroundColor: colors.dangerSoft,
@@ -72,7 +72,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },

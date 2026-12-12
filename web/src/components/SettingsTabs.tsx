@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { usePanel } from "@/store/PanelProvider";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 export type SettingsTab = "sources" | "preferences" | "notifications" | "deployment";
 
@@ -23,7 +23,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     height: 34,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     color: {

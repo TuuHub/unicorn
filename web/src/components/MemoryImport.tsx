@@ -7,7 +7,7 @@ import { AskChip } from "@/components/AskChip";
 import { PromptButton } from "@/components/PromptMenu";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types";
 
 // Memory onboarding (ADR-0062). A new student's memory is empty, but the AI they already use
@@ -601,7 +601,7 @@ const s = stylex.create({
     borderBottomColor: colors.separator,
   },
   compactText: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
   },
   steps: {
@@ -624,7 +624,7 @@ const s = stylex.create({
     borderRadius: "50%",
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
@@ -648,14 +648,14 @@ const s = stylex.create({
   },
   stepTitle: {
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
-    lineHeight: "22px",
+    lineHeight: leading.body,
     color: colors.fg,
   },
   stepText: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
     textWrap: "pretty",
@@ -675,7 +675,7 @@ const s = stylex.create({
     backgroundColor: colors.surface2,
     color: colors.fg2,
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.55,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
@@ -683,11 +683,11 @@ const s = stylex.create({
   paste: {
     minHeight: 132,
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
   },
   error: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.dangerText,
   },
   repair: {
@@ -702,7 +702,7 @@ const s = stylex.create({
   },
   reportLine: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg,
   },
@@ -714,7 +714,7 @@ const s = stylex.create({
   },
   details: {
     marginTop: 4,
-    fontSize: 13,
+    fontSize: text.small,
   },
   summary: {
     cursor: "pointer",
@@ -727,7 +727,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
   },
   strike: {
@@ -780,21 +780,21 @@ const s = stylex.create({
     fontFamily: fonts.sans,
   },
   groupName: {
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   groupSummary: {
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   groupCount: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -840,8 +840,8 @@ const s = stylex.create({
     gap: 4,
   },
   itemText: {
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.fg,
     cursor: "pointer",
     overflowWrap: "anywhere",
@@ -863,14 +863,14 @@ const s = stylex.create({
   },
   editBox: {
     minHeight: 64,
-    fontSize: 14,
+    fontSize: text.body,
   },
   done: {
     marginLeft: "auto",
   },
   issue: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.45,
     color: colors.warningText,
   },
@@ -881,7 +881,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
   },
   select: {
@@ -895,7 +895,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     cursor: "pointer",
   },

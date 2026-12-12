@@ -9,7 +9,7 @@ import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { Settings2 } from "lucide-react";
 import { usePanel } from "@/store/PanelProvider";
 import { glance as g } from "@/styles/glance";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { WidgetId } from "@/types";
 
 export type PrefValue = string | number | boolean;
@@ -71,7 +71,7 @@ const s = stylex.create({
     paddingLeft: 6,
     paddingRight: 6,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -83,7 +83,7 @@ const s = stylex.create({
     minHeight: 36,
     paddingLeft: 6,
     paddingRight: 4,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg,
   },
   rowLabel: {
@@ -92,7 +92,7 @@ const s = stylex.create({
     minWidth: 0,
   },
   rowHint: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   seg: {
@@ -113,7 +113,7 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
     fontFamily: fonts.sans,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",

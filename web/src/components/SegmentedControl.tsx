@@ -4,7 +4,7 @@ import React, { useId } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { motion } from "motion/react";
 import { SPRING_SNAPPY } from "@/lib/motion";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   group: {
@@ -32,7 +32,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     whiteSpace: "nowrap",
@@ -64,7 +64,7 @@ const s = stylex.create({
     zIndex: -1,
   },
   count: {
-    fontSize: 11,
+    fontSize: text.caption,
     opacity: 0.65,
     fontVariantNumeric: "tabular-nums",
   },

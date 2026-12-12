@@ -7,7 +7,7 @@ import { addDays, daysBetween, mondayOf, schedule, slotStart, termDates, termWee
 import { usePanel } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import type { TermSetting } from "@/types";
@@ -104,16 +104,16 @@ const s = stylex.create({
     borderBottomColor: colors.separator,
   },
   aheadWhat: {
-    fontSize: 13,
-    lineHeight: "18px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.fg,
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
   aheadWhen: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -142,8 +142,8 @@ const s = stylex.create({
     flex: "none",
   },
   num: {
-    fontSize: 11,
-    lineHeight: "12px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     textAlign: "center",
     color: colors.faint,
     fontVariantNumeric: "tabular-nums",
@@ -180,8 +180,8 @@ const s = stylex.create({
   note: {
     gridColumn: "1 / -1",
     margin: 0,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     textWrap: "pretty",
   },

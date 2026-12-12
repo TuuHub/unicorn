@@ -13,7 +13,7 @@ import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { SerializedItem } from "@/types";
 
 const s = stylex.create({
@@ -33,7 +33,7 @@ const s = stylex.create({
     gap: 8,
     paddingBottom: 6,
     marginBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -73,7 +73,7 @@ const s = stylex.create({
     cursor: "pointer",
   },
   marked: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     flexShrink: 0,
   },
@@ -107,19 +107,19 @@ const s = stylex.create({
     color: colors.muted,
   },
   course: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     flexShrink: 0,
     width: 64,
   },
   state: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     flexShrink: 0,
   },
   rel: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -131,7 +131,7 @@ const s = stylex.create({
     color: colors.dangerText,
   },
   when: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -157,7 +157,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },

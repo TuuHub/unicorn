@@ -1,5 +1,5 @@
 import * as stylex from "@stylexjs/stylex";
-import { colors, fonts, radii } from "./tokens.stylex";
+import { colors, fonts, radii, text, leading, tracking } from "./tokens.stylex";
 
 export const ui = stylex.create({
   // A frame is a grey tray. It holds a title row and one white inset, and nothing else.
@@ -47,17 +47,17 @@ export const ui = stylex.create({
   },
   cardTitle: {
     margin: 0,
-    fontSize: 15,
-    lineHeight: "22px",
+    fontSize: text.title,
+    lineHeight: leading.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
   },
   cardSub: {
     marginTop: 2,
     marginBottom: 0,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
 
@@ -76,7 +76,7 @@ export const ui = stylex.create({
       ":hover": colors.accentHover,
     },
     color: colors.accentFg,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     cursor: "pointer",
@@ -123,7 +123,7 @@ export const ui = stylex.create({
     paddingLeft: 10,
     paddingRight: 10,
     borderRadius: radii.sm,
-    fontSize: 13,
+    fontSize: text.small,
   },
   btnIcon: {
     width: 28,
@@ -141,7 +141,7 @@ export const ui = stylex.create({
     paddingLeft: 8,
     paddingRight: 8,
     borderRadius: radii.pill,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     lineHeight: 1,
     whiteSpace: "nowrap",
@@ -156,7 +156,7 @@ export const ui = stylex.create({
     paddingLeft: 0,
     paddingRight: 0,
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
@@ -197,7 +197,7 @@ export const ui = stylex.create({
       default: "none",
       ":focus": `0 0 0 3px ${colors.brandSoft}`,
     },
-    fontSize: 13,
+    fontSize: text.small,
     transitionProperty: "border-color, background-color, box-shadow",
     transitionDuration: "140ms",
   },
@@ -225,7 +225,7 @@ export const ui = stylex.create({
     backgroundColor: colors.surface,
     color: colors.fg,
     outline: "none",
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.55,
     resize: "vertical",
   },
@@ -252,7 +252,7 @@ export const ui = stylex.create({
     borderTopColor: colors.separator,
   },
   small: {
-    fontSize: 12,
+    fontSize: text.caption,
   },
   mono: {
     fontFamily: fonts.mono,
@@ -272,7 +272,7 @@ export const ui = stylex.create({
     paddingLeft: 6,
     paddingRight: 6,
     borderRadius: radii.xs,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: {
       default: colors.muted,
@@ -298,7 +298,7 @@ export const ui = stylex.create({
     paddingLeft: 12,
     paddingRight: 12,
     color: colors.muted,
-    fontSize: 13,
+    fontSize: text.small,
   },
 
   progressTrack: {
@@ -329,7 +329,7 @@ export const ui = stylex.create({
     backgroundColor: colors.surface2,
     color: colors.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 500,
     borderWidth: 1,
     borderStyle: "solid",

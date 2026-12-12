@@ -9,7 +9,7 @@ import { PageFrame } from "@/components/Shell";
 import { shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   post: {
@@ -29,7 +29,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     flexWrap: "wrap",
-    fontSize: 14,
+    fontSize: text.body,
   },
   body: {
     whiteSpace: "pre-wrap",

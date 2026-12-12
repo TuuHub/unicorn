@@ -8,7 +8,7 @@ import { useNow } from "@/lib/use-now";
 import { useFit, type Fit } from "@/lib/widget-fit";
 import type { TimetableClass } from "@/types";
 import { glance as g } from "@/styles/glance";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
@@ -31,9 +31,9 @@ const s = stylex.create({
     gap: 2,
   },
   seconds: {
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 500,
-    letterSpacing: "-0.01em",
+    letterSpacing: tracking.title,
     color: colors.muted,
   },
   half: {
@@ -63,9 +63,9 @@ const s = stylex.create({
     minWidth: 0,
   },
   bigM: {
-    fontSize: 40,
-    lineHeight: "44px",
-    letterSpacing: "-0.045em",
+    fontSize: text.display,
+    lineHeight: leading.display,
+    letterSpacing: tracking.display,
   },
   next: {
     display: "flex",
@@ -79,7 +79,7 @@ const s = stylex.create({
     minWidth: 0,
   },
   nextWhat: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
     whiteSpace: "nowrap",
@@ -130,8 +130,8 @@ const s = stylex.create({
     borderRadius: 6,
     backgroundColor: colors.surface,
     boxShadow: `inset 0 0 0 1px ${colors.border}`,
-    fontSize: 12,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     fontWeight: 500,
     color: colors.fg,
     whiteSpace: "nowrap",
@@ -163,14 +163,14 @@ const s = stylex.create({
   hour: {
     position: "absolute",
     transform: "translateX(-50%)",
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
   otherTime: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",

@@ -8,7 +8,7 @@ import { Search } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { internalHref } from "@/lib/date";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   bar: {
@@ -33,7 +33,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 15,
+    fontSize: text.title,
     outline: "none",
   },
   row: {

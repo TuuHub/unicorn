@@ -71,3 +71,51 @@ export const fonts = stylex.defineVars({
   sans: 'var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   mono: 'var(--font-paper-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
 });
+
+const PHONE = "@media (max-width: 780px)";
+
+/**
+ * The type scale. Six text sizes and one display size, nothing in between (after Vercel Geist
+ * and Linear: a 13px UI base, 14px for reading, a few steps up for titles). Pick by role, not by
+ * eye:
+ *  - caption 12: meta, timestamps, counts, badges, chart axes, column labels;
+ *  - small 13: controls, buttons, tabs, menu items, secondary rows;
+ *  - body 14: text, nav, row titles, fields on a desktop;
+ *  - title 16: the title of a section, widget, dialog or panel;
+ *  - heading 20: the title of what is open (a note, a brief) and a figure in a row;
+ *  - page 28 (24 on a phone): the page title and a headline figure;
+ *  - display 40: a widget's hero figure (clock, focus timer) once the widget is Wide or Full;
+ *    narrower widgets show it at `page`. Numerals only.
+ * Each size has its line height in `leading` and its tracking in `tracking`; use them together.
+ * Fields on touch screens are 16px regardless (globals.css), so iOS does not zoom.
+ */
+export const text = stylex.defineVars({
+  caption: "12px",
+  small: "13px",
+  body: "14px",
+  title: "16px",
+  heading: "20px",
+  page: { default: "28px", [PHONE]: "24px" },
+  display: "40px",
+});
+
+export const leading = stylex.defineVars({
+  caption: "16px",
+  small: "18px",
+  body: "20px",
+  // Paragraphs you read rather than scan (a brief, a forum reply, a memory entry) get more air.
+  prose: "22px",
+  title: "24px",
+  heading: "28px",
+  page: { default: "34px", [PHONE]: "30px" },
+  display: "44px",
+});
+
+/** Body text carries `body` from globals.css; larger sizes tighten, uppercase labels open up. */
+export const tracking = stylex.defineVars({
+  body: "-0.006em",
+  title: "-0.02em",
+  page: "-0.035em",
+  display: "-0.045em",
+  caps: "0.02em",
+});

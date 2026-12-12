@@ -11,7 +11,7 @@ import { atLeast, useFit } from "@/lib/widget-fit";
 import { glance as g, shortDay } from "@/styles/glance";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { SerializedItem, TermSetting, TimetableClass } from "@/types";
 import { SettingChoice, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -39,13 +39,13 @@ const s = stylex.create({
     height: 22,
     display: "grid",
     placeItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   wk: {
     display: "grid",
     placeItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
     fontVariantNumeric: "tabular-nums",
   },
@@ -66,7 +66,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontVariantNumeric: "tabular-nums",
     cursor: "pointer",
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
@@ -124,7 +124,7 @@ const s = stylex.create({
   },
   dayXs: {
     height: 30,
-    fontSize: 12,
+    fontSize: text.caption,
   },
   dayL: {
     height: 42,
@@ -142,7 +142,7 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 10,
     paddingBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   agenda: {
@@ -159,7 +159,7 @@ const s = stylex.create({
   agendaHead: {
     margin: 0,
     paddingBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg2,
   },
@@ -180,14 +180,14 @@ const s = stylex.create({
   agendaTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 13,
+    fontSize: text.small,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   agendaMeta: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -196,7 +196,7 @@ const s = stylex.create({
     minHeight: 28,
     display: "flex",
     alignItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
 

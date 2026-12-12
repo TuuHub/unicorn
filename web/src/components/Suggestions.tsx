@@ -6,7 +6,7 @@ import { Repeat2 } from "lucide-react";
 import { dissolve } from "@/lib/dissolve";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedSuggestion } from "@/types";
 
 // Habits learnt from what the student does (ADR-0058). Each one is a sentence they can keep or
@@ -108,19 +108,19 @@ const s = stylex.create({
   },
   title: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
   },
   count: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
     fontVariantNumeric: "tabular-nums",
   },
   hint: {
     margin: 0,
     marginBottom: 8,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
     color: colors.muted,
   },
@@ -154,7 +154,7 @@ const s = stylex.create({
   },
   text: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg,
     textWrap: "pretty",
@@ -162,14 +162,14 @@ const s = stylex.create({
   meta: {
     margin: 0,
     marginTop: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
     color: colors.muted,
   },
   note: {
     margin: 0,
     marginTop: 2,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
   },
