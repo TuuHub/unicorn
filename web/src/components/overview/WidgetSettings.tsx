@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { floatMotion } from "@/styles/float";
 import { Popover } from "@base-ui/react/popover";
 import { Switch } from "@base-ui/react/switch";
 import { Toggle } from "@base-ui/react/toggle";
@@ -57,14 +58,6 @@ const s = stylex.create({
     boxShadow: colors.shadowFloat,
     fontFamily: fonts.sans,
     outline: "none",
-    transformOrigin: "var(--transform-origin)",
-    transitionProperty: "opacity, transform",
-    transitionDuration: "140ms",
-    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
-  },
-  popupHidden: {
-    opacity: 0,
-    transform: "scale(0.96)",
   },
   title: {
     margin: 0,
@@ -180,7 +173,7 @@ export function WidgetSettings({ title, children }: { title: string; children: R
         <Popover.Positioner side="bottom" align="end" sideOffset={6} {...stylex.props(s.positioner)}>
           <Popover.Popup
             className={(state) =>
-              stylex.props(s.popup, (state.transitionStatus === "starting" || state.transitionStatus === "ending") && s.popupHidden).className ?? ""
+              stylex.props(s.popup, ...floatMotion(state.transitionStatus)).className ?? ""
             }
           >
             <Popover.Title {...stylex.props(s.title)}>{title}</Popover.Title>

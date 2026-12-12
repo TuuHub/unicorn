@@ -9,6 +9,7 @@ import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
 import { Suggestions } from "@/components/Suggestions";
+import { Collapse } from "@/components/Collapse";
 import { MemoryImport } from "@/components/MemoryImport";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
@@ -756,11 +757,9 @@ function TopicShell({
         </span>
         <ChevronDown size={15} aria-hidden {...stylex.props(s.topicChevron, open && s.topicChevronOpen)} />
       </button>
-      {open ? (
-        <div id={panelId} {...stylex.props(s.topicBody)}>
-          {children}
-        </div>
-      ) : null}
+      <Collapse open={open} id={panelId}>
+        <div {...stylex.props(s.topicBody)}>{children}</div>
+      </Collapse>
     </div>
   );
 }
@@ -839,8 +838,12 @@ function MemoryTopics({
   useEffect(() => {
     if (!editingId) return;
     const t = topicOf(editingId);
+    const opening = Boolean(t && !open[t]);
     if (t) setOpen((m) => (m[t] ? m : { ...m, [t]: true }));
-    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    // A topic that opens now grows by height (Collapse); scroll once it has its full size.
+    const scroll = () => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (opening) setTimeout(scroll, 220);
+    else requestAnimationFrame(scroll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId]);
 
@@ -1252,12 +1255,16 @@ export default function MemoryPage() {
     const hit = changes.find((ch) => changeTouches(ch, key, id));
     if (!hit) return;
     // An older change may be folded away; open the list before scrolling to it.
+    const folded = !showAllChanges && changes.indexOf(hit) >= 6;
     setShowAllChanges(true);
-    requestAnimationFrame(() => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    // A folded change grows into place first (Collapse); scroll once it has its height.
+    const scroll = () => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (folded) setTimeout(scroll, 220);
+    else requestAnimationFrame(scroll);
     setLinkKey(key);
     setLinkFrom("entry");
     setLinkIds([id]);
-  }, [data?.memory.changes]);
+  }, [data?.memory.changes, showAllChanges]);
 
   useEffect(() => {
     const q = searchQ.trim();
@@ -1286,7 +1293,65 @@ export default function MemoryPage() {
   // Count what the topics below show. TERM lines are the unit headings, not entries.
   const entryCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.length, 0);
   const atStartCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.filter((i) => i.inSnapshot !== false).length, 0);
-  const shownChanges = showAllChanges ? memory.changes : memory.changes.slice(0, 6);
+  const renderChange = (ch: (typeof memory.changes)[number], idx: number) => (
+                <div
+                  key={ch.id}
+                  id={`mem-change-${ch.id}`}
+                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ch.meta?.[0]?.entry ?? ""), "change", ch.ids ?? [])}
+                  onMouseLeave={() => setLink(null, null)}
+                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey, linkIds[0]) && s.changeLit)}
+                >
+                  <div {...stylex.props(s.changeHead)}>
+                    <ClientBadge actorId={ch.actorId} name={ch.actorName} size="sm" />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <strong>{ch.actorName}</strong> <span {...stylex.props(ui.muted)}>{ch.verb}</span>
+                    </span>
+                    <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
+                      {shortAgo(ch.at, nowMs)}
+                    </span>
+                  </div>
+                  <ul {...stylex.props(s.diffList)}>
+                    {ch.removed.map((line, i) => (
+                      <li key={`d-${i}`} {...stylex.props(s.diffDel)}>
+                        − {line}
+                      </li>
+                    ))}
+                    {ch.added.map((line, i) => (
+                      <li key={`a-${i}`}>+ {line}</li>
+                    ))}
+                    {(ch.meta ?? []).map((m, i) => (
+                      <li key={`m-${i}`}>
+                        {m.entry} <span {...stylex.props(ui.muted)}>({m.what})</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {ch.reason ? (
+                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
+                      {ch.reason}
+                    </span>
+                  ) : null}
+                  {ch.canUndo ? (
+                    <div style={{ paddingLeft: 21 }}>
+                      <button
+                        type="button"
+                        disabled={undoingId === ch.id}
+                        onClick={async () => {
+                          setUndoingId(ch.id);
+                          await undoMemoryChange(ch.id);
+                          setUndoingId(null);
+                        }}
+                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
+                      >
+                        {undoingId === ch.id ? "Undoing…" : "Undo"}
+                      </button>
+                    </div>
+                  ) : ch.undone ? (
+                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
+                      Undone
+                    </span>
+                  ) : null}
+                </div>
+  );
 
   return (
     <PageFrame
@@ -1399,65 +1464,13 @@ export default function MemoryPage() {
                 When an agent adds, edits or removes an entry, it shows up here.
               </p>
             ) : (
-              shownChanges.map((ch, idx) => (
-                <div
-                  key={ch.id}
-                  id={`mem-change-${ch.id}`}
-                  onMouseEnter={() => setLink(memKey(ch.added[0] ?? ch.removed[0] ?? ch.meta?.[0]?.entry ?? ""), "change", ch.ids ?? [])}
-                  onMouseLeave={() => setLink(null, null)}
-                  {...stylex.props(s.changeItem, idx === 0 && s.changeFirst, linkFrom === "entry" && linkKey !== null && changeTouches(ch, linkKey, linkIds[0]) && s.changeLit)}
-                >
-                  <div {...stylex.props(s.changeHead)}>
-                    <ClientBadge actorId={ch.actorId} name={ch.actorName} size="sm" />
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <strong>{ch.actorName}</strong> <span {...stylex.props(ui.muted)}>{ch.verb}</span>
-                    </span>
-                    <span {...stylex.props(ui.muted, ui.small, ui.tabular)}>
-                      {shortAgo(ch.at, nowMs)}
-                    </span>
-                  </div>
-                  <ul {...stylex.props(s.diffList)}>
-                    {ch.removed.map((line, i) => (
-                      <li key={`d-${i}`} {...stylex.props(s.diffDel)}>
-                        − {line}
-                      </li>
-                    ))}
-                    {ch.added.map((line, i) => (
-                      <li key={`a-${i}`}>+ {line}</li>
-                    ))}
-                    {(ch.meta ?? []).map((m, i) => (
-                      <li key={`m-${i}`}>
-                        {m.entry} <span {...stylex.props(ui.muted)}>({m.what})</span>
-                      </li>
-                    ))}
-                  </ul>
-                  {ch.reason ? (
-                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
-                      {ch.reason}
-                    </span>
-                  ) : null}
-                  {ch.canUndo ? (
-                    <div style={{ paddingLeft: 21 }}>
-                      <button
-                        type="button"
-                        disabled={undoingId === ch.id}
-                        onClick={async () => {
-                          setUndoingId(ch.id);
-                          await undoMemoryChange(ch.id);
-                          setUndoingId(null);
-                        }}
-                        {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
-                      >
-                        {undoingId === ch.id ? "Undoing…" : "Undo"}
-                      </button>
-                    </div>
-                  ) : ch.undone ? (
-                    <span {...stylex.props(ui.muted, ui.small)} style={{ paddingLeft: 31 }}>
-                      Undone
-                    </span>
-                  ) : null}
-                </div>
-              ))
+              <>
+                {memory.changes.slice(0, 6).map((ch, idx) => renderChange(ch, idx))}
+                {/* Older changes open in place by height, so the list grows instead of jumping. */}
+                <Collapse open={showAllChanges && memory.changes.length > 6}>
+                  <div>{memory.changes.slice(6).map((ch, idx) => renderChange(ch, idx + 6))}</div>
+                </Collapse>
+              </>
             )}
             {memory.changes.length > 6 ? (
               <button type="button" onClick={() => setShowAllChanges((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ marginTop: 8 }}>

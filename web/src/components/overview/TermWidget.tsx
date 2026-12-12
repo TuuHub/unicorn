@@ -3,6 +3,7 @@
 import React, { useId, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Plus, X } from "lucide-react";
+import { Select } from "@/components/Select";
 import { addDays, daysBetween, mondayOf, schedule, slotStart, termDates, termWeek, type Slot, type TermBreak, type TermDates } from "@/lib/term-week";
 import { usePanel } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
@@ -461,14 +462,13 @@ function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
       </label>
       <label htmlFor={`${id}-exams`} {...stylex.props(g.field)}>
         <span {...stylex.props(g.label)}>Exams</span>
-        <select id={`${id}-exams`} value={exams} onChange={(e) => setExams(e.target.value)} {...stylex.props(ui.input, g.select)}>
-          <option value="0">None</option>
-          {[1, 2, 3, 4].map((k) => (
-            <option key={k} value={String(k)}>
-              {weeksLabel(k)}
-            </option>
-          ))}
-        </select>
+        <Select
+          id={`${id}-exams`}
+          variant="field"
+          value={exams}
+          onChange={setExams}
+          options={[{ value: "0", label: "None" }, ...[1, 2, 3, 4].map((k) => ({ value: String(k), label: weeksLabel(k) }))]}
+        />
       </label>
 
       <div {...stylex.props(s.breaks)} role="group" aria-labelledby={`${id}-breaks`}>
@@ -479,27 +479,27 @@ function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
         {breaks.map((b, i) =>
           b.after < n ? (
             <div key={i} {...stylex.props(s.breakRow)}>
-              <select
-                aria-label={`Break ${i + 1} starts after`}
+              <Select
+                ariaLabel={`Break ${i + 1} starts after`}
+                variant="field"
                 value={String(b.after)}
-                onChange={(e) => setBreak(i, { after: Number(e.target.value) })}
-                {...stylex.props(ui.input, g.select)}
-              >
-                {Array.from({ length: n - 1 }, (_, k) => k + 1).map((k) => (
-                  <option key={k} value={String(k)} disabled={k !== b.after && used.has(k)}>
-                    After week {k}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={`Break ${i + 1} length`}
+                onChange={(v) => setBreak(i, { after: Number(v) })}
+                options={Array.from({ length: n - 1 }, (_, k) => k + 1).map((k) => ({
+                  value: String(k),
+                  label: `After week ${k}`,
+                  disabled: k !== b.after && used.has(k),
+                }))}
+              />
+              <Select
+                ariaLabel={`Break ${i + 1} length`}
+                variant="field"
                 value={String(b.weeks)}
-                onChange={(e) => setBreak(i, { weeks: Number(e.target.value) })}
-                {...stylex.props(ui.input, g.select)}
-              >
-                <option value="1">1 week</option>
-                <option value="2">2 weeks</option>
-              </select>
+                onChange={(v) => setBreak(i, { weeks: Number(v) })}
+                options={[
+                  { value: "1", label: "1 week" },
+                  { value: "2", label: "2 weeks" },
+                ]}
+              />
               <button
                 type="button"
                 aria-label={`Remove break ${i + 1}`}
@@ -529,14 +529,13 @@ function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
 
       <label htmlFor={`${id}-swot`} {...stylex.props(s.inline)}>
         <span {...stylex.props(g.label)}>SWOT vac before exams</span>
-        <select id={`${id}-swot`} value={swot} onChange={(e) => setSwot(e.target.value)} {...stylex.props(ui.input, g.select)}>
-          <option value="0">None</option>
-          {[1, 2, 3].map((k) => (
-            <option key={k} value={String(k)}>
-              {weeksLabel(k)}
-            </option>
-          ))}
-        </select>
+        <Select
+          id={`${id}-swot`}
+          variant="field"
+          value={swot}
+          onChange={setSwot}
+          options={[{ value: "0", label: "None" }, ...[1, 2, 3].map((k) => ({ value: String(k), label: weeksLabel(k) }))]}
+        />
       </label>
 
       <div {...stylex.props(g.formActions)}>

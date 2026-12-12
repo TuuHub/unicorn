@@ -137,10 +137,16 @@ const s = stylex.create({
   },
   // Lift the horn so its foot sits on the wordmark's baseline (measured on the rendered sidebar:
   // the foot ends 0.4px past the baseline, the overshoot a round foot needs). Centred when the wordmark is hidden.
+  // The horn's 24-unit box leaves ~4.5px of air right of its foot; the negative margin takes that back so the
+  // foot sits about half a cap height from the U instead of 12px away.
   brandMark: {
     transform: {
       default: "translateY(-2.7px)",
       [MOBILE]: "none",
+    },
+    marginRight: {
+      default: -6,
+      [MOBILE]: 0,
     },
   },
   brandText: {
@@ -156,11 +162,14 @@ const s = stylex.create({
   brandHead: {
     display: "flex",
     alignItems: "center",
-    gap: 2,
+    gap: 0,
     flexShrink: 0,
   },
+  // Sits 7px after the wordmark's n. Lifted half a pixel so the pill is centred on the wordmark's cap
+  // height rather than hanging below it from the baseline the two words share.
   brandTag: {
     flexShrink: 0,
+    transform: "translateY(-0.5px)",
     borderWidth: 0,
     cursor: "pointer",
     fontFamily: "inherit",
@@ -497,7 +506,8 @@ interface NavDef {
 // and the first source that failed. It opens Settings, where each of those is fixed.
 function SyncStatus() {
   const { data, syncing } = usePanel();
-  if (!data) return null;
+  // Hold the row's height before data arrives, or the foot grows and the links above it jump.
+  if (!data) return <span aria-hidden {...stylex.props(s.footLink)} style={{ visibility: "hidden" }} />;
   if (data.meta.demo) {
     const exp = data.meta.demoExpiresAt;
     const nowMs = Date.parse(data.meta.now);

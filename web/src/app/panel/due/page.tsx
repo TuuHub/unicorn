@@ -7,6 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Calendar, Check, ChevronRight, Download, EyeOff, Ellipsis, Undo2 } from "lucide-react";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { Suggestions } from "@/components/Suggestions";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
@@ -376,7 +377,9 @@ function DeadlinesContent() {
             <span>Submitted earlier</span>
             <span {...stylex.props(s.count)}>{pastDone.length}</span>
           </button>
-          {showPastDone ? <div>{pastDone.map(renderRow)}</div> : null}
+          <Collapse open={showPastDone}>
+            <div>{pastDone.map(renderRow)}</div>
+          </Collapse>
         </section>
       ) : null}
 
@@ -389,7 +392,7 @@ function DeadlinesContent() {
             <span>Hidden</span>
             <span {...stylex.props(s.count)}>{hidden.length}</span>
           </button>
-          {showHidden ? (
+          <Collapse open={showHidden}>
             <div>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 4px" }}>
                 Left out of this list, your agent’s answers and reminders.
@@ -414,7 +417,7 @@ function DeadlinesContent() {
                 </div>
               ))}
             </div>
-          ) : null}
+          </Collapse>
         </section>
       ) : null}
     </PageFrame>
