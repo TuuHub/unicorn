@@ -20,6 +20,7 @@ import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notification
 import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
 import { noteBuild } from "./build-info";
+import { demoEdThread } from "./demo/ed-thread";
 import { DEMO_SOURCES } from "./demo/seed";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
@@ -422,7 +423,8 @@ export async function buildPanelRuntime(
 
   return {
     db: env.DB,
-    ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : {}),
+    // The demo has no Ed: its threads' conversations come with the seeded data.
+    ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : demo ? { edThread: (threadId: number) => demoEdThread(env.DB, threadId) } : {}),
     adminToken: env.ADMIN_TOKEN,
     memory: new D1MemoryStore(env.DB),
     activity: new D1ActivityLog(env.DB),
