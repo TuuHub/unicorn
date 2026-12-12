@@ -37,11 +37,12 @@ self.addEventListener("notificationclick", function (event) {
 `;
 
 const SERVICE_WORKER_ETAG = weakEtag(SERVICE_WORKER_SOURCE);
+const SERVICE_WORKER_LENGTH = String(new TextEncoder().encode(SERVICE_WORKER_SOURCE).byteLength);
 
 export function serviceWorkerResponse(request?: Request): Response {
   const headers: Record<string, string> = {
     "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "no-cache",
+    "cache-control": "public, no-cache",
     etag: SERVICE_WORKER_ETAG,
     "x-content-type-options": "nosniff",
     // Lets the worker control /panel/ although it is served from the root.
@@ -49,6 +50,10 @@ export function serviceWorkerResponse(request?: Request): Response {
   };
   if (request && etagMatches(request.headers.get("if-none-match"), SERVICE_WORKER_ETAG)) {
     return new Response(null, { status: 304, headers });
+  }
+  headers["content-length"] = SERVICE_WORKER_LENGTH;
+  if (request && request.method.toUpperCase() === "HEAD") {
+    return new Response(null, { status: 200, headers });
   }
   return new Response(SERVICE_WORKER_SOURCE, { headers });
 }
@@ -92,7 +97,9 @@ export async function renderNotificationsPage(
     notifications.prefs(),
     options?.csrf ? Promise.resolve(options.csrf) : computeCsrfToken(runtime.adminToken),
     notifications.summaries(),
-    notifications.vapid(url.protocol === "https:" ? url.origin : "mailto:unicorn@example.invalid"),
+    options?.readOnly || runtime.demo
+      ? notifications.peekVapid()
+      : notifications.vapid(url.protocol === "https:" ? url.origin : "mailto:unicorn@example.invalid"),
     notifications.subscriptions(),
     runtime.db
       .prepare("SELECT id, channel, title, status, attempts, last_error, created_at, sent_at FROM notification_outbox ORDER BY created_at DESC LIMIT 15")
@@ -129,7 +136,7 @@ export async function renderNotificationsPage(
     const fields = channelFields(id);
     const form =
       id === "webpush"
-        ? `<div class="push-box" data-push data-key="${escapeHtml(vapid.publicKey)}" data-csrf="${escapeHtml(csrf)}">
+        ? `<div class="push-box" data-push data-key="${escapeHtml(vapid?.publicKey ?? "")}" data-csrf="${escapeHtml(csrf)}">
             <button type="button" class="sm" data-push-on hidden>Turn on in this browser</button>
             <button type="button" class="ghost sm" data-push-off hidden>Turn off in this browser</button>
             <p class="hint" data-push-status>Checking this browser…</p>
@@ -214,13 +221,13 @@ export async function renderNotificationsPage(
 
 function channelFields(id: ChannelId): string {
   const field = (name: string, label: string, type: string, extra = "") =>
-    `<label class="field" for="${id}-${name}">${label}</label><input id="${id}-${name}" name="${name}" type="${type}" autocomplete="off"${extra}>`;
+    `<label class="field" for="${id}-${name}">${label}</label><input id="${id}-${name}" name="${name}" type="${type}" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"${extra}>`;
   switch (id) {
     case "ntfy": {
       const suggestion = `unicorn-${crypto.getRandomValues(new Uint32Array(2)).join("").slice(0, 14)}`;
       return `${field("topic", "Topic", "text", ` required value="${suggestion}" pattern="[A-Za-z0-9_-]{12,64}"`)}
         <p class="hint">Anyone who knows the topic can read the messages, so keep this random name or pick your own long one.</p>
-        ${field("server", "Server", "text", ' placeholder="https://ntfy.sh"')}
+        ${field("server", "Server", "url", ' placeholder="https://ntfy.sh"')}
         ${field("token", "Access token (only for a protected topic)", "password")}`;
     }
     case "telegram":
@@ -229,7 +236,7 @@ function channelFields(id: ChannelId): string {
     case "discord":
       return field("webhookUrl", "Webhook URL", "password", " required");
     case "email":
-      return `${field("apiKey", "Resend API key", "password", " required")}${field("from", "From", "text", ' required placeholder="unicorn &lt;unicorn@yourdomain.com&gt;"')}${field("to", "To", "email", " required")}`;
+      return `${field("apiKey", "Resend API key", "password", " required")}${field("from", "From", "text", ' required placeholder="unicorn &lt;unicorn@yourdomain.com&gt;"')}${field("to", "To", "email", ' required inputmode="email"')}`;
     default:
       return "";
   }
@@ -285,6 +292,12 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
         return back(url, { saved: "removed" }, `#ch-${channel}`);
       }
       if (action === "test") {
+        if (runtime.demo) {
+          const msg = "Outbound notifications are disabled in demo mode.";
+          return wantsJson
+            ? Response.json({ ok: false, error: msg, channel }, { status: 403, headers: { "cache-control": "no-store" } })
+            : new Response(msg, { status: 403 });
+        }
         await sendTest(notifications, channel, panelUrl);
         if (wantsJson) return Response.json({ ok: true, saved: "test", channel, message: "Test sent. Check it arrived." }, { headers: { "cache-control": "no-store" } });
         return back(url, { saved: "test" }, `#ch-${channel}`);
@@ -302,7 +315,18 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
     return wantsJson ? Response.json({ ok: false, error: "Unknown action." }, { status: 400 }) : new Response("Unknown action.", { status: 400 });
   }
 
+  if (path === "/panel/notifications/push/vapid" || path === "/panel/notifications/vapid") {
+    if (runtime.demo) {
+      return Response.json({ error: "Outbound notifications are disabled in demo mode." }, { status: 403, headers: { "cache-control": "no-store" } });
+    }
+    const keys = await notifications.vapid(url.protocol === "https:" ? url.origin : "mailto:unicorn@example.invalid");
+    return Response.json({ ok: true, vapidPublicKey: keys.publicKey }, { headers: { "cache-control": "no-store" } });
+  }
+
   if (path === "/panel/notifications/push/subscribe") {
+    if (runtime.demo) {
+      return Response.json({ error: "Outbound notifications are disabled in demo mode." }, { status: 403 });
+    }
     let subscription: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
     try {
       subscription = JSON.parse(String(form.get("subscription") ?? ""));
@@ -334,7 +358,7 @@ const NOTIFY_STYLE = "";
 
 // Subscribes this browser: register the service worker, ask for permission, subscribe with the
 // deployment's VAPID key, and hand the subscription to the panel.
-const PUSH_SCRIPT = `<script>
+const PUSH_SCRIPT = `<script data-cfasync="false">
 (function () {
   var box = document.querySelector("[data-push]");
   if (!box) return;
@@ -376,14 +400,26 @@ const PUSH_SCRIPT = `<script>
       say(sub ? "On in this browser." : "Off in this browser.");
     });
   }
+  function ensureKey() {
+    var existing = box.getAttribute("data-key");
+    if (existing) return Promise.resolve(existing);
+    return post("/panel/notifications/push/vapid", {}).then(function (response) {
+      return response.json();
+    }).then(function (data) {
+      var pub = data && data.vapidPublicKey;
+      if (!pub || typeof pub !== "string") throw new Error("vapid");
+      box.setAttribute("data-key", pub);
+      return pub;
+    });
+  }
   on.addEventListener("click", function () {
     on.disabled = true;
     say("Asking for permission…");
     Notification.requestPermission().then(function (permission) {
       if (permission !== "granted") throw new Error("permission");
-      return registration;
-    }).then(function (reg) {
-      return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(box.getAttribute("data-key")) });
+      return Promise.all([registration, ensureKey()]);
+    }).then(function (results) {
+      return results[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(results[1]) });
     }).then(function (sub) {
       return post("/panel/notifications/push/subscribe", { subscription: JSON.stringify(sub), label: label() });
     }).then(function () { location.reload(); }).catch(function (error) {

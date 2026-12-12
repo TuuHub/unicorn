@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
 import {
   ArrowDown,
   ArrowUp,
@@ -14,37 +14,41 @@ import {
   EyeOff,
   GripVertical,
   Plus,
-  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
-import { ActivityChart } from "@/components/ActivityChart";
-import { Onboarding } from "@/components/Onboarding";
 import { AskChip } from "@/components/AskChip";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { UnitsList } from "@/components/overview/UnitsList";
-import { PlanBoard } from "@/components/overview/PlanBoard";
-import { ClassesWidget } from "@/components/overview/ClassesWidget";
-import { FocusWidget } from "@/components/overview/FocusWidget";
-import { ClockWidget } from "@/components/overview/ClockWidget";
 import { termDates, termWeek } from "@/lib/term-week";
 import { FitSwitch, WidgetFit, type Fit } from "@/lib/widget-fit";
-import { CalendarWidget } from "@/components/overview/SmallWidgets";
-import { NotesWidget } from "@/components/overview/NotesWidget";
-import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
-import { SPRING_GENTLE } from "@/lib/motion";
 import { usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { BoardSlot, SerializedItem, WidgetId, WidgetSize, WidgetState } from "@/types";
 
+// Code-split optional / heavy Overview widgets so only widgets present in boardLayout load!
+const Onboarding = dynamic(() => import("@/components/Onboarding").then((m) => m.Onboarding), { ssr: false });
+const ActivityChart = dynamic(() => import("@/components/ActivityChart").then((m) => m.ActivityChart));
+const UnitsList = dynamic(() => import("@/components/overview/UnitsList").then((m) => m.UnitsList));
+const PlanBoard = dynamic(() => import("@/components/overview/PlanBoard").then((m) => m.PlanBoard));
+const ClassesWidget = dynamic(() => import("@/components/overview/ClassesWidget").then((m) => m.ClassesWidget));
+const FocusWidget = dynamic(() => import("@/components/overview/FocusWidget").then((m) => m.FocusWidget));
+const ClockWidget = dynamic(() => import("@/components/overview/ClockWidget").then((m) => m.ClockWidget));
+const CalendarWidget = dynamic(() => import("@/components/overview/SmallWidgets").then((m) => m.CalendarWidget));
+const NotesWidget = dynamic(() => import("@/components/overview/NotesWidget").then((m) => m.NotesWidget));
+const WeekWidget = dynamic(() => import("@/components/overview/TermWidget").then((m) => m.WeekWidget));
+
 const TABLET = "@media (max-width: 1060px)";
+// Due soon list heights: six 38px rows or five 48px stacked ones, with the list padding.
+const DUE_LIST_H = 238;
+const DUE_LIST_STACKED_H = 250;
+const DUE_WEEK_H = 260;
 const MOBILE = "@media (max-width: 680px)";
 
 const s = stylex.create({
@@ -156,17 +160,17 @@ const s = stylex.create({
     backgroundColor: colors.control,
   },
   calDow: {
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     lineHeight: 1,
   },
   calNum: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 600,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
-    lineHeight: "18px",
+    lineHeight: leading.small,
   },
   calNumActive: {
     color: colors.brand,
@@ -230,8 +234,8 @@ const s = stylex.create({
   rowTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     fontWeight: 400,
     letterSpacing: "-0.006em",
     color: colors.fg,
@@ -245,7 +249,7 @@ const s = stylex.create({
   },
   rowDue: {
     flexShrink: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -265,8 +269,8 @@ const s = stylex.create({
     flexDirection: "column",
   },
   rowSub: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -289,8 +293,20 @@ const s = stylex.create({
     columnGap: 16,
   },
   // Full width: the next seven days side by side, each with what is due on it.
+  // Due soon keeps one height whatever day is picked, so the widgets beside it never jump: the
+  // list holds six rows (five stacked ones when compact) and scrolls past that.
+  dueScroll: {
+    height: DUE_LIST_H,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    scrollbarWidth: "thin",
+  },
+  dueScrollStacked: {
+    height: DUE_LIST_STACKED_H,
+  },
   weekBoard: {
     display: "grid",
+    height: DUE_WEEK_H,
     gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
     gap: 0,
     marginLeft: -14,
@@ -300,11 +316,13 @@ const s = stylex.create({
     flex: 1,
   },
   weekCol: {
+    overflowY: "auto",
+    scrollbarWidth: "none",
     display: "flex",
     flexDirection: "column",
     gap: 4,
     minWidth: 0,
-    minHeight: 180,
+    minHeight: 0,
     paddingTop: 12,
     paddingBottom: 12,
     paddingLeft: 8,
@@ -324,13 +342,13 @@ const s = stylex.create({
     paddingBottom: 6,
   },
   weekColDow: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   weekColNum: {
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
   },
@@ -354,8 +372,8 @@ const s = stylex.create({
     gap: 1,
   },
   weekItemTitle: {
-    fontSize: 13,
-    lineHeight: "17px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     display: "-webkit-box",
     WebkitLineClamp: 2,
     WebkitBoxOrient: "vertical",
@@ -378,7 +396,7 @@ const s = stylex.create({
   },
   weekEmpty: {
     paddingLeft: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
   },
 
@@ -467,7 +485,7 @@ const s = stylex.create({
     gap: 8,
   },
   courseCode: {
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 600,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
@@ -476,13 +494,13 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
   courseName: {
     marginTop: 4,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg2,
     overflow: "hidden",
@@ -494,7 +512,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 7,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     minWidth: 0,
   },
@@ -526,7 +544,7 @@ const s = stylex.create({
     },
     boxShadow: colors.shadowCard,
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     cursor: {
       default: "grab",
@@ -564,7 +582,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },
@@ -572,6 +590,12 @@ const s = stylex.create({
     backgroundColor: colors.segActive,
     boxShadow: colors.shadowCard,
     color: colors.fg,
+  },
+  // Customize is a rare act, so it waits under the board instead of competing in the header.
+  boardFoot: {
+    display: "flex",
+    justifyContent: "center",
+    marginTop: 16,
   },
   editHint: {
     display: "flex",
@@ -586,7 +610,7 @@ const s = stylex.create({
     borderRadius: radii.lg,
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 14,
+    fontSize: text.body,
   },
   editHintActions: {
     marginLeft: "auto",
@@ -607,7 +631,7 @@ const s = stylex.create({
   },
   trayLabel: {
     marginRight: 6,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     color: colors.fg,
   },
@@ -630,11 +654,11 @@ const s = stylex.create({
     backgroundColor: colors.float,
     boxShadow: colors.shadowFloat,
     color: colors.fg,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     cursor: "grabbing",
   },
-  // The header's summary: the day (and the semester week), then what needs attention as chips.
+  // The header's summary: the day (and the semester week), then a chip if something is overdue.
   summary: {
     display: "flex",
     alignItems: "center",
@@ -644,8 +668,8 @@ const s = stylex.create({
     marginTop: 4,
   },
   summaryDay: {
-    fontSize: 14,
-    lineHeight: "24px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     fontWeight: 500,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
@@ -659,26 +683,24 @@ const s = stylex.create({
     height: 14,
     backgroundColor: colors.border,
   },
-  chips: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 6,
-  },
   chip: {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    height: 24,
+    minHeight: 24,
+    maxWidth: "100%",
+    paddingTop: 2,
+    paddingBottom: 2,
     paddingLeft: 9,
     paddingRight: 7,
     borderRadius: radii.pill,
     backgroundColor: { default: colors.control, ":hover": colors.controlHover },
     color: colors.fg2,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     textDecoration: "none",
-    whiteSpace: "nowrap",
+    whiteSpace: { default: "nowrap", [MOBILE]: "normal" },
     transitionProperty: "background-color, color",
     transitionDuration: "120ms",
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
@@ -688,12 +710,6 @@ const s = stylex.create({
     backgroundColor: { default: colors.dangerSoft, ":hover": colors.dangerSoft },
     color: colors.dangerText,
   },
-  chipQuiet: {
-    backgroundColor: "transparent",
-    paddingLeft: 0,
-    color: colors.muted,
-    fontWeight: 400,
-  },
   chipDot: {
     width: 6,
     height: 6,
@@ -702,12 +718,6 @@ const s = stylex.create({
   },
   chipArrow: {
     opacity: 0.55,
-  },
-  spin: {
-    animationName: "spin",
-    animationDuration: "800ms",
-    animationTimingFunction: "linear",
-    animationIterationCount: "infinite",
   },
 });
 
@@ -763,9 +773,7 @@ function BoardWidget({
   );
   const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : slot.size === "xs" ? s.spanXS : s.spanS;
   return (
-    <motion.section
-      layout
-      transition={SPRING_GENTLE}
+    <section
       data-widget={slot.id}
       data-size={slot.size}
       data-board-slot={editing ? slot.id : undefined}
@@ -797,7 +805,7 @@ function BoardWidget({
           children
         )}
       </WidgetFit>
-    </motion.section>
+    </section>
   );
 }
 
@@ -815,7 +823,8 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 }
 
 export default function OverviewPage() {
-  const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
+  const { data } = usePanelData();
+  const { markBriefRead, saveBoardLayout, resetBoardLayout } = usePanelActions();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
@@ -834,70 +843,101 @@ export default function OverviewPage() {
     return ALL_WIDGET_IDS.filter((id) => !shown.has(id));
   }, [slots]);
 
-  if (!data) return null;
-
-  const nowMs = Date.parse(data.meta.now);
-  const zone = data.meta.timezone;
-  const todayKey = dayKey(data.meta.now, zone);
-  const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
-  const { overdue, ahead } = data.overview;
-  const allDue = [...overdue, ...ahead];
-  const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
-  const unreadBriefs = data.briefs.filter((b) => !b.readAt);
-  const widgets = data.overview.widgets ?? NO_WIDGETS;
-
-  // Build 7-day interactive calendar strip starting today
-  const sevenDays = Array.from({ length: 7 }, (_, i) => {
-    const iso = new Date(nowMs + i * 86_400_000).toISOString();
-    const key = dayKey(iso, zone);
-    const itemsOnDay = allDue.filter((it) => it.dueAt && dayKey(it.dueAt, zone) === key);
-    const hasOverdueHere = i === 0 && overdue.length > 0;
-    return {
-      key,
-      dow: formatIn(iso, zone, { weekday: "short" }).slice(0, 3),
-      dom: formatIn(iso, zone, { day: "numeric" }),
-      isToday: i === 0,
-      count: itemsOnDay.length,
-      hasOverdueHere,
+  // Escape cancels Customize editing; warn before unloading with unsaved layout edits.
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !dragId) {
+        e.preventDefault();
+        setEditing(false);
+        setDraft(null);
+      }
     };
-  });
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [editing, dragId]);
 
-  // The page's one-line answer to "anything I should worry about?": the day and the semester
-  // week, then a chip for what is overdue and one for what is coming, each a way to the list.
-  const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
-  const termNow = (() => {
+  const overviewComputed = useMemo(() => {
+    if (!data) return null;
+    const nowMs = Date.parse(data.meta.now);
+    const zone = data.meta.timezone;
+    const todayKey = dayKey(data.meta.now, zone);
+    const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
+    const { overdue, ahead } = data.overview;
+    const allDue = [...overdue, ...ahead];
+    const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
+    const unreadBriefs = data.briefs.filter((b) => !b.readAt);
+    const widgets = data.overview.widgets ?? NO_WIDGETS;
+    const profileCount = data.memory.stores.find((store) => store.target === "user")?.items.length ?? 0;
+
+    // Single pass bucket by day key for both the 7-day strip and the full-width week board.
+    const byDay = new Map<string, SerializedItem[]>();
+    const overdueOpen: SerializedItem[] = [];
+    for (const it of allDue) {
+      if (!it.dueAt) continue;
+      const dk = dayKey(it.dueAt, zone);
+      const list = byDay.get(dk);
+      if (list) list.push(it);
+      else byDay.set(dk, [it]);
+      if (Date.parse(it.dueAt) < nowMs && !it.handedIn && dk !== todayKey) {
+        overdueOpen.push(it);
+      }
+    }
+
+    const sevenDays = Array.from({ length: 7 }, (_, i) => {
+      const iso = new Date(nowMs + i * 86_400_000).toISOString();
+      const key = dayKey(iso, zone);
+      const dayItems = byDay.get(key) ?? [];
+      const weekItems = i === 0 && overdueOpen.length ? [...overdueOpen, ...dayItems] : dayItems;
+      return {
+        key,
+        dow: formatIn(iso, zone, { weekday: "short" }).slice(0, 3),
+        dom: formatIn(iso, zone, { day: "numeric" }),
+        isToday: i === 0,
+        count: dayItems.length,
+        hasOverdueHere: i === 0 && overdue.length > 0,
+        weekItems,
+      };
+    });
+
+    const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
     const dates = termDates(widgets.term);
     const at = dates ? termWeek(todayKey, dates) : null;
-    if (!at || at.phase !== "in") return null;
-    const slot = at.slot;
-    if (slot.kind === "teaching") return `Week ${slot.week}`;
-    if (slot.kind === "break") return "Mid-semester break";
-    return slot.kind === "swot" ? "SWOT vac" : "Exams";
-  })();
+    let termNow: string | null = null;
+    if (at && at.phase === "in") {
+      const slot = at.slot;
+      termNow = slot.kind === "teaching" ? `Week ${slot.week}` : slot.kind === "break" ? "Mid-semester break" : slot.kind === "swot" ? "SWOT vac" : "Exams";
+    }
+    return { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow };
+  }, [data]);
+
+  if (!data || !overviewComputed) return null;
+
+  const { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow } = overviewComputed;
   const subtitleSummary = (
     <div {...stylex.props(s.summary)}>
       <span {...stylex.props(s.summaryDay)}>
         {today}
         {termNow ? <span {...stylex.props(s.summaryWeek)}> · {termNow}</span> : null}
       </span>
-      <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
-      <span {...stylex.props(s.chips)}>
-        {overdue.length > 0 ? (
+      {overdue.length > 0 ? (
+        <>
+          <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
           <Link href="/panel/due/" {...stylex.props(s.chip, s.chipDanger)}>
             <span aria-hidden="true" {...stylex.props(s.chipDot)} />
             {overdue.length} overdue
             <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
           </Link>
-        ) : null}
-        {ahead.length > 0 ? (
-          <Link href="/panel/due/" {...stylex.props(s.chip)}>
-            {ahead.length} due in 14 days
-            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
-          </Link>
-        ) : overdue.length === 0 ? (
-          <span {...stylex.props(s.chip, s.chipQuiet)}>Nothing due in the next 14 days</span>
-        ) : null}
-      </span>
+        </>
+      ) : null}
     </div>
   );
 
@@ -1270,11 +1310,7 @@ export default function OverviewPage() {
               <div {...stylex.props(w.body)}>
                 <div {...stylex.props(s.weekBoard)} role="list" aria-label="Next 7 days">
                   {sevenDays.map((d) => {
-                    const items = allDue.filter((it) => {
-                      if (!it.dueAt) return false;
-                      const dk = dayKey(it.dueAt, zone);
-                      return dk === d.key || (d.isToday && Date.parse(it.dueAt) < nowMs && !it.handedIn);
-                    });
+                    const items = d.weekItems;
                     return (
                       <div key={d.key} role="listitem" {...stylex.props(s.weekCol, d.isToday && s.weekColToday)}>
                         <div {...stylex.props(s.weekColHead)}>
@@ -1285,8 +1321,9 @@ export default function OverviewPage() {
                         {items.map((item) => {
                           const st = dueStatus(item.dueAt, item.handedIn, nowMs);
                           const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
-                          return (
-                            <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.weekItem)}>
+                          const isExternal = Boolean(item.external && /^https?:\/\//i.test(href));
+                          const inner = (
+                            <>
                               <span style={{ paddingTop: 2 }}>
                                 <StatusRing status={st} size={13} />
                               </span>
@@ -1297,6 +1334,15 @@ export default function OverviewPage() {
                                   {st === "overdue" ? ` · ${compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey)}` : ""}
                                 </span>
                               </span>
+                            </>
+                          );
+                          return isExternal ? (
+                            <a key={`${item.source}:${item.itemId}`} href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.weekItem)}>
+                              {inner}
+                            </a>
+                          ) : (
+                            <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.weekItem)}>
+                              {inner}
                             </Link>
                           );
                         })}
@@ -1333,15 +1379,17 @@ export default function OverviewPage() {
               </div>
               ) : null}
 
-              {visibleItems.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>
-                  {selectedDay ? "Nothing due on this day." : "Nothing due in the next 14 days."}
-                </div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {visibleItems.map((item) => dueRow(item, fit === "xs"))}
-                </ul>
-              )}
+              <div data-due-scroll {...stylex.props(s.dueScroll, fit === "xs" && s.dueScrollStacked)}>
+                {visibleItems.length === 0 ? (
+                  <div {...stylex.props(ui.empty)}>
+                    {selectedDay ? "Nothing due on this day." : "Nothing due in the next 14 days."}
+                  </div>
+                ) : (
+                  <ul {...stylex.props(s.listPad)}>
+                    {visibleItems.map((item) => dueRow(item, fit === "xs"))}
+                  </ul>
+                )}
+              </div>
             </div>
             )}
           </>
@@ -1525,20 +1573,12 @@ export default function OverviewPage() {
       actions={
         editing ? null : (
           <>
-            {topAsk ? <AskChip line={topAsk} /> : null}
-            <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-              <RefreshCw size={13} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
-              <span>{syncing ? "Syncing…" : "Sync now"}</span>
-            </button>
-            <button type="button" data-board-edit onClick={startEdit} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-              <SlidersHorizontal size={13} strokeWidth={1.7} />
-              <span>Customize</span>
-            </button>
+            {topAsk ? <AskChip line={topAsk.label} prompt={topAsk.prompt} /> : null}
           </>
         )
       }
     >
-      {editing ? null : <Onboarding />}
+      {editing || profileCount > 0 ? null : <Onboarding />}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />
@@ -1647,6 +1687,15 @@ export default function OverviewPage() {
             )
           : null}
       </>
+
+      {editing ? null : (
+        <div {...stylex.props(s.boardFoot)}>
+          <button type="button" data-board-edit onClick={startEdit} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+            <SlidersHorizontal size={13} strokeWidth={1.7} />
+            <span>Customize Overview</span>
+          </button>
+        </div>
+      )}
 
       {editing ? (
         <div {...stylex.props(ui.frame, s.tray)}>

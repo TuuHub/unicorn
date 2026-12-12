@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
@@ -9,9 +9,10 @@ import { SourceDot } from "@/components/BrandMark";
 import { PageFrame } from "@/components/Shell";
 import { UnitDetail } from "@/components/units/UnitDetail";
 import { relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { prefetchJson } from "@/lib/query-cache";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const SPLIT_BREAK = "@media (max-width: 1020px)";
 
@@ -25,13 +26,13 @@ const s = stylex.create({
     width: "100%",
     borderCollapse: "separate",
     borderSpacing: 0,
-    fontSize: 14,
+    fontSize: text.body,
   },
   th: {
     textAlign: "left",
     fontWeight: 500,
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
     paddingTop: 0,
     paddingBottom: 8,
     paddingLeft: 8,
@@ -78,7 +79,9 @@ const s = stylex.create({
     flexDirection: "column",
     color: "inherit",
     textDecoration: "none",
-    outline: "none",
+    borderRadius: radii.xs,
+    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
+    outlineOffset: 2,
   },
   split: {
     display: "grid",
@@ -124,7 +127,7 @@ const s = stylex.create({
       ":hover": colors.control,
     },
     color: colors.muted,
-    fontSize: 12,
+    fontSize: text.caption,
     cursor: "pointer",
   },
   srcRow: {
@@ -145,7 +148,7 @@ const s = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: colors.border,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
   },
 });
@@ -153,16 +156,20 @@ const s = stylex.create({
 function UnitsContent() {
   const params = useSearchParams();
   const router = useRouter();
-  const { data } = usePanel();
+  const { data } = usePanelData();
   const [filter, setFilter] = useState("");
   const activeCode = params.get("code");
 
-  if (activeCode) return <UnitDetail code={activeCode} />;
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const q = filter.trim().toLowerCase();
+    return data.units.filter((u) => !q || `${u.code} ${u.shortName} ${u.title ?? ""}`.toLowerCase().includes(q));
+  }, [data, filter]);
+
+  if (activeCode) return <UnitDetail key={activeCode} code={activeCode} />;
   if (!data) return null;
 
   const term = data.units.find((u) => u.term)?.term;
-  const q = filter.trim().toLowerCase();
-  const rows = data.units.filter((u) => !q || `${u.code} ${u.shortName} ${u.title ?? ""}`.toLowerCase().includes(q));
   const nowMs = Date.parse(data.meta.now);
 
   return (
@@ -208,10 +215,11 @@ function UnitsContent() {
             <tbody>
               {rows.map((u) => {
                 const href = `/panel/units/?code=${encodeURIComponent(u.code)}`;
+                const prefetchUnit = () => prefetchJson(`/panel/api/unit/${encodeURIComponent(u.code)}`);
                 return (
-                  <tr key={u.code} onClick={() => router.push(href)} {...stylex.props(s.tr)}>
+                  <tr key={u.code} onClick={() => router.push(href)} onPointerEnter={prefetchUnit} {...stylex.props(s.tr)}>
                     <td {...stylex.props(s.td)}>
-                      <Link href={href} onClick={(e) => e.stopPropagation()} {...stylex.props(s.unitLink)}>
+                      <Link href={href} onFocus={prefetchUnit} onClick={(e) => e.stopPropagation()} {...stylex.props(s.unitLink)}>
                         <strong style={{ fontWeight: 600 }}>{u.code}</strong>
                         {u.shortName ? <span {...stylex.props(ui.muted, ui.small)}>{u.shortName}</span> : null}
                       </Link>

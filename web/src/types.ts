@@ -138,6 +138,8 @@ export interface SerializedGrade {
   itemId: string;
   title: string;
   url: string | null;
+  /** A panel page to open instead of the source (the demo's items); null opens url. */
+  href?: string | null;
   course: string | null;
   updatedAt: string;
   grade: string | null;
@@ -228,7 +230,7 @@ export interface MemoryItemView {
   date: string | null;
   old: boolean;
   course: string | null;
-  importance: number;
+  pinned: boolean;
   expiresAt: string | null;
   useCount: number;
   author: string;
@@ -266,7 +268,7 @@ export interface MemoryChangeView {
   removed: string[];
   /** Ids of the entries this change touched. */
   ids?: string[];
-  /** Changes that left the words alone, such as importance or an end date. */
+  /** Changes that left the words alone, such as a pin or an end date. */
   meta?: Array<{ id: string; entry: string; what: string }>;
   reason: string | null;
   canUndo: boolean;
@@ -335,13 +337,21 @@ export interface DeploymentInfo {
   emailSignIn: string | null;
 }
 
+export type AskClient = "chatgpt" | "claude" | "gemini";
+
 export interface PanelBootstrap {
   meta: {
     now: string;
+    /** The chat app prompts open in with one click; null asks each time. */
+    askClient?: AskClient | null;
+    /** The whole prompt behind each fixed chip, by the line on the chip. */
+    prompts?: Record<string, string>;
     timezone: string;
     gradeScale: string;
     gradeScaleName: string;
     demo: boolean;
+    demoExpiresAt?: string | null;
+    demoSessionId?: string | null;
     hosted: boolean;
     csrf: string;
     schedulerRunning: boolean;
@@ -360,8 +370,14 @@ export interface PanelBootstrap {
     widgetsMeta: Record<WidgetId, string>;
     widgets: WidgetState;
     timetable?: Timetable | null;
-    notebook?: { notes: Note[]; openForAgent: number; wakeTargets?: string[] };
-    asks: string[];
+    notebook?: {
+      notes: Note[];
+      openForAgent: number;
+      wakeTargets?: string[];
+      /** The Notes widget's old scratchpad, private until the student moves it into the notebook. */
+      privateNote?: { text: string; updatedAt: string | null } | null;
+    };
+    asks: Array<{ label: string; prompt: string }>;
     overdue: SerializedItem[];
     ahead: SerializedItem[];
     recentChanges: SerializedChange[];
@@ -492,6 +508,7 @@ export interface ConnectPayload {
   bearerLabel: string;
   hosted: boolean;
   demo: boolean;
+  demoExpiresAt?: string | null;
   origin: string;
   grants: Array<{
     id: string;
@@ -502,6 +519,30 @@ export interface ConnectPayload {
     clientName: string | null;
   }>;
   hooks?: AgentHook[];
+  dreams?: DreamsInfo | null;
+}
+
+export type DreamLevel = "off" | "light" | "standard" | "deep";
+
+/** One time unicorn woke the agent to dream (src/dreams.ts). */
+export interface DreamRun {
+  id: string;
+  at: string;
+  via: "scheduled" | "manual";
+  jobs: Array<{ name: string; course?: string; why: string; tokens: number }>;
+  tokens: number;
+  ok: boolean;
+  text: string;
+  link: string | null;
+  finished: boolean;
+}
+
+export interface DreamsInfo {
+  level: DreamLevel;
+  hour: number;
+  levels: Array<{ id: DreamLevel; label: string; about: string; weeklyTokens: number }>;
+  weekTokens: number;
+  history: DreamRun[];
 }
 
 /** Something unicorn calls to wake the student's agent (ADR-0063). Its secrets never reach the panel. */

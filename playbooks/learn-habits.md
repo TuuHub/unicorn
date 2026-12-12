@@ -26,7 +26,7 @@ Door tools required: `memory` (with `propose: true`), `memory_search`.
    and how they work in `user`, standing rules about what to show or skip in `corrections`, and
    anything tied to one unit in `notes` with its `course`.
 5. Propose them, one `memory` call per target: `memory({target, propose: true, operations: [{action:
-   "add", content, evidences: [<up to 8 "source:item_id" refs from the actions>]}]})`. Never write a
+   "add", content, evidence: [<up to 8 "source:item_id" refs from the actions>]}]})`. Never write a
    habit with `memory` without `propose`.
 6. Tell the user in one line how many you proposed and that they can answer them on the Memory page.
    If nothing repeats clearly enough, say so and propose nothing.

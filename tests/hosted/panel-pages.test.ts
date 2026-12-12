@@ -10,7 +10,7 @@ const MIGRATIONS = path.resolve(__dirname, "../../migrations");
 
 function setup() {
   const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
-  const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS, moodleBaseUrl: "https://learning.monash.edu" }, control.kv());
+  const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS }, control.kv());
   const app = createHostedApp({
     control,
     tenants,

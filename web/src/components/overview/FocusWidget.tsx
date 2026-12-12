@@ -7,7 +7,7 @@ import { Progress } from "@base-ui/react/progress";
 import { formatIn } from "@/lib/date";
 import { glance as g } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -45,20 +45,11 @@ const s = stylex.create({
     justifyContent: "space-between",
     gap: 12,
   },
-  count: {
-    fontSize: 34,
-    lineHeight: "38px",
-    letterSpacing: "-0.03em",
-  },
-  countM: {
-    fontSize: 44,
-    lineHeight: "48px",
-    letterSpacing: "-0.045em",
-  },
-  countL: {
-    fontSize: 56,
-    lineHeight: "60px",
-    letterSpacing: "-0.05em",
+  // Same rule as every widget's hero figure: page size in a narrow frame, display from Wide up.
+  countWide: {
+    fontSize: text.display,
+    lineHeight: leading.display,
+    letterSpacing: tracking.display,
   },
   // The daily goal as one mark per block, filled as blocks finish.
   dots: {
@@ -85,11 +76,13 @@ const s = stylex.create({
     overflow: "hidden",
   },
   indicator: {
+    width: "100%",
     height: "100%",
     borderRadius: 999,
     backgroundColor: colors.fg,
-    transitionProperty: "width",
-    transitionDuration: "1s",
+    transformOrigin: "left center",
+    transitionProperty: "transform",
+    transitionDuration: "950ms",
     transitionTimingFunction: "linear",
   },
   indicatorBreak: {
@@ -126,7 +119,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     cursor: "pointer",
@@ -218,9 +211,28 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
   const running = Boolean(timer?.endsAt);
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    setNow(Date.now());
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setInterval> | null = null;
+    const startTick = () => {
+      if (id !== null || document.hidden) return;
+      setNow(Date.now());
+      id = setInterval(() => setNow(Date.now()), 1000);
+    };
+    const stopTick = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stopTick();
+      else startTick();
+    };
+    startTick();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopTick();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [running]);
 
   // A block ran out: a focus block counts and turns into a break (started at once if the student
@@ -269,13 +281,25 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
         </div>
         <div {...stylex.props(g.headTools)}>
           {idle && t.phase === "focus" ? (
-            <div role="radiogroup" aria-label="Focus length" {...stylex.props(s.seg)}>
+            <div
+              role="radiogroup"
+              aria-label="Focus length"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const next = t.length === LENGTHS[0] ? LENGTHS[1] : LENGTHS[0];
+                  update({ ...t, length: next });
+                }
+              }}
+              {...stylex.props(s.seg)}
+            >
               {LENGTHS.map((n) => (
                 <button
                   key={n}
                   type="button"
                   role="radio"
                   aria-checked={t.length === n}
+                  tabIndex={t.length === n ? 0 : -1}
                   onClick={() => update({ ...t, length: n })}
                   {...stylex.props(s.segBtn, t.length === n && s.segOn)}
                 >
@@ -309,7 +333,7 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
               {label}
             </p>
             <div {...stylex.props(s.top)}>
-              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, s.count, fit === "m" && s.countM, fit === "l" && s.countL)}>
+              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, (fit === "m" || fit === "l") && s.countWide)}>
                 {clock(left)}
               </span>
               <div {...stylex.props(s.actions)}>
@@ -341,7 +365,10 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
           <div>
             <Progress.Root value={Math.round(fraction * 1000)} max={1000} aria-label={t.phase === "focus" ? "Focus block" : "Break"}>
               <Progress.Track {...stylex.props(s.track)}>
-                <Progress.Indicator {...stylex.props(s.indicator, t.phase === "break" && s.indicatorBreak)} />
+                <div
+                  {...stylex.props(s.indicator, t.phase === "break" && s.indicatorBreak)}
+                  style={{ transform: `scaleX(${fraction})` }}
+                />
               </Progress.Track>
             </Progress.Root>
             <div {...stylex.props(s.foot)}>

@@ -261,9 +261,9 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
     // has its own assessments due in this window relative to the fixed NOW
     // above — Canvas "Project 1" (assignment:20, due +7d off DATASET_NOW =
     // 2026-03-17) and Moodle "Assignment 2" (assessment:2, due +12d =
-    // 2026-03-22) land inside it, and Moodle "Assignment 1" (assessment:1,
-    // due 2026-03-15T00:00, ~10h before NOW) lands just inside the overdue
-    // window. Asserting the full merged order (not just our three synthetic
+    // 2026-03-22) land inside it. Moodle "Assignment 1" (assessment:1, due
+    // 2026-03-15T00:00, ~10h before NOW) is inside the overdue window but
+    // already marked, so it is not a missed deadline and stays out. Asserting the full merged order (not just our three synthetic
     // items) is what makes this deterministic now that the window comes from
     // `now`, not the real wall clock: previously it depended on whichever of
     // these dataset items happened to be in the future on the day the test
@@ -276,7 +276,6 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
     const { items: withOverdueItems } = structuredOf<{ items: Array<{ itemId: string }> }>(withOverdue);
     expect(withOverdueItems.map((item) => item.itemId)).toEqual([
       "overdue",
-      "assessment:1",
       "assignment:20",
       "soon",
       "assessment:2",
@@ -379,6 +378,7 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
   it("run_playbook('weekly-plan') computes the ISO week from the injected clock", async () => {
     const result = await client.callTool({ name: "run_playbook", arguments: { name: "weekly-plan" } });
     const { data } = structuredOf<{ data: { isoWeek: string } }>(result);
-    expect(data.isoWeek).toBe("2026-W11"); // NOW = 2026-03-15 (a Sunday, ISO week 11)
+    // NOW = 2026-03-15 10:00Z, Sunday 9 pm in Melbourne (ISO week 11): from Sunday noon the plan is for the week ahead.
+    expect(data.isoWeek).toBe("2026-W12");
   });
 });

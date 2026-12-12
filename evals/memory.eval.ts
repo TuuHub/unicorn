@@ -133,22 +133,22 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     expect(estimateTokens(notesBlock)).toBeLessThanOrEqual(MEMORY_TARGETS.notes.snapshotTokens!);
   });
 
-  it("GAP-7: write-time similarTo finds an old duplicate hidden behind 5 fresh imp=5 same-course notes", async () => {
+  it("GAP-7: write-time similarTo finds an old duplicate hidden behind 5 fresh pinned same-course notes", async () => {
     const pair = DEDUP_PAIRS.find((p) => p.id === "tp-evicted-by-distractors")!;
     const db = await createTestDb();
     const oldStore = new D1MemoryStore(db, () => new Date(MEMORY_EVAL_NOW.getTime() - pair.existing.daysAgo * DAY_MS));
-    const { items: [existing] } = await oldStore.commit("notes", [{ content: pair.existing.content, importance: 2 }], { writer: { author: "agent" } });
+    const { items: [existing] } = await oldStore.commit("notes", [{ content: pair.existing.content }], { writer: { author: "agent" } });
     const freshStore = new D1MemoryStore(db, () => new Date(MEMORY_EVAL_NOW.getTime() - DAY_MS));
     const cur = await freshStore.items("notes");
     await freshStore.commit(
       "notes",
       [
-        ...cur.map((i) => ({ id: i.id, content: i.content, importance: i.importance })),
-        { content: "FIT2004 Week 10 graph lecture covers Bellman-Ford", importance: 5 },
-        { content: "FIT2004 consultation hours moved to Thursday 11am", importance: 5 },
-        { content: "FIT2004 practice exam released Monday morning", importance: 5 },
-        { content: "FIT2004 code runner requires Python 3.11", importance: 5 },
-        { content: "FIT2004 mock interview sign-up closes Friday", importance: 5 },
+        ...cur.map((i) => ({ id: i.id, content: i.content, pinned: i.pinned })),
+        { content: "FIT2004 Week 10 graph lecture covers Bellman-Ford", pinned: true },
+        { content: "FIT2004 consultation hours moved to Thursday 11am", pinned: true },
+        { content: "FIT2004 practice exam released Monday morning", pinned: true },
+        { content: "FIT2004 code runner requires Python 3.11", pinned: true },
+        { content: "FIT2004 mock interview sign-up closes Friday", pinned: true },
       ],
       { writer: { author: "agent" } },
     );
@@ -162,10 +162,10 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     expect(flapNote.stale).toBeNull();
   });
 
-  it("GAP-9: metadata-only patch (changing importance) does not silently clear MAY BE STALE", async () => {
+  it("GAP-9: metadata-only patch (changing the pin) does not silently clear MAY BE STALE", async () => {
     const world = await seedMemoryWorld();
     const id = world.keyToId.get("n_fit3171_a3_stale")!;
-    await writeMemory(world.memory, "notes", [{ action: "patch", id, importance: 4 }], { now: MEMORY_EVAL_NOW });
+    await writeMemory(world.memory, "notes", [{ action: "patch", id, pinned: true }], { now: MEMORY_EVAL_NOW, trusted: true });
     const after = await world.memory.item(id);
     expect(after?.stale).not.toBeNull();
   });
@@ -176,7 +176,7 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
     try {
       const res = await door.client.callTool({
         name: "memory",
-        arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 exam venue is Building 11", importance: 5 }] },
+        arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 exam venue is Building 11" }] },
       });
       expect(estimateTokens(textOf(res))).toBeLessThan(600);
     } finally {
@@ -280,7 +280,6 @@ describe("memory v4: bi-temporal supersession, hybrid tags/RRF, enriched tools, 
         {
           action: "add",
           content: "FIT2004 final exam is closed book, one A4 double-sided summary sheet allowed",
-          importance: 5,
           tags: ["闭卷考试", "cheat sheet", "exam"],
         },
       ],
@@ -389,7 +388,7 @@ describe("memory v5: zero-LLM cross-lingual bridge (ZH/JA/KO -> EN), dual-listed
     const first = await writeMemory(
       store,
       "notes",
-      [{ action: "add", content: "FIT2004 final exam is closed book, 2 hours, no calculator", importance: 5 }],
+      [{ action: "add", content: "FIT2004 final exam is closed book, 2 hours, no calculator" }],
       { now: MEMORY_EVAL_NOW },
     );
     const dupZh = await writeMemory(

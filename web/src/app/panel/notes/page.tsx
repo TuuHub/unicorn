@@ -3,18 +3,18 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { Archive, ArchiveRestore, ArrowUpRight, Bot, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, Lock, Pin, PinOff, Plus, RotateCcw, Search, StickyNote, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { NoteMeta, NOTE_BODY_LIMIT, NOTE_TITLE_LIMIT, noteHeading, noteState } from "@/components/notes/note-kit";
 import { PageFrame } from "@/components/Shell";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { formatIn, relativeTime } from "@/lib/date";
 import { MarkdownText } from "@/lib/markdown";
 import { useNow } from "@/lib/use-now";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { Note } from "@/types";
 
 type Filter = "all" | "agent" | "archived";
@@ -36,6 +36,12 @@ const s = stylex.create({
     top: 16,
     minWidth: 0,
   },
+  // On a narrow screen the list and the open note don't fit side by side, and stacked the note
+  // lands below the fold where a tap seems to do nothing. So it shows one or the other.
+  sideHidden: { display: { default: "flex", [SPLIT]: "none" } },
+  pane: { minWidth: 0, display: "flex", flexDirection: "column", gap: 8 },
+  paneHidden: { display: { default: "flex", [SPLIT]: "none" } },
+  back: { display: { default: "none", [SPLIT]: "inline-flex" }, alignSelf: "flex-start" },
   search: { position: "relative" },
   searchIcon: { position: "absolute", left: 10, top: 10, color: colors.muted, pointerEvents: "none" },
   searchInput: { paddingLeft: 30 },
@@ -60,8 +66,10 @@ const s = stylex.create({
     outlineOffset: -2,
   },
   itemActive: { backgroundColor: { default: colors.control, ":hover": colors.control } },
-  itemTitle: { fontSize: 13, fontWeight: 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  listEmpty: { paddingTop: 10, paddingLeft: 10, fontSize: 13, color: colors.muted },
+  // The note shown by default on a wide screen; on a narrow one nothing is open yet.
+  itemDefault: { backgroundColor: { default: colors.control, [SPLIT]: "transparent" } },
+  itemTitle: { fontSize: text.small, fontWeight: 500, lineHeight: leading.small, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  listEmpty: { paddingTop: 10, paddingLeft: 10, fontSize: text.small, color: colors.muted },
   editor: { minWidth: 0, display: "flex", flexDirection: "column" },
   head: {
     display: "flex",
@@ -77,7 +85,7 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
   },
-  headMeta: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: 12, color: colors.muted },
+  headMeta: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: text.caption, color: colors.muted },
   tools: { display: "flex", alignItems: "center", gap: 4, flexShrink: 0 },
   toggleOn: { backgroundColor: colors.control, color: colors.fg },
   title: {
@@ -91,10 +99,10 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.fg,
     fontFamily: "inherit",
-    fontSize: 20,
-    lineHeight: "28px",
+    fontSize: text.heading,
+    lineHeight: leading.heading,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     outline: "none",
     "::placeholder": { color: colors.faint },
   },
@@ -111,8 +119,8 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.fg,
     fontFamily: "inherit",
-    fontSize: 14,
-    lineHeight: "23px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     outline: "none",
     fieldSizing: "content",
     "::placeholder": { color: colors.faint },
@@ -127,8 +135,8 @@ const s = stylex.create({
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
-    fontSize: 13,
-    lineHeight: "19px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.muted,
   },
   reply: {
@@ -143,12 +151,24 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
   },
-  replyHead: { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: colors.muted },
+  replyHead: { display: "flex", alignItems: "center", gap: 8, fontSize: text.small, color: colors.muted },
   replyWho: { color: colors.fg, fontWeight: 500 },
-  replyBody: { maxWidth: "66ch", fontSize: 14, lineHeight: "23px", color: colors.fg },
-  foot: { display: "flex", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 14, fontSize: 12, color: colors.muted },
+  replyBody: { maxWidth: "66ch", fontSize: text.body, lineHeight: leading.prose, color: colors.fg },
+  foot: { display: "flex", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 14, fontSize: text.caption, color: colors.muted },
   error: { color: colors.dangerText },
   push: { marginLeft: "auto" },
+  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: text.caption, lineHeight: leading.caption, color: colors.muted },
+  privateBody: {
+    paddingTop: 18,
+    paddingBottom: 24,
+    paddingLeft: 24,
+    paddingRight: 24,
+    fontSize: text.body,
+    lineHeight: leading.prose,
+    color: colors.fg,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+  },
   agentRow: { display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 6 },
   agentText: { flex: "1 1 260px", minWidth: 0 },
   inlineLink: { color: colors.fg, textDecoration: "underline", textUnderlineOffset: 2, textDecorationColor: colors.border },
@@ -159,7 +179,8 @@ type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 function NotesContent() {
   const params = useSearchParams();
   const router = useRouter();
-  const { data, saveNote, pushToast } = usePanel();
+  const { data } = usePanelData();
+  const { saveNote, pushToast } = usePanelActions();
   const now = useNow();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -175,11 +196,20 @@ function NotesContent() {
       return terms.every((term) => text.includes(term));
     });
   }, [all, filter, query]);
-  const selected = all.find((note) => note.id === selectedId) ?? shown[0] ?? null;
+  const privateNote = data?.overview.notebook?.privateNote ?? null;
+  const privateShown = Boolean(privateNote) && filter === "all" && !query.trim();
+  const showPrivate = privateShown && selectedId === PRIVATE_ID;
+  const selected = showPrivate ? null : (all.find((note) => note.id === selectedId) ?? shown[0] ?? null);
 
+  const narrow = () => window.matchMedia("(max-width: 900px)").matches;
   const select = (id: string) => {
     setSelectedId(id);
     router.replace(`/panel/notes/?id=${id}`, { scroll: false });
+    if (narrow()) window.scrollTo({ top: 0 });
+  };
+  const backToList = () => {
+    setSelectedId(null);
+    router.replace("/panel/notes/", { scroll: false });
   };
 
   const create = async () => {
@@ -213,7 +243,7 @@ function NotesContent() {
       wide
     >
       <div {...stylex.props(s.layout)}>
-        <nav aria-label="Notes" {...stylex.props(s.side)}>
+        <nav aria-label="Notes" {...stylex.props(s.side, selectedId !== null && s.sideHidden)}>
           <div {...stylex.props(s.search)}>
             <Search size={14} strokeWidth={1.8} {...stylex.props(s.searchIcon)} />
             <input type="search" aria-label="Search notes" placeholder="Search notes" value={query} onChange={(e) => setQuery(e.target.value)} {...stylex.props(ui.input, s.searchInput)} />
@@ -231,16 +261,25 @@ function NotesContent() {
             ]}
           />
           <div {...stylex.props(s.list)}>
+            {privateShown && privateNote ? (
+              <button type="button" aria-current={showPrivate ? "true" : undefined} onClick={() => select(PRIVATE_ID)} {...stylex.props(s.item, showPrivate && s.itemActive)}>
+                <span {...stylex.props(s.itemTitle)}>Private note</span>
+                <span {...stylex.props(s.privateMeta)}>
+                  <Lock size={11} strokeWidth={1.8} aria-hidden="true" />
+                  Only you
+                </span>
+              </button>
+            ) : null}
             {shown.map((note) => {
               const active = selected?.id === note.id;
               return (
-                <button key={note.id} type="button" aria-current={active ? "true" : undefined} onClick={() => select(note.id)} {...stylex.props(s.item, active && s.itemActive)}>
+                <button key={note.id} type="button" aria-current={active ? "true" : undefined} onClick={() => select(note.id)} {...stylex.props(s.item, active && (selectedId === null ? s.itemDefault : s.itemActive))}>
                   <span {...stylex.props(s.itemTitle)}>{noteHeading(note)}</span>
                   <NoteMeta note={note} nowMs={now.getTime()} />
                 </button>
               );
             })}
-            {shown.length === 0 ? (
+            {shown.length === 0 && !privateShown ? (
               <span {...stylex.props(s.listEmpty)}>
                 {query ? "No matches." : filter === "agent" ? "Nothing waiting." : filter === "archived" ? "Nothing archived." : "No notes yet."}
               </span>
@@ -248,25 +287,83 @@ function NotesContent() {
           </div>
         </nav>
 
-        {selected ? (
-          <NoteEditor
-            key={selected.id}
-            note={selected}
-            zone={data.meta.timezone}
-            nowMs={now.getTime()}
-            wakeTargets={data.overview.notebook?.wakeTargets ?? []}
-            onDeleted={() => setSelectedId(null)}
-          />
-        ) : (
-          <section {...stylex.props(ui.card)}>
-            <div {...stylex.props(ui.cardBody, ui.empty)}>
-              <StickyNote size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-              <span>No notes yet.</span>
-            </div>
-          </section>
-        )}
+        <div {...stylex.props(s.pane, selectedId === null && s.paneHidden)}>
+          <button type="button" onClick={backToList} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, s.back)}>
+            <ArrowLeft size={14} strokeWidth={1.8} />
+            All notes
+          </button>
+          {showPrivate && privateNote ? (
+            <PrivateNote text={privateNote.text} onDone={() => setSelectedId(null)} />
+          ) : selected ? (
+            <NoteEditor
+              key={selected.id}
+              note={selected}
+              zone={data.meta.timezone}
+              nowMs={now.getTime()}
+              wakeTargets={data.overview.notebook?.wakeTargets ?? []}
+              onDeleted={() => setSelectedId(null)}
+            />
+          ) : (
+            <section {...stylex.props(ui.card)}>
+              <div {...stylex.props(ui.cardBody, ui.empty)}>
+                <StickyNote size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
+                <span>No notes yet.</span>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
     </PageFrame>
+  );
+}
+
+const PRIVATE_ID = "private";
+
+/**
+ * The Notes widget's old scratchpad. It was promised to be private, so it stays out of the
+ * notebook (which every connected agent reads) until the student moves it there.
+ */
+function PrivateNote({ text, onDone }: { text: string; onDone: () => void }) {
+  const { saveNote, pushToast } = usePanelActions();
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const run = async (action: "share-private" | "delete-private", done: string) => {
+    setBusy(true);
+    const saved = await saveNote({ action });
+    setBusy(false);
+    if (!saved.ok) pushToast(saved.error, { tone: "error" });
+    else {
+      pushToast(done);
+      onDone();
+    }
+  };
+  return (
+    <article {...stylex.props(ui.card, s.editor)} aria-label="Private note">
+      <header {...stylex.props(s.head)}>
+        <span {...stylex.props(s.headMeta)}>
+          <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
+          <span>Only you see this. Your agent can&apos;t.</span>
+        </span>
+        <div {...stylex.props(s.tools)}>
+          <button type="button" disabled={busy} onClick={() => void run("share-private", "Moved to your notes.")} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+            Move to shared notes
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={confirmDelete ? "Click again to delete" : "Delete"}
+            title={confirmDelete ? "Click again to delete" : "Delete"}
+            onBlur={() => setConfirmDelete(false)}
+            onClick={() => (confirmDelete ? void run("delete-private", "Deleted.") : setConfirmDelete(true))}
+            {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, confirmDelete ? ui.btnDanger : ui.btnIcon)}
+          >
+            <Trash2 size={14} strokeWidth={1.8} />
+            {confirmDelete ? "Click again to delete" : null}
+          </button>
+        </div>
+      </header>
+      <div {...stylex.props(s.privateBody)}>{text}</div>
+    </article>
   );
 }
 
@@ -276,13 +373,15 @@ function needsWake(note: Note, title: string, body: string): boolean {
 }
 
 function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note; zone: string; nowMs: number; wakeTargets: string[]; onDeleted: () => void }) {
-  const { saveNote, pushToast } = usePanel();
+  const { saveNote, pushToast } = usePanelActions();
   const [title, setTitle] = useState(note.title);
   const [body, setBody] = useState(note.body);
   const [state, setState] = useState<SaveState>("idle");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const pending = useRef<{ title?: string; body?: string }>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const woke = useRef(false);
   const focused = useRef(false);
   const fresh = useRef(!note.title && !note.body);
   const [waking, setWaking] = useState(false);
@@ -297,23 +396,45 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
     setBody(note.body);
   }, [note.title, note.body]);
 
-  const flush = async () => {
+  const flush = async (): Promise<boolean> => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
+    while (inFlight.current) {
+      const prevOk = await inFlight.current;
+      if (!Object.keys(pending.current).length && !inFlight.current) return prevOk;
+    }
     const fields = pending.current;
-    if (!Object.keys(fields).length) return;
+    if (!Object.keys(fields).length) return true;
     pending.current = {};
     setState("saving");
-    const saved = await saveNote({ action: "update", id: note.id, ...(fields as Record<string, string>) });
-    if (!saved.ok) {
-      pending.current = { ...fields, ...pending.current };
-      setState("error");
-      return;
+    let run: Promise<boolean> | null = null;
+    run = (async () => {
+      let currentFields: { title?: string; body?: string } = fields;
+      while (true) {
+        const saved = await saveNote({ action: "update", id: latest.current.note.id, ...(currentFields as Record<string, string>) });
+        if (!saved.ok) {
+          pending.current = { ...currentFields, ...pending.current };
+          setState("error");
+          return false;
+        }
+        if (!Object.keys(pending.current).length) {
+          setState("saved");
+          return true;
+        }
+        currentFields = pending.current;
+        pending.current = {};
+      }
+    })();
+    inFlight.current = run;
+    try {
+      return await run;
+    } finally {
+      if (inFlight.current === run) inFlight.current = null;
     }
-    setState(Object.keys(pending.current).length ? "dirty" : "saved");
   };
 
   const change = (field: "title" | "body", value: string) => {
+    woke.current = false;
     if (field === "title") setTitle(value);
     else setBody(value);
     pending.current = { ...pending.current, [field]: value };
@@ -325,27 +446,46 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
   // Leaving a message the student wrote here wakes their agent (ADR-0063), once it is all written:
   // never while they type, so the agent never gets half a sentence.
   const wakeOnLeave = () => {
+    if (woke.current) return;
     const { note: current, title: t, body: b, canWake } = latest.current;
-    if (canWake && needsWake(current, t, b)) void saveNote({ action: "wake", id: current.id });
+    if (canWake && needsWake(current, t, b)) {
+      woke.current = true;
+      void saveNote({ action: "wake", id: current.id });
+    }
+  };
+
+  const flushAndWake = () => {
+    if (Object.keys(pending.current).length || inFlight.current) {
+      void flush().then((ok) => {
+        if (ok && !Object.keys(pending.current).length && !inFlight.current) wakeOnLeave();
+      });
+    } else {
+      wakeOnLeave();
+    }
   };
 
   // Leaving a note saves it; leaving a new note that was never written in removes it.
   useEffect(
     () => () => {
-      if (Object.keys(pending.current).length) void saveNote({ action: "update", id: note.id, ...(pending.current as Record<string, string>) }).then(wakeOnLeave);
+      if (Object.keys(pending.current).length || inFlight.current) flushAndWake();
       else if (fresh.current) void saveNote({ action: "delete", id: note.id });
       else wakeOnLeave();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  // Closing the tab or switching away counts as leaving too.
+  // Closing the tab or switching away flushes any pending edit (keepalive: true) before waking.
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === "hidden" && !Object.keys(pending.current).length) wakeOnLeave();
+      if (document.visibilityState === "hidden") flushAndWake();
     };
+    const onPageHide = () => flushAndWake();
     document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -448,6 +588,7 @@ function NoteEditor({ note, zone, nowMs, wakeTargets, onDeleted }: { note: Note;
       </header>
       <input
         aria-label="Title"
+        data-own-size
         value={title}
         maxLength={NOTE_TITLE_LIMIT}
         placeholder="Title"

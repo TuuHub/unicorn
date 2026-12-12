@@ -4,29 +4,39 @@
 
 import { runCycle as defaultRunCycle, type CycleResult, type Env } from "../src/runtime/cycle";
 import type { ControlStore } from "./control";
+import type { DemoInstances } from "./demo";
 import type { TenantManager } from "./tenants";
 
 export interface SchedulerOptions {
   control: ControlStore;
   tenants: TenantManager;
-  intervalMs?: number; // how often to look for due tenants
+  demo?: DemoInstances;
+  intervalMs?: number; // how often to look for due tenants (or reap demo copies)
   cycleMs?: number; // how often each tenant syncs
+  orphanSweepIntervalMs?: number; // how often demo mode sweeps orphan files and compacts control.sqlite
+  idleEvictMs?: number; // close idle tenant SQLite handles after this long in demo mode
   concurrency?: number;
   runCycle?: (env: Env) => Promise<CycleResult>;
   log?: (event: Record<string, unknown>) => void;
   now?: () => Date;
 }
 
+const DEFAULT_ORPHAN_SWEEP_MS = 60 * 60 * 1000;
+const DEFAULT_DEMO_IDLE_EVICT_MS = 5 * 60 * 1000;
+
 export class HostedScheduler {
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly running = new Set<string>();
   private ticking = false;
+  private lastHourlyMaintenanceAt = -Infinity;
 
   constructor(private readonly options: SchedulerOptions) {}
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), this.options.intervalMs ?? 60_000);
+    const interval = setInterval(() => void this.tick(), this.options.intervalMs ?? 60_000);
+    interval.unref?.();
+    this.timer = interval;
     void this.tick();
   }
 
@@ -35,12 +45,25 @@ export class HostedScheduler {
     this.timer = null;
   }
 
-  /** Runs every due tenant once; resolves when they are all done. Exposed for tests. */
+  /** Runs every due tenant once (or reaps demo copies in demo mode). Exposed for tests. */
   async tick(): Promise<number> {
     if (this.ticking) return 0;
     this.ticking = true;
     try {
       const now = (this.options.now ?? (() => new Date()))();
+      if (this.options.demo) {
+        const reaped = this.options.demo.reap();
+        this.options.control.pruneSessions();
+        const idleMs = this.options.idleEvictMs ?? DEFAULT_DEMO_IDLE_EVICT_MS;
+        this.options.tenants.evictIdleOlderThan(idleMs, now.getTime());
+        const sweepEvery = this.options.orphanSweepIntervalMs ?? DEFAULT_ORPHAN_SWEEP_MS;
+        if (now.getTime() - this.lastHourlyMaintenanceAt >= sweepEvery) {
+          this.lastHourlyMaintenanceAt = now.getTime();
+          this.options.demo.sweepOrphans();
+          this.options.control.compact();
+        }
+        return reaped;
+      }
       const cycleMs = this.options.cycleMs ?? 60 * 60 * 1000;
       const due = this.options.control
         .list()

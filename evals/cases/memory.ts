@@ -18,6 +18,7 @@ export interface SeedMemoryEntry {
   store: MemoryStoreName;
   content: string;
   course?: string | null;
+  /** Legacy agent rating (1-5). Seeded as a pin when 5, as migration 0025 maps stored rows. */
   importance?: number;
   expiresAt?: string | null;
   evidence?: string | null;

@@ -76,6 +76,7 @@
     "eval:memory": "vitest run --config vitest.eval.config.ts evals/memory.eval.ts",
     "bench:memory": "node evals/memory/run-bench.mjs",
     "eval:agent": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts",
+    "eval:write-ab": "node evals/run-claude-write-ab.mjs",
     "cli:build": "node scripts/build-cli.mjs",
     "pack:check": "node scripts/pack-check.mjs",
     "prepublishOnly": "npm run check && npm run cli:build && npm run pack:check"

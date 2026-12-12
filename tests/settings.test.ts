@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { computeCsrfToken, handleSettings, type AppSettings, type SettingsRepository, type SettingsRuntime } from "../src/settings";
+import {
+  computeCsrfToken,
+  D1SettingsRepository,
+  handleSettings,
+  MOODLE_OKTA_PROBE_KEY,
+  type AppSettings,
+  type SettingsRepository,
+  type SettingsRuntime,
+} from "../src/settings";
 import type { CredentialLookup, SourceCredentialStore, SourceId } from "../src/sources";
+import { createTestDb } from "./support/sqlite-d1";
 
 // handleSourceTestPost calls testSource() imported directly by src/settings.ts,
 // so it's mocked at the module boundary rather than through SettingsRuntime.
@@ -205,8 +214,8 @@ describe("settings", () => {
     );
     const html = await response.text();
 
-    expect(html).toContain("<code>npm run moodle:push</code>");
-    expect(html).not.toContain("`npm run moodle:push`");
+    expect(html).toContain("<code>npm run moodle:push -- &lt;Moodle URL&gt;</code>");
+    expect(html).not.toContain("`npm run moodle:push --");
   });
 
   it("shows a compact synced/item-count line per source, and the error only when one exists", async () => {
@@ -255,6 +264,28 @@ describe("settings", () => {
 
       expect(response.status).toBe(303);
       expect(repository.save).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 90, syncEnabled: true }));
+    });
+
+    it("saves the chat app prompts open in, and clears it with an empty value", async () => {
+      const csrf = await computeCsrfToken("admin-secret");
+      const post = (askClient: string, repository = repositoryStub()) =>
+        handleSettings(
+          new Request("https://unicorn.example/settings/ask-client", {
+            method: "POST",
+            headers: { authorization: basic("admin-secret"), "content-type": "application/x-www-form-urlencoded", origin: "https://unicorn.example", accept: "application/json", "x-unicorn-ajax": "1" },
+            body: new URLSearchParams({ askClient, csrf }),
+          }),
+          runtime(repository),
+        ).then(async (response) => ({ response, repository }));
+      const saved = await post("gemini");
+      expect(saved.response.status).toBe(200);
+      expect(await saved.response.json()).toMatchObject({ ok: true, askClient: "gemini", message: "Prompts open in Gemini." });
+      expect(saved.repository.save).toHaveBeenCalledWith(expect.objectContaining({ askClient: "gemini" }));
+      const cleared = await post("");
+      expect(cleared.repository.save).toHaveBeenCalledWith(expect.objectContaining({ askClient: null }));
+      const bad = await post("copilot");
+      expect(bad.response.status).toBe(400);
+      expect(bad.repository.save).not.toHaveBeenCalled();
     });
 
     it("rejects a missing or wrong csrf token even from the right origin", async () => {
@@ -587,13 +618,359 @@ describe("settings", () => {
       expect(startScheduler).not.toHaveBeenCalled();
     });
   });
+
+  describe("non-blocking Okta hint, error escaping, and waiting poll endpoint", () => {
+    it("never blocks GET /settings or GET /settings/api on live outbound moodleUsesOkta HTTP probes", async () => {
+      const repository = repositoryStub();
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+        throw new Error("GET /settings must not perform blocking outbound fetch");
+      });
+      try {
+        const pageRes = await handleSettings(
+          new Request("https://unicorn.example/settings", {
+            headers: { authorization: basic("admin-secret") },
+          }),
+          runtime(repository),
+        );
+        expect(pageRes.status).toBe(200);
+        const apiRes = await handleSettings(
+          new Request("https://unicorn.example/settings/api", {
+            headers: { authorization: basic("admin-secret") },
+          }),
+          runtime(repository),
+        );
+        expect(apiRes.status).toBe(200);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it("does not double-escape syncError or schedulerError on GET /settings", async () => {
+      const response = await handleSettings(
+        new Request("https://unicorn.example/settings?syncError=Bad+%26+%3Cxml%3E", {
+          headers: { authorization: basic("admin-secret") },
+        }),
+        runtime(),
+      );
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain("Bad &amp; &lt;xml&gt;");
+      expect(html).not.toContain("&amp;amp;");
+      expect(html).not.toContain("&amp;lt;");
+      expect(html).toContain('data-cfasync="false"');
+    });
+
+    it("serves progressive fetch polling and ?poll=1 JSON on the Moodle remote sign-in waiting page", async () => {
+      const store = new Map<string, string>();
+      const fakeDb = {
+        prepare(sql: string) {
+          return {
+            bind(...args: unknown[]) {
+              return {
+                async first<T>() {
+                  if (sql.includes("FROM settings")) {
+                    const key = String(args[0]);
+                    const val = store.get(key);
+                    return (val !== undefined ? { value_json: val } : null) as T;
+                  }
+                  return null as T;
+                },
+                async run() {
+                  if (sql.includes("INSERT INTO settings")) {
+                    store.set(String(args[0]), String(args[1]));
+                  } else if (sql.includes("DELETE FROM settings")) {
+                    store.delete(String(args[0]));
+                  }
+                  return { success: true };
+                },
+              };
+            },
+          };
+        },
+      } as unknown as D1Database;
+      const browser = {
+        open: vi.fn(async () => ({
+          sessionId: "s1",
+          targetId: "t1",
+          liveViewUrl: "https://live.example/view/s1",
+        })),
+        readMoodleCookie: vi.fn(async () => null),
+        onLoginPage: vi.fn(async () => true),
+        close: vi.fn(async () => undefined),
+      };
+      const rt = { ...runtime(), db: fakeDb, browser };
+      const csrf = await computeCsrfToken("admin-secret");
+      const started = await handleSettings(
+        new Request("https://unicorn.example/settings/sources/moodle/sign-in", {
+          method: "POST",
+          headers: {
+            authorization: basic("admin-secret"),
+            origin: "https://unicorn.example",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ csrf, baseUrl: "https://moodle.example.edu" }),
+        }),
+        rt,
+      );
+      expect(started.status).toBe(303);
+
+      const waitRes = await handleSettings(
+        new Request("https://unicorn.example/settings/sources/moodle/sign-in", {
+          headers: { authorization: basic("admin-secret") },
+        }),
+        rt,
+      );
+      expect(waitRes.status).toBe(200);
+      expect(waitRes.headers.get("refresh")).toBeNull();
+      expect(waitRes.headers.get("content-security-policy")).toContain("connect-src 'self'");
+      const waitHtml = await waitRes.text();
+      expect(waitHtml).toContain('<noscript><meta http-equiv="refresh" content="4"></noscript>');
+      expect(waitHtml).toContain('data-cfasync="false"');
+
+      const pollRes = await handleSettings(
+        new Request("https://unicorn.example/settings/sources/moodle/sign-in?poll=1", {
+          headers: { authorization: basic("admin-secret") },
+        }),
+        rt,
+      );
+      expect(pollRes.status).toBe(200);
+      expect(await pollRes.json()).toMatchObject({ state: "waiting", seen: "login_page" });
+
+      // Execute the waiting page's inline script: sequential polling (no overlapping polls) and inline terminal error rendering (no reload!)
+      const scriptMatch = waitHtml.match(/<script data-cfasync="false">([\s\S]*?)<\/script>/);
+      expect(scriptMatch).not.toBeNull();
+      const pollCode = scriptMatch![1]!;
+      expect(() => new Function(pollCode)).not.toThrow();
+
+      let scheduledCb: (() => void) | null = null;
+      let timerSeq = 0;
+      const probEl = { hidden: true, textContent: "", innerHTML: "" };
+      const waitWrapEl = { hidden: false };
+      const waitTextEl = { textContent: "" };
+      const appended: Array<{ tag: string; href?: string; textContent?: string; className?: string }> = [];
+      const actionsEl = {
+        textContent: "existing",
+        appendChild(child: { tag: string; href?: string; textContent?: string; className?: string }) {
+          appended.push(child);
+        },
+      };
+      const fakeDoc = {
+        hidden: false,
+        addEventListener() {},
+        createElement(tag: string) {
+          return { tag, href: "", textContent: "", className: "" };
+        },
+        querySelector(sel: string) {
+          if (sel === "[data-signin-problem]") return probEl;
+          if (sel === ".signin-wait") return waitWrapEl;
+          if (sel === "[data-signin-wait]") return waitTextEl;
+          if (sel === ".signin-actions") return actionsEl;
+          return null;
+        },
+      };
+      let reloaded = false;
+      const fakeLoc = {
+        reload() {
+          reloaded = true;
+        },
+        assign() {},
+      };
+      let fetchCalls = 0;
+      const fakeFetch = async () => {
+        fetchCalls += 1;
+        return new Response(
+          JSON.stringify({ state: "failed", status: "error", error: "The sign-in window closed before Moodle finished. Start again." }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      };
+      const runner = new Function(
+        "window",
+        "document",
+        "location",
+        "fetch",
+        "setTimeout",
+        "clearTimeout",
+        pollCode,
+      );
+      runner(
+        { addEventListener() {} },
+        fakeDoc,
+        fakeLoc,
+        fakeFetch,
+        (cb: () => void) => {
+          scheduledCb = cb;
+          timerSeq += 1;
+          return timerSeq;
+        },
+        () => {
+          scheduledCb = null;
+        },
+      );
+      expect(scheduledCb).toBeTypeOf("function");
+      const firstTick = scheduledCb!;
+      scheduledCb = null;
+      firstTick();
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(fetchCalls).toBe(1);
+      expect(reloaded).toBe(false);
+      expect(probEl.hidden).toBe(false);
+      expect(probEl.textContent).toBe("The sign-in window closed before Moodle finished. Start again.");
+      expect(waitWrapEl.hidden).toBe(true);
+      expect(appended).toHaveLength(1);
+      expect(appended[0]!.href).toBe("/settings#source-moodle");
+      // Terminal error stops further polling
+      expect(scheduledCb).toBeNull();
+    });
+
+    it("persists Okta probe under dedicated moodle_okta_probe key so concurrent app settings saves are never clobbered", async () => {
+      const db = await createTestDb();
+      const repository = new D1SettingsRepository(db);
+      const csrf = await computeCsrfToken("admin-secret");
+
+      // 1. Start POST /settings/sources/moodle/add with a slow Okta probe fetch
+      let releaseProbe!: () => void;
+      let markStarted!: () => void;
+      const startedPromise = new Promise<void>((r) => {
+        markStarted = r;
+      });
+      const slowOktaFetch = vi.fn(async () => {
+        markStarted();
+        await new Promise<void>((r) => {
+          releaseProbe = r;
+        });
+        return new Response(null, { status: 303, headers: { location: "https://school.okta.com/app/moodle/sso/saml" } });
+      });
+
+      const rt: SettingsRuntime = {
+        ...runtime(),
+        repository,
+        db,
+        fetch: slowOktaFetch as unknown as typeof fetch,
+      };
+
+      const addPromise = handleSettings(
+        new Request("https://unicorn.example/settings/sources/moodle/add", {
+          method: "POST",
+          headers: {
+            authorization: basic("admin-secret"),
+            origin: "https://unicorn.example",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ csrf }),
+        }),
+        rt,
+      );
+
+      await startedPromise;
+
+      // 2. While the Okta probe is in flight, save timezone AND retention to `app` settings concurrently!
+      const tzRes = await handleSettings(
+        new Request("https://unicorn.example/settings/timezone", {
+          method: "POST",
+          headers: {
+            authorization: basic("admin-secret"),
+            origin: "https://unicorn.example",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ csrf, timezone: "America/New_York" }),
+        }),
+        rt,
+      );
+      expect(tzRes.status).toBe(303);
+
+      // 3. Finish Okta probe and await addPromise
+      releaseProbe();
+      const addRes = await addPromise;
+      expect(addRes.status).toBe(303);
+
+      // Timezone MUST still be America/New_York (never reverted!) and moodle_okta_probe holds the probe result
+      const afterApp = await repository.get();
+      expect(afterApp.timezone).toBe("America/New_York");
+      expect(afterApp.addedSources).toContain("moodle");
+      const probeRow = await db
+        .prepare("SELECT value_json FROM settings WHERE key = ?")
+        .bind(MOODLE_OKTA_PROBE_KEY)
+        .first<{ value_json: string }>();
+      expect(probeRow).not.toBeNull();
+      expect(JSON.parse(probeRow!.value_json)).toMatchObject({
+        baseUrl: "https://moodle.example.edu",
+        usesOkta: true,
+      });
+
+      // 4. Background waitUntil refresh also writes ONLY to moodle_okta_probe and never clobbers `app`
+      await db.prepare("DELETE FROM settings WHERE key = ?").bind(MOODLE_OKTA_PROBE_KEY).run();
+      const bgTasks: Promise<unknown>[] = [];
+      let releaseBg!: () => void;
+      let markBgStarted!: () => void;
+      const bgStarted = new Promise<void>((r) => {
+        markBgStarted = r;
+      });
+      const bgFetch = vi.fn(async () => {
+        markBgStarted();
+        await new Promise<void>((r) => {
+          releaseBg = r;
+        });
+        return new Response(null, { status: 303, headers: { location: "https://school.okta.com/app/moodle/sso/saml" } });
+      });
+      const bgRt: SettingsRuntime = {
+        ...rt,
+        fetch: bgFetch as unknown as typeof fetch,
+        waitUntil: (p) => bgTasks.push(p),
+      };
+      const pageRes = await handleSettings(
+        new Request("https://unicorn.example/settings", { headers: { authorization: basic("admin-secret") } }),
+        bgRt,
+      );
+      expect(pageRes.status).toBe(200);
+      await bgStarted;
+
+      // Save another timezone change while background Okta refresh is running
+      await handleSettings(
+        new Request("https://unicorn.example/settings/timezone", {
+          method: "POST",
+          headers: {
+            authorization: basic("admin-secret"),
+            origin: "https://unicorn.example",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({ csrf, timezone: "Europe/London" }),
+        }),
+        bgRt,
+      );
+      releaseBg();
+      await Promise.all(bgTasks);
+
+      expect((await repository.get()).timezone).toBe("Europe/London");
+      const refreshedRow = await db
+        .prepare("SELECT value_json FROM settings WHERE key = ?")
+        .bind(MOODLE_OKTA_PROBE_KEY)
+        .first<{ value_json: string }>();
+      expect(JSON.parse(refreshedRow!.value_json)).toMatchObject({ usesOkta: true });
+
+      // 5. Backward compatibility: legacy `app.moodleOkta` still works when `moodle_okta_probe` is absent
+      await db.prepare("DELETE FROM settings WHERE key = ?").bind(MOODLE_OKTA_PROBE_KEY).run();
+      await repository.save({
+        ...(await repository.get()),
+        moodleOkta: { baseUrl: "https://moodle.example.edu", okta: true, checkedAt: new Date().toISOString() },
+      });
+      const legacyHtml = await (
+        await handleSettings(
+          new Request("https://unicorn.example/settings", { headers: { authorization: basic("admin-secret") } }),
+          { ...rt, fetch: undefined },
+        )
+      ).text();
+      expect(legacyHtml).toContain("Your school signs in through Okta");
+    });
+  });
 });
 
 function runtime(repository = repositoryStub(), credentials = credentialStoreStub()): SettingsRuntime {
   return {
     adminToken: "admin-secret",
     repository,
-    sourceEnv: { MOODLE_BASE_URL: "https://learning.monash.edu" },
+    sourceEnv: { MOODLE_BASE_URL: "https://moodle.example.edu" },
     credentials,
     lastCycle: { at: null, byPlugin: {} },
     itemCounts: {},

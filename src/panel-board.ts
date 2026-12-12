@@ -167,7 +167,7 @@ export function renderBoard(slots: BoardSlot[], content: Partial<Record<WidgetId
 
 export const BOARD_STYLE = "";
 
-export const BOARD_SCRIPT = `<script>
+export const BOARD_SCRIPT = `<script data-cfasync="false">
 (function () {
   function initBoard() {
     var board = document.querySelector("[data-board]");

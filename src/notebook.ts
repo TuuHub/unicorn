@@ -256,19 +256,16 @@ export class D1Notebook {
   }
 
   /**
-   * The Notes widget used to keep one scratchpad in `settings` ("overview_widgets".notes). The
-   * first read of the notebook turns that text into its first note, once.
+   * The Notes widget used to keep one scratchpad in `settings` ("overview_widgets".notes), and
+   * told the student only they saw it. It stays private until the student moves it here
+   * themselves (`share-private` on the panel); this is that move. Its date is kept.
    */
-  async adoptScratchpad(text: string, updatedAt: string | null): Promise<Note | null> {
-    if (!text.trim()) return null;
-    const any = await this.db.prepare("SELECT 1 AS one FROM notebook LIMIT 1").first();
-    if (any) return null;
+  async importScratchpad(text: string, updatedAt: string | null): Promise<Note> {
+    if (!text.trim()) throw new NotebookError("The private note is empty.");
     const note = await this.create({ body: text });
-    if (updatedAt) {
-      await this.db.prepare("UPDATE notebook SET created_at = ?, updated_at = ? WHERE id = ?").bind(updatedAt, updatedAt, note.id).run();
-      return { ...note, createdAt: updatedAt, updatedAt };
-    }
-    return note;
+    if (!updatedAt) return note;
+    await this.db.prepare("UPDATE notebook SET created_at = ?, updated_at = ? WHERE id = ?").bind(updatedAt, updatedAt, note.id).run();
+    return { ...note, createdAt: updatedAt, updatedAt };
   }
 
   private async require(id: string): Promise<Note> {
@@ -322,29 +319,41 @@ export function agentNoteMessage(event: AgentNoteEvent): { key: string; title: s
 
 // --- the panel ---------------------------------------------------------------------------------
 
-/** What the panel gets: the live notes, pinned on top and newest next, then the latest archived ones. */
-export async function loadNotebookForPanel(db: D1Database, scratchpad: { text: string; updatedAt: string | null; clear(): Promise<void> }, now: () => Date = () => new Date()) {
+/** The old scratchpad, where it still lives: private to the student, never read by an agent. */
+export interface PrivateScratchpad {
+  text: string;
+  updatedAt: string | null;
+  clear(): Promise<void>;
+}
+
+/**
+ * What the panel gets: the live notes, pinned on top and newest next, then the latest archived
+ * ones, and the old private scratchpad when there is one. The scratchpad is never moved into the
+ * notebook by itself: the widget promised "only you see these", and every connected agent reads
+ * the notebook.
+ */
+export async function loadNotebookForPanel(db: D1Database, scratchpad: Pick<PrivateScratchpad, "text" | "updatedAt">, now: () => Date = () => new Date()) {
   const book = new D1Notebook(db, now);
-  try {
-    if (scratchpad.text.trim() && (await book.adoptScratchpad(scratchpad.text, scratchpad.updatedAt))) await scratchpad.clear();
-  } catch {
-    // The old pad stays where it was and is tried again next time.
-  }
   const [live, archived] = await Promise.all([book.list({ limit: 200 }).catch((): Note[] => []), book.list({ archived: true, limit: 50 }).catch((): Note[] => [])]);
-  return { notes: [...live, ...archived], openForAgent: live.filter((note) => note.forAgent && !note.reply).length };
+  return {
+    notes: [...live, ...archived],
+    openForAgent: live.filter((note) => note.forAgent && !note.reply).length,
+    privateNote: scratchpad.text.trim() ? { text: scratchpad.text, updatedAt: scratchpad.updatedAt } : null,
+  };
 }
 
 /**
  * POST /panel/notes. `action`: create (title, body, pinned, forAgent), update (id plus any of
  * title, body, pinned, forAgent, archived), ask-again (id), wake (id), delete (id). Answers with
- * the note.
+ * the note. share-private moves the old private scratchpad into the notebook (where agents can
+ * read it) and delete-private removes it; only the student does either, from the panel.
  *
  * With a waker (ADR-0063), a message wakes the student's agent once it is written: a note created
  * as a message (the Overview widget), "Ask again", and `wake`, which the Notes page sends when the
  * student leaves a message they wrote there. Autosaves never wake anyone, so the agent never gets a
  * half-written sentence.
  */
-export async function handleNotesPost(db: D1Database, form: FormData, now: Date, waker?: Waker): Promise<Response> {
+export async function handleNotesPost(db: D1Database, form: FormData, now: Date, waker?: Waker, scratchpad?: PrivateScratchpad): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   const book = new D1Notebook(db, () => now);
   const text = (name: string) => (form.has(name) ? String(form.get(name) ?? "") : undefined);
@@ -383,6 +392,15 @@ export async function handleNotesPost(db: D1Database, form: FormData, now: Date,
       }
       case "delete":
         return json({ ok: await book.remove(id) });
+      case "share-private": {
+        if (!scratchpad?.text.trim()) throw new NotebookError("There is no private note.");
+        const note = await book.importScratchpad(scratchpad.text, scratchpad.updatedAt);
+        await scratchpad.clear();
+        return json({ ok: true, note });
+      }
+      case "delete-private":
+        if (scratchpad) await scratchpad.clear();
+        return json({ ok: true });
       default:
         return json({ ok: false, error: "Unknown action." }, 400);
     }

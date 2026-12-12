@@ -13,7 +13,7 @@
 import type { ItemSummary, BucketGroup } from "./mcp/door-contracts";
 import { EVENT_LABELS, eventIcon, icon, sourceDot, sourceMark, sourceTile } from "./marks";
 import type { PanelRuntime } from "./panel";
-import { dayKey, empty, emptyAsk, formatIn, isHandedIn, itemLinkAttrs, itemTitleLink, PANEL_SCRIPT, PANEL_STYLE, relative, safeZone, shortAgo, SOURCE_NAMES } from "./panel-kit";
+import { dayKey, empty, emptyAsk, formatIn, isHandedIn, itemHref, itemLinkAttrs, itemTitleLink, PANEL_SCRIPT, PANEL_STYLE, relative, safeZone, shortAgo, SOURCE_NAMES } from "./panel-kit";
 import type { EdPost } from "./plugins/campus/ed-plugin";
 import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
@@ -1058,14 +1058,14 @@ export async function renderSearchJson(runtime: PanelRuntime, url: URL): Promise
       .join("");
     const html = `<section class="card"><div class="card-head row"><h2>${results.length} result${results.length === 1 ? "" : "s"}${course ? ` in ${escapeHtml(course)}` : ""}</h2></div><div class="card-body">${rows ? `<ul class="list results">${rows}</ul>` : empty("search", "No matches.")}</div></section>`;
     const items = results.slice(0, 8).map((item) => {
-      const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
+      const target = itemHref(item);
       return {
         title: item.title,
         course: item.course,
         kind: item.kind,
         source: SOURCE_NAMES[item.source] ?? item.source,
-        href: thread ? `/panel/ed/${thread[1]}` : item.url,
-        external: !thread && Boolean(item.url),
+        href: target?.href ?? null,
+        external: target?.external ?? false,
         due: item.dueAt ? relative(item.dueAt, at) : null,
       };
     });
@@ -1116,7 +1116,7 @@ export async function renderSearch(runtime: PanelRuntime, url: URL): Promise<str
     }</div>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: q ? `Unicorn — ${escapeHtml(q)}` : "Unicorn — search",
+    title: q ? `Unicorn — ${q}` : "Unicorn — search",
     active: "/panel/search",
     heading: "Search",
     subtitle: "The same full-text index your agents query with search_items.",
@@ -1172,25 +1172,29 @@ export const CAMPUS_STYLE = "";
 
 export async function renderEdThread(runtime: PanelRuntime, threadId: number): Promise<string> {
   const at = now(runtime);
-  const known = await runtime.db
-    .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
-    .bind(`thread:${threadId}`)
-    .first<{ title: string; url: string | null; course: string | null }>()
-    .catch(() => null);
-  let problem: string | null = null;
-  let view = null;
-  if (!runtime.edThread) {
-    problem = 'Ed isn\'t connected. Add an Ed token in <a href="/settings#source-ed">Settings</a> to read threads here.';
-  } else {
-    try {
-      view = await runtime.edThread(threadId);
-    } catch (error) {
-      problem =
-        error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
-          ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
-          : "Couldn't reach Ed just now. Try again in a minute.";
-    }
-  }
+  const [known, fetched] = await Promise.all([
+    runtime.db
+      .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
+      .bind(`thread:${threadId}`)
+      .first<{ title: string; url: string | null; course: string | null }>()
+      .catch(() => null),
+    runtime.edThread
+      ? runtime.edThread(threadId).then(
+          (view) => ({ view, problem: null as string | null }),
+          (error) => ({
+            view: null,
+            problem:
+              error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
+                ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
+                : "Couldn't reach Ed just now. Try again in a minute.",
+          }),
+        )
+      : Promise.resolve({
+          view: null,
+          problem: 'Ed isn\'t connected. Add an Ed token in <a href="/settings#source-ed">Settings</a> to read threads here.',
+        }),
+  ]);
+  const { view, problem } = fetched;
   const edUrl = view?.url ?? known?.url ?? null;
   const course = known?.course ? `<a class="badge course" href="/panel/units/${encodeURIComponent(known.course)}">${escapeHtml(known.course)}</a> ` : "";
   const post = (entry: EdPost, kind: "question" | "answer" | "comment"): string => {

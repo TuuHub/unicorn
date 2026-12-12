@@ -8,8 +8,9 @@ import { ArrowRight, ChevronDown } from "lucide-react";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
 import { formatIn, relativeTime } from "@/lib/date";
+import { prefetchJson } from "@/lib/query-cache";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import type { PanelBootstrap } from "@/types";
@@ -37,7 +38,7 @@ const s = stylex.create({
   itemOpen: {
     backgroundColor: colors.surface2,
   },
-  header: { margin: 0, fontSize: 13, fontWeight: 400 },
+  header: { margin: 0, fontSize: text.small, fontWeight: 400 },
   trigger: {
     display: "grid",
     gridTemplateColumns: {
@@ -87,12 +88,12 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
   name: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -103,7 +104,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     minWidth: 0,
-    fontSize: 13,
+    fontSize: text.small,
   },
   nextTitle: {
     whiteSpace: "nowrap",
@@ -112,7 +113,7 @@ const s = stylex.create({
   },
   when: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -121,7 +122,7 @@ const s = stylex.create({
   avg: {
     textAlign: "right",
     whiteSpace: "nowrap",
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -153,7 +154,7 @@ const s = stylex.create({
   sectionTitle: {
     marginTop: 0,
     marginBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -170,7 +171,7 @@ const s = stylex.create({
     alignItems: "baseline",
     justifyContent: "space-between",
     gap: 12,
-    fontSize: 13,
+    fontSize: text.small,
     minWidth: 0,
   },
   block: {
@@ -179,9 +180,9 @@ const s = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
   },
-  sub: { fontSize: 12, color: colors.muted },
-  text: { margin: 0, fontSize: 13, color: colors.fg },
-  textQuiet: { margin: 0, fontSize: 13, color: colors.muted },
+  sub: { fontSize: text.caption, color: colors.muted },
+  text: { margin: 0, fontSize: text.small, color: colors.fg },
+  textQuiet: { margin: 0, fontSize: text.small, color: colors.muted },
   num: { fontFamily: fonts.mono, fontVariantNumeric: "tabular-nums" },
   open: {
     display: "inline-flex",
@@ -190,7 +191,7 @@ const s = stylex.create({
     alignSelf: "flex-start",
     marginTop: "auto",
     paddingTop: 12,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg,
     textDecorationLine: { default: "none", ":hover": "underline" },
@@ -201,7 +202,7 @@ const s = stylex.create({
     paddingTop: 36,
     paddingBottom: 36,
     textAlign: "center",
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
   },
 });
@@ -215,7 +216,7 @@ function dueLabel(dueAt: string, nowMs: number): string {
  * One line per unit: what is due next and how marks stand. Everything else (the next few
  * deadlines, what changed, marks) opens under the row, one unit at a time.
  */
-export function UnitsList({ data, editing = false }: { data: PanelBootstrap; editing?: boolean }) {
+export const UnitsList = React.memo(function UnitsList({ data, editing = false }: { data: PanelBootstrap; editing?: boolean }) {
   const nowMs = Date.parse(data.meta.now);
   const zone = data.meta.timezone;
   const fit = useFit();
@@ -225,12 +226,57 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
   const showNext = atLeast(fit, "m");
 
   const byCourse = React.useMemo(() => {
-    const out = new Map<string, { avg: number | null; graded: number; latestGrade: (typeof data.grades)[number] | null }>();
+    const gradesByCourse = new Map<string, (typeof data.grades)[number][]>();
+    for (const g of data.grades) {
+      if (!g.course || g.percent === null) continue;
+      const list = gradesByCourse.get(g.course);
+      if (list) list.push(g);
+      else gradesByCourse.set(g.course, [g]);
+    }
+    const deadlinesByCourse = new Map<string, (typeof data.deadlines)[number][]>();
+    for (const d of data.deadlines) {
+      if (!d.course || d.handedIn || !d.dueAt) continue;
+      const list = deadlinesByCourse.get(d.course);
+      if (list) list.push(d);
+      else deadlinesByCourse.set(d.course, [d]);
+    }
+    const changesByCourse = new Map<string, (typeof data.changes)[number][]>();
+    for (const c of data.changes) {
+      if (!c.course) continue;
+      const list = changesByCourse.get(c.course);
+      if (list) {
+        if (list.length < 3) list.push(c);
+      } else {
+        changesByCourse.set(c.course, [c]);
+      }
+    }
+    const out = new Map<
+      string,
+      {
+        avg: number | null;
+        graded: number;
+        latestGrade: (typeof data.grades)[number] | null;
+        upcoming: (typeof data.deadlines)[number][];
+        changes: (typeof data.changes)[number][];
+      }
+    >();
     for (const unit of data.units) {
-      const grades = data.grades.filter((g) => g.course === unit.code && g.percent !== null);
+      const grades = gradesByCourse.get(unit.code) ?? [];
       const avg = grades.length ? Math.round(grades.reduce((sum, g) => sum + (g.percent ?? 0), 0) / grades.length) : null;
-      const latestGrade = [...grades].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? null;
-      out.set(unit.code, { avg, graded: grades.length, latestGrade });
+      let latestGrade: (typeof data.grades)[number] | null = null;
+      let latestMs = -Infinity;
+      for (const g of grades) {
+        const ms = Date.parse(g.updatedAt);
+        if (ms > latestMs) {
+          latestMs = ms;
+          latestGrade = g;
+        }
+      }
+      const upcoming = [...(deadlinesByCourse.get(unit.code) ?? [])]
+        .sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))
+        .slice(0, 4);
+      const changes = changesByCourse.get(unit.code) ?? [];
+      out.set(unit.code, { avg, graded: grades.length, latestGrade, upcoming, changes });
     }
     return out;
   }, [data]);
@@ -257,11 +303,8 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
             const stats = byCourse.get(unit.code);
             const next = unit.nextDue;
             const st = next ? dueStatus(next.dueAt, next.handedIn, nowMs) : "done";
-            const upcoming = data.deadlines
-              .filter((d) => d.course === unit.code && !d.handedIn && d.dueAt)
-              .sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))
-              .slice(0, 4);
-            const changes = data.changes.filter((c) => c.course === unit.code).slice(0, 3);
+            const upcoming = stats?.upcoming ?? [];
+            const changes = stats?.changes ?? [];
             return (
               <Accordion.Item
                 key={unit.code}
@@ -308,7 +351,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                 >
                   <div {...stylex.props(s.panelBody, showNext && s.panelWide)}>
                     <section {...stylex.props(s.section)}>
-                      <h4 {...stylex.props(s.sectionTitle)}>Coming up</h4>
+                      <h3 {...stylex.props(s.sectionTitle)}>Coming up</h3>
                       {upcoming.length === 0 ? (
                         <p {...stylex.props(s.textQuiet)}>Nothing open.</p>
                       ) : (
@@ -323,7 +366,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                       )}
                     </section>
                     <section {...stylex.props(s.section)}>
-                      <h4 {...stylex.props(s.sectionTitle)}>Latest</h4>
+                      <h3 {...stylex.props(s.sectionTitle)}>Latest</h3>
                       {changes.length === 0 ? (
                         <p {...stylex.props(s.textQuiet)}>No recent changes.</p>
                       ) : (
@@ -338,7 +381,7 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                       )}
                     </section>
                     <section {...stylex.props(s.section)}>
-                      <h4 {...stylex.props(s.sectionTitle)}>Marks</h4>
+                      <h3 {...stylex.props(s.sectionTitle)}>Marks</h3>
                       {stats && stats.graded > 0 ? (
                         <p {...stylex.props(s.text)}>
                           <span {...stylex.props(s.num)}>{stats.avg}%</span> average over <span {...stylex.props(s.num)}>{stats.graded}</span> marked
@@ -351,7 +394,12 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
                       ) : (
                         <p {...stylex.props(s.textQuiet)}>No marks released yet.</p>
                       )}
-                      <Link href={`/panel/units/?code=${encodeURIComponent(unit.code)}`} {...stylex.props(s.open)}>
+                      <Link
+                        href={`/panel/units/?code=${encodeURIComponent(unit.code)}`}
+                        onPointerEnter={() => prefetchJson(`/panel/api/unit/${encodeURIComponent(unit.code)}`)}
+                        onFocus={() => prefetchJson(`/panel/api/unit/${encodeURIComponent(unit.code)}`)}
+                        {...stylex.props(s.open)}
+                      >
                         Open {unit.code}
                         <ArrowRight size={13} />
                       </Link>
@@ -366,4 +414,4 @@ export function UnitsList({ data, editing = false }: { data: PanelBootstrap; edi
       </div>
     </div>
   );
-}
+});

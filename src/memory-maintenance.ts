@@ -25,13 +25,8 @@ function isoWeekKey(now: Date): string {
   return `${truncated.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
-export async function checkMemoryMaintenance(
-  memory: MemoryItemStore,
-  briefs: BriefStore,
-  now: Date = new Date(),
-): Promise<MaintenanceOutcome | null> {
-  if (typeof memory.health !== "function") return null;
-  const health = await memory.health(now);
+/** Why memory needs a tidy-up, one line each; empty when it doesn't. Also a dream signal. */
+export function maintenanceReasons(health: MemoryHealth): string[] {
   const reasons: string[] = [];
   if (health.staleCount > 0) {
     reasons.push(`${health.staleCount} entr${health.staleCount === 1 ? "y is" : "ies are"} MAY BE STALE (linked source changed)`);
@@ -43,8 +38,19 @@ export async function checkMemoryMaintenance(
     reasons.push(`NOTES has reached ${health.byStore.notes} entries (threshold ${CONSOLIDATE_NOTES_THRESHOLD})`);
   }
   if (health.unusedOldCount >= 5) {
-    reasons.push(`${health.unusedOldCount} low-importance notes have not been used in over 30 days`);
+    reasons.push(`${health.unusedOldCount} unpinned notes have not been used in over 30 days`);
   }
+  return reasons;
+}
+
+export async function checkMemoryMaintenance(
+  memory: MemoryItemStore,
+  briefs: BriefStore,
+  now: Date = new Date(),
+): Promise<MaintenanceOutcome | null> {
+  if (typeof memory.health !== "function") return null;
+  const health = await memory.health(now);
+  const reasons = maintenanceReasons(health);
   if (reasons.length === 0) {
     return { status: "skipped", reasons: [], health };
   }

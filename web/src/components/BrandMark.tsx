@@ -1,10 +1,8 @@
 "use client";
 
-import React, { useId } from "react";
+import React from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Clock, KeyRound } from "lucide-react";
-import { CLIENT_LOGOS } from "@/lib/client-logos";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   dot: {
@@ -14,27 +12,15 @@ const s = stylex.create({
     borderRadius: 999,
     flexShrink: 0,
   },
-  clientTile: {
-    display: "inline-grid",
-    placeItems: "center",
-    borderRadius: 6,
-    backgroundColor: colors.surface,
-    boxShadow: colors.shadowCard,
+  badge: {
+    display: "block",
     flexShrink: 0,
     color: colors.fg,
+    lineHeight: 0,
   },
-  tileSm: { width: 22, height: 22, borderRadius: 6 },
-  tileMd: { width: 28, height: 28, borderRadius: 7 },
-  monogram: {
-    fontSize: 11,
-    fontWeight: 600,
-    lineHeight: 1,
-    color: colors.muted,
-  },
-  monogramMd: { fontSize: 13 },
   wordmark: {
     fontWeight: 600,
-    fontSize: 14,
+    fontSize: text.body,
     lineHeight: 1,
     letterSpacing: "-0.025em",
     color: colors.fg,
@@ -51,28 +37,17 @@ export function UnicornHorn({ size = 16 }: { size?: number }) {
   );
 }
 
-/** Official Unicorn app icon — exact copy of unicorn-landing-page/src/app/icon.svg. */
-export function BrandBadge({ size = 20 }: { size?: number }) {
-  const gradId = useId().replace(/:/g, "");
+/**
+ * The Unicorn mark beside the wordmark: the same line horn as the favicon, in ink. Pass `xstyle`
+ * to shift it so its foot sits on the wordmark's baseline.
+ */
+export const BrandBadge = React.memo(function BrandBadge({ size = 18, xstyle }: { size?: number; xstyle?: stylex.StyleXStyles }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width={size} height={size} style={{ flexShrink: 0, display: "block" }} aria-hidden="true">
-      <defs>
-        <linearGradient id={`uh-${gradId}`} x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0" stopColor="#ff5c4f" />
-          <stop offset="0.3" stopColor="#ffa833" />
-          <stop offset="0.55" stopColor="#5cdb78" />
-          <stop offset="0.8" stopColor="#4a9eff" />
-          <stop offset="1" stopColor="#a875ff" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="#030304" />
-      <g fill="none" stroke={`url(#uh-${gradId})`} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 4.5 22.5 25a6.5 2.4 0 0 1-13 0Z" />
-        <path d="M11.7 18.2q4.3 2.3 8.8-.7M13.7 11.7q2.6 1.4 5.1-.5" />
-      </g>
-    </svg>
+    <span {...stylex.props(s.badge, xstyle)} aria-hidden="true">
+      <UnicornHorn size={size} />
+    </span>
   );
-}
+});
 
 export function Wordmark() {
   return <span {...stylex.props(s.wordmark)}>Unicorn</span>;
@@ -80,46 +55,4 @@ export function Wordmark() {
 
 export function SourceDot({ hue, size = 6 }: { hue: string; size?: number }) {
   return <span {...stylex.props(s.dot)} style={{ backgroundColor: hue, width: size, height: size }} aria-hidden="true" />;
-}
-
-/**
- * The app that wrote or called, as its own logo in a quiet tile. Logos come from LobeHub Icons
- * (lib/client-logos.ts), which covers the Chinese models (DeepSeek, Qwen, Kimi, GLM, Doubao,
- * MiniMax, Hunyuan, ERNIE) as well as Claude, ChatGPT and Gemini. Anything unknown gets the first
- * letter of its name, never a generic robot.
- */
-export function ClientBadge({ actorId, name, size = "sm" }: { actorId: string; name?: string | null; size?: "sm" | "md" }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const iconSize = size === "sm" ? 13 : 16;
-  const logo = CLIENT_LOGOS[actorId];
-  let inner: React.ReactNode;
-  if (logo) {
-    inner = (
-      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="currentColor" style={{ display: "block" }} dangerouslySetInnerHTML={{ __html: logo.replaceAll("__ID__", uid) }} />
-    );
-  } else if (actorId === "unicorn") {
-    inner = <UnicornHorn size={iconSize} />;
-  } else if (actorId === "scheduler") {
-    inner = <Clock size={iconSize - 1} strokeWidth={1.75} />;
-  } else if (actorId === "token") {
-    inner = <KeyRound size={iconSize - 1} strokeWidth={1.75} />;
-  } else {
-    const letter = (Array.from((name ?? actorId).trim())[0] ?? "?").toUpperCase();
-    inner = <span {...stylex.props(s.monogram, size === "md" && s.monogramMd)}>{letter}</span>;
-  }
-  return (
-    <span {...stylex.props(s.clientTile, size === "sm" ? s.tileSm : s.tileMd)} aria-hidden="true">
-      {inner}
-    </span>
-  );
-}
-
-/** A client's logo alone, at text size ("Ask in Claude"). */
-export function ClientLogo({ actorId, size = 13 }: { actorId: string; size?: number }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const logo = CLIENT_LOGOS[actorId];
-  if (!logo) return null;
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ display: "block", flexShrink: 0 }} dangerouslySetInnerHTML={{ __html: logo.replaceAll("__ID__", uid) }} />
-  );
 }

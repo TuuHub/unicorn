@@ -54,14 +54,15 @@ export async function seedMemoryWorld(options: {
             id: existing.id,
             content: existing.content,
             course: existing.course,
-            importance: existing.importance,
+            pinned: existing.pinned,
             expiresAt: existing.expiresAt,
             evidence: existing.evidence,
           })),
           {
             content: entry.content,
             course: entry.migratedFromV2 ? null : entry.course,
-            importance: entry.importance,
+            // Legacy agent rating, mapped the way migration 0025 maps stored rows.
+            pinned: entry.importance === 5,
             expiresAt: entry.expiresAt,
             evidence: entry.evidence,
           },

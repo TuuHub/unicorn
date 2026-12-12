@@ -5,9 +5,9 @@ import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedGrade } from "@/types";
 
 const s = stylex.create({
@@ -37,7 +37,7 @@ const s = stylex.create({
   },
   feedback: {
     marginTop: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -53,14 +53,16 @@ const s = stylex.create({
 });
 
 export default function GradesPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
 
   const grouped = useMemo(() => {
     if (!data) return [];
     const map = new Map<string, SerializedGrade[]>();
     for (const g of data.grades) {
       const code = g.course ?? "Other";
-      map.set(code, [...(map.get(code) ?? []), g]);
+      const list = map.get(code);
+      if (list) list.push(g);
+      else map.set(code, [g]);
     }
     return [...map.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
@@ -117,7 +119,11 @@ export default function GradesPage() {
                 {list.map((row, idx) => (
                   <div key={row.itemId} {...stylex.props(s.row, idx === 0 && s.rowFirst, !row.grade && s.unmarked)}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      {row.url ? (
+                      {row.href ? (
+                        <Link href={row.href} {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
+                          {row.title}
+                        </Link>
+                      ) : row.url ? (
                         <a href={row.url} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
                           {row.title}
                         </a>

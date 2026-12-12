@@ -89,7 +89,7 @@ describe("Linear-grade panel UX & APIs", () => {
     expect(frag.mainClass).toContain("main");
     expect(frag.innerHtml).not.toContain("<style>");
     expect(frag.innerHtml).not.toContain("<aside");
-    expect(frag.innerHtml).not.toContain("<script data-shell>");
+    expect(frag.innerHtml).not.toContain("data-shell>");
     expect(frag.innerHtml).not.toContain('type="speculationrules"');
     expect(frag.innerHtml.length).toBeLessThan(fullHtml.length);
 

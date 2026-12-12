@@ -48,10 +48,10 @@ describe("D1MemoryStore: the whole-note view", () => {
 describe("D1MemoryStore: entries", () => {
   it("adds, edits and soft-deletes by id, with a history row for each step", async () => {
     const { memory } = await store();
-    const { items } = await memory.commit("notes", [{ content: "Waiting on tutor re FIT3175 A2 extension", importance: 4 }], agent);
+    const { items } = await memory.commit("notes", [{ content: "Waiting on tutor re FIT3175 A2 extension" }], agent);
     const id = items[0]!.id;
     expect(id).toMatch(/^m_[0-9a-f]{8}$/);
-    expect(items[0]).toMatchObject({ course: "FIT3175", importance: 4, author: "agent", actor: "Claude" });
+    expect(items[0]).toMatchObject({ course: "FIT3175", pinned: false, author: "agent", actor: "Claude" });
 
     await memory.commit("notes", [{ id, content: "FIT3175 A2 extension granted to 14 Nov", expiresAt: "2026-11-14" }], agent);
     await memory.commit("notes", [], { writer: { author: "user", via: "panel", reason: "done" } });
@@ -100,13 +100,13 @@ describe("D1MemoryStore: entries", () => {
 });
 
 describe("D1MemoryStore.search", () => {
-  it("ranks by relevance + recency + importance and refreshes recency when used", async () => {
+  it("ranks by relevance + recency + use (a pin counts in full) and refreshes recency when used", async () => {
     let now = NOW;
     const { memory } = await store(() => now);
     await memory.commit(
       "notes",
       [
-        { content: "FIT2004 exam is closed book", importance: 5 },
+        { content: "FIT2004 exam is closed book", pinned: true },
         { content: "FIT2004 tutor is Sam, Thursday 2pm" },
         { content: "Studies with Alex on Tuesdays" },
       ],
@@ -117,7 +117,8 @@ describe("D1MemoryStore.search", () => {
     expect(results.map((result) => result.item.content)).toEqual(["FIT2004 exam is closed book", "FIT2004 tutor is Sam, Thursday 2pm"]);
     expect(results[0]!.relevance).toBe(1);
     expect(results[0]!.recency).toBeCloseTo(0.226, 2);
-    expect(results[0]!.importance).toBe(1);
+    expect(results[0]!.use).toBe(1);
+    expect(results[1]!.use).toBe(0);
 
     await memory.touch([results[1]!.item.id]);
     const again = await memory.search("FIT2004");

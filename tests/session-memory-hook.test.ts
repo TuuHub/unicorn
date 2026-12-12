@@ -4,11 +4,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-// Runs claude-plugin/hooks/session-memory.mjs the way Claude Code runs a SessionStart hook, with a
+// Runs plugin/hooks/session-memory.mjs the way Claude Code runs a SessionStart hook, with a
 // fake door on node:http.
 
 const execFileAsync = promisify(execFile);
-const SCRIPT = path.resolve(__dirname, "../claude-plugin/hooks/session-memory.mjs");
+const SCRIPT = path.resolve(__dirname, "../plugin/hooks/session-memory.mjs");
 
 async function withServer(handler: (req: IncomingMessage, res: ServerResponse) => void, run: (baseUrl: string) => Promise<void>): Promise<void> {
   const server = createServer(handler);

@@ -82,6 +82,9 @@ export interface OAuthProviderExtras<Env> {
   // CIMD needs workerd's global_fetch_strictly_public SSRF guard (ADR-0043); Node has no equivalent,
   // so the hosted server turns it off and clients register through DCR instead.
   clientIdMetadataDocuments?: boolean;
+  // Optional TTL in seconds for dynamically registered clients (e.g. demo copy lifetime, so
+  // temporary connector registrations expire cleanly from KV instead of accumulating forever).
+  clientRegistrationTTL?: number;
 }
 
 // The single-user identity every grant is issued to: unicorn has one operator, authenticated by
@@ -157,6 +160,7 @@ export function createOAuthProvider<Env extends OAuthServerEnv>(
     scopesSupported: [OAUTH_SCOPE],
     accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
     refreshTokenTTL: REFRESH_TOKEN_TTL_SECONDS,
+    ...(extras.clientRegistrationTTL !== undefined ? { clientRegistrationTTL: extras.clientRegistrationTTL } : {}),
     // Client ID Metadata Documents (MCP 2025-11-25 authorization): a client may use an https URL
     // as its client_id instead of registering. Needs the `global_fetch_strictly_public`
     // compatibility flag (wrangler.jsonc) so the metadata fetch can never reach a private address.
@@ -227,11 +231,11 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
           <li class="consent-row">${icon("memory")}<div><span class="consent-label">Access requested</span><span class="consent-scope">${escapeHtml(OAUTH_SCOPE_DESCRIPTION)}</span></div></li>
           <li class="consent-row">${icon("check")}<div><span class="consent-label">Read-only on your sources</span><span class="consent-scope">Unicorn never posts, submits or replies anywhere. Every call is listed under Activity.</span></div></li>
         </ul>
-        <form method="post" action="${AUTHORIZE_PATH}">
+        <form method="post" action="${AUTHORIZE_PATH}" data-submit-guard>
           <input type="hidden" name="handle" value="${escapeHtml(handle)}">
           <div class="actions">
-            <button type="submit" name="action" value="deny" class="button secondary">Deny</button>
-            <button type="submit" name="action" value="approve">Approve</button>
+            <button type="submit" name="action" value="deny" class="button secondary" data-pending="Denying…">Deny</button>
+            <button type="submit" name="action" value="approve" data-pending="Approving…">Approve</button>
           </div>
         </form>
       </div>
@@ -312,10 +316,13 @@ export async function handleAuthorize(request: Request, helpers: OAuthHelpers, u
         400,
       );
     }
-    const client = await helpers.lookupClient(authRequest.clientId);
+    const [client, { handle, headers }] = await Promise.all([
+      helpers.lookupClient(authRequest.clientId),
+      helpers.beginConsent(authRequest),
+    ]);
     const consent = describeConsent(client, authRequest);
-    const { handle, headers } = await helpers.beginConsent(authRequest);
-    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle)), headers);
+    // Allow cross-origin 302 redirects from POST /authorize back to the OAuth client's callback URL.
+    return withExtraHeaders(htmlResponse(renderConsentPage(consent, handle), 200, { externalFormAction: true }), headers);
   }
 
   if (request.method === "POST") {

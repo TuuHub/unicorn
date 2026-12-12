@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
@@ -10,9 +10,9 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { describeChange } from "@/lib/changes";
 import { dayKey, formatIn, internalHref } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedChange } from "@/types";
 
 const s = stylex.create({
@@ -45,7 +45,7 @@ const s = stylex.create({
     marginTop: 24,
     marginBottom: 2,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -85,7 +85,7 @@ const s = stylex.create({
   what: {
     width: 132,
     flexShrink: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -94,13 +94,13 @@ const s = stylex.create({
     display: { default: "block", "@media (max-width: 640px)": "none" },
   },
   earlier: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     whiteSpace: "nowrap",
     flexShrink: 0,
   },
   course: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: {
       default: colors.muted,
       ":hover": colors.fg,
@@ -109,7 +109,7 @@ const s = stylex.create({
     flexShrink: 0,
   },
   time: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -128,13 +128,37 @@ const TYPE_MAP: Record<Exclude<FilterType, "">, string[]> = {
 
 function ChangesContent() {
   const params = useSearchParams();
-  const { data } = usePanel();
-  const [typeFilter, setTypeFilter] = useState<FilterType>(() => {
+  const { data } = usePanelData();
+  const [typeFilter, setTypeFilterState] = useState<FilterType>(() => {
     const t = params.get("type");
     return t === "deadlines" || t === "grades" || t === "notices" || t === "new" ? t : "";
   });
-  const [course, setCourse] = useState<string>(() => params.get("course") ?? "");
+  const [course, setCourseState] = useState<string>(() => params.get("course") ?? "");
   const [text, setText] = useState("");
+
+  const syncUrl = useCallback((nextType: FilterType, nextCourse: string) => {
+    const q = new URLSearchParams();
+    if (nextType) q.set("type", nextType);
+    if (nextCourse) q.set("course", nextCourse);
+    const qs = q.toString();
+    window.history.replaceState(null, "", qs ? `/panel/changes/?${qs}` : "/panel/changes/");
+  }, []);
+
+  const setTypeFilter = useCallback(
+    (next: FilterType) => {
+      setTypeFilterState(next);
+      syncUrl(next, course);
+    },
+    [course, syncUrl],
+  );
+
+  const setCourse = useCallback(
+    (next: string) => {
+      setCourseState(next);
+      syncUrl(typeFilter, next);
+    },
+    [syncUrl, typeFilter],
+  );
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -147,29 +171,35 @@ function ChangesContent() {
     });
   }, [course, data, text, typeFilter]);
 
-  if (!data) return null;
-  const zone = data.meta.timezone;
-  const todayDk = dayKey(data.meta.now, zone);
-  const yesterdayDk = dayKey(new Date(Date.parse(data.meta.now) - 86_400_000).toISOString(), zone);
+  const zone = data?.meta.timezone ?? "Australia/Melbourne";
 
   // One row per item: a thread that was posted and then answered shows once, at its latest change.
-  const seen = new Map<string, number>();
-  const folded: SerializedChange[] = [];
-  for (const ch of [...filtered].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
-    const key = `${ch.source}:${ch.itemId}`;
-    if (seen.has(key)) {
-      seen.set(key, (seen.get(key) ?? 0) + 1);
-      continue;
+  const { seen, dayGroups } = useMemo(() => {
+    const seenMap = new Map<string, number>();
+    const folded: SerializedChange[] = [];
+    for (const ch of [...filtered].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+      const key = `${ch.source}:${ch.itemId}`;
+      const prev = seenMap.get(key);
+      if (prev !== undefined) {
+        seenMap.set(key, prev + 1);
+        continue;
+      }
+      seenMap.set(key, 0);
+      folded.push(ch);
     }
-    seen.set(key, 0);
-    folded.push(ch);
-  }
-  const byDay = new Map<string, SerializedChange[]>();
-  for (const ch of folded) {
-    const dk = dayKey(ch.createdAt, zone);
-    byDay.set(dk, [...(byDay.get(dk) ?? []), ch]);
-  }
-  const dayGroups = [...byDay.entries()];
+    const byDay = new Map<string, SerializedChange[]>();
+    for (const ch of folded) {
+      const dk = dayKey(ch.createdAt, zone);
+      const list = byDay.get(dk);
+      if (list) list.push(ch);
+      else byDay.set(dk, [ch]);
+    }
+    return { seen: seenMap, dayGroups: [...byDay.entries()] };
+  }, [filtered, zone]);
+
+  if (!data) return null;
+  const todayDk = dayKey(data.meta.now, zone);
+  const yesterdayDk = dayKey(new Date(Date.parse(data.meta.now) - 86_400_000).toISOString(), zone);
 
   return (
     <PageFrame title="Changes" subtitle="New posts, moved deadlines and grades from your units." wide={false}>
@@ -230,7 +260,7 @@ function ChangesContent() {
                     : formatIn(items[0].createdAt, zone, { weekday: "long", day: "numeric", month: "short" });
               return (
                 <div key={dk}>
-                  <h3 {...stylex.props(s.dayHeading, gi === 0 && s.dayHeadingFirst)}>{heading}</h3>
+                  <h2 {...stylex.props(s.dayHeading, gi === 0 && s.dayHeadingFirst)}>{heading}</h2>
                   {items.map((ch, idx) => {
                     const href = internalHref(ch.href);
                     const note = describeChange(ch, zone);
@@ -245,8 +275,9 @@ function ChangesContent() {
                     ) : (
                       <span {...stylex.props(s.title)}>{ch.title}</span>
                     );
+                    const rowProps = stylex.props(s.row, idx === 0 && s.rowFirst);
                     return (
-                      <div key={ch.seq} {...stylex.props(s.row, idx === 0 && s.rowFirst)}>
+                      <div key={ch.seq} {...rowProps} className={`${rowProps.className ?? ""} unicorn-cv-row`}>
                         <EventGlyph type={ch.type} size={14} />
                         <span {...stylex.props(s.what)}>{note ?? "Updated"}</span>
                         <div {...stylex.props(s.body)}>

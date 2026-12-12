@@ -12,10 +12,13 @@
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
 import { AgentHooks, createWaker, handleAgentHooksPost } from "./agent-hooks";
+import { handleDreamsPost } from "./dreams";
+import { D1MemoryStore } from "./memory";
 import { handleNotesPost } from "./notebook";
 import { applyDeadlineMarks, handleDeadlineMarkPost, loadDeadlineMarks } from "./deadline-marks";
 import { handleCandidatePost, loadDeadlineRules } from "./memory-candidates";
 import type { GradeScaleId } from "./grade-scale";
+import type { AskClient } from "./settings";
 import { loadGrades, renderGrades, renderGradesWidget, type GradeRow } from "./panel-grades";
 import type { GrantSummary } from "@cloudflare/workers-oauth-provider";
 import type { ActivityEntry, ActivityKind, ActivityLog } from "./activity";
@@ -33,6 +36,7 @@ import {
   copyRow,
   emptyAsk,
   isHandedIn,
+  itemHref,
   itemTitleLink,
   dayKey,
   empty,
@@ -72,11 +76,11 @@ import {
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
 import { handleImportApi, handleImportDecide, handleImportPost, handleInstructionsApi, handleInstructionsPost, handleStaffImport } from "./panel-import";
-import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi } from "./panel-api";
+import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelItemApi, handlePanelMemoryHistoryApi, handlePanelUnitApi, matchPanelUnitApiCode } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
-import { handleWidgetsPost, resolveTerm } from "./panel-widgets";
+import { handleWidgetsPost, loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
 import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
@@ -87,6 +91,10 @@ export interface PanelRuntime {
   db: D1Database;
   // The public demo deployment (UNICORN_DEMO): seeded data, no setup checklist.
   demo?: boolean;
+  // ISO timestamp when this visitor's ephemeral demo copy expires (hosted demo mode only).
+  demoExpiresAt?: string | null;
+  // Non-secret public display handle for the demo session (never a cookie or auth token).
+  demoSessionId?: string | null;
   adminToken: string; // CSRF key, as on /settings
   memory: MemoryStore;
   activity: ActivityLog;
@@ -94,6 +102,8 @@ export interface PanelRuntime {
   repo: DoorRepository;
   timezone: string;
   gradeScale: GradeScaleId;
+  /** The chat app panel prompts open in; null asks each time. */
+  askClient?: AskClient | null;
   lastCycle: LastCycleInfo;
   itemCounts: Record<string, number>;
   configuredSources: number;
@@ -112,6 +122,10 @@ export interface PanelRuntime {
   preloadedBoard?: import("./panel-board").BoardSlot[];
   // Schedules non-critical background writes (e.g. activity audit rows) off the hot HTTP response path.
   waitUntil?: (promise: Promise<unknown>) => void;
+  // Epoch snapshot captured before building this runtime so bootstrap/unit caches never
+  // store stale runtime fields under a newer epoch.
+  startBootstrapEpoch?: string;
+  startDataEpoch?: number;
   now?: () => Date;
 }
 
@@ -168,12 +182,32 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     if (path === "/panel/notes") {
       const now = runtime.now ?? (() => new Date());
       const waker = runtime.demo ? undefined : createWaker({ db: runtime.db, adminToken: runtime.adminToken, now, mcpUrl: runtime.doorUrl, panelUrl: url.origin, background: runtime.waitUntil });
-      return handleNotesPost(runtime.db, form, now(), waker);
+      const pad = await loadWidgetState(runtime.db);
+      const scratchpad = {
+        text: pad.notes,
+        updatedAt: pad.notesUpdatedAt,
+        // Re-read before writing, so a term or option saved meanwhile is kept.
+        clear: async () => saveWidgetState(runtime.db, { ...(await loadWidgetState(runtime.db)), notes: "", notesUpdatedAt: null }, now()),
+      };
+      return handleNotesPost(runtime.db, form, now(), waker, scratchpad);
     }
     if (path === "/panel/agent-hooks") {
       // The public demo never calls out to an address a visitor typed.
       if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
       return handleAgentHooksPost(new AgentHooks(runtime.db, runtime.adminToken, runtime.now), form, { mcpUrl: runtime.doorUrl, panelUrl: url.origin });
+    }
+    if (path === "/panel/dreams") {
+      // The demo never calls out, and has no agent to wake.
+      if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
+      const now = runtime.now ? runtime.now() : new Date();
+      return handleDreamsPost(form, {
+        db: runtime.db,
+        adminToken: runtime.adminToken,
+        now,
+        timeZone: safeZone(runtime.timezone),
+        origin: url.origin,
+        health: async () => new D1MemoryStore(runtime.db, () => now).health(now),
+      });
     }
     if (path === "/panel/timetable") {
       return handleTimetablePost(runtime.db, form, runtime.now ? runtime.now() : new Date(), safeZone(runtime.timezone));
@@ -186,9 +220,8 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (request.method !== "GET") {
     return new Response("Method not allowed.", { status: 405, headers: { allow: "GET, POST" } });
   }
-  const sessionScope = await computeSessionScope(runtime.adminToken);
   if (path === "/panel/api/bootstrap") {
-    return handlePanelBootstrap(runtime, url);
+    return handlePanelBootstrap(runtime, url, request);
   }
   if (path === "/panel/api/connect") {
     return handlePanelConnectApi(runtime, url);
@@ -200,22 +233,26 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (path === "/panel/api/memory-history") {
     return handlePanelMemoryHistoryApi(runtime, url.searchParams.get("entry") ?? "");
   }
-  const unitApiMatch = path.match(/^\/panel\/api\/unit\/([A-Za-z0-9._-]{2,24})$/);
-  if (unitApiMatch) {
-    return handlePanelUnitApi(runtime, decodeURIComponent(unitApiMatch[1]));
+  const unitApiCode = matchPanelUnitApiCode(path);
+  if (unitApiCode) {
+    return handlePanelUnitApi(runtime, unitApiCode, request);
   }
   const edApiMatch = path.match(/^\/panel\/api\/ed\/(\d{1,12})$/);
   if (edApiMatch) {
     return handlePanelEdApi(runtime, Number(edApiMatch[1]));
   }
-  if (path === "/panel/api/preload") {
-    return renderPreloadBundle(runtime, url, sessionScope);
+  if (path === "/panel/api/item") {
+    return handlePanelItemApi(runtime, url.searchParams.get("key") ?? "");
   }
   if (path === "/panel/api/search") {
     return renderSearchJson(runtime, url);
   }
   if (path === "/panel/api/memory-search") {
     return renderMemorySearchJson(runtime, url);
+  }
+  const sessionScope = await computeSessionScope(runtime.adminToken);
+  if (path === "/panel/api/preload") {
+    return renderPreloadBundle(runtime, url, sessionScope);
   }
   const respond = (html: string) => panelHtmlResponse(request, html, 200, { sessionScope });
   switch (path) {
@@ -903,8 +940,14 @@ async function renderConnect(runtime: PanelRuntime, url: URL): Promise<string> {
         <div class="card-body">${content}</div>
       </section>`;
 
+  const expiryNote =
+    runtime.demo && runtime.demoExpiresAt
+      ? `<p class="banner" role="status">This demo copy expires ${escapeHtml(formatIn(runtime.demoExpiresAt, safeZone(runtime.timezone), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} (${escapeHtml(relative(runtime.demoExpiresAt, runtime.now ? runtime.now() : new Date()))}). After that, open the demo again and reconnect.</p>`
+      : "";
+
   const body = `
     ${revoked ? `<p class="notice" role="status">App disconnected.</p>` : ""}
+    ${expiryNote}
     <section class="card address">
       <div class="card-head row">
         <div><h2>Your unicorn address</h2><p class="card-sub">Add it as a custom MCP connector. The app opens a sign-in pop-up; no token needed.</p></div>
@@ -1103,13 +1146,13 @@ async function renderPreloadBundle(runtime: PanelRuntime, url: URL, sessionScope
       .filter((item) => item.dueAt && !isHandedIn(item.state))
       .slice(0, 12)
       .map((item) => {
-        const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
+        const target = itemHref(item);
         return {
           title: item.title,
           course: item.course ?? "",
           due: relative(item.dueAt!, now),
-          href: thread ? `/panel/ed/${thread[1]}` : item.url ?? "/panel/due",
-          external: !thread && Boolean(item.url),
+          href: target?.href ?? "/panel/due",
+          external: target?.external ?? false,
         };
       }),
     briefs: unreadBriefs.slice(0, 6).map((b) => ({ title: b.title, kind: b.kind, href: "/panel/briefs" })),

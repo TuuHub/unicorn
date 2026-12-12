@@ -13,13 +13,14 @@
 
 import { z } from "zod";
 
+import { DREAM_LEVELS, DreamStore, LEVELS, weekSpend, type DreamLevel } from "./dreams";
 import { GRADE_SCALES, type GradeScaleId } from "./grade-scale";
 import type { NotificationPrefs, RemindHour } from "./notify/store";
 import { REMIND_HOURS } from "./notify/store";
 import { DEFAULT_BOARD, loadBoard, saveBoard, WIDGETS, type BoardSlot, type WidgetId, type WidgetSize } from "./panel-board";
 import { panelSections } from "./agent-settings-panel";
 import { D1ManifestStore } from "./plugins/declarative/store";
-import type { AppSettings, SettingsRepository } from "./settings";
+import { ASK_CLIENTS, type AskClient, type AppSettings, type SettingsRepository } from "./settings";
 import { SOURCE_IDS, type SourceId } from "./sources";
 
 type Values = Record<string, unknown>;
@@ -263,18 +264,20 @@ export function builtinSections(deps: BuiltinSectionDeps): SettingsSection[] {
     gmailSection(deps),
     notificationsSection(deps),
     overviewSection(deps),
+    dreamsSection(deps),
     ...panelSections({ db: deps.db, settings: deps.settings, now: deps.now ?? (() => new Date()), fetch: deps.fetch ?? ((input, init) => fetch(input, init)) }),
   ];
 }
 
 function generalSection(deps: BuiltinSectionDeps): SettingsSection {
-  const view = (s: AppSettings) => ({ timezone: s.timezone, gradeScale: s.gradeScale, syncEnabled: s.syncEnabled, retentionDays: s.retentionDays });
+  const view = (s: AppSettings) => ({ timezone: s.timezone, gradeScale: s.gradeScale, askClient: s.askClient ?? null, syncEnabled: s.syncEnabled, retentionDays: s.retentionDays });
   return {
     id: "general",
-    title: "Time zone, grades, sync and retention",
+    title: "Time zone, grades, the chat app prompts open in, sync and retention",
     fields: [
       { key: "timezone", type: "IANA time zone", about: "Decides what 'today' and 'this week' mean, and when the daily digest goes out." },
       { key: "gradeScale", type: GRADE_SCALE_IDS.join(" | "), about: "How a mark reads on Grades: a percentage plus the school's band (HD, H1, A)." },
+      { key: "askClient", type: `${ASK_CLIENTS.join(" | ")} | null`, about: "The chat app a prompt in the panel (Catch me up, Plan my week…) opens in with one click. null: the student picks each time." },
       { key: "syncEnabled", type: "boolean", about: "false pauses every scheduled sync; nothing new arrives until it is on again." },
       { key: "retentionDays", type: "integer 7–3650", about: "How long changes and read briefs are kept before they are deleted." },
     ],
@@ -286,6 +289,7 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         .refine((zone) => deps.isValidTimeZone(zone), "must be an IANA time zone, e.g. Australia/Melbourne")
         .optional(),
       gradeScale: z.enum(GRADE_SCALE_IDS).optional(),
+      askClient: z.enum(ASK_CLIENTS).nullable().optional(),
       syncEnabled: z.boolean().optional(),
       retentionDays: z.number().int().min(7).max(3650).optional(),
     }),
@@ -304,9 +308,57 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         ...settings,
         timezone: next.timezone as string,
         gradeScale: next.gradeScale as GradeScaleId,
+        askClient: (next.askClient as AskClient | null) ?? null,
         syncEnabled: next.syncEnabled as boolean,
         retentionDays: next.retentionDays as number,
       });
+    },
+  };
+}
+
+function dreamsSection(deps: BuiltinSectionDeps): SettingsSection {
+  const now = deps.now ?? (() => new Date());
+  const store = new DreamStore(deps.db, now);
+  const tokens = (n: number) => `about ${Math.round(n / 1000)}k tokens`;
+  return {
+    id: "dreams",
+    title: "Dreams: the agent working on its own while the student is away",
+    fields: [
+      {
+        key: "level",
+        type: DREAM_LEVELS.join(" | "),
+        about: `How much the student's agent may do on its own, by estimated tokens a week. ${DREAM_LEVELS.map((level) => `${level}: ${LEVELS[level].about}${LEVELS[level].weeklyTokens ? ` At most ${tokens(LEVELS[level].weeklyTokens)} a week.` : ""}`).join(" ")} unicorn wakes the agent only when there is work, through the hook on the panel's Connect page.`,
+      },
+      { key: "hour", type: "integer 0–23", about: "Local hour a night's run may start; it starts within three hours of it." },
+      { key: "weekTokens", type: "integer", about: "Estimated tokens this week's runs used.", readOnly: true },
+      { key: "weekAllowance", type: "integer", about: "The level's estimated weekly allowance.", readOnly: true },
+      { key: "lastRun", type: "object | null", about: "The last run: when, which jobs, whether the agent was woken and whether it finished.", readOnly: true },
+    ],
+    async read() {
+      const [config, state, settings] = await Promise.all([store.config(), store.state(), deps.settings.get()]);
+      const last = state.history[0] ?? null;
+      return {
+        level: config.level,
+        hour: config.hour,
+        weekTokens: weekSpend(state, now(), settings.timezone),
+        weekAllowance: LEVELS[config.level].weeklyTokens,
+        lastRun: last ? { at: last.at, jobs: last.jobs.map((job) => job.name), woke: last.ok, finished: last.ok ? await store.finished(last.id) : false, text: last.text } : null,
+      };
+    },
+    patch: z.strictObject({ level: z.enum(DREAM_LEVELS).optional(), hour: z.number().int().min(0).max(23).optional() }),
+    merge(current, patch) {
+      const next = { ...current, ...patch };
+      const warnings: string[] = [];
+      const from = LEVELS[current.level as DreamLevel];
+      const to = LEVELS[next.level as DreamLevel];
+      if (to.weeklyTokens > from.weeklyTokens) {
+        warnings.push(`The agent may use up to ${tokens(to.weeklyTokens)} a week of the student's own plan or API account, on nights unicorn finds work. It needs a hook on Connect to be woken.`);
+      }
+      return { next, warnings };
+    },
+    async write(next) {
+      const config = await store.config();
+      await store.saveConfig({ ...config, level: next.level as DreamLevel, hour: next.hour as number });
     },
   };
 }

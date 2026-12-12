@@ -7,14 +7,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * - A mouse or pen lifts after a short pull, so a click stays a click.
  * - A finger lifts after a short press, so a swipe still scrolls the page. Once lifted, the
- *   element's own non-passive `touchmove` listener stops the page from panning. iOS only honours
- *   that when the listener is on the element the touch started on, before the touch starts,
- *   which is why it is attached up front and not when the drag begins.
- * - Text selection, the iOS callout, the long-press context menu and the browser's own HTML5
- *   drag are all suppressed for the gesture; each of them cancels a pointer drag in Safari.
- * - Near the top or bottom edge of the scroller the page scrolls by itself, so a drop target
- *   off screen (stacked columns on a phone) is still reachable.
- * - Escape, a lost window focus or a `pointercancel` cancel the drag.
+ *   element's own non-passive `touchmove` listener stops the page from panning.
+ * - Pointer move callbacks are RAF-coalesced so `elementsFromPoint` never runs more than once
+ *   per frame, and auto-scroll only schedules RAF when the pointer enters the top/bottom edge.
  */
 
 export interface DragPoint {
@@ -23,7 +18,6 @@ export interface DragPoint {
 }
 
 export interface DragLift extends DragPoint {
-  /** Where the press started, to keep the grabbed point under the pointer. */
   originX: number;
   originY: number;
   pointerType: string;
@@ -31,27 +25,18 @@ export interface DragLift extends DragPoint {
 }
 
 export interface DragHandlers {
-  /** The press turned into a drag. */
   onLift: (lift: DragLift) => void;
-  /** The pointer moved, or the page scrolled under it. */
   onMove: (point: DragPoint) => void;
-  /** Released while lifted. */
   onDrop: (point: DragPoint) => void;
-  /** Escape, pointercancel or focus loss while lifted. */
   onCancel: () => void;
-  /** A touch press is being held and will lift if it stays still (true), or let go (false). */
   onArm?: (armed: boolean) => void;
 }
 
 export interface DragOptions {
   disabled?: boolean;
-  /** Pixels a mouse or pen moves before the drag starts. */
   distance?: number;
-  /** Milliseconds a finger holds still before the drag starts. */
   touchDelay?: number;
-  /** Pixels a finger may wander during that hold; more is a scroll. */
   touchTolerance?: number;
-  /** Presses that start on these never drag: the element's own buttons and links. */
   ignore?: string;
 }
 
@@ -70,10 +55,6 @@ export function reducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/**
- * Makes an element draggable: pass the returned ref to it. Handlers may change every render; the
- * latest are used. The element may mount later (a handle that only exists while editing).
- */
 export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, options: DragOptions = {}): (node: T | null) => void {
   const latest = useRef({ handlers, options });
   latest.current = { handlers, options };
@@ -89,30 +70,49 @@ export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, op
     let last: DragPoint = { x: 0, y: 0 };
     let lifted = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let frame = 0;
+    let scrollFrame = 0;
+    let moveFrame = 0;
     let scroller: HTMLElement | null = null;
-    // A drag ends with a click on the element in most browsers; it must not open anything.
+    let scrollerTop = 0;
+    let scrollerBottom = 0;
     let swallowClick = false;
 
     const opts = () => latest.current.options;
     const on = () => latest.current.handlers;
 
+    const computeEdgeSpeed = () => {
+      if (last.y < scrollerTop + EDGE) return -MAX_SPEED * Math.min(1, (scrollerTop + EDGE - last.y) / EDGE);
+      if (last.y > scrollerBottom - EDGE) return MAX_SPEED * Math.min(1, (last.y - (scrollerBottom - EDGE)) / EDGE);
+      return 0;
+    };
+
     const autoScroll = () => {
-      frame = 0;
+      scrollFrame = 0;
       if (!lifted) return;
-      const top = scroller ? Math.max(0, scroller.getBoundingClientRect().top) : 0;
-      const bottom = scroller ? Math.min(window.innerHeight, scroller.getBoundingClientRect().bottom) : window.innerHeight;
-      let speed = 0;
-      if (last.y < top + EDGE) speed = -MAX_SPEED * Math.min(1, (top + EDGE - last.y) / EDGE);
-      else if (last.y > bottom - EDGE) speed = MAX_SPEED * Math.min(1, (last.y - (bottom - EDGE)) / EDGE);
-      if (speed !== 0) {
-        const before = scroller ? scroller.scrollTop : window.scrollY;
-        if (scroller) scroller.scrollTop += speed;
-        else window.scrollBy(0, speed);
-        const after = scroller ? scroller.scrollTop : window.scrollY;
-        if (after !== before) on().onMove(last);
+      const speed = computeEdgeSpeed();
+      if (speed === 0) return;
+      const before = scroller ? scroller.scrollTop : window.scrollY;
+      if (scroller) scroller.scrollTop += speed;
+      else window.scrollBy(0, speed);
+      const after = scroller ? scroller.scrollTop : window.scrollY;
+      if (after !== before) on().onMove(last);
+      scrollFrame = requestAnimationFrame(autoScroll);
+    };
+
+    const ensureAutoScroll = () => {
+      if (!scrollFrame && computeEdgeSpeed() !== 0) {
+        scrollFrame = requestAnimationFrame(autoScroll);
       }
-      frame = requestAnimationFrame(autoScroll);
+    };
+
+    const scheduleMove = () => {
+      if (moveFrame) return;
+      moveFrame = requestAnimationFrame(() => {
+        moveFrame = 0;
+        if (!lifted) return;
+        on().onMove(last);
+        ensureAutoScroll();
+      });
     };
 
     const lift = () => {
@@ -128,17 +128,27 @@ export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, op
         }
       }
       scroller = scrollerOf(el);
+      if (scroller) {
+        const rect = scroller.getBoundingClientRect();
+        scrollerTop = Math.max(0, rect.top);
+        scrollerBottom = Math.min(window.innerHeight, rect.bottom);
+      } else {
+        scrollerTop = 0;
+        scrollerBottom = window.innerHeight;
+      }
       document.documentElement.dataset.dragging = "";
       window.getSelection()?.removeAllRanges();
       on().onLift({ x: last.x, y: last.y, originX: start.x, originY: start.y, pointerType, element: el });
-      frame = requestAnimationFrame(autoScroll);
+      ensureAutoScroll();
     };
 
     const teardown = () => {
       if (timer) clearTimeout(timer);
       timer = null;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      if (scrollFrame) cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
+      if (moveFrame) cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
       if (pointerId !== null && el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
       pointerId = null;
       lifted = false;
@@ -159,12 +169,11 @@ export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, op
       last = { x: e.clientX, y: e.clientY };
       if (lifted) {
         e.preventDefault();
-        on().onMove(last);
+        scheduleMove();
         return;
       }
       const moved = Math.hypot(last.x - start.x, last.y - start.y);
       if (pointerType === "touch") {
-        // Moving before the hold is up means the finger wants to scroll: let it.
         if (moved > (opts().touchTolerance ?? 8)) {
           on().onArm?.(false);
           teardown();
@@ -219,7 +228,6 @@ export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, op
       }
     };
 
-    // Registered before any touch starts and never passive: the only way iOS lets a drag stop the page panning.
     const onTouchMove = (e: TouchEvent) => {
       if (lifted && e.cancelable) e.preventDefault();
     };
@@ -247,7 +255,6 @@ export function usePointerDrag<T extends HTMLElement>(handlers: DragHandlers, op
   return ref;
 }
 
-/** The drop zone under a point: the closest ancestor carrying `attr`, read off the element there. */
 export function zoneAt(point: DragPoint, attr: string, skip?: Element | null): string | null {
   const stack = document.elementsFromPoint(point.x, point.y);
   for (const node of stack) {

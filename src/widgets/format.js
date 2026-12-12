@@ -1,156 +1,136 @@
-// Date/time and change-phrasing helpers shared by every widget (ADR-0037).
-// Formatting goes through Intl so it respects the payload's own timezone
-// (StatusView.timezone) when the caller passes one, falling back to the
-// browser's when it doesn't.
-//
-// Dual-mode module: see markdown.js for why this file also runs as a plain
-// inlined script.
+// Date/time and change-phrasing helpers shared by widgets (ADR-0037).
 
-const DATE_FMT_CACHE = new Map();
-const DAY_KEY_FMT_CACHE = new Map();
+const DATE_CACHE = new Map();
+const DAY_CACHE = new Map();
 let cachedRtf = null;
 
-function getDateTimeFormat(timezone, options) {
-  const key = `${timezone || ""}|${options ? JSON.stringify(options) : ""}`;
-  let fmt = DATE_FMT_CACHE.get(key);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat(undefined, { timeZone: timezone || undefined, ...options });
-    if (DATE_FMT_CACHE.size >= 128) {
-      const oldest = DATE_FMT_CACHE.keys().next().value;
-      if (oldest !== undefined) DATE_FMT_CACHE.delete(oldest);
-    }
-    DATE_FMT_CACHE.set(key, fmt);
-  }
-  return fmt;
+const WD_OPTS = { weekday: "long" };
+const MD_OPTS = { month: "short", day: "numeric" };
+const MDY_OPTS = { month: "short", day: "numeric", year: "numeric" };
+const CHG_OPTS = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+
+function optsKey(opts) {
+  let k = "";
+  if (opts) for (const p in opts) if (opts[p] !== undefined) k += `${p}=${opts[p]};`;
+  return k;
 }
 
-function getRelativeTimeFormat() {
-  if (!cachedRtf) {
-    cachedRtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+function makeFmt(locale, tz, opts) {
+  try {
+    return new Intl.DateTimeFormat(locale, { timeZone: tz || undefined, ...opts });
+  } catch {
+    return new Intl.DateTimeFormat(locale, { ...opts, timeZone: undefined });
   }
-  return cachedRtf;
+}
+
+function cacheSet(map, max, key, val) {
+  if (map.size >= max) map.delete(map.keys().next().value);
+  map.set(key, val);
+  return val;
+}
+
+function getFmt(tz, opts, preset) {
+  const key = `${tz || ""}|${preset ?? optsKey(opts)}`;
+  return DATE_CACHE.get(key) || cacheSet(DATE_CACHE, 128, key, makeFmt(undefined, tz, opts));
 }
 
 export function formatDateTime(iso, timezone, options) {
   if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return getDateTimeFormat(timezone, options).format(date);
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : getFmt(timezone, options).format(d);
 }
 
-const RELATIVE_UNITS = [
-  ["year", 60 * 60 * 24 * 365],
-  ["month", 60 * 60 * 24 * 30],
-  ["week", 60 * 60 * 24 * 7],
-  ["day", 60 * 60 * 24],
-  ["hour", 60 * 60],
+const UNITS = [
+  ["year", 31536000],
+  ["month", 2592000],
+  ["week", 604800],
+  ["day", 86400],
+  ["hour", 3600],
   ["minute", 60],
 ];
 
-// `pastFacing` is for fields that only ever record something that already
-// happened (createdAt, lastSyncAt, a ChangeEvent's `at`): a positive diff
-// there is clock skew between our clock and the reader's, not a real future
-// event, so it clamps to "now" instead of a nonsensical "in 10 hours".
-// Deadlines (dueAt) are genuinely future-facing and must never pass this.
 export function formatRelativeTime(iso, now, timezone, pastFacing) {
   if (!iso) return null;
-  const then = new Date(iso);
-  if (Number.isNaN(then.getTime())) return null;
-  const reference = now instanceof Date ? now : new Date();
-  const diffSeconds = (then.getTime() - reference.getTime()) / 1000;
-  const rtf = getRelativeTimeFormat();
-  if (pastFacing && diffSeconds > 0) return rtf.format(0, "second");
-  for (const [unit, secondsInUnit] of RELATIVE_UNITS) {
-    if (Math.abs(diffSeconds) >= secondsInUnit) {
-      return rtf.format(Math.round(diffSeconds / secondsInUnit), unit);
-    }
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const diff = (t - (now instanceof Date ? now.getTime() : Date.now())) / 1000;
+  const rtf = cachedRtf || (cachedRtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }));
+  if (pastFacing && diff > 0) return rtf.format(0, "second");
+  const abs = Math.abs(diff);
+  for (const [unit, sec] of UNITS) {
+    if (abs >= sec) return rtf.format(Math.round(diff / sec), unit);
   }
-  return rtf.format(Math.round(diffSeconds / 60), "minute") || rtf.format(0, "second");
+  return rtf.format(Math.round(diff / 60), "minute") || rtf.format(0, "second");
 }
 
-// A stable, locale-independent calendar-day key ("2026-09-26"), for grouping
-// and comparing dates without a timezone-sensitive Date subtraction.
-function dayKey(date, timezone) {
-  const key = timezone || "";
-  let fmt = DAY_KEY_FMT_CACHE.get(key);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone || undefined,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    if (DAY_KEY_FMT_CACHE.size >= 64) {
-      const oldest = DAY_KEY_FMT_CACHE.keys().next().value;
-      if (oldest !== undefined) DAY_KEY_FMT_CACHE.delete(oldest);
-    }
-    DAY_KEY_FMT_CACHE.set(key, fmt);
-  }
+function dayKey(date, tz) {
+  const k = tz || "";
+  const fmt =
+    DAY_CACHE.get(k) ||
+    cacheSet(DAY_CACHE, 64, k, makeFmt("en-CA", tz, { year: "numeric", month: "2-digit", day: "2-digit" }));
   return fmt.format(date);
 }
 
-function daysBetween(fromKey, toKey) {
-  return Math.round((Date.parse(`${toKey}T00:00:00Z`) - Date.parse(`${fromKey}T00:00:00Z`)) / 86_400_000);
-}
+const dayMs = (k) => Date.parse(`${k}T00:00:00Z`);
 
-// Today / Tomorrow / weekday name (within the next week) / calendar date —
-// the order a student actually scans a deadline list in.
-export function dayLabel(iso, now, timezone) {
-  const date = new Date(iso);
-  const reference = now instanceof Date ? now : new Date();
-  const today = dayKey(reference, timezone);
-  const key = dayKey(date, timezone);
+function labelForDay(date, key, today, todayMs, todayYear, tz) {
   if (key === today) return "Today";
-  const diffDays = daysBetween(today, key);
-  if (diffDays === 1) return "Tomorrow";
-  if (diffDays > 1 && diffDays < 7) {
-    return getDateTimeFormat(timezone, { weekday: "long" }).format(date);
-  }
-  const sameYear = key.slice(0, 4) === today.slice(0, 4);
-  return formatDateTime(iso, timezone, { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });
+  const diff = Math.round((dayMs(key) - todayMs) / 86400000);
+  if (diff === 1) return "Tomorrow";
+  if (diff > 1 && diff < 7) return getFmt(tz, WD_OPTS, "w").format(date);
+  const sameYr = key.slice(0, 4) === todayYear;
+  return getFmt(tz, sameYr ? MD_OPTS : MDY_OPTS, sameYr ? "md" : "mdy").format(date);
 }
 
-// Groups items carrying a dueAt into ordered day buckets: an "Overdue" group
-// first (danger colour, in the widget's CSS, not here), then Today, Tomorrow,
-// weekday names, then calendar dates in order. Items without a dueAt are
-// dropped — the caller decides what to do with those separately.
+export function dayLabel(iso, now, timezone) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const today = dayKey(now instanceof Date ? now : new Date(), timezone);
+  const key = dayKey(d, timezone);
+  return key === today ? "Today" : labelForDay(d, key, today, dayMs(today), today.slice(0, 4), timezone);
+}
+
 export function groupByDay(items, now, timezone) {
-  const reference = now instanceof Date ? now : new Date();
-  const today = dayKey(reference, timezone);
+  const today = dayKey(now instanceof Date ? now : new Date(), timezone);
+  const tMs = dayMs(today);
+  const tYr = today.slice(0, 4);
   const overdue = [];
   const buckets = new Map();
 
   for (const item of items) {
     if (!item.dueAt) continue;
     const due = new Date(item.dueAt);
-    if (Number.isNaN(due.getTime())) continue;
+    const ts = due.getTime();
+    if (Number.isNaN(ts)) continue;
     const key = dayKey(due, timezone);
-    if (daysBetween(today, key) < 0) {
-      overdue.push(item);
+    if (key < today) {
+      overdue.push({ item, ts });
       continue;
     }
-    if (!buckets.has(key)) buckets.set(key, { key, label: dayLabel(item.dueAt, reference, timezone), items: [] });
-    buckets.get(key).items.push(item);
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { key, label: labelForDay(due, key, today, tMs, tYr, timezone), items: [] }));
+    b.items.push(item);
   }
 
-  const ordered = [...buckets.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const groups = [];
-  if (overdue.length > 0) {
-    overdue.sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
-    groups.push({ key: "overdue", label: "Overdue", items: overdue, overdue: true });
+  if (overdue.length) {
+    overdue.sort((a, b) => a.ts - b.ts);
+    groups.push({ key: "overdue", label: "Overdue", items: overdue.map((p) => p.item), overdue: true });
   }
-  groups.push(...ordered);
-  return groups;
+  const ordered = [...buckets.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return groups.concat(ordered);
 }
 
-// Human phrasing for a ChangeEvent (door-contracts.ts), matching ADR-0037's
-// own examples ("Deadline moved Fri 3 Oct 23:55 -> Mon 6 Oct 09:00").
+function fmtChange(iso, tz) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : getFmt(tz, CHG_OPTS, "c").format(d);
+}
+
 export function phraseChange(event, timezone) {
-  const fmt = (iso) =>
-    formatDateTime(iso, timezone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   switch (event.type) {
     case "deadline.changed":
-      return `Deadline moved ${fmt(event.before) ?? "unknown"} → ${fmt(event.after) ?? "unknown"}`;
+      return `Deadline moved ${fmtChange(event.before, timezone) ?? "unknown"} → ${fmtChange(event.after, timezone) ?? "unknown"}`;
     case "grade.changed":
       return `Grade ${event.before ?? "—"} → ${event.after ?? "—"}`;
     case "state.changed":
@@ -170,12 +150,6 @@ export function phraseChange(event, timezone) {
   }
 }
 
-// Human labels for the built-in source ids. Kept in sync by hand with
-// SOURCE_LABELS in src/mcp/door-repository.ts — that copy builds
-// SourceStatus.label server-side, this one labels the raw ids CourseView.sources
-// sends the client (door-contracts.ts is a fixed wire shape: string[], not
-// pre-labelled). Widget JS and the Worker never share a runtime, so this is
-// the one place every widget gets a source label from — never format one ad hoc.
 const SOURCE_LABELS = {
   "campus-moodle": "Moodle",
   "campus-ed": "Ed",
@@ -184,16 +158,13 @@ const SOURCE_LABELS = {
 };
 
 export function sourceLabel(id) {
-  if (SOURCE_LABELS[id]) return SOURCE_LABELS[id];
-  return String(id ?? "")
-    .replace(/^campus-/, "")
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
-}
-
-if (typeof window !== "undefined") {
-  window.Unicorn = window.Unicorn || {};
-  window.Unicorn.format = { formatDateTime, formatRelativeTime, dayLabel, groupByDay, phraseChange, sourceLabel };
+  return (
+    SOURCE_LABELS[id] ||
+    String(id ?? "")
+      .replace(/^campus-/, "")
+      .split(/[-_]/)
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(" ")
+  );
 }

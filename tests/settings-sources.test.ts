@@ -156,8 +156,10 @@ describe("Moodle sign-in", () => {
     expect(browser.open).toHaveBeenCalledWith("https://moodle.example.edu/my/", expect.any(Number));
 
     const waiting = await handleSettings(new Request(`${ORIGIN}/settings/sources/moodle/sign-in`), runtime);
-    expect(waiting.headers.get("refresh")).toBe("4");
-    expect(await waiting.text()).toContain('href="https://live.example/view/s1"');
+    expect(waiting.headers.get("refresh")).toBeNull();
+    const waitingHtml = await waiting.text();
+    expect(waitingHtml).toContain('<noscript><meta http-equiv="refresh" content="4"></noscript>');
+    expect(waitingHtml).toContain('href="https://live.example/view/s1"');
 
     browser.readMoodleCookie.mockResolvedValue({ name: "MoodleSession", value: "fresh" });
     const done = await handleSettings(new Request(`${ORIGIN}/settings/sources/moodle/sign-in`), runtime);
@@ -182,6 +184,20 @@ describe("Moodle sign-in", () => {
 });
 
 describe("adding sources", () => {
+  it("does not probe or save a session until the student chooses a Moodle site", async () => {
+    const credentials = memoryCredentials();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const { runtime } = await setup({ sourceEnv: {}, credentials, fetch });
+    await post("/settings/sources/moodle/add", {}, runtime);
+    expect((await post("/settings/sources/moodle", { session: "s" }, runtime)).status).toBe(400);
+    expect(credentials.saved.has("moodle")).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    const saved = await post("/settings/sources/moodle", { baseUrl: "https://moodle.example.edu/", session: "s" }, runtime);
+    expect(saved.status).toBe(303);
+    expect(credentials.saved.get("moodle")).toEqual({ baseUrl: "https://moodle.example.edu", session: "s" });
+  });
+
+
   const page = async (runtime: SettingsRuntime, path = "/settings") => (await handleSettings(new Request(`${ORIGIN}${path}`), runtime)).text();
 
   it("starts empty, lists every built-in source in the catalog, and adds one with a way back", async () => {

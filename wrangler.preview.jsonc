@@ -28,6 +28,7 @@
       "/*",
       "!/_next/static/*",
       "!/icon.svg",
+      "!/apple-icon.png",
       "!/panel/*.txt",
       "!/panel/*/*.txt"
     ]
@@ -61,7 +62,6 @@
     }
   ],
   "vars": {
-    "MOODLE_BASE_URL": "https://learning.monash.edu",
     "UNICORN_DEMO": "1"
   },
   "kv_namespaces": [

@@ -8,277 +8,243 @@
       /* UNICORN:THEME */
     </style>
     <style>
-      .course-header {
+      .course-header,
+      .bucket-section {
         margin-bottom: var(--u-space-4);
       }
       .course-meta {
         margin-top: var(--u-space-1);
       }
-      .bucket-section {
-        margin-bottom: var(--u-space-4);
-      }
-      .bucket-title-row {
+      .bucket-title-row,
+      .match-card {
         margin-bottom: var(--u-space-2);
       }
-      details.item-row {
+      .item-row {
         border-top: 1px solid var(--u-border);
         padding: var(--u-space-2) 0;
       }
-      details.item-row:first-of-type {
+      .item-row:first-child {
         border-top: none;
         padding-top: 0;
       }
+      .item-row-plain,
       details.item-row summary {
-        list-style: none;
-        cursor: pointer;
         display: flex;
         align-items: flex-start;
         gap: var(--u-space-2);
       }
-      details.item-row summary::-webkit-details-marker {
+      details.item-row summary,
+      .unlabeled-toggle summary {
+        list-style: none;
+        cursor: pointer;
+      }
+      details.item-row summary::-webkit-details-marker,
+      .unlabeled-toggle summary::-webkit-details-marker {
         display: none;
+      }
+      details.item-row .u-chevron {
+        margin-top: 4px;
       }
       .item-icon {
         margin-top: 3px;
       }
-      .item-summary-text {
+      .item-summary-text,
+      .match-info {
         flex: 1;
         min-width: 0;
       }
-      .item-title-line {
-        font-weight: 500;
+      .item-meta {
+        font-size: 12.5px;
       }
       .item-detail {
-        margin-top: var(--u-space-2);
-        margin-left: 22px;
+        margin: var(--u-space-2) 0 0 22px;
         font-size: 13px;
       }
+      .item-card {
+        margin-top: var(--u-space-2);
+        padding: var(--u-space-2) var(--u-space-3);
+      }
+      .bucket-actions {
+        margin-top: var(--u-space-2);
+      }
+      .match-list {
+        margin-top: var(--u-space-3);
+      }
+      .omitted-note {
+        border-top: 1px solid var(--u-border);
+        padding-top: var(--u-space-2);
+        margin-top: var(--u-space-1);
+        font-size: 12.5px;
+      }
+      .unlabeled-toggle {
+        margin-top: var(--u-space-4);
+      }
       .unlabeled-toggle summary {
-        cursor: pointer;
         color: var(--u-text-muted);
         font-size: 12.5px;
+        display: inline-flex;
+        align-items: center;
+        gap: var(--u-space-1);
       }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <main id="root"></main>
 
     <script>
       /* UNICORN:SHARED */
     </script>
     <script>
-      (function () {
-        const { bridge } = window.Unicorn;
-        const { escapeHtml: esc } = window.Unicorn.markdown;
-        const { formatDateTime, formatRelativeTime, sourceLabel } = window.Unicorn.format;
-        const { decomposeAssignmentPrompt, askStaffOpinionPrompt } = window.Unicorn.prompts;
+      import { escapeHtml as esc } from "./markdown.js";
+      import { formatDateTime, formatRelativeTime, sourceLabel } from "./format.js";
+      import { decomposeAssignmentPrompt, askStaffOpinionPrompt } from "./prompts.js";
 
-        const root = document.getElementById("root");
-        let data = null;
+      const { bridge } = window.Unicorn;
+      const root = document.getElementById("root");
+      const DUE_OPTS = { weekday: "short", day: "numeric", month: "short" };
+      const svg = (cls, vb, sw, body) =>
+        `<svg class="${cls}" viewBox="0 0 ${vb} ${vb}" fill="none" stroke="currentColor" stroke-width="${sw}" aria-hidden="true" focusable="false">${body}</svg>`;
+      const CHEVRON = svg("u-chevron", 12, 1.5, '<path d="M4.5 2.5 8 6l-3.5 3.5"/>');
+      const ICONS = {
+        moodle: '<path d="M2 5.5 8 2l6 3.5-6 3.5-6-3.5Z"/><path d="M4 7v4c0 1.1 1.8 2 4 2s4-.9 4-2V7"/>',
+        ed: '<path d="M2 3.5h12v7H6l-2.5 2.5V10.5H2v-7Z"/>',
+        canvas: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12"/>',
+        mail: '<rect x="2" y="3.5" width="12" height="9" rx="1.2"/><path d="M2.5 4 8 8.5 13.5 4"/>',
+        other: '<circle cx="8" cy="8" r="5"/>',
+      };
+      const btn = (cls, attrs, label) => `<button type="button" class="${cls}" ${attrs}>${label}</button>`;
+      const chip = (mod, text) => `<span class="u-chip${mod}">${esc(text)}</span>`;
+      const safeUrl = (u) => (u && bridge.isSafeLinkUrl(u) ? u : null);
 
-        function icon(source) {
-          const s = String(source || "");
-          if (s.includes("moodle")) {
-            return '<svg class="u-icon item-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 5.5 8 2l6 3.5-6 3.5-6-3.5Z"/><path d="M4 7v4c0 1.1 1.8 2 4 2s4-.9 4-2V7"/></svg>';
-          }
-          if (s.includes("ed")) {
-            return '<svg class="u-icon item-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 3.5h12v7H6l-2.5 2.5V10.5H2v-7Z"/></svg>';
-          }
-          if (s.includes("canvas")) {
-            return '<svg class="u-icon item-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12"/></svg>';
-          }
-          if (s.includes("gmail") || s.includes("mail")) {
-            return '<svg class="u-icon item-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3.5" width="12" height="9" rx="1.2"/><path d="M2.5 4 8 8.5 13.5 4"/></svg>';
-          }
-          return '<svg class="u-icon item-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="5"/></svg>';
+      let data = null;
+
+      function icon(source) {
+        const s = String(source || "");
+        const k = s.includes("moodle")
+          ? "moodle"
+          : s.includes("ed")
+            ? "ed"
+            : s.includes("canvas")
+              ? "canvas"
+              : s.includes("mail")
+                ? "mail"
+                : "other";
+        return svg("u-icon item-icon", 16, 1.3, ICONS[k]);
+      }
+
+      function stateChip(state) {
+        if (!state) return "";
+        const l = state.toLowerCase();
+        const mod =
+          l.includes("overdue") || l.includes("missing")
+            ? " u-chip-danger"
+            : (l.includes("submit") && !l.includes("not")) || l.includes("grade")
+              ? " u-chip-ok"
+              : l.includes("not")
+                ? " u-chip-warn"
+                : "";
+        return chip(mod, state);
+      }
+
+      function itemSummary(item, now, suppressState) {
+        const when = formatRelativeTime(item.timestamp, now, undefined, true);
+        const grade = item.grade != null && item.grade !== "" ? chip(" u-chip-ok", String(item.grade)) : "";
+        return `${icon(item.source)}<div class="item-summary-text"><div class="item-title-line">${esc(item.title)}</div><div class="u-wrap u-muted item-meta">${when ? `<time datetime="${esc(item.timestamp)}">${esc(when)}</time>` : ""}${item.staff ? chip(" u-chip-accent", "Staff") : ""}${grade}${item.state && !suppressState ? stateChip(item.state) : ""}</div></div>`;
+      }
+
+      function itemRow(item, now, suppressState) {
+        const href = safeUrl(item.url);
+        if (!item.snippet && !href) {
+          return `<div class="item-row item-row-plain">${itemSummary(item, now, suppressState)}</div>`;
         }
+        const key = `${item.source}:${item.itemId}`;
+        return `<details class="item-row" data-details-key="item-${esc(key)}"><summary>${itemSummary(item, now, suppressState)}${CHEVRON}</summary><div class="item-detail">${item.snippet ? `<p class="u-muted">${esc(item.snippet)}</p>` : ""}${href ? btn("u-quiet open-link", `data-url="${esc(href)}" data-focus-key="open-${esc(key)}" aria-label="Open ${esc(item.title)}"`, "Open") : ""}</div></details>`;
+      }
 
-        function stateChip(state) {
-          if (!state) return "";
-          const lower = state.toLowerCase();
-          let cls = "u-chip";
-          if (lower.includes("overdue") || lower.includes("missing")) cls += " u-chip-danger";
-          else if (lower.includes("submit") && !lower.includes("not")) cls += " u-chip-ok";
-          else if (lower.includes("grade")) cls += " u-chip-ok";
-          else if (lower.includes("not")) cls += " u-chip-warn";
-          return `<span class="${cls}">${esc(state)}</span>`;
-        }
+      const anchorItem = (b) => b.items?.find((i) => i.kind === "assessment") || b.items?.[0] || null;
 
-        // `suppressState` hides this item's own state chip when the bucket
-        // header already shows it (an assignment bucket's state is the owning
-        // assessment's — repeating it on that same assessment row is noise).
-        function itemRow(item, { suppressState } = {}) {
-          const when = formatRelativeTime(item.timestamp, new Date(), undefined, true) || "";
-          return `
-            <details class="item-row">
-              <summary>
-                ${icon(item.source)}
-                <div class="item-summary-text">
-                  <div class="item-title-line">${esc(item.title)}</div>
-                  <div class="u-wrap u-muted" style="font-size:12.5px;">
-                    <span>${esc(when)}</span>
-                    ${item.staff ? '<span class="u-chip u-chip-accent">Staff</span>' : ""}
-                    ${item.state && !suppressState ? stateChip(item.state) : ""}
-                  </div>
-                </div>
-              </summary>
-              <div class="item-detail">
-                ${item.snippet ? `<p class="u-muted">${esc(item.snippet)}</p>` : ""}
-                ${item.url ? `<button type="button" class="u-quiet open-link" data-url="${esc(item.url)}">Open</button>` : ""}
-              </div>
-            </details>
-          `;
-        }
-
-        function bucketSection(bucket, bucketIndex) {
-          const due = bucket.dueAt
-            ? `<span class="u-muted">Due ${esc(formatDateTime(bucket.dueAt, undefined, { weekday: "short", day: "numeric", month: "short" }))} · ${esc(formatRelativeTime(bucket.dueAt, new Date()))}</span>`
+      function bucketSection(b, i, now) {
+        const dueDate = b.dueAt ? formatDateTime(b.dueAt, undefined, DUE_OPTS) : null;
+        const dueRel = b.dueAt ? formatRelativeTime(b.dueAt, now) : null;
+        const due = dueDate
+          ? `<div class="course-meta"><span class="u-muted">Due <time datetime="${esc(b.dueAt)}">${esc(dueDate)}</time>${dueRel ? ` · ${esc(dueRel)}` : ""}</span></div>`
+          : "";
+        const isAssign = b.dueAt != null;
+        const ask =
+          isAssign && bridge.capabilities.message
+            ? `<div class="u-wrap bucket-actions">${btn("u-quiet decompose-bucket", `data-bucket="${i}" data-focus-key="decomp-${i}" aria-label="Break down ${esc(b.label)}"${anchorItem(b) ? "" : " disabled"}`, "Break this down")}${btn("u-quiet ask-staff", `data-bucket="${i}" data-focus-key="staff-${i}" aria-label="Ask what staff say about ${esc(b.label)}"`, "What do staff say about this?")}</div>`
             : "";
-          const isAssignment = bucket.dueAt != null;
-          const askActions =
-            isAssignment && bridge.capabilities.message
-              ? `
-                <div class="u-wrap" style="margin-top: var(--u-space-2);">
-                  <button type="button" class="u-quiet decompose-bucket" data-bucket="${bucketIndex}">Break this down</button>
-                  <button type="button" class="u-quiet ask-staff" data-bucket="${bucketIndex}">What do staff say about this?</button>
-                </div>
-              `
-              : "";
-          return `
-            <section class="bucket-section">
-              <div class="u-between bucket-title-row">
-                <h2>${esc(bucket.label)}</h2>
-                ${bucket.state ? stateChip(bucket.state) : ""}
-              </div>
-              ${due ? `<div class="course-meta">${due}</div>` : ""}
-              <div class="u-card" style="margin-top: var(--u-space-2); padding: var(--u-space-2) var(--u-space-3);">
-                ${
-                  bucket.items
-                    .map((item) => itemRow(item, { suppressState: isAssignment && item.kind === "assessment" }))
-                    .join("") || '<p class="u-muted">Nothing here yet.</p>'
-                }
-              </div>
-              ${askActions}
-            </section>
-          `;
-        }
+        const omitted =
+          b.omittedCount > 0
+            ? `<div class="u-muted omitted-note">${b.omittedCount} older item${b.omittedCount === 1 ? "" : "s"} omitted</div>`
+            : "";
+        return `<section class="bucket-section"><div class="u-between bucket-title-row"><h2>${esc(b.label)}</h2>${stateChip(b.state)}</div>${due}<div class="u-card item-card">${b.items.map((item) => itemRow(item, now, isAssign && item.kind === "assessment")).join("") || '<p class="u-muted">Nothing here yet.</p>'}${omitted}</div>${ask}</section>`;
+      }
 
-        function matchesList(matches) {
-          return matches
-            .map(
-              (match) => `
-                <div class="u-card u-row" style="margin-bottom: var(--u-space-2);">
-                  <div style="flex:1;">
-                    <div class="item-title-line">${esc(match.title)}</div>
-                    <div class="u-muted" style="font-size:12.5px;">${esc(match.code)}${match.term ? " · " + esc(match.term) : ""} · ${esc(sourceLabel(match.source))}</div>
-                  </div>
-                  ${match.url ? `<button type="button" class="u-quiet open-link" data-url="${esc(match.url)}">Open</button>` : ""}
-                </div>
-              `,
-            )
-            .join("");
-        }
+      function matchesList(matches) {
+        return matches
+          .map((m, i) => {
+            const href = safeUrl(m.url);
+            const src = sourceLabel(m.source);
+            const desc = `${m.code}${m.term ? ` ${m.term}` : ""} (${src})`;
+            return `<div class="u-card u-row match-card"><div class="match-info"><div class="item-title-line">${esc(m.title)}</div><div class="u-muted item-meta">${esc(m.code)}${m.term ? ` · ${esc(m.term)}` : ""} · ${esc(src)}</div></div><div class="u-row">${bridge.capabilities.message ? btn("u-primary pick-course", `data-match="${i}" data-focus-key="pick-${i}" aria-label="Pick ${esc(desc)}"`, "Pick") : ""}${href ? btn("u-quiet open-link", `data-url="${esc(href)}" data-focus-key="open-match-${i}" aria-label="Open ${esc(m.title)}"`, "Open") : ""}</div></div>`;
+          })
+          .join("");
+      }
 
-        function render() {
-          if (!data) return;
-
+      function render() {
+        if (!data) return;
+        const now = new Date();
+        bridge.preserveRender(root, () => {
           if (data.ambiguous) {
-            root.innerHTML = `
-              <h1>Which "${esc(data.query)}"?</h1>
-              <p class="u-muted">A few courses matched. Pick one to see its buckets.</p>
-              <div class="u-stack" style="margin-top: var(--u-space-3);">${matchesList(data.matches)}</div>
-            `;
-            bindOpenLinks();
+            root.innerHTML = `<h1>Which "${esc(data.query)}"?</h1><p class="u-muted">A few courses matched. Pick one to see its buckets.</p><div class="u-stack match-list">${matchesList(data.matches || [])}</div>`;
             return;
           }
-
           if (!data.code) {
-            root.innerHTML = `
-              <div class="u-empty">
-                <div class="u-empty-title">No course matched "${esc(data.query)}"</div>
-                <div>Check the course code, or try the term.</div>
-              </div>
-            `;
+            root.innerHTML = `<div class="u-empty"><div class="u-empty-title">No course matched "${esc(data.query)}"</div><div>Check the course code, or try the term.</div></div>`;
             return;
           }
-
-          const sourcePills = data.sources
-            .map((source) => `<span class="u-chip">${esc(sourceLabel(source))}</span>`)
-            .join("");
-
-          const buckets = data.buckets.map((bucket, index) => bucketSection(bucket, index)).join("") || '<p class="u-muted">No buckets yet.</p>';
-
-          const unlabeled =
-            data.unlabeled.length > 0
-              ? `
-                <details class="unlabeled-toggle" style="margin-top: var(--u-space-4);">
-                  <summary>Unlabeled (${data.unlabeled.length})</summary>
-                  <div class="u-card" style="margin-top: var(--u-space-2); padding: var(--u-space-2) var(--u-space-3);">
-                    ${data.unlabeled.map(itemRow).join("")}
-                  </div>
-                </details>
-              `
-              : "";
-
-          root.innerHTML = `
-            <div class="course-header">
-              <h1>${esc(data.code)}${data.title ? " — " + esc(data.title) : ""}</h1>
-              <div class="course-meta u-wrap">
-                ${data.term ? `<span class="u-muted">${esc(data.term)}</span>` : ""}
-                ${sourcePills}
-              </div>
-            </div>
-            ${buckets}
-            ${unlabeled}
-          `;
-          bindOpenLinks();
-          bindAskActions();
-        }
-
-        function bindOpenLinks() {
-          root.querySelectorAll(".open-link").forEach((button) => {
-            button.addEventListener("click", () => bridge.openLink(button.dataset.url));
-          });
-        }
-
-        // The decompose prompt needs a concrete item to anchor on: the
-        // bucket's own assessment when there is one, else its first item —
-        // never a bare bucket label the model would have to guess an id for.
-        function anchorItem(bucket) {
-          return bucket.items.find((item) => item.kind === "assessment") || bucket.items[0] || null;
-        }
-
-        function bindAskActions() {
-          root.querySelectorAll(".decompose-bucket").forEach((button) => {
-            const bucket = data.buckets[Number(button.dataset.bucket)];
-            const item = anchorItem(bucket);
-            if (!item) {
-              button.disabled = true;
-              return;
-            }
-            button.addEventListener("click", () =>
-              bridge.sendMessage(decomposeAssignmentPrompt({ code: data.code }, bucket, item)).catch(() => {}),
-            );
-          });
-          root.querySelectorAll(".ask-staff").forEach((button) => {
-            const bucket = data.buckets[Number(button.dataset.bucket)];
-            button.addEventListener("click", () =>
-              bridge.sendMessage(askStaffOpinionPrompt({ code: data.code }, bucket)).catch(() => {}),
-            );
-          });
-        }
-
-        bridge.init({
-          onToolResult(structuredContent) {
-            data = structuredContent;
-            render();
-          },
-          onHostContext(context) {
-            if (context && context.theme) document.documentElement.dataset.theme = context.theme;
-          },
+          const sources = (data.sources || []).map((s) => chip("", sourceLabel(s))).join("");
+          const buckets =
+            (data.buckets || []).map((b, i) => bucketSection(b, i, now)).join("") ||
+            '<p class="u-muted">No buckets yet.</p>';
+          const unl = data.unlabeled || [];
+          const unlabeled = unl.length
+            ? `<details class="unlabeled-toggle" data-details-key="unlabeled"><summary>${CHEVRON}<span>Unlabeled (${unl.length})</span></summary><div class="u-card item-card">${unl.map((item) => itemRow(item, now, false)).join("")}</div></details>`
+            : "";
+          root.innerHTML = `<div class="course-header"><h1>${esc(data.code)}${data.title ? ` — ${esc(data.title)}` : ""}</h1><div class="course-meta u-wrap">${data.term ? `<span class="u-muted">${esc(data.term)}</span>` : ""}${sources}</div></div>${buckets}${unlabeled}`;
         });
-        bridge.watchSize();
-      })();
+      }
+
+      root.addEventListener("click", (ev) => {
+        const el = ev.target.closest(".open-link,.pick-course,.decompose-bucket,.ask-staff");
+        if (!el) return;
+        if (el.classList.contains("open-link")) {
+          el.dataset.url && bridge.openLink(el.dataset.url).catch(() => {});
+        } else if (el.classList.contains("pick-course")) {
+          const m = data?.matches?.[Number(el.dataset.match)];
+          m &&
+            bridge.sendPrompt(
+              el,
+              `Show course ${m.code}${m.term ? ` (${m.term})` : ""} from ${m.source}:${m.itemId} ("${m.title}").`,
+            );
+        } else if (el.classList.contains("decompose-bucket")) {
+          const b = data?.buckets?.[Number(el.dataset.bucket)];
+          const item = b && anchorItem(b);
+          b && item && bridge.sendPrompt(el, decomposeAssignmentPrompt({ code: data.code }, b, item));
+        } else {
+          const b = data?.buckets?.[Number(el.dataset.bucket)];
+          b && bridge.sendPrompt(el, askStaffOpinionPrompt({ code: data.code }, b));
+        }
+      });
+
+      bridge.init({
+        onToolResult(sc) {
+          data = sc;
+          render();
+        },
+      });
+      bridge.watchSize();
     </script>
   </body>
 </html>

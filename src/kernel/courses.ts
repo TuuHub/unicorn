@@ -83,12 +83,20 @@ export function bucketSlug(title: string): string {
   return slug.slice(0, 48).replace(/-+$/g, "");
 }
 
+// A forum category as a slug to match assessment titles against. Forums shorten assignment names
+// ("A2", "Ass 2", "Asg2"), so those read as the "assignment-2" an assessment title starts with.
+export function categoryKey(category: string): string {
+  const slug = bucketSlug(category);
+  const short = slug.match(/^(?:a|ass|asg|asgn|assign|assignment)-?(\d{1,2})$/);
+  return short ? `assignment-${short[1]}` : slug;
+}
+
 // Matches an Ed thread category (or similar) to one of a course's assessment
 // titles: normalised equality first, else a unique word-boundary prefix
 // match, else null (ambiguous means "don't guess" — the ladder never picks
 // between two equally-good candidates).
 export function matchCategoryToAssessment(category: string, assessmentTitles: string[]): string | null {
-  const categorySlug = bucketSlug(category);
+  const categorySlug = categoryKey(category);
   if (!categorySlug) {
     return null;
   }
@@ -155,8 +163,8 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
       .all<FacetJoinRow>(),
     db.prepare(`SELECT source, item_id, data_json FROM facets WHERE type = 'course-mention'`).all<FacetJoinRow>(),
     db
-      .prepare(`SELECT source, item_id, json_extract(data_json, '$.category') AS data_json FROM facets WHERE type = 'discussion-category'`)
-      .all<{ source: string; item_id: string; data_json: string | null }>(),
+      .prepare(`SELECT source, item_id, json_extract(data_json, '$.category') AS data_json, json_extract(data_json, '$.subcategory') AS subcategory FROM facets WHERE type = 'discussion-category'`)
+      .all<{ source: string; item_id: string; data_json: string | null; subcategory: string | null }>(),
   ]);
 
   const codeByCourseItem = new Map<string, string>();
@@ -185,10 +193,13 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     }
   }
 
-  const categoryByItem = new Map<string, string>();
+  // Ed's subcategory ("A2" under "Assignments") names the assessment more often than its category,
+  // so it is tried first.
+  const categoryByItem = new Map<string, string[]>();
   for (const row of categoryRows.results) {
-    if (row.data_json) {
-      categoryByItem.set(itemKey(row.source, row.item_id), row.data_json);
+    const names = [row.subcategory, row.data_json].filter((name): name is string => Boolean(name));
+    if (names.length) {
+      categoryByItem.set(itemKey(row.source, row.item_id), names);
     }
   }
 
@@ -262,7 +273,7 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
       categoryMatchCache.set(cacheKey, null);
       return null;
     }
-    const categorySlug = cachedSlug(category);
+    const categorySlug = categoryKey(category);
     if (!categorySlug) {
       categoryMatchCache.set(cacheKey, null);
       return null;
@@ -302,8 +313,12 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
     if (ASSESSMENT_KINDS.has(row.kind) || row.kind === "grade") {
       bucket = `course/${code}/${cachedSlug(row.title)}`;
     } else if (row.kind === "thread") {
-      const category = categoryByItem.get(key);
-      const matched = category ? matchCategory(code, category) : null;
+      const categories = categoryByItem.get(key) ?? [];
+      let matched: string | null = null;
+      for (const category of categories) {
+        matched = matchCategory(code, category);
+        if (matched) break;
+      }
       bucket = matched ? `course/${code}/${cachedSlug(matched)}` : `course/${code}/general`;
     } else {
       bucket = `course/${code}/general`;

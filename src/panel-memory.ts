@@ -110,7 +110,7 @@ export async function renderMemorySearchJson(runtime: PanelRuntime, url: URL): P
           content: r.item.content,
           text: r.item.content.replace(/^- /, ""),
           course: r.item.course ?? null,
-          importance: r.item.importance,
+          pinned: r.item.pinned,
         },
       })),
     },
@@ -155,7 +155,6 @@ function editableEntry(target: MemoryTarget, item: MemoryItem, csrf: string, old
       ? `<span class="mem-meta">${escapeHtml(dayMonth(date))}</span>`
       : "";
   const rows = Math.min(8, Math.max(2, Math.ceil(text.length / 70) + (text.match(/\n/g)?.length ?? 0)));
-  const importance = [1, 2, 3, 4, 5].map((value) => `<option value="${value}"${value === item.importance ? " selected" : ""}>${IMPORTANCE[value]}</option>`).join("");
   return `<li class="mem-entry${item.stale ? " is-stale" : ""}" id="${escapeHtml(item.id)}"><details>
     <summary class="mem-row"><span class="mem-main"><span class="mem-text">${escapeHtml(text)}</span>${entryMeta(item, now, true)}</span>${age}<span class="mem-pen" aria-hidden="true">${icon("edit")}</span></summary>
     <form method="post" action="/panel/memory/${target}" class="mem-edit">
@@ -167,7 +166,7 @@ function editableEntry(target: MemoryTarget, item: MemoryItem, csrf: string, old
         <button type="submit" name="op" value="remove" class="ghost sm mem-delete">Delete</button>
         <a class="ghost sm button mem-history" href="/panel/memory?entry=${encodeURIComponent(item.id)}#mem-side">History</a>
         <span class="grow"></span>
-        <label class="mem-imp"><span class="muted small">Importance</span><select name="importance" aria-label="Importance">${importance}</select></label>
+        ${target === "notes" ? `<input type="hidden" name="pinned" value="0"><label class="mem-imp"><input type="checkbox" name="pinned" value="1"${item.pinned ? " checked" : ""}><span class="muted small">Pin: always in your agent's context</span></label>` : ""}
         ${item.stale ? `<button type="submit" name="op" value="confirm" class="ghost sm">Still true</button>` : ""}
         <button type="button" class="ghost sm" data-mem-cancel>Cancel</button>
         <button type="submit" name="op" value="edit" class="sm">Save</button>
@@ -176,14 +175,12 @@ function editableEntry(target: MemoryTarget, item: MemoryItem, csrf: string, old
   </details></li>`;
 }
 
-const IMPORTANCE: Record<number, string> = { 1: "1 · trivia", 2: "2 · low", 3: "3 · normal", 4: "4 · high", 5: "5 · never forget" };
-
 /** The chips under an entry: what retrieval knows about it, and why it may be wrong. */
 function entryMeta(item: MemoryItem, now: Date, editable: boolean): string {
   const chips: string[] = [];
   chips.push(`<span class="mem-id mono" title="Entry id, as agents see it">${escapeHtml(item.id)}</span>`);
   if (item.course) chips.push(`<a class="badge course" href="/panel/units/${encodeURIComponent(item.course)}">${escapeHtml(item.course)}</a>`);
-  if (item.importance !== 3) chips.push(`<span class="mem-chip" title="Importance ${item.importance} of 5">${"●".repeat(item.importance)}<span class="faint">${"●".repeat(5 - item.importance)}</span></span>`);
+  if (item.pinned) chips.push(`<span class="mem-chip" title="Pinned: every session starts with it">Pinned</span>`);
   if (item.expiresAt) {
     const past = Date.parse(`${item.expiresAt.slice(0, 10)}T23:59:59Z`) < now.getTime();
     chips.push(`<span class="mem-chip${past ? " warn" : ""}">${icon("clock")}${past ? "Ended" : "Until"} ${escapeHtml(dayMonth(item.expiresAt.slice(0, 10)))}</span>`);
@@ -207,12 +204,12 @@ function renderSearchResultsCard(results: ScoredMemory[]): string {
           (result) => `<li class="mem-result">
             <a class="plain mem-result-text" href="#${escapeHtml(result.item.id)}">${escapeHtml(result.item.content.replace(/^- /, ""))}</a>
             <span class="mem-chips"><span class="mem-id mono">${escapeHtml(result.item.id)}</span><span class="mem-chip">${escapeHtml(memoryTitle(result.item.store))}</span>${result.item.course ? `<span class="badge course">${escapeHtml(result.item.course)}</span>` : ""}</span>
-            <span class="mem-score tabular" title="relevance + recency + importance">${bar("Relevance", result.relevance)}${bar("Recency", result.recency)}${bar("Importance", result.importance)}<strong>${result.score.toFixed(2)}</strong></span>
+            <span class="mem-score tabular" title="relevance + recency + use">${bar("Relevance", result.relevance)}${bar("Recency", result.recency)}${bar("Use", result.use)}<strong>${result.score.toFixed(2)}</strong></span>
           </li>`,
         )
         .join("")
     : `<li class="muted mem-none">Nothing matches.</li>`;
-  return `<section class="card mem-results" aria-label="Search results"><div class="card-head"><h2>Results</h2><p class="card-sub">Ranked like agents rank them: 0.72 relevance + 0.14 recency + 0.14 importance. Searching here does not count as use.</p></div><div class="card-body"><ol class="mem-result-list">${rows}</ol></div></section>`;
+  return `<section class="card mem-results" aria-label="Search results"><div class="card-head"><h2>Results</h2><p class="card-sub">Ranked like agents rank them: 0.72 relevance + 0.14 recency + 0.14 use (a pin counts as full use). Searching here does not count as use.</p></div><div class="card-body"><ol class="mem-result-list">${rows}</ol></div></section>`;
 }
 
 function renderSearch(query: string, results: ScoredMemory[] | null, total: number, stale: number, expired = 0): string {
@@ -256,7 +253,7 @@ function metaChange(entry: MemoryHistoryEntry): string {
   const before = entry.before ?? {};
   const after = entry.after ?? {};
   const parts: string[] = [];
-  if (before.importance !== after.importance) parts.push(`importance ${before.importance ?? "–"} → ${after.importance ?? "–"}`);
+  if ((before.pinned ?? false) !== (after.pinned ?? false)) parts.push(after.pinned ? "pinned" : "unpinned");
   if (before.course !== after.course) parts.push(`unit ${before.course ?? "none"} → ${after.course ?? "none"}`);
   if (before.expiresAt !== after.expiresAt) parts.push(`until ${after.expiresAt ?? "no date"}`);
   if (before.evidence !== after.evidence) parts.push(`source ${after.evidence ?? "none"}`);
@@ -308,8 +305,9 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
   const old = String(form.get("old") ?? "");
   const id = String(form.get("id") ?? "");
   const byId = /^m_[0-9a-f]{8}$/.test(id) ? { id } : { old_text: old };
-  const importanceField = Number(form.get("importance"));
-  const importance = Number.isInteger(importanceField) && importanceField >= 1 && importanceField <= 5 ? importanceField : undefined;
+  // A checkbox posts a hidden "0" before it, so the last value is the box's state.
+  const pinnedField = form.getAll("pinned").map(String).pop();
+  const pinned = pinnedField === "1" || pinnedField === "true" ? true : pinnedField === "0" || pinnedField === "false" ? false : undefined;
   let content = String(form.get("content") ?? "").replace(/\r\n/g, "\n").trim();
   let operations: MemoryOperation[];
   let done: string;
@@ -341,7 +339,7 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
     const prefix = target === "corrections" ? old.match(CORRECTION_PREFIX)?.[0] : undefined;
     if (prefix && !CORRECTION_PREFIX.test(content)) content = `${prefix}${content}`;
     if ("id" in byId) {
-      operations = [{ action: "patch", id, ...(content !== old ? { content } : {}), ...(importance !== undefined ? { importance } : {}), ...meta }];
+      operations = [{ action: "patch", id, ...(content !== old ? { content } : {}), ...(pinned !== undefined ? { pinned } : {}), ...meta }];
     } else {
       if (content === old) {
         return wantsJson ? Response.json({ ok: true, saved: "edited", message: "No changes.", target }, { headers: { "cache-control": "no-store" } }) : back(url, "", target);
@@ -357,7 +355,7 @@ export async function saveMemoryEntry(runtime: PanelRuntime, target: MemoryTarge
 
 /**
  * The inverse of one logged change, by entry id. A deleted entry is restored as itself, with its
- * importance, end date, source and tags, and under its own id, so its history continues and a
+ * pin, end date, source and tags, and under its own id, so its history continues and a
  * habit keyed to it switches back on. An edit goes back to every field it had before, not only
  * the text. Returns null for rows logged before ids were recorded; those replay as text.
  */
@@ -393,7 +391,7 @@ async function undoOperationsById(runtime: PanelRuntime, target: MemoryTarget, c
       id,
       content: before.content,
       course: before.course ?? null,
-      ...(typeof before.importance === "number" ? { importance: before.importance } : {}),
+      ...(typeof before.pinned === "boolean" ? { pinned: before.pinned } : {}),
       expires: before.expiresAt ? before.expiresAt.slice(0, 10) : null,
       evidences,
       tags: Array.isArray(before.tags) ? before.tags : [],

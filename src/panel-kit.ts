@@ -146,12 +146,44 @@ export const PANEL_STYLE = "";
 
 // Minimal fallback script for pages without PANEL_SHELL_SCRIPT (such as /panel/connect).
 // Skips entirely when PANEL_SHELL_SCRIPT is present so listeners never duplicate.
-export const PANEL_SCRIPT = `<script>
+export const PANEL_SCRIPT = `<script data-cfasync="false">
 (function () {
   var m = document.querySelector("main.main");
   if (window.__unicornShellBound || window.__unicornPanelBound || (m && m.getAttribute("data-has-shell") === "1")) return;
   window.__unicornPanelBound = true;
   var CHECK_SVG = '${icon("check")}';
+  var liveEl = null;
+  function announceCopy(msg) {
+    if (!document.body) return;
+    if (!liveEl) {
+      liveEl = document.createElement("span");
+      liveEl.className = "sr-only";
+      liveEl.setAttribute("role", "status");
+      liveEl.setAttribute("aria-live", "polite");
+      document.body.appendChild(liveEl);
+    }
+    liveEl.textContent = "";
+    setTimeout(function () { if (liveEl) liveEl.textContent = msg; }, 20);
+  }
+  function copyText(val) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(val);
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = val;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand && document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) resolve(); else reject(new Error("copy_failed"));
+      } catch (err) { reject(err); }
+    });
+  }
   document.querySelectorAll("time[datetime]").forEach(function (node) {
     try { node.textContent = new Date(node.getAttribute("datetime")).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
   });
@@ -161,12 +193,13 @@ export const PANEL_SCRIPT = `<script>
       if (!menu.contains(event.target) || (item && menu.contains(item))) menu.removeAttribute("open");
     });
     var button = event.target && event.target.closest ? event.target.closest("[data-copy]") : null;
-    if (button && navigator.clipboard && navigator.clipboard.writeText) {
+    if (button) {
       var value = button.getAttribute("data-copy") || "";
-      var label = button.querySelector("span");
-      var original = button.innerHTML;
-      navigator.clipboard.writeText(value).then(function () {
+      if (button.__origHtml === undefined) button.__origHtml = button.innerHTML;
+      clearTimeout(button.__copyTimer);
+      copyText(value).then(function () {
         button.classList.add("is-copied");
+        var label = button.querySelector("span");
         if (label) {
           var svg = button.querySelector("svg");
           if (svg) svg.outerHTML = CHECK_SVG;
@@ -174,7 +207,11 @@ export const PANEL_SCRIPT = `<script>
         } else {
           button.innerHTML = CHECK_SVG;
         }
-        setTimeout(function () { button.classList.remove("is-copied"); button.innerHTML = original; }, 1500);
+        announceCopy("Copied to clipboard.");
+        button.__copyTimer = setTimeout(function () {
+          button.classList.remove("is-copied");
+          button.innerHTML = button.__origHtml;
+        }, 1500);
       }).catch(function () {});
     }
   });
@@ -190,7 +227,23 @@ type Linkable = { source: string; itemId: string; url: string | null };
 export function itemHref(item: Linkable): { href: string; external: boolean } | null {
   const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
   if (thread) return { href: `/panel/ed/${thread[1]}`, external: false };
+  const own = panelPath(item.url);
+  if (own) return { href: own, external: false };
   return item.url ? { href: item.url, external: true } : null;
+}
+
+/**
+ * The panel path an item's link points at, when it points into this panel rather than at a
+ * campus system: the demo's made-up Moodle items open the panel's own item page (src/demo/seed.ts).
+ */
+export function panelPath(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, "https://unicorn.invalid");
+    return parsed.pathname.startsWith("/panel/") ? `${parsed.pathname}${parsed.search}` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The attributes of a link to an item, or "" when it has nowhere to go. */

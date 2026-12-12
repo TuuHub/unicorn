@@ -8,13 +8,18 @@
       /* UNICORN:THEME */
     </style>
     <style>
-      .timeline-header {
+      .timeline-header,
+      .day-group {
         margin-bottom: var(--u-space-4);
+      }
+      .course-filters,
+      .no-date-section,
+      .day-rail .rail-line {
+        margin-top: var(--u-space-2);
       }
       .day-group {
         display: flex;
         gap: var(--u-space-3);
-        margin-bottom: var(--u-space-4);
       }
       .day-rail {
         flex: none;
@@ -30,7 +35,6 @@
         flex: 1;
         width: 1px;
         background: var(--u-border);
-        margin-top: var(--u-space-2);
       }
       .day-group:last-of-type .day-rail .rail-line {
         display: none;
@@ -39,8 +43,9 @@
         flex: 1;
         min-width: 0;
       }
-      .day-content h3 {
+      .day-content h2 {
         margin: 0 0 var(--u-space-2);
+        font-size: 14px;
       }
       .deadline-item {
         padding: var(--u-space-2) 0;
@@ -50,24 +55,19 @@
         border-top: none;
         padding-top: 0;
       }
-      .no-date-section {
-        margin-top: var(--u-space-2);
-      }
-      /* "Plan around this" drops to its own line rather than shrinking
-         alongside the course/state chips at narrow widths. */
       .deadline-actions {
         flex-wrap: wrap;
         row-gap: var(--u-space-2);
+        margin-top: 4px;
       }
-      /* A long title wraps to several lines; keep the time pinned to the
-         first line instead of drifting to the vertical middle of the block. */
       .deadline-title-row {
         align-items: flex-start;
       }
       .deadline-title-row .u-num {
         padding-top: 2px;
+        white-space: nowrap;
       }
-      .no-date-section h3 {
+      .no-date-section h2 {
         color: var(--u-text-muted);
         font-size: 12.5px;
         font-weight: 600;
@@ -76,124 +76,127 @@
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <main id="root"></main>
 
     <script>
       /* UNICORN:SHARED */
     </script>
     <script>
-      (function () {
-        const { bridge } = window.Unicorn;
-        const { escapeHtml: esc } = window.Unicorn.markdown;
-        const { formatDateTime, groupByDay } = window.Unicorn.format;
-        const { planAroundPrompt } = window.Unicorn.prompts;
+      import { escapeHtml as esc } from "./markdown.js";
+      import { formatDateTime, groupByDay } from "./format.js";
+      import { planAroundPrompt } from "./prompts.js";
 
-        const root = document.getElementById("root");
-        let data = null;
+      const { bridge } = window.Unicorn;
+      const root = document.getElementById("root");
+      const TIME_OPTS = { hour: "2-digit", minute: "2-digit" };
 
-        function stateChip(state) {
-          if (!state) return "";
-          const lower = state.toLowerCase();
-          let cls = "u-chip";
-          if (lower.includes("overdue") || lower.includes("missing")) cls += " u-chip-danger";
-          else if (lower.includes("submit") && !lower.includes("not")) cls += " u-chip-ok";
-          else if (lower.includes("not")) cls += " u-chip-warn";
-          return `<span class="${cls}">${esc(state)}</span>`;
+      let data = null;
+      let activeCourse = null;
+      const itemMap = new Map();
+
+      const itemKey = (i) => `${i.source}:${i.itemId}`;
+      const chip = (mod, text) => `<span class="u-chip${mod}">${esc(text)}</span>`;
+
+      function stateChip(state) {
+        if (!state) return "";
+        const l = state.toLowerCase();
+        const mod =
+          l.includes("overdue") || l.includes("missing")
+            ? " u-chip-danger"
+            : (l.includes("submit") && !l.includes("not")) || l.includes("grade")
+              ? " u-chip-ok"
+              : l.includes("not")
+                ? " u-chip-warn"
+                : "";
+        return chip(mod, state);
+      }
+
+      function itemRow(item) {
+        const key = itemKey(item);
+        const time = item.dueAt ? formatDateTime(item.dueAt, undefined, TIME_OPTS) : null;
+        const href = item.url && bridge.isSafeLinkUrl(item.url) ? item.url : null;
+        const grade = item.grade != null && item.grade !== "" ? chip(" u-chip-ok", String(item.grade)) : "";
+        const btns = [];
+        if (href) {
+          btns.push(
+            `<button type="button" class="u-quiet open-link" data-url="${esc(href)}" data-focus-key="open-${esc(key)}" aria-label="Open ${esc(item.title)}">Open</button>`,
+          );
         }
-
-        function itemRow(item) {
-          const time = formatDateTime(item.dueAt, undefined, { hour: "2-digit", minute: "2-digit" });
-          return `
-            <div class="deadline-item">
-              <div class="u-between deadline-title-row">
-                <span class="item-title-line">${esc(item.title)}</span>
-                <span class="u-muted u-num" style="white-space:nowrap;">${esc(time || "")}</span>
-              </div>
-              <div class="u-between deadline-actions" style="margin-top:4px;">
-                <div class="u-wrap">
-                  ${item.course ? `<span class="u-chip">${esc(item.course)}</span>` : ""}
-                  ${stateChip(item.state)}
-                </div>
-                ${
-                  item.dueAt && bridge.capabilities.message
-                    ? `<button type="button" class="u-quiet plan-around" data-source="${esc(item.source)}" data-item-id="${esc(item.itemId)}">Plan around this</button>`
-                    : ""
-                }
-              </div>
-            </div>
-          `;
+        if (item.dueAt && bridge.capabilities.message) {
+          btns.push(
+            `<button type="button" class="u-quiet plan-around" data-item-key="${esc(key)}" data-focus-key="plan-${esc(key)}" aria-label="Plan around ${esc(item.title)}">Plan around this</button>`,
+          );
         }
+        return `<div class="deadline-item"><div class="u-between deadline-title-row"><span class="item-title-line">${esc(item.title)}</span>${time ? `<time class="u-muted u-num" datetime="${esc(item.dueAt)}">${esc(time)}</time>` : ""}</div><div class="u-between deadline-actions"><div class="u-wrap">${item.course ? chip("", item.course) : ""}${grade}${stateChip(item.state)}</div>${btns.length ? `<div class="u-wrap">${btns.join("")}</div>` : ""}</div></div>`;
+      }
 
-        function bindPlanActions() {
-          root.querySelectorAll(".plan-around").forEach((button) => {
-            const item = data.items.find(
-              (candidate) => candidate.source === button.dataset.source && candidate.itemId === button.dataset.itemId,
-            );
-            if (!item) return;
-            button.addEventListener("click", () => bridge.sendMessage(planAroundPrompt(item)).catch(() => {}));
-          });
-        }
+      function groupHtml(g) {
+        return `<div class="day-group"><div class="day-rail" aria-hidden="true"><span class="u-dot ${g.overdue ? "u-danger" : "u-off"}"></span><div class="rail-line"></div></div><div class="day-content"><h2 class="${g.overdue ? "u-danger" : ""}">${esc(g.label)}</h2>${g.items.map(itemRow).join("")}</div></div>`;
+      }
 
-        function groupHtml(group) {
-          const dotClass = group.overdue ? "u-danger" : "u-off";
-          return `
-            <div class="day-group">
-              <div class="day-rail"><span class="u-dot ${dotClass}"></span><div class="rail-line"></div></div>
-              <div class="day-content">
-                <h3 class="${group.overdue ? "u-danger" : ""}">${esc(group.label)}</h3>
-                ${group.items.map(itemRow).join("")}
-              </div>
-            </div>
-          `;
-        }
-
-        function render() {
-          if (!data || data.items.length === 0) {
-            root.innerHTML = `
-              <div class="u-empty">
-                <div class="u-empty-title">Nothing coming up</div>
-                <div>You are ahead of every deadline.</div>
-              </div>
-            `;
+      function render() {
+        itemMap.clear();
+        const items = data?.items || [];
+        bridge.preserveRender(root, () => {
+          if (!data || !items.length) {
+            root.innerHTML =
+              '<div class="u-empty"><div class="u-empty-title">Nothing coming up</div><div>You are ahead of every deadline.</div></div>';
             return;
           }
+          const courses = [];
+          const seen = new Set();
+          for (const item of items) {
+            itemMap.set(itemKey(item), item);
+            if (item.course && !seen.has(item.course)) {
+              seen.add(item.course);
+              courses.push(item.course);
+            }
+          }
+          if (activeCourse && !seen.has(activeCourse)) activeCourse = null;
 
-          const withDue = data.items.filter((item) => item.dueAt);
-          const withoutDue = data.items.filter((item) => !item.dueAt);
-          const groups = groupByDay(withDue, new Date());
-
-          const groupsHtml = groups.map(groupHtml).join("") || "";
-          const noDateHtml =
-            withoutDue.length > 0
-              ? `
-                <div class="no-date-section">
-                  <h3>No due date</h3>
-                  ${withoutDue.map(itemRow).join("")}
-                </div>
-              `
+          const fbtn = (c, fk, pressed, label) =>
+            `<button type="button" class="u-filter-chip" data-course="${esc(c)}" data-focus-key="course-${esc(fk)}" aria-pressed="${pressed}">${esc(label)}</button>`;
+          const filterHtml =
+            courses.length > 1
+              ? `<div class="course-filters u-wrap" role="group" aria-label="Filter deadlines by course">${fbtn("", "all", !activeCourse, "All")}${courses.map((c) => fbtn(c, c, activeCourse === c, c)).join("")}</div>`
               : "";
 
-          root.innerHTML = `
-            <div class="timeline-header">
-              <h1>${esc(data.query ? `Deadlines for "${data.query}"` : "Upcoming deadlines")}</h1>
-            </div>
-            ${groupsHtml}
-            ${noDateHtml}
-          `;
-          bindPlanActions();
-        }
+          const visible = activeCourse ? items.filter((i) => i.course === activeCourse) : items;
+          const withDue = [];
+          const withoutDue = [];
+          for (const item of visible) (item.dueAt ? withDue : withoutDue).push(item);
 
-        bridge.init({
-          onToolResult(structuredContent) {
-            data = structuredContent;
-            render();
-          },
-          onHostContext(context) {
-            if (context && context.theme) document.documentElement.dataset.theme = context.theme;
-          },
+          const groupsHtml = groupByDay(withDue, new Date()).map(groupHtml).join("");
+          const noDateHtml = withoutDue.length
+            ? `<div class="no-date-section"><h2>No due date</h2>${withoutDue.map(itemRow).join("")}</div>`
+            : "";
+
+          root.innerHTML = `<div class="timeline-header"><h1>${esc(data.query ? `Deadlines for "${data.query}"` : "Upcoming deadlines")}</h1>${filterHtml}</div>${groupsHtml}${noDateHtml}`;
         });
-        bridge.watchSize();
-      })();
+      }
+
+      root.addEventListener("click", (ev) => {
+        const el = ev.target.closest(".u-filter-chip,.open-link,.plan-around");
+        if (!el) return;
+        if (el.classList.contains("u-filter-chip")) {
+          const c = el.dataset.course || null;
+          activeCourse = activeCourse === c ? null : c;
+          render();
+        } else if (el.classList.contains("open-link")) {
+          el.dataset.url && bridge.openLink(el.dataset.url).catch(() => {});
+        } else {
+          const item = itemMap.get(el.dataset.itemKey);
+          item && bridge.sendPrompt(el, planAroundPrompt(item));
+        }
+      });
+
+      bridge.init({
+        onToolResult(sc) {
+          data = sc;
+          render();
+        },
+      });
+      bridge.watchSize();
     </script>
   </body>
 </html>

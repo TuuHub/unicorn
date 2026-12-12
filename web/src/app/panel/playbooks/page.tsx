@@ -5,9 +5,9 @@ import * as stylex from "@stylexjs/stylex";
 import { AskChip } from "@/components/AskChip";
 import { PageFrame } from "@/components/Shell";
 import { relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 const MOBILE = "@media (max-width: 860px)";
 
@@ -38,7 +38,7 @@ const s = stylex.create({
     borderTopWidth: 0,
     paddingTop: 12,
     paddingBottom: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     display: {
@@ -47,7 +47,7 @@ const s = stylex.create({
     },
   },
   when: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     textAlign: {
       default: "right",
@@ -58,7 +58,7 @@ const s = stylex.create({
 });
 
 export default function PlaybooksPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
   if (!data) return null;
 
   const nowMs = Date.parse(data.meta.now);
@@ -84,7 +84,7 @@ export default function PlaybooksPage() {
                 <p {...stylex.props(ui.cardSub)}>Produces {pb.output}</p>
               </div>
               <div>
-                <p style={{ margin: "0 0 10px", fontSize: 14, maxWidth: "60ch" }}>{pb.does}</p>
+                <p style={{ margin: "0 0 10px", fontSize: text.body, maxWidth: "60ch" }}>{pb.does}</p>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span {...stylex.props(ui.muted, ui.small)}>Say</span>
                   <AskChip line={pb.ask} />

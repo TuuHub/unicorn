@@ -11,9 +11,10 @@ import { PageFrame } from "@/components/Shell";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { invalidateQuery, useCachedJson } from "@/lib/query-cache";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, tracking } from "@/styles/tokens.stylex";
 import type { SerializedGrade, SerializedItem, UnitDetailPayload } from "@/types";
 
 const SPLIT = "@media (max-width: 1080px)";
@@ -28,7 +29,7 @@ const s = stylex.create({
     alignItems: "start",
   },
   col: { display: "flex", flexDirection: "column", gap: 16, minWidth: 0 },
-  srcRow: { display: "flex", alignItems: "center", gap: 14, marginBottom: 14, fontSize: 12, color: colors.muted },
+  srcRow: { display: "flex", alignItems: "center", gap: 14, marginBottom: 14, fontSize: text.caption, color: colors.muted },
   src: { display: "inline-flex", alignItems: "center", gap: 6 },
   sectionHead: {
     display: "flex",
@@ -51,7 +52,7 @@ const s = stylex.create({
     paddingBottom: 6,
     paddingLeft: 16,
     paddingRight: 16,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   right: { textAlign: "right" },
@@ -62,7 +63,7 @@ const s = stylex.create({
     borderTopColor: colors.separator,
   },
   itemOpen: { backgroundColor: colors.surface2 },
-  header: { margin: 0, fontSize: 13, fontWeight: 400 },
+  header: { margin: 0, fontSize: text.small, fontWeight: 400 },
   trigger: {
     display: "grid",
     gridTemplateColumns: { default: "minmax(0, 1fr) 128px 120px 64px 16px", [NARROW]: "minmax(0, 1fr) auto" },
@@ -83,15 +84,15 @@ const s = stylex.create({
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
     outlineOffset: -2,
   },
-  name: { display: "flex", alignItems: "center", gap: 9, minWidth: 0, fontSize: 14, fontWeight: 500 },
+  name: { display: "flex", alignItems: "center", gap: 9, minWidth: 0, fontSize: text.body, fontWeight: 500 },
   ellipsis: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  due: { fontSize: 13, color: colors.fg2, display: { default: "block", [NARROW]: "none" } },
-  dueSub: { display: "block", fontSize: 12, color: colors.muted },
-  state: { fontSize: 13, color: colors.muted, display: { default: "block", [NARROW]: "none" } },
+  due: { fontSize: text.small, color: colors.fg2, display: { default: "block", [NARROW]: "none" } },
+  dueSub: { display: "block", fontSize: text.caption, color: colors.muted },
+  state: { fontSize: text.small, color: colors.muted, display: { default: "block", [NARROW]: "none" } },
   stateOk: { color: colors.successText },
   stateLate: { color: colors.dangerText },
   stateSoon: { color: colors.warningText },
-  mark: { textAlign: "right", fontFamily: fonts.mono, fontSize: 13, fontVariantNumeric: "tabular-nums" },
+  mark: { textAlign: "right", fontFamily: fonts.mono, fontSize: text.small, fontVariantNumeric: "tabular-nums" },
   quiet: { color: colors.faint },
   chevron: {
     display: { default: "block", [NARROW]: "none" },
@@ -109,7 +110,7 @@ const s = stylex.create({
   },
   panelClosed: { height: 0 },
   panelBody: { paddingTop: 0, paddingBottom: 10, paddingLeft: 40, paddingRight: 10 },
-  panelLabel: { margin: 0, paddingTop: 2, paddingBottom: 4, fontSize: 12, color: colors.muted },
+  panelLabel: { margin: 0, paddingTop: 2, paddingBottom: 4, fontSize: text.caption, color: colors.muted },
   linkRow: {
     display: "flex",
     alignItems: "center",
@@ -119,11 +120,11 @@ const s = stylex.create({
     paddingRight: 4,
     marginLeft: -6,
     borderRadius: radii.sm,
-    fontSize: 13,
+    fontSize: text.small,
     backgroundColor: { default: "transparent", ":hover": colors.control },
   },
   linkTitle: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: colors.fg },
-  linkKind: { flexShrink: 0, fontSize: 12, color: colors.muted },
+  linkKind: { flexShrink: 0, fontSize: text.caption, color: colors.muted },
   iconBtn: {
     flexShrink: 0,
     display: "grid",
@@ -137,7 +138,7 @@ const s = stylex.create({
     color: { default: colors.muted, ":hover": colors.fg },
     cursor: "pointer",
   },
-  menuLabel: { paddingTop: 6, paddingBottom: 4, paddingLeft: 8, paddingRight: 8, fontSize: 12, color: colors.muted },
+  menuLabel: { paddingTop: 6, paddingBottom: 4, paddingLeft: 8, paddingRight: 8, fontSize: text.caption, color: colors.muted },
   discRow: {
     display: "flex",
     alignItems: "center",
@@ -148,10 +149,10 @@ const s = stylex.create({
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
-    fontSize: 13,
+    fontSize: text.small,
   },
   discFirst: { borderTopWidth: 0 },
-  time: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 56, textAlign: "right" },
+  time: { flexShrink: 0, fontSize: text.caption, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 56, textAlign: "right" },
   sideRow: {
     display: "flex",
     alignItems: "baseline",
@@ -159,7 +160,7 @@ const s = stylex.create({
     gap: 12,
     paddingTop: 8,
     paddingBottom: 8,
-    fontSize: 13,
+    fontSize: text.small,
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
@@ -167,10 +168,10 @@ const s = stylex.create({
   sideFirst: { borderTopWidth: 0, paddingTop: 2 },
   // Rows share the heading's leading edge.
   sideBody: { paddingLeft: 16, paddingRight: 14 },
-  sideSub: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums" },
+  sideSub: { flexShrink: 0, fontSize: text.caption, color: colors.muted, fontVariantNumeric: "tabular-nums" },
   avg: { display: "flex", alignItems: "baseline", gap: 8, paddingBottom: 10 },
-  avgNum: { fontFamily: fonts.mono, fontSize: 22, fontWeight: 500, letterSpacing: "-0.02em", color: colors.fg },
-  empty: { margin: 0, paddingTop: 20, paddingBottom: 20, paddingLeft: 16, paddingRight: 16, fontSize: 13, color: colors.muted },
+  avgNum: { fontFamily: fonts.mono, fontSize: text.heading, fontWeight: 500, letterSpacing: tracking.title, color: colors.fg },
+  empty: { margin: 0, paddingTop: 20, paddingBottom: 20, paddingLeft: 16, paddingRight: 16, fontSize: text.small, color: colors.muted },
 });
 
 type Bucket = UnitDetailPayload["buckets"][number];
@@ -233,25 +234,17 @@ function ItemLink({ item }: { item: SerializedItem }) {
  * an assessment open under its row.
  */
 export function UnitDetail({ code }: { code: string }) {
-  const { data, pushToast } = usePanel();
-  const [detail, setDetail] = useState<UnitDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetch(`/panel/api/unit/${encodeURIComponent(code)}`, { credentials: "same-origin" })
-      .then((r) => r.json())
-      .then((json: UnitDetailPayload) => {
-        if (!cancelled && json.ok) setDetail(json);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code]);
+  const { data } = usePanelData();
+  const { pushToast } = usePanelActions();
+  const unitUrl = `/panel/api/unit/${encodeURIComponent(code)}`;
+  const {
+    data: rawDetail,
+    loading,
+    error,
+    reload,
+    setData: setDetail,
+  } = useCachedJson<UnitDetailPayload>(unitUrl, { staleMs: 30_000 });
+  const detail = rawDetail?.ok ? rawDetail : null;
 
   const grades = useMemo(() => (data ? data.grades.filter((g) => g.course === code) : []), [data, code]);
 
@@ -270,7 +263,16 @@ export function UnitDetail({ code }: { code: string }) {
     return (
       <PageFrame title={code} wide actions={back}>
         <section {...stylex.props(ui.card)}>
-          <p {...stylex.props(s.empty)}>{loading ? `Loading ${code}…` : `We couldn’t find ${code}.`}</p>
+          {error ? (
+            <div {...stylex.props(ui.empty)} role="alert">
+              <span>{error}</span>
+              <button type="button" onClick={() => void reload(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p {...stylex.props(s.empty)}>{loading ? `Loading ${code}…` : `We couldn’t find ${code}.`}</p>
+          )}
         </section>
       </PageFrame>
     );
@@ -309,6 +311,7 @@ export function UnitDetail({ code }: { code: string }) {
       });
       const json = (await res.json()) as { ok?: boolean };
       if (!res.ok || !json.ok) throw new Error("move_failed");
+      invalidateQuery(unitUrl);
     } catch {
       setDetail(prev);
       pushToast("Couldn't move that item.", { tone: "error" });
@@ -450,7 +453,7 @@ export function UnitDetail({ code }: { code: string }) {
             </div>
             <div {...stylex.props(ui.cardBody, s.sideBody)}>
               {marked.length === 0 ? (
-                <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: 13 }}>
+                <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: text.small }}>
                   No marks released yet.
                 </p>
               ) : (
@@ -479,7 +482,7 @@ export function UnitDetail({ code }: { code: string }) {
             </div>
             <div {...stylex.props(ui.cardBody, s.sideBody)}>
               {detail.changes.length === 0 ? (
-                <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: 13 }}>
+                <p {...stylex.props(ui.muted)} style={{ margin: 0, fontSize: text.small }}>
                   No changes yet.
                 </p>
               ) : (

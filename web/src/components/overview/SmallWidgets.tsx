@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -9,9 +9,8 @@ import { dayKey, formatIn, internalHref } from "@/lib/date";
 import { addDays, mondayOf, termDates, weekday, weekLabel } from "@/lib/term-week";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import { glance as g, shortDay } from "@/styles/glance";
-import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { SerializedItem, TermSetting, TimetableClass } from "@/types";
 import { SettingChoice, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -39,13 +38,13 @@ const s = stylex.create({
     height: 22,
     display: "grid",
     placeItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   wk: {
     display: "grid",
     placeItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
     fontVariantNumeric: "tabular-nums",
   },
@@ -66,7 +65,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontVariantNumeric: "tabular-nums",
     cursor: "pointer",
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
@@ -124,7 +123,7 @@ const s = stylex.create({
   },
   dayXs: {
     height: 30,
-    fontSize: 12,
+    fontSize: text.caption,
   },
   dayL: {
     height: 42,
@@ -142,7 +141,7 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 10,
     paddingBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   agenda: {
@@ -159,7 +158,7 @@ const s = stylex.create({
   agendaHead: {
     margin: 0,
     paddingBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg2,
   },
@@ -180,14 +179,14 @@ const s = stylex.create({
   agendaTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 13,
+    fontSize: text.small,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   agendaMeta: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -196,7 +195,7 @@ const s = stylex.create({
     minHeight: 28,
     display: "flex",
     alignItems: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
 
@@ -219,7 +218,7 @@ function shiftMonth(key: string, by: number): string {
 }
 
 /** A month at a glance: today, the teaching week of each row, and a dot on every day something is due. */
-export function CalendarWidget({
+export const CalendarWidget = React.memo(function CalendarWidget({
   items,
   zone,
   nowIso,
@@ -249,7 +248,9 @@ export function CalendarWidget({
     for (const item of items) {
       if (!item.dueAt) continue;
       const key = dayKey(item.dueAt, zone);
-      map.set(key, [...(map.get(key) ?? []), item]);
+      const list = map.get(key);
+      if (list) list.push(item);
+      else map.set(key, [item]);
     }
     for (const list of map.values()) list.sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!));
     return map;
@@ -259,7 +260,9 @@ export function CalendarWidget({
     const map = new Map<string, TimetableClass[]>();
     for (const c of classes) {
       const key = dayKey(c.start, zone);
-      map.set(key, [...(map.get(key) ?? []), c]);
+      const list = map.get(key);
+      if (list) list.push(c);
+      else map.set(key, [c]);
     }
     return map;
   }, [classes, zone]);
@@ -416,7 +419,7 @@ export function CalendarWidget({
                 <Link
                   key={`${item.source}:${item.itemId}`}
                   href={href}
-                  {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
+                  {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
                   {...stylex.props(s.agendaRow)}
                 >
                   <StatusRing status={st} size={13} />
@@ -460,20 +463,25 @@ export function CalendarWidget({
           {later.length ? (
             <>
               <p {...stylex.props(s.agendaSection)}>After that</p>
-              {later.map((item) => (
-                <Link
-                  key={`${item.source}:${item.itemId}`}
-                  href={internalHref(item.href) ?? item.url ?? "/panel/due/"}
-                  {...stylex.props(s.agendaRow)}
-                >
-                  <StatusRing status={dueStatus(item.dueAt, item.handedIn, nowMs)} size={13} />
-                  <span {...stylex.props(s.agendaTitle)}>{item.title}</span>
-                  <span {...stylex.props(s.agendaMeta)}>
-                    {item.course ? `${item.course} · ` : ""}
-                    {shortDay(dayKey(item.dueAt!, zone))}
-                  </span>
-                </Link>
-              ))}
+              {later.map((item) => {
+                const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
+                const external = !item.href && Boolean(item.url);
+                return (
+                  <Link
+                    key={`${item.source}:${item.itemId}`}
+                    href={href}
+                    {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                    {...stylex.props(s.agendaRow)}
+                  >
+                    <StatusRing status={dueStatus(item.dueAt, item.handedIn, nowMs)} size={13} />
+                    <span {...stylex.props(s.agendaTitle)}>{item.title}</span>
+                    <span {...stylex.props(s.agendaMeta)}>
+                      {item.course ? `${item.course} · ` : ""}
+                      {shortDay(dayKey(item.dueAt!, zone))}
+                    </span>
+                  </Link>
+                );
+              })}
             </>
           ) : null}
         </div>
@@ -481,5 +489,5 @@ export function CalendarWidget({
       </div>
     </>
   );
-}
+});
 
