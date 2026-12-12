@@ -203,7 +203,7 @@ describe("credential resolution precedence", () => {
     it("falls back to the operator-provided MOODLE_BASE_URL when nothing is stored", () => {
       const options = resolveMoodleCredentials(sourceEnv({ MOODLE_SESSION: "env-session" }), none());
 
-      expect(options?.baseUrl).toBe("https://learning.monash.edu");
+      expect(options?.baseUrl).toBe("https://moodle.example.edu");
     });
 
     it("returns null when no session is configured on either side", () => {
@@ -389,7 +389,7 @@ describe("buildSourceStatuses", () => {
 // --- test helpers ----------------------------------------------------------------
 
 function sourceEnv(overrides: Partial<SourceEnv> = {}): SourceEnv {
-  return { MOODLE_BASE_URL: "https://learning.monash.edu", ...overrides };
+  return { MOODLE_BASE_URL: "https://moodle.example.edu", ...overrides };
 }
 
 function ok(fields: Record<string, string>): CredentialLookup {

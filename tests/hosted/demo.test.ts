@@ -49,7 +49,6 @@ function setupDemo(options: { demoOptions?: Partial<DemoOptions>; webDir?: strin
     {
       dataDir: options.memoryOnly ? ":memory:" : dir,
       migrationsDir: MIGRATIONS,
-      moodleBaseUrl: "https://learning.monash.edu",
       assets,
       demo: true,
       demoTtlMs: ttlMs,

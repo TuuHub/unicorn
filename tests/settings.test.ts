@@ -709,7 +709,7 @@ describe("settings", () => {
             origin: "https://unicorn.example",
             "content-type": "application/x-www-form-urlencoded",
           },
-          body: new URLSearchParams({ csrf, baseUrl: "https://learning.monash.edu" }),
+          body: new URLSearchParams({ csrf, baseUrl: "https://moodle.example.edu" }),
         }),
         rt,
       );
@@ -895,7 +895,7 @@ describe("settings", () => {
         .first<{ value_json: string }>();
       expect(probeRow).not.toBeNull();
       expect(JSON.parse(probeRow!.value_json)).toMatchObject({
-        baseUrl: "https://learning.monash.edu",
+        baseUrl: "https://moodle.example.edu",
         usesOkta: true,
       });
 
@@ -953,7 +953,7 @@ describe("settings", () => {
       await db.prepare("DELETE FROM settings WHERE key = ?").bind(MOODLE_OKTA_PROBE_KEY).run();
       await repository.save({
         ...(await repository.get()),
-        moodleOkta: { baseUrl: "https://learning.monash.edu", okta: true, checkedAt: new Date().toISOString() },
+        moodleOkta: { baseUrl: "https://moodle.example.edu", okta: true, checkedAt: new Date().toISOString() },
       });
       const legacyHtml = await (
         await handleSettings(
@@ -970,7 +970,7 @@ function runtime(repository = repositoryStub(), credentials = credentialStoreStu
   return {
     adminToken: "admin-secret",
     repository,
-    sourceEnv: { MOODLE_BASE_URL: "https://learning.monash.edu" },
+    sourceEnv: { MOODLE_BASE_URL: "https://moodle.example.edu" },
     credentials,
     lastCycle: { at: null, byPlugin: {} },
     itemCounts: {},
