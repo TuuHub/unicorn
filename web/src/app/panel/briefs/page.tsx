@@ -8,7 +8,7 @@ import { PageFrame } from "@/components/Shell";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { formatIn, relativeTime } from "@/lib/date";
 import { MarkdownText } from "@/lib/markdown";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { SerializedBrief } from "@/types";
@@ -167,10 +167,13 @@ function toPlainText(markdown: string): string {
 
 function BriefsContent() {
   const params = useSearchParams();
-  const { data, markBriefRead, markBriefUnread, markAllBriefsRead, pushToast } = usePanel();
+  const { data } = usePanelData();
+  const { markBriefRead, markBriefUnread, markAllBriefsRead, pushToast } = usePanelActions();
   const [selectedId, setSelectedId] = useState<string | null>(params.get("id"));
   const [mode, setMode] = useState<Mode>("formatted");
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copyTimer.current !== null) window.clearTimeout(copyTimer.current); }, []);
 
   useEffect(() => {
     if (window.localStorage.getItem("unicorn.briefs.mode") === "plain") setMode("plain");
@@ -204,7 +207,8 @@ function BriefsContent() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1400);
     } catch {
       pushToast("Couldn't copy. Select the text instead.", { tone: "error" });
     }
@@ -244,7 +248,10 @@ function BriefsContent() {
                 key={b.id}
                 type="button"
                 aria-current={active ? "true" : undefined}
-                onClick={() => setSelectedId(b.id)}
+                onClick={() => {
+                  setSelectedId(b.id);
+                  window.history.replaceState(null, "", `/panel/briefs/?id=${encodeURIComponent(b.id)}`);
+                }}
                 {...stylex.props(s.item, active && s.itemActive)}
               >
                 <span aria-label={b.readAt ? undefined : "Unread"} {...stylex.props(s.dot, Boolean(b.readAt) && s.dotRead)} />

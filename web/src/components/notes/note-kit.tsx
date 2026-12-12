@@ -3,7 +3,7 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Pin } from "lucide-react";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { shortAgo } from "@/lib/date";
 import { colors, text, leading } from "@/styles/tokens.stylex";
 import type { Note } from "@/types";

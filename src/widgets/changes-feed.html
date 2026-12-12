@@ -8,14 +8,12 @@
       /* UNICORN:THEME */
     </style>
     <style>
-      .changes-header {
+      .changes-header,
+      .course-group {
         margin-bottom: var(--u-space-4);
       }
       .counts-row {
-        margin-top: var(--u-space-1);
-      }
-      .course-group {
-        margin-bottom: var(--u-space-4);
+        margin-top: var(--u-space-2);
       }
       .bucket-group {
         margin-bottom: var(--u-space-2);
@@ -33,9 +31,19 @@
         padding: 5px 0;
         font-size: 13.5px;
       }
+      details.event-line {
+        display: block;
+      }
       .event-glyph {
         flex: none;
         margin-top: 2px;
+      }
+      .event-text {
+        flex: 1;
+        min-width: 0;
+      }
+      .event-time {
+        white-space: nowrap;
       }
       details.event-line summary {
         list-style: none;
@@ -46,6 +54,19 @@
       }
       details.event-line summary::-webkit-details-marker {
         display: none;
+      }
+      details.event-line .u-chevron {
+        margin-top: 4px;
+      }
+      .event-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--u-space-1);
+        flex: none;
+      }
+      .event-open {
+        padding: 2px 6px;
+        font-size: 12px;
       }
       .diff-block {
         margin: var(--u-space-2) 0 var(--u-space-2) 22px;
@@ -60,184 +81,160 @@
         white-space: pre-wrap;
         word-break: break-word;
       }
+      .has-more-note {
+        margin-top: var(--u-space-3);
+        font-size: 12.5px;
+      }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <main id="root"></main>
 
     <script>
       /* UNICORN:SHARED */
     </script>
     <script>
-      (function () {
-        const { bridge } = window.Unicorn;
-        const { escapeHtml: esc } = window.Unicorn.markdown;
-        const { formatRelativeTime, phraseChange } = window.Unicorn.format;
-        const { whatMattersPrompt } = window.Unicorn.prompts;
+      import { escapeHtml as esc } from "./markdown.js";
+      import { formatRelativeTime, phraseChange } from "./format.js";
+      import { whatMattersPrompt } from "./prompts.js";
 
-        const root = document.getElementById("root");
-        let data = null;
+      const { bridge } = window.Unicorn;
+      const root = document.getElementById("root");
+      let data = null;
+      let activeFilter = null;
 
-        const COUNT_LABELS = {
-          "item.added": "added",
-          "item.archived": "archived",
-          "item.restored": "restored",
-          "deadline.changed": "deadline changes",
-          "state.changed": "state changes",
-          "grade.changed": "grade changes",
-          "content.changed": "content changes",
-          "notice.posted": "staff notices",
-        };
+      const LABELS = {
+        "item.added": "added",
+        "item.archived": "archived",
+        "item.restored": "restored",
+        "deadline.changed": "deadline change",
+        "state.changed": "state change",
+        "grade.changed": "grade change",
+        "content.changed": "content change",
+        "notice.posted": "staff notice",
+      };
+      const INVARIANT = new Set(["item.added", "item.archived", "item.restored"]);
+      const GLYPH_PATHS = {
+        "item.added": '<path d="M8 3v10M3 8h10"/>',
+        "item.archived":
+          '<rect x="3" y="3" width="10" height="3"/><path d="M4 6.5v6.5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V6.5"/><path d="M6.5 9h3"/>',
+        "item.restored": '<path d="M4 5.5A5 5 0 1 1 3 9"/><path d="M3 3v3h3"/>',
+        "deadline.changed": '<circle cx="8" cy="8.5" r="5"/><path d="M8 6v3l2 1.2"/>',
+        "state.changed": '<path d="M4 6h6M8 4l2 2-2 2"/><path d="M12 10H6M8 8l-2 2 2 2"/>',
+        "grade.changed":
+          '<path d="M8 2.5 9.6 6l3.7.4-2.8 2.5.8 3.6L8 10.6l-3.3 1.9.8-3.6L2.7 6.4 6.4 6 8 2.5Z"/>',
+        "content.changed": '<path d="M11.5 2.5 13 4l-7 7-2.5.5.5-2.5 7-7Z"/>',
+        "notice.posted":
+          '<path d="M3 8.5v-1A5 5 0 0 1 8 2.5h0a5 5 0 0 1 5 5v1"/><path d="M2.5 8.5h11v2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2Z"/><path d="M7 13.5a1 1 0 0 0 2 0"/>',
+      };
+      const TITLE_IN_PHRASE = new Set(["notice.posted", "item.added", "item.archived", "item.restored"]);
+      const svg = (cls, vb, sw, body) =>
+        `<svg class="${cls}" viewBox="0 0 ${vb} ${vb}" fill="none" stroke="currentColor" stroke-width="${sw}" aria-hidden="true" focusable="false">${body}</svg>`;
+      const CHEVRON = svg("u-chevron", 12, 1.5, '<path d="M4.5 2.5 8 6l-3.5 3.5"/>');
+      const glyph = (t) => svg("u-icon event-glyph", 16, 1.3, GLYPH_PATHS[t] || '<circle cx="8" cy="8" r="3"/>');
+      const countLabel = (t, n) => (LABELS[t] ? (n === 1 || INVARIANT.has(t) ? LABELS[t] : `${LABELS[t]}s`) : t);
+      const jsonText = (v) => (v == null ? "—" : typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-        function glyph(type) {
-          const paths = {
-            "item.added": '<path d="M8 3v10M3 8h10"/>',
-            "item.archived": '<rect x="3" y="3" width="10" height="3"/><path d="M4 6.5v6.5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V6.5"/><path d="M6.5 9h3"/>',
-            "item.restored": '<path d="M4 5.5A5 5 0 1 1 3 9"/><path d="M3 3v3h3"/>',
-            "deadline.changed": '<circle cx="8" cy="8.5" r="5"/><path d="M8 6v3l2 1.2"/>',
-            "state.changed": '<path d="M4 6h6M8 4l2 2-2 2"/><path d="M12 10H6M8 8l-2 2 2 2"/>',
-            "grade.changed": '<path d="M8 2.5 9.6 6l3.7.4-2.8 2.5.8 3.6L8 10.6l-3.3 1.9.8-3.6L2.7 6.4 6.4 6 8 2.5Z"/>',
-            "content.changed": '<path d="M11.5 2.5 13 4l-7 7-2.5.5.5-2.5 7-7Z"/>',
-            "notice.posted": '<path d="M3 8.5v-1A5 5 0 0 1 8 2.5h0a5 5 0 0 1 5 5v1"/><path d="M2.5 8.5h11v2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2Z"/><path d="M7 13.5a1 1 0 0 0 2 0"/>',
-          };
-          return `<svg class="u-icon event-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">${paths[type] || '<circle cx="8" cy="8" r="3"/>'}</svg>`;
+      function bucketLabel(b) {
+        if (!b) return "Unlabeled";
+        if (b.startsWith("life/")) return b[5].toUpperCase() + b.slice(6);
+        const p = b.split("/");
+        return p.length >= 3 ? p.slice(2).join("/").replace(/-/g, " ") : b;
+      }
+
+      function eventLine(ev, now) {
+        const when = formatRelativeTime(ev.at, now, undefined, true);
+        const time = when ? `<time class="u-muted event-time" datetime="${esc(ev.at)}">${esc(when)}</time>` : "";
+        const raw = phraseChange(ev);
+        const phrase = esc(raw);
+        const href = ev.url && bridge.isSafeLinkUrl(ev.url) ? ev.url : null;
+        const open = href
+          ? `<button type="button" class="u-quiet event-open open-link" data-url="${esc(href)}" data-focus-key="open-${esc(ev.cursor)}" aria-label="Open ${esc(ev.title || raw)}">Open</button>`
+          : "";
+
+        if (ev.type === "content.changed") {
+          return `<details class="event-line" data-details-key="ev-${esc(ev.cursor)}"><summary>${glyph(ev.type)}<span class="event-text">${phrase} — <span class="item-title-line">${esc(ev.title)}</span></span><span class="event-meta">${time}${CHEVRON}</span></summary><div class="diff-block"><div><div class="u-label">Before</div><div class="u-muted">${esc(jsonText(ev.before))}</div></div><div><div class="u-label">After</div><div>${esc(jsonText(ev.after))}</div></div>${open ? `<div>${open}</div>` : ""}</div></details>`;
         }
+        return `<div class="event-line">${glyph(ev.type)}<span class="event-text">${phrase}${TITLE_IN_PHRASE.has(ev.type) ? "" : ` — <span class="item-title-line">${esc(ev.title)}</span>`}</span><span class="event-meta">${open}${time}</span></div>`;
+      }
 
-        function bucketLabel(bucket) {
-          if (!bucket) return "Unlabeled";
-          if (bucket.startsWith("life/")) {
-            const rest = bucket.slice(5);
-            return rest.charAt(0).toUpperCase() + rest.slice(1);
-          }
-          const parts = bucket.split("/");
-          if (parts.length >= 3) return parts.slice(2).join("/").replace(/-/g, " ");
-          return bucket;
+      function groupEvents(events) {
+        const courses = new Map();
+        for (const ev of events) {
+          const ck = ev.course || "Other";
+          let buckets = courses.get(ck);
+          if (!buckets) courses.set(ck, (buckets = new Map()));
+          const bk = ev.bucket || "";
+          let list = buckets.get(bk);
+          if (!list) buckets.set(bk, (list = []));
+          list.push(ev);
         }
+        return [...courses.entries()];
+      }
 
-        function jsonText(value) {
-          if (value === null || value === undefined) return "—";
-          return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-        }
-
-        // phraseChange() already folds event.title into its phrasing for these
-        // types (e.g. "New: <title>", "New staff notice: <title>") — appending
-        // the title again below would show it twice.
-        const TITLE_IN_PHRASE = new Set(["notice.posted", "item.added", "item.archived", "item.restored"]);
-
-        function eventLine(event) {
-          const when = formatRelativeTime(event.at, new Date(), undefined, true) || "";
-          const phrase = esc(phraseChange(event));
-
-          if (event.type === "content.changed") {
-            return `
-              <details class="event-line">
-                <summary>
-                  ${glyph(event.type)}
-                  <span style="flex:1;">${phrase} — <span class="item-title-line">${esc(event.title)}</span></span>
-                  <span class="u-muted" style="white-space:nowrap;">${esc(when)}</span>
-                </summary>
-                <div class="diff-block">
-                  <div><div class="u-label">Before</div><div class="u-muted">${esc(jsonText(event.before))}</div></div>
-                  <div><div class="u-label">After</div><div>${esc(jsonText(event.after))}</div></div>
-                </div>
-              </details>
-            `;
-          }
-
-          return `
-            <div class="event-line">
-              ${glyph(event.type)}
-              <span style="flex:1;">${phrase}${TITLE_IN_PHRASE.has(event.type) ? "" : ` — <span class="item-title-line">${esc(event.title)}</span>`}</span>
-              <span class="u-muted" style="white-space:nowrap;">${esc(when)}</span>
-            </div>
-          `;
-        }
-
-        function groupEvents(events) {
-          const courseOrder = [];
-          const courses = new Map();
-          for (const event of events) {
-            const courseKey = event.course || "Other";
-            if (!courses.has(courseKey)) {
-              courses.set(courseKey, new Map());
-              courseOrder.push(courseKey);
-            }
-            const buckets = courses.get(courseKey);
-            const bucketKey = event.bucket || "";
-            if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
-            buckets.get(bucketKey).push(event);
-          }
-          return courseOrder.map((courseKey) => ({ course: courseKey, buckets: courses.get(courseKey) }));
-        }
-
-        function render() {
-          if (!data) return;
-
-          if (data.events.length === 0) {
-            root.innerHTML = `
-              <div class="u-empty">
-                <div class="u-empty-title">Nothing changed</div>
-                <div>Check back after the next sync.</div>
-              </div>
-            `;
+      function render() {
+        if (!data) return;
+        const events = Array.isArray(data.events) ? data.events : [];
+        bridge.preserveRender(root, () => {
+          if (!events.length) {
+            root.innerHTML =
+              '<div class="u-empty"><div class="u-empty-title">Nothing changed</div><div>Check back after the next sync.</div></div>';
             return;
           }
+          const now = new Date();
+          const counts = Object.entries(data.counts || {}).filter(([, n]) => n > 0);
+          if (activeFilter && !counts.some(([t]) => t === activeFilter)) activeFilter = null;
 
-          const countEntries = Object.entries(data.counts).filter(([, count]) => count > 0);
-          const countsHtml = countEntries
-            .map(([type, count]) => `<span class="u-chip">${count} ${esc(COUNT_LABELS[type] || type)}</span>`)
+          const fbtn = (type, fk, pressed, label) =>
+            `<button type="button" class="u-filter-chip" data-filter-type="${esc(type)}" data-focus-key="filter-${esc(fk)}" aria-pressed="${pressed}">${label}</button>`;
+          const chips = [];
+          if (counts.length > 1) chips.push(fbtn("", "all", !activeFilter, `All (${events.length})`));
+          for (const [t, n] of counts) chips.push(fbtn(t, t, activeFilter === t, `${n} ${esc(countLabel(t, n))}`));
+
+          const visible = activeFilter ? events.filter((e) => e.type === activeFilter) : events;
+          const groupsHtml = groupEvents(visible)
+            .map(
+              ([course, buckets]) =>
+                `<section class="course-group"><h2>${esc(course)}</h2>${[...buckets.entries()]
+                  .map(
+                    ([bk, list]) =>
+                      `<div class="bucket-group"><h3>${esc(bucketLabel(bk))}</h3><div class="u-card u-card-tight">${list.map((e) => eventLine(e, now)).join("")}</div></div>`,
+                  )
+                  .join("")}</section>`,
+            )
             .join("");
 
-          const groups = groupEvents(data.events);
-          const groupsHtml = groups
-            .map((group) => {
-              const bucketsHtml = [...group.buckets.entries()]
-                .map(
-                  ([bucketKey, events]) => `
-                    <div class="bucket-group">
-                      <h3>${esc(bucketLabel(bucketKey))}</h3>
-                      <div class="u-card" style="padding: var(--u-space-1) var(--u-space-3);">
-                        ${events.map(eventLine).join("")}
-                      </div>
-                    </div>
-                  `,
-                )
-                .join("");
-              return `
-                <section class="course-group">
-                  <h2>${esc(group.course)}</h2>
-                  ${bucketsHtml}
-                </section>
-              `;
-            })
-            .join("");
+          const more = data.hasMore
+            ? `<div class="u-between has-more-note"><span class="u-muted">More changes available after cursor ${esc(data.nextCursor)}.</span>${bridge.capabilities.message ? '<button type="button" class="u-quiet" id="load-more" data-focus-key="load-more">Show more changes</button>' : ""}</div>`
+            : "";
 
-          root.innerHTML = `
-            <div class="changes-header">
-              <div class="u-between">
-                <h1>What changed</h1>
-                ${bridge.capabilities.message ? '<button type="button" class="u-quiet" id="ask-matters">What matters here?</button>' : ""}
-              </div>
-              <div class="counts-row u-wrap">${countsHtml}</div>
-            </div>
-            ${groupsHtml}
-          `;
-
-          const askButton = document.getElementById("ask-matters");
-          if (askButton) askButton.addEventListener("click", () => bridge.sendMessage(whatMattersPrompt(data)).catch(() => {}));
-        }
-
-        bridge.init({
-          onToolResult(structuredContent) {
-            data = structuredContent;
-            render();
-          },
-          onHostContext(context) {
-            if (context && context.theme) document.documentElement.dataset.theme = context.theme;
-          },
+          root.innerHTML = `<div class="changes-header"><div class="u-between"><h1>What changed</h1>${bridge.capabilities.message ? '<button type="button" class="u-quiet" id="ask-matters" data-focus-key="ask-matters">What matters here?</button>' : ""}</div><div class="counts-row u-wrap" role="group" aria-label="Filter changes by type">${chips.join("")}</div></div>${groupsHtml}${more}`;
         });
-        bridge.watchSize();
-      })();
+      }
+
+      root.addEventListener("click", (ev) => {
+        const el = ev.target.closest(".u-filter-chip,.open-link,#ask-matters,#load-more");
+        if (!el) return;
+        if (el.classList.contains("u-filter-chip")) {
+          const t = el.dataset.filterType || null;
+          activeFilter = activeFilter === t ? null : t;
+          render();
+        } else if (el.classList.contains("open-link")) {
+          el.dataset.url && bridge.openLink(el.dataset.url).catch(() => {});
+        } else if (el.id === "ask-matters" && data) {
+          bridge.sendPrompt(el, whatMattersPrompt(data));
+        } else if (data) {
+          bridge.sendPrompt(el, `Show more changes since cursor ${data.nextCursor}.`);
+        }
+      });
+
+      bridge.init({
+        onToolResult(sc) {
+          data = sc;
+          render();
+        },
+      });
+      bridge.watchSize();
     </script>
   </body>
 </html>

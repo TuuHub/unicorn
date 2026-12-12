@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checklistProgress, listChecklistItems, toggleChecklistLine } from "../src/widgets/checklist.js";
+import { checklistProgress, listChecklistItems, setChecklistStatus, toggleChecklistLine } from "../src/widgets/checklist.js";
 
 const PLAN = ["## This week", "", "- [x] Review lecture 8 slides", "- [ ] Draft outline", "- [ ] Submit peer review", "", "Notes: keep Thursday free."].join(
   "\n",
@@ -59,5 +59,22 @@ describe("checklistProgress", () => {
 
   it("is zero over zero when there are no task lines", () => {
     expect(checklistProgress("just prose, no tasks")).toEqual({ done: 0, total: 0 });
+  });
+
+  it("handles CRLF line endings without corrupting untouched lines or text", () => {
+    const crlf = "## Week\r\n\r\n- [x] First\r\n- [ ] Second\r\n- [/] Third\r\n- [ ] \r\nNotes\r\n";
+    expect(listChecklistItems(crlf)).toEqual([
+      { line: 2, checked: true, status: "done", text: "First" },
+      { line: 3, checked: false, status: "todo", text: "Second" },
+      { line: 4, checked: false, status: "doing", text: "Third" },
+      { line: 5, checked: false, status: "todo", text: "" },
+    ]);
+    expect(checklistProgress(crlf)).toEqual({ done: 1, total: 4 });
+
+    const toggled = toggleChecklistLine(crlf, 3);
+    expect(toggled).toBe("## Week\r\n\r\n- [x] First\r\n- [x] Second\r\n- [/] Third\r\n- [ ] \r\nNotes\r\n");
+
+    const updated = setChecklistStatus(crlf, 3, "doing");
+    expect(updated).toBe("## Week\r\n\r\n- [x] First\r\n- [/] Second\r\n- [/] Third\r\n- [ ] \r\nNotes\r\n");
   });
 });

@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useRef } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { EASE_OUT } from "@/lib/motion";
 
 // A disclosure body that opens and closes by height instead of appearing at once, so what sits below
 // glides to its new place rather than jumping. The fade starts a beat after the height, so text is
-// never squeezed while the space opens. Shell's MotionConfig makes this an instant swap under
+// never squeezed while the space opens. Reduced motion makes this an instant swap under
 // prefers-reduced-motion.
 const OPEN = {
   height: { duration: 0.2, ease: EASE_OUT },
@@ -19,6 +19,8 @@ const CLOSE = {
 
 export function Collapse({ open, children, id }: { open: boolean; children: React.ReactNode; id?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  if (reduced) return open ? <div id={id}>{children}</div> : null;
   return (
     <AnimatePresence initial={false}>
       {open ? (

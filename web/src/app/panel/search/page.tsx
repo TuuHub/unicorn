@@ -63,27 +63,43 @@ interface SearchHit {
 
 function SearchContent() {
   const params = useSearchParams();
-  const [query, setQuery] = useState(() => params.get("q") ?? "");
+  const urlQ = params.get("q") ?? "";
+  const [query, setQuery] = useState(urlQ);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [count, setCount] = useState(0);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Sync input when navigating to /panel/search/?q=... from CommandPalette or links.
+  useEffect(() => {
+    setQuery(urlQ);
+  }, [urlQ]);
+
   useEffect(() => {
     const q = query.trim();
+    if (typeof window !== "undefined") {
+      const nextUrl = q ? `/panel/search/?q=${encodeURIComponent(q)}` : "/panel/search/";
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.replaceState(null, "", nextUrl);
+      }
+    }
     if (!q) {
       setHits([]);
       setCount(0);
       setError(null);
+      setSearching(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setSearching(true);
     const timer = setTimeout(() => {
-      fetch(`/panel/api/search?q=${encodeURIComponent(q)}&limit=30`, { credentials: "same-origin" })
+      fetch(`/panel/api/search?q=${encodeURIComponent(q)}&limit=30`, {
+        credentials: "same-origin",
+        signal: controller.signal,
+      })
         .then((r) => r.json())
         .then((json: { ok?: boolean; count?: number; items?: SearchHit[]; error?: string }) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           if (!json.ok) {
             setError(json.error ?? "Search couldn't run.");
             setHits([]);
@@ -95,15 +111,15 @@ function SearchContent() {
           }
         })
         .catch(() => {
-          if (!cancelled) setError("Search failed.");
+          if (!controller.signal.aborted) setError("Search failed.");
         })
         .finally(() => {
-          if (!cancelled) setSearching(false);
+          if (!controller.signal.aborted) setSearching(false);
         });
     }, 140);
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [query]);
 
@@ -135,7 +151,7 @@ function SearchContent() {
       ) : (
         <section {...stylex.props(ui.card)}>
           <div {...stylex.props(ui.cardHeadRow)}>
-            <h2 {...stylex.props(ui.cardTitle, ui.tabular)}>
+            <h2 {...stylex.props(ui.cardTitle, ui.tabular)} aria-live="polite">
               {searching ? "Searching…" : `${count} result${count === 1 ? "" : "s"}`}
             </h2>
           </div>

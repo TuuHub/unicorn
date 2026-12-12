@@ -17,6 +17,12 @@ describe("parseSesskey", () => {
 });
 
 describe("probeMoodle", () => {
+  it("skips the probe when no site is configured", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(probeMoodle({ MOODLE_SESSION: "s" }, fetcher)).rejects.toMatchObject({ code: "base_url_missing" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("loads the dashboard and calls the timeline AJAX method", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

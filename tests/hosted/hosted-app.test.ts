@@ -12,7 +12,7 @@ const MIGRATIONS = path.resolve(__dirname, "../../migrations");
 
 function setup(options: { signupCode?: string; maxAccounts?: number } = {}) {
   const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
-  const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS, moodleBaseUrl: "https://learning.monash.edu" }, control.kv());
+  const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS }, control.kv());
   const app = createHostedApp({
     control,
     tenants,
@@ -130,13 +130,19 @@ describe("hosted multi-tenant server", () => {
     await signup(ctx.app, "a@uni.edu");
     const account = ctx.control.list()[0]!;
     const token = ctx.control.personalToken(account);
-    const response = await ctx.app.fetch(
-      new Request(`${ORIGIN}/api/sources/moodle/session`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ session: "abc123" }) }),
+    const push = (baseUrl?: string) => ctx.app.fetch(
+      new Request(`${ORIGIN}/api/sources/moodle/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ session: "abc123", baseUrl }),
+      }),
     );
-    expect(response.status).toBe(200);
+    expect((await push()).status).toBe(400);
+    expect((await push("https://moodle.example.edu")).status).toBe(200);
+    expect((await push()).status).toBe(200);
     const env = ctx.tenants.env(account.id);
     const stored = await new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN).get("moodle");
-    expect(stored).toEqual({ status: "ok", fields: { baseUrl: "https://learning.monash.edu", session: "abc123" } });
+    expect(stored).toEqual({ status: "ok", fields: { baseUrl: "https://moodle.example.edu", session: "abc123" } });
     const raw = await env.DB.prepare("SELECT ciphertext FROM source_credentials").first<{ ciphertext: string }>();
     expect(raw!.ciphertext).not.toContain("abc123");
   });

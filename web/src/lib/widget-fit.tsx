@@ -22,6 +22,27 @@ export function fitFor(width: number): Fit {
   return "l";
 }
 
+// Single shared ResizeObserver across all widgets on Overview (replaces 15 observers + sync offsetWidth reads).
+const OBSERVERS = new WeakMap<Element, (width: number) => void>();
+let sharedObserver: ResizeObserver | null = null;
+
+function getSharedObserver(): ResizeObserver | null {
+  if (typeof ResizeObserver === "undefined") return null;
+  if (!sharedObserver) {
+    sharedObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const cb = OBSERVERS.get(entry.target);
+        if (!cb) continue;
+        // borderBoxSize / contentRect gives layout width unaffected by CSS transform scales.
+        const box = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+        const width = box?.inlineSize ?? entry.contentRect.width;
+        if (width > 0) cb(width);
+      }
+    });
+  }
+  return sharedObserver;
+}
+
 /** Measures `children`'s box and tells the widget inside which tier it is in. */
 export function WidgetFit({ initial, children }: { initial: Fit; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -29,13 +50,21 @@ export function WidgetFit({ initial, children }: { initial: Fit; children: React
   useLayoutEffect(() => {
     const el = ref.current?.parentElement;
     if (!el) return;
-    // offsetWidth, not getBoundingClientRect: while a resized widget animates into place its
-    // box is scaled back to the old size, and the observer does not fire again when that ends.
-    const measure = () => setFit(fitFor((el as HTMLElement).offsetWidth));
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    const ro = getSharedObserver();
+    const update = (width: number) => {
+      const next = fitFor(width);
+      setFit((prev) => (prev === next ? prev : next));
+    };
+    if (ro) {
+      OBSERVERS.set(el, update);
+      ro.observe(el);
+      return () => {
+        OBSERVERS.delete(el);
+        ro.unobserve(el);
+      };
+    }
+    update((el as HTMLElement).offsetWidth);
+    return undefined;
   }, []);
   return (
     <FitContext.Provider value={fit}>
@@ -50,10 +79,11 @@ export function useFit(): Fit {
   return useContext(FitContext);
 }
 
+const ORDER: Record<Fit, number> = { xs: 0, s: 1, m: 2, l: 3 };
+
 /** True when the widget has at least `min` room. */
 export function atLeast(fit: Fit, min: Fit): boolean {
-  const order: Fit[] = ["xs", "s", "m", "l"];
-  return order.indexOf(fit) >= order.indexOf(min);
+  return ORDER[fit] >= ORDER[min];
 }
 
 /** For a widget rendered inline by its page: hands it the tier it is in. */

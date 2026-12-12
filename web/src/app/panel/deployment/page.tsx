@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Download, RefreshCw } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData, usePanelSync } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 
@@ -81,8 +81,12 @@ const BINDINGS = [
 ];
 
 export default function DeploymentPage() {
-  const { data, syncing, syncNow } = usePanel();
+  const { data } = usePanelData();
+  const { syncing } = usePanelSync();
+  const { syncNow } = usePanelActions();
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copyTimer.current !== null) window.clearTimeout(copyTimer.current); }, []);
   if (!data) return null;
 
   const info = data.meta.deployment;
@@ -109,7 +113,8 @@ export default function DeploymentPage() {
   const copy = (url: string) => {
     navigator.clipboard?.writeText(url).then(() => {
       setCopiedUrl(url);
-      setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 1400);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 1400);
     });
   };
 

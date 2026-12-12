@@ -28,7 +28,6 @@
 //   MOODLE_BASE_URL, CANVAS_BASE_URL            defaults for every tenant
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET      enable "Connect Gmail" for every tenant (disabled in demo)
 
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
@@ -37,7 +36,7 @@ import { createHostedApp } from "./app";
 import { directoryAssets } from "./assets";
 import { ControlStore } from "./control";
 import { blockOutboundFetch, DEFAULT_DEMO_OPTIONS, DemoInstances } from "./demo";
-import { clientIp, PayloadTooLargeError, sendResponse, toRequest } from "./http";
+import { clientIp, computeCacheScope, PayloadTooLargeError, sendResponse, toRequest } from "./http";
 import { HostedScheduler } from "./scheduler";
 import { TenantManager } from "./tenants";
 
@@ -83,7 +82,7 @@ async function main(): Promise<void> {
     {
       dataDir,
       migrationsDir: resolve(env.UNICORN_MIGRATIONS ?? "./migrations"),
-      moodleBaseUrl: env.MOODLE_BASE_URL ?? "https://learning.monash.edu",
+      moodleBaseUrl: env.MOODLE_BASE_URL?.trim() || undefined,
       canvasBaseUrl: env.CANVAS_BASE_URL,
       googleClientId: demoEnabled ? undefined : env.GOOGLE_CLIENT_ID,
       googleClientSecret: demoEnabled ? undefined : env.GOOGLE_CLIENT_SECRET,
@@ -145,12 +144,10 @@ async function main(): Promise<void> {
     const acceptEncoding = Array.isArray(req.headers["accept-encoding"])
       ? req.headers["accept-encoding"].join(",")
       : req.headers["accept-encoding"];
-    const cacheScope = createHash("sha256")
-      .update(`${req.url ?? "/"}\0${req.headers.cookie ?? ""}\0${req.headers.authorization ?? ""}`)
-      .digest("base64url");
+    const reqUrl = req.url ?? "/";
     app
       .fetch(request, clientIp(req, trustProxy))
-      .then((response) => sendResponse(res, response, acceptEncoding, req.method, cacheScope))
+      .then((response) => sendResponse(res, response, acceptEncoding, req.method, computeCacheScope(reqUrl, req.headers, response)))
       .catch((error) => {
         if (error instanceof PayloadTooLargeError || error?.cause instanceof PayloadTooLargeError) {
           if (!res.headersSent) res.writeHead(413, { "content-type": "application/json" });

@@ -1,8 +1,17 @@
 // Typed JSON API layer & SPA bootstrap hydration for the React + Vite Linear-grade panel.
 // Reuses every existing domain query & store so zero business logic is duplicated.
 
-import { loadDeadlineMarks, partitionDeadlines } from "./deadline-marks";
-import { listCandidates, loadDeadlineRules } from "./memory-candidates";
+import { loadDeadlineSay, partitionDeadlines } from "./deadline-marks";
+import {
+  canCacheAcrossRequests,
+  getBootstrapEpoch,
+  getCachedBootstrap,
+  getCachedUnitApi,
+  getDataEpoch,
+  setCachedBootstrap,
+  setCachedUnitApi,
+} from "./db-cache";
+import { listCandidates } from "./memory-candidates";
 import type { ActivityEntry, ActivityStats } from "./activity";
 import { entryDate, MEMORY_ACTIVITY_NAMES, metaLines, MEMORY_TARGETS, type MemoryTarget, type MemoryView, rankNotes, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
@@ -11,15 +20,15 @@ import type { ItemSummary } from "./mcp/door-contracts";
 import { isExpired, localDay, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore } from "./memory";
 import { type Ask, type AskContext, askLibrary, decomposePrompt, playbookAsks } from "./asks";
 import { clientMark, sourceMark } from "./marks";
-import { NotificationStore, type ChannelSummary, type NotificationPrefs } from "./notify/store";
+import { NotificationStore, parsePrefs, type ChannelSummary, type NotificationPrefs } from "./notify/store";
 import type { ChannelId } from "./notify/channels";
 import type { PanelRuntime } from "./panel";
-import { type BoardSlot, loadBoard, WIDGETS } from "./panel-board";
-import { loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
+import { type BoardSlot, DEFAULT_BOARD, parseBoard, WIDGETS } from "./panel-board";
+import { EMPTY_WIDGETS, inferTermStart, localDay as widgetLocalDay, parseWidgetState, termView } from "./panel-widgets";
 import { AgentHooks, type HookSummary } from "./agent-hooks";
 import { dreamsView } from "./dreams";
-import { loadNotebookForPanel } from "./notebook";
-import { loadTimetable, timetableView } from "./timetable";
+import { D1Notebook, type Note } from "./notebook";
+import { inferTermFromClasses, type TimetableState, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
 import { loadGrades, type GradeRow } from "./panel-grades";
 import { isHandedIn, itemHref, MEMORY_PURPOSE, memoryTitle, safeZone, SOURCE_NAMES } from "./panel-kit";
@@ -27,6 +36,7 @@ import { PLAYBOOKS } from "./playbooks";
 import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
 import { loadTermCourses, type TermCourse } from "./term";
+import { etagMatches, weakEtag } from "./ui";
 import { type ChecklistStatus, checklistProgress, listChecklistItems } from "./widgets/checklist.js";
 
 const WRITABLE_MEMORY = new Set<string>(["user", "notes", "corrections"]);
@@ -360,97 +370,171 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const in30 = new Date(now.getTime() + 30 * 86_400_000).toISOString();
   const notifications = new NotificationStore(runtime.db, runtime.adminToken, runtime.now);
+  const notebookStore = new D1Notebook(runtime.db, () => now);
 
-  // Deadlines the student hid, or a kept habit hides: listed so hidden is never gone for good.
-  let hiddenDeadlines: Array<ItemSummary & { hiddenBy: "you" | "habit" }> = [];
+  // Batch flat D1 reads into a single roundtrip (settings IN (...) + plans + aggregates + outbox).
+  const settingKeys = ["notifications", "overview_widgets", "timetable"];
+  if (!runtime.preloadedBoard) settingKeys.push("overview_board");
+  const batchedPromise = (async () => {
+    const placeholders = settingKeys.map(() => "?").join(", ");
+    const stmts: D1PreparedStatement[] = [
+      runtime.db.prepare(`SELECT key, value_json FROM settings WHERE key IN (${placeholders})`).bind(...settingKeys),
+      runtime.db.prepare(PLANS_JOIN_SQL),
+      runtime.db.prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind"),
+      runtime.db.prepare("SELECT course AS key, COUNT(*) AS n FROM items WHERE archived_at IS NULL AND course IS NOT NULL GROUP BY course"),
+      runtime.db
+        .prepare("SELECT i.course AS key, COUNT(*) AS n FROM changes c JOIN items i ON i.source = c.source AND i.item_id = c.item_id WHERE c.created_at >= ? AND i.course IS NOT NULL GROUP BY i.course")
+        .bind(weekAgo),
+      runtime.db
+        .prepare("SELECT course AS key, COUNT(*) AS n FROM items WHERE archived_at IS NULL AND kind = 'assessment' AND timestamp >= ? AND timestamp <= ? AND course IS NOT NULL GROUP BY course")
+        .bind(now.toISOString(), in30),
+      runtime.db.prepare("SELECT id, channel, title, status, attempts, last_error, created_at, sent_at FROM notification_outbox ORDER BY created_at DESC LIMIT 15"),
+    ];
+    try {
+      const results = typeof runtime.db.batch === "function" ? await runtime.db.batch(stmts) : await Promise.all(stmts.map((s) => s.all()));
+      const settingsRows = (results[0]?.results ?? []) as Array<{ key: string; value_json: string }>;
+      const settingsByKey = new Map(settingsRows.map((row) => [row.key, row.value_json]));
+      const plansRaw = (results[1]?.results ?? []) as PlanRow[];
+      const playbookRunsRaw = (results[2]?.results ?? []) as Array<{ kind: string; last: string; n: number }>;
+      const unitItemCountsRaw = new Map(((results[3]?.results ?? []) as Array<{ key: string; n: number }>).map((x) => [String(x.key).toUpperCase(), Number(x.n)]));
+      const unitChangeCountsRaw = new Map(((results[4]?.results ?? []) as Array<{ key: string; n: number }>).map((x) => [String(x.key).toUpperCase(), Number(x.n)]));
+      const unitDueCountsRaw = new Map(((results[5]?.results ?? []) as Array<{ key: string; n: number }>).map((x) => [String(x.key).toUpperCase(), Number(x.n)]));
+      const notifOutbox = (results[6]?.results ?? []) as Array<{
+        id: string;
+        channel: ChannelId;
+        title: string;
+        status: string;
+        attempts: number;
+        last_error: string | null;
+        created_at: string;
+        sent_at: string | null;
+      }>;
+      return { settingsByKey, plansRaw, playbookRunsRaw, unitItemCountsRaw, unitChangeCountsRaw, unitDueCountsRaw, notifOutbox };
+    } catch {
+      return {
+        settingsByKey: new Map<string, string>(),
+        plansRaw: [] as PlanRow[],
+        playbookRunsRaw: [] as Array<{ kind: string; last: string; n: number }>,
+        unitItemCountsRaw: new Map<string, number>(),
+        unitChangeCountsRaw: new Map<string, number>(),
+        unitDueCountsRaw: new Map<string, number>(),
+        notifOutbox: [] as Array<{
+          id: string;
+          channel: ChannelId;
+          title: string;
+          status: string;
+          attempts: number;
+          last_error: string | null;
+          created_at: string;
+          sent_at: string | null;
+        }>,
+      };
+    }
+  })();
+
+  // Single parallel wave: collapses former Waves 1, 2, and 3 (including notebook, hooks, and term inference).
   const [
+    batched,
     csrf,
     courses,
-    upcoming60,
+    upcomingRaw,
+    deadlineSay,
     changes,
     grades,
     briefs,
-    plansRaw,
     stats,
     activityEntries,
     memoryViews,
     memoryChanges,
-    boardLayout,
-    playbookRunsRaw,
-    unitItemCountsRaw,
-    unitChangeCountsRaw,
-    unitDueCountsRaw,
-    notifPrefs,
     notifChannels,
     notifVapid,
     notifSubs,
-    notifOutbox,
     suggestions,
-    widgetState,
-    timetable,
+    notebookLive,
+    notebookArchived,
+    wakeTargets,
+    moodleStart,
   ] = await Promise.all([
+    batchedPromise,
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(runtime.db).catch((): TermCourse[] => []),
-    Promise.all([runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []), loadDeadlineMarks(runtime.db), loadDeadlineRules(runtime.db)]).then(
-      ([items, marks, rules]) => {
-        const { shown, hidden } = partitionDeadlines(items, marks, rules, now);
-        hiddenDeadlines = hidden;
-        return shown;
-      },
-    ),
+    runtime.repo.upcoming({ days: 60, includeOverdue: true, now }).catch((): ItemSummary[] => []),
+    loadDeadlineSay(runtime.db),
     recentChanges(runtime.db, { limit: 60 }).catch((): ChangeRow[] => []),
     loadGrades(runtime.db).catch((): GradeRow[] => []),
     runtime.briefs.list({ unreadOnly: false, limit: 60 }).catch((): Brief[] => []),
-    runtime.db.prepare(PLANS_JOIN_SQL).all<PlanRow>().then((r) => r.results).catch((): PlanRow[] => []),
     runtime.activity.stats(now),
     runtime.activity.list({ limit: 80 }),
     readAllMemory(runtime.memory),
     runtime.activity.list({ kind: "memory", names: MEMORY_ACTIVITY_NAMES, limit: 60 }),
-    runtime.preloadedBoard ? Promise.resolve(runtime.preloadedBoard) : loadBoard(runtime.db),
-    runtime.db
-      .prepare("SELECT kind, MAX(created_at) AS last, COUNT(*) AS n FROM briefs GROUP BY kind")
-      .all<{ kind: string; last: string; n: number }>()
-      .then((r) => r.results)
-      .catch(() => []),
-    runtime.db
-      .prepare("SELECT course AS key, COUNT(*) AS n FROM items WHERE archived_at IS NULL AND course IS NOT NULL GROUP BY course")
-      .all<{ key: string; n: number }>()
-      .then((r) => new Map(r.results.map((x) => [String(x.key).toUpperCase(), Number(x.n)])))
-      .catch(() => new Map<string, number>()),
-    runtime.db
-      .prepare("SELECT i.course AS key, COUNT(*) AS n FROM changes c JOIN items i ON i.source = c.source AND i.item_id = c.item_id WHERE c.created_at >= ? AND i.course IS NOT NULL GROUP BY i.course")
-      .bind(weekAgo)
-      .all<{ key: string; n: number }>()
-      .then((r) => new Map(r.results.map((x) => [String(x.key).toUpperCase(), Number(x.n)])))
-      .catch(() => new Map<string, number>()),
-    runtime.db
-      .prepare("SELECT course AS key, COUNT(*) AS n FROM items WHERE archived_at IS NULL AND kind = 'assessment' AND timestamp >= ? AND timestamp <= ? AND course IS NOT NULL GROUP BY course")
-      .bind(now.toISOString(), in30)
-      .all<{ key: string; n: number }>()
-      .then((r) => new Map(r.results.map((x) => [String(x.key).toUpperCase(), Number(x.n)])))
-      .catch(() => new Map<string, number>()),
-    notifications.prefs(),
     notifications.summaries(),
-    notifications.vapid(url.protocol === "https:" ? url.origin : "mailto:unicorn@example.invalid"),
+    notifications.peekVapid(),
     notifications.subscriptions(),
-    runtime.db
-      .prepare("SELECT id, channel, title, status, attempts, last_error, created_at, sent_at FROM notification_outbox ORDER BY created_at DESC LIMIT 15")
-      .all<{ id: string; channel: ChannelId; title: string; status: string; attempts: number; last_error: string | null; created_at: string; sent_at: string | null }>()
-      .then((r) => r.results)
-      .catch(() => []),
     listCandidates(runtime.db, "pending"),
-    loadWidgetState(runtime.db),
-    loadTimetable(runtime.db),
-  ]);
-  const [notebook, wakeTargets] = await Promise.all([
-    loadNotebookForPanel(
-      runtime.db,
-      { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt },
-      () => now,
-    ),
+    notebookStore.list({ limit: 200 }).catch((): Note[] => []),
+    notebookStore.list({ archived: true, limit: 50 }).catch((): Note[] => []),
     new AgentHooks(runtime.db, runtime.adminToken).enabledNames().catch((): string[] => []),
+    inferTermStart(runtime.db, zone),
   ]);
-  const termView = await resolveTerm(runtime.db, widgetState, timetable, zone, now, courses.find((course) => course.term)?.term ?? null);
+
+  const { plansRaw, playbookRunsRaw, unitItemCountsRaw, unitChangeCountsRaw, unitDueCountsRaw, notifOutbox } = batched;
+  const { shown: upcoming60, hidden: hiddenDeadlines } = partitionDeadlines(upcomingRaw, deadlineSay.marks, deadlineSay.rules, now);
+
+  let boardLayout: BoardSlot[] = runtime.preloadedBoard ?? DEFAULT_BOARD;
+  if (!runtime.preloadedBoard) {
+    const rawBoard = batched.settingsByKey.get("overview_board");
+    if (rawBoard) {
+      try {
+        boardLayout = parseBoard(JSON.parse(rawBoard));
+      } catch {
+        boardLayout = DEFAULT_BOARD;
+      }
+    }
+  }
+
+  let notifPrefs = parsePrefs(null);
+  const rawNotif = batched.settingsByKey.get("notifications");
+  if (rawNotif) {
+    try {
+      notifPrefs = parsePrefs(JSON.parse(rawNotif));
+    } catch {
+      notifPrefs = parsePrefs(null);
+    }
+  }
+
+  let widgetState = EMPTY_WIDGETS;
+  const rawWidgets = batched.settingsByKey.get("overview_widgets");
+  if (rawWidgets) {
+    try {
+      widgetState = parseWidgetState(JSON.parse(rawWidgets));
+    } catch {
+      widgetState = EMPTY_WIDGETS;
+    }
+  }
+
+  let timetable: TimetableState | null = null;
+  const rawTimetable = batched.settingsByKey.get("timetable");
+  if (rawTimetable) {
+    try {
+      const parsed = JSON.parse(rawTimetable) as TimetableState;
+      if (parsed && Array.isArray(parsed.classes) && parsed.source) timetable = parsed;
+    } catch {
+      timetable = null;
+    }
+  }
+
+  const notebook = {
+    notes: [...notebookLive, ...notebookArchived],
+    openForAgent: notebookLive.filter((note) => note.forAgent && !note.reply).length,
+    privateNote: widgetState.notes.trim() ? { text: widgetState.notes, updatedAt: widgetState.notesUpdatedAt } : null,
+  };
+  const fromTimetable = timetable ? inferTermFromClasses(timetable.classes, zone, widgetLocalDay(now.toISOString(), zone)) : null;
+  const resolvedTermView = termView(
+    widgetState,
+    widgetState.term.start || fromTimetable ? null : moodleStart,
+    fromTimetable,
+    courses.find((course) => course.term)?.term ?? null,
+  );
 
   const termCodes = new Set(courses.map((c) => c.code));
   const cutoff14 = now.getTime() + 14 * 86_400_000;
@@ -571,7 +655,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       boardLayout,
       widgetsMeta: WIDGETS,
       widgets: {
-        term: termView,
+        term: resolvedTermView,
         prefs: widgetState.prefs,
       },
       timetable: timetableView(timetable, now),
@@ -619,21 +703,177 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
     notifications: {
       prefs: notifPrefs as NotificationPrefs,
       channels: notifChannels as ChannelSummary[],
-      vapidPublicKey: notifVapid.publicKey,
+      vapidPublicKey: notifVapid?.publicKey ?? "",
       subscriptions: notifSubs,
       outbox: notifOutbox,
     },
   };
 }
 
-export async function handlePanelBootstrap(runtime: PanelRuntime, url: URL): Promise<Response> {
-  const data = await buildPanelBootstrap(runtime, url);
-  return Response.json(data, { headers: { "cache-control": "private, no-store" } });
+export interface BootstrapCacheScope {
+  hosted?: boolean;
+  demo?: boolean;
+  demoExpiresAt?: string | null;
+  demoSessionId?: string | null;
+  adminToken: string;
 }
 
-export async function handlePanelUnitApi(runtime: PanelRuntime, code: string): Promise<Response> {
+function bootstrapCacheKey(url: URL, scope: BootstrapCacheScope): string {
+  return [
+    url.origin,
+    scope.hosted ? 1 : 0,
+    scope.demo ? 1 : 0,
+    scope.demoExpiresAt ?? "",
+    scope.demoSessionId ?? "",
+    scope.adminToken,
+  ].join("|");
+}
+
+const UNIT_API_CODE_RE = /^[A-Za-z0-9._-]{2,24}$/;
+
+/**
+ * Matches `/panel/api/unit/:code` consistently for both the warm cache fast path and the cold
+ * handler: percent-decodes the path segment first and then validates the decoded unit code.
+ */
+export function matchPanelUnitApiCode(path: string): string | null {
+  const match = path.match(/^\/panel\/api\/unit\/([^/]+)$/);
+  if (!match) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+  return UNIT_API_CODE_RE.test(decoded) ? decoded : null;
+}
+
+export function tryCachedBootstrapResponse(
+  db: D1Database,
+  request: Request,
+  url: URL,
+  scope: BootstrapCacheScope,
+): Response | null {
+  if (!canCacheAcrossRequests(db)) return null;
+  const started = performance.now();
+  const minute = Math.floor(Date.now() / 60_000);
+  const key = bootstrapCacheKey(url, scope);
+  const hit = getCachedBootstrap(db, key, getBootstrapEpoch(db), minute);
+  if (!hit) return null;
+  const durMs = performance.now() - started;
+  const headers: Record<string, string> = {
+    "cache-control": "private, no-cache",
+    etag: hit.etag,
+    vary: "Cookie, Authorization",
+    "server-timing": `bootstrap;dur=${durMs.toFixed(1)};desc="hit"`,
+  };
+  if (etagMatches(request.headers.get("if-none-match"), hit.etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  headers["content-type"] = "application/json; charset=utf-8";
+  return new Response(hit.json, { status: 200, headers });
+}
+
+export function tryCachedUnitApiResponse(
+  db: D1Database,
+  request: Request,
+  code: string,
+): Response | null {
+  if (!canCacheAcrossRequests(db)) return null;
+  const started = performance.now();
+  const normalizedCode = code.trim().toUpperCase();
+  const minute = Math.floor(Date.now() / 60_000);
+  const hit = getCachedUnitApi(db, normalizedCode, String(getDataEpoch(db)), minute);
+  if (!hit) return null;
+  const dur = (performance.now() - started).toFixed(1);
+  const headers: Record<string, string> = {
+    "cache-control": "private, no-cache",
+    etag: hit.etag,
+    vary: "Cookie, Authorization",
+    "server-timing": `unit;dur=${dur};desc="hit"`,
+  };
+  if (etagMatches(request.headers.get("if-none-match"), hit.etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  headers["content-type"] = "application/json; charset=utf-8";
+  return new Response(hit.json, { status: 200, headers });
+}
+
+async function getBootstrapJson(
+  runtime: PanelRuntime,
+  url: URL,
+): Promise<{ json: string; etag: string; cacheHit: boolean; durMs: number; epoch: string }> {
+  const started = performance.now();
+  const now = runtime.now ? runtime.now() : new Date();
+  const minute = Math.floor(now.getTime() / 60_000);
+  const canCache = canCacheAcrossRequests(runtime.db);
+  const key = canCache ? bootstrapCacheKey(url, runtime) : "";
+  const startEpoch = canCache ? (runtime.startBootstrapEpoch ?? getBootstrapEpoch(runtime.db)) : "";
+  const currentEpoch = canCache ? getBootstrapEpoch(runtime.db) : "";
+
+  if (canCache) {
+    const hit = getCachedBootstrap(runtime.db, key, currentEpoch, minute);
+    if (hit) {
+      return { json: hit.json, etag: hit.etag, cacheHit: true, durMs: performance.now() - started, epoch: hit.epoch };
+    }
+  }
+
+  const data = await buildPanelBootstrap(runtime, url);
+  const json = JSON.stringify(data);
+  const etag = weakEtag(json);
+
+  // Only populate cache when the DB epoch has not advanced since before buildPanelRuntime(),
+  // preventing stale runtime metadata (timezone, gradeScale, board, counts) from poisoning a newer epoch.
+  if (canCache && getBootstrapEpoch(runtime.db) === startEpoch) {
+    setCachedBootstrap(runtime.db, { key, epoch: startEpoch, minute, json, etag });
+  }
+
+  return { json, etag, cacheHit: false, durMs: performance.now() - started, epoch: startEpoch };
+}
+
+export async function handlePanelBootstrap(runtime: PanelRuntime, url: URL, request?: Request): Promise<Response> {
+  const { json, etag, cacheHit, durMs } = await getBootstrapJson(runtime, url);
+  const timing = `bootstrap;dur=${durMs.toFixed(1)};desc="${cacheHit ? "hit" : "miss"}"`;
+  const headers: Record<string, string> = {
+    "cache-control": "private, no-cache",
+    etag,
+    vary: "Cookie, Authorization",
+    "server-timing": timing,
+  };
+  if (request && etagMatches(request.headers.get("if-none-match"), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  headers["content-type"] = "application/json; charset=utf-8";
+  return new Response(json, { status: 200, headers });
+}
+
+export async function handlePanelUnitApi(runtime: PanelRuntime, code: string, request?: Request): Promise<Response> {
+  const started = performance.now();
   const at = runtime.now ? runtime.now() : new Date();
   const normalizedCode = code.trim().toUpperCase();
+  const minute = Math.floor(at.getTime() / 60_000);
+  const canCache = canCacheAcrossRequests(runtime.db);
+  const startEpoch = canCache ? String(runtime.startDataEpoch ?? getDataEpoch(runtime.db)) : "";
+  const currentEpoch = canCache ? String(getDataEpoch(runtime.db)) : "";
+  const cacheKey = normalizedCode;
+
+  if (canCache) {
+    const hit = getCachedUnitApi(runtime.db, cacheKey, currentEpoch, minute);
+    if (hit) {
+      const dur = (performance.now() - started).toFixed(1);
+      const headers: Record<string, string> = {
+        "cache-control": "private, no-cache",
+        etag: hit.etag,
+        vary: "Cookie, Authorization",
+        "server-timing": `unit;dur=${dur};desc="hit"`,
+      };
+      if (request && etagMatches(request.headers.get("if-none-match"), hit.etag)) {
+        return new Response(null, { status: 304, headers });
+      }
+      headers["content-type"] = "application/json; charset=utf-8";
+      return new Response(hit.json, { status: 200, headers });
+    }
+  }
+
   const [view, initialUpcoming, initialChanges] = await Promise.all([
     runtime.repo.course(code).catch(() => null),
     runtime.repo.upcoming({ days: 60, course: normalizedCode, includeOverdue: true, now: at }).catch((): ItemSummary[] => []),
@@ -665,54 +905,78 @@ export async function handlePanelUnitApi(runtime: PanelRuntime, code: string): P
       items: bucket.items.filter((i) => i.kind !== "course").map(serializeItem),
     }))
     .filter((b) => b.items.length > 0);
-  return Response.json(
-    {
-      ok: true,
-      unit: {
-        code: view.code,
-        title: view.title,
-        shortName: unitName(view.title, view.code, view.term),
-        term: view.term,
-        sources: view.sources.map((s) => {
-          const mark = sourceMark(s);
-          return { id: s, name: SOURCE_NAMES[s] ?? mark?.name ?? s, hue: mark?.hue ?? "#888894" };
-        }),
-      },
-      targets,
-      buckets,
-      unlabeled: view.unlabeled.map(serializeItem),
-      upcoming: upcoming.map(serializeItem),
-      changes: changes.map(serializeChange),
+  const payload = {
+    ok: true,
+    unit: {
+      code: view.code,
+      title: view.title,
+      shortName: unitName(view.title, view.code, view.term),
+      term: view.term,
+      sources: view.sources.map((s) => {
+        const mark = sourceMark(s);
+        return { id: s, name: SOURCE_NAMES[s] ?? mark?.name ?? s, hue: mark?.hue ?? "#888894" };
+      }),
     },
+    targets,
+    buckets,
+    unlabeled: view.unlabeled.map(serializeItem),
+    upcoming: upcoming.map(serializeItem),
+    changes: changes.map(serializeChange),
+  };
+  const json = JSON.stringify(payload);
+  const etag = weakEtag(json);
+  if (canCache && String(getDataEpoch(runtime.db)) === startEpoch) {
+    setCachedUnitApi(runtime.db, cacheKey, { epoch: startEpoch, minute, json, etag });
+  }
+  const dur = (performance.now() - started).toFixed(1);
+  const headers: Record<string, string> = {
+    "cache-control": "private, no-cache",
+    etag,
+    vary: "Cookie, Authorization",
+    "server-timing": `unit;dur=${dur};desc="miss"`,
+  };
+  if (request && etagMatches(request.headers.get("if-none-match"), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  headers["content-type"] = "application/json; charset=utf-8";
+  return new Response(json, { status: 200, headers });
+}
+
+export async function handlePanelEdApi(runtime: PanelRuntime, threadId: number): Promise<Response> {
+  const [known, fetched] = await Promise.all([
+    runtime.db
+      .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
+      .bind(`thread:${threadId}`)
+      .first<{ title: string; url: string | null; course: string | null }>()
+      .catch(() => null),
+    runtime.edThread
+      ? runtime.edThread(threadId).then(
+          (view) => ({ view, problem: null as string | null }),
+          (error) => ({
+            view: null,
+            problem:
+              error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
+                ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
+                : "Couldn't reach Ed just now. Try again in a minute.",
+          }),
+        )
+      : Promise.resolve({
+          view: null,
+          problem: "Ed isn't connected. Add an Ed token in Sources to read threads here.",
+        }),
+  ]);
+  return Response.json(
+    { ok: true, threadId, known, view: fetched.view, problem: fetched.problem },
     { headers: { "cache-control": "private, no-store" } },
   );
 }
 
-export async function handlePanelEdApi(runtime: PanelRuntime, threadId: number): Promise<Response> {
-  const known = await runtime.db
-    .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
-    .bind(`thread:${threadId}`)
-    .first<{ title: string; url: string | null; course: string | null }>()
-    .catch(() => null);
-  let problem: string | null = null;
-  let view = null;
-  if (!runtime.edThread) {
-    problem = "Ed isn't connected. Add an Ed token in Sources to read threads here.";
-  } else {
-    try {
-      view = await runtime.edThread(threadId);
-    } catch (error) {
-      problem =
-        error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
-          ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
-          : "Couldn't reach Ed just now. Try again in a minute.";
-    }
-  }
-  return Response.json({ ok: true, threadId, known, view, problem }, { headers: { "cache-control": "private, no-store" } });
-}
-
 export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Promise<Response> {
-  const csrf = await computeCsrfToken(runtime.adminToken);
+  const [csrf, hooks, dreams] = await Promise.all([
+    computeCsrfToken(runtime.adminToken),
+    new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
+    runtime.demo ? null : dreamsView(runtime.db, runtime.now ? runtime.now() : new Date(), runtime.timezone).catch(() => null),
+  ]);
   return Response.json(
     {
       ok: true,
@@ -724,8 +988,8 @@ export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Pr
       demo: Boolean(runtime.demo),
       demoExpiresAt: runtime.demoExpiresAt ?? null,
       origin: url.origin,
-      hooks: await new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
-      dreams: runtime.demo ? null : await dreamsView(runtime.db, runtime.now ? runtime.now() : new Date(), runtime.timezone).catch(() => null),
+      hooks,
+      dreams,
       grants: runtime.grants.map((g) => ({
         id: g.id,
         clientId: g.clientId,
@@ -748,21 +1012,133 @@ export async function handlePanelMemoryHistoryApi(runtime: PanelRuntime, id: str
   return Response.json({ ok: true, id, history }, { headers: { "cache-control": "private, no-store" } });
 }
 
-function safeJsonForScript(data: unknown): string {
-  return JSON.stringify(data).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+function escapeJsonForScript(json: string): string {
+  return json.replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+function splitSpaTemplate(template: string): [string, string] {
+  const headCloseIdx = template.indexOf("</head>");
+  if (headCloseIdx !== -1) {
+    const headOpenIdx = template.indexOf("<head");
+    const searchFrom = headOpenIdx !== -1 ? headOpenIdx : 0;
+    const firstScriptInHead = template.indexOf("<script", searchFrom);
+    if (firstScriptInHead !== -1 && firstScriptInHead < headCloseIdx) {
+      return [template.slice(0, firstScriptInHead), template.slice(firstScriptInHead)];
+    }
+    return [template.slice(0, headCloseIdx), `\n${template.slice(headCloseIdx)}`];
+  }
+  return ["", template];
+}
+
+interface CachedSpaTemplate {
+  etag: string;
+  parts: [string, string];
+}
+
+const SPA_TEMPLATE_CACHE_LIMIT = 64;
+const spaTemplateCaches = new WeakMap<Fetcher, Map<string, CachedSpaTemplate>>();
+
+function getSpaTemplateMap(assets: Fetcher): Map<string, CachedSpaTemplate> {
+  let map = spaTemplateCaches.get(assets);
+  if (!map) {
+    map = new Map();
+    spaTemplateCaches.set(assets, map);
+  }
+  return map;
+}
+
+async function loadSpaTemplateParts(
+  assets: Fetcher,
+  url: URL,
+  normalized: string,
+): Promise<[string, string] | null> {
+  const cache = getSpaTemplateMap(assets);
+  const candidates = normalized === "/panel" ? ["/panel/index.html"] : [`${normalized}/index.html`, "/panel/index.html"];
+
+  for (const assetPath of candidates) {
+    const existing = cache.get(assetPath);
+    const headers = existing ? { "if-none-match": existing.etag } : undefined;
+    const res = await assets.fetch(new Request(new URL(assetPath, url), { method: "GET", headers }));
+    if (res.status === 304 && existing) {
+      return existing.parts;
+    }
+    if (!res.ok) continue;
+
+    const etag = res.headers.get("etag");
+    if (etag && existing && existing.etag === etag) {
+      void res.body?.cancel().catch(() => undefined);
+      return existing.parts;
+    }
+    const text = await res.text();
+    const parts = splitSpaTemplate(text);
+    if (etag) {
+      if (cache.has(assetPath)) {
+        cache.delete(assetPath);
+      } else if (cache.size >= SPA_TEMPLATE_CACHE_LIMIT) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(assetPath, { etag, parts });
+    }
+    return parts;
+  }
+  return null;
+}
+
+export async function tryServePanelSpaCached(
+  assets: Fetcher,
+  db: D1Database,
+  url: URL,
+  scope: BootstrapCacheScope,
+): Promise<Response | null> {
+  if (!canCacheAcrossRequests(db)) return null;
+  const started = performance.now();
+  const minute = Math.floor(Date.now() / 60_000);
+  const cachedEpoch = getBootstrapEpoch(db);
+  const hit = getCachedBootstrap(db, bootstrapCacheKey(url, scope), cachedEpoch, minute);
+  if (!hit) return null;
+  const normalized = url.pathname.replace(/\/+$/, "") || "/panel";
+  const parts = await loadSpaTemplateParts(assets, url, normalized);
+  if (!parts) return null;
+  // Re-check epoch after awaiting the HTML template asset: if a mutation happened in-flight,
+  // abort the warm path so the caller builds a fresh runtime + bootstrap instead of serving stale data.
+  if (getBootstrapEpoch(db) !== cachedEpoch) return null;
+  const durMs = performance.now() - started;
+  const bootTag = `<script id="__unicorn_boot" type="application/json">${escapeJsonForScript(hit.json)}</script>`;
+  const html = `${parts[0]}${bootTag}${parts[1]}`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy":
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+      "x-frame-options": "DENY",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "strict-transport-security": "max-age=63072000; includeSubDomains",
+      "cache-control": "private, no-store",
+      "server-timing": `bootstrap;dur=${durMs.toFixed(1)};desc="hit"`,
+    },
+  });
 }
 
 /**
  * Serves the Next.js + StyleX static-exported App Router page from Cloudflare Workers
  * Static Assets with the full workspace bootstrap embedded in <script id="__unicorn_boot"
- * type="application/json"> so frame 0 renders with zero API waterfall.
+ * type="application/json"> before async JS chunks so frame 0 renders with zero API waterfall.
  */
-export async function servePanelSpa(assets: Fetcher, runtime: PanelRuntime, url: URL): Promise<Response | null> {
+export async function servePanelSpa(assets: Fetcher, runtime: PanelRuntime, url: URL, request?: Request): Promise<Response | null> {
   const normalized = url.pathname.replace(/\/+$/, "") || "/panel";
   // Serve Next.js static-exported RSC segment payloads (.txt) directly with zero D1 hit.
   if (normalized.endsWith(".txt")) {
-    const rscRes = await assets.fetch(new Request(url, { method: "GET" }));
-    return rscRes.ok ? rscRes : null;
+    const assetHeaders = new Headers();
+    const inm = request?.headers.get("if-none-match");
+    if (inm) assetHeaders.set("if-none-match", inm);
+    const ae = request?.headers.get("accept-encoding");
+    if (ae) assetHeaders.set("accept-encoding", ae);
+    const rscRes = await assets.fetch(new Request(url, { method: "GET", headers: assetHeaders }));
+    return rscRes.ok || rscRes.status === 304 ? rscRes : null;
   }
   // Redirect dynamic legacy paths (/panel/units/FIT2004, /panel/ed/123) to query-based Next.js static routes.
   const unitMatch = normalized.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
@@ -778,26 +1154,43 @@ export async function servePanelSpa(assets: Fetcher, runtime: PanelRuntime, url:
     return Response.redirect(dest.toString(), 302);
   }
 
-  const assetPath = `${normalized}/index.html`;
-  let assetRes = await assets.fetch(new Request(new URL(assetPath, url), { method: "GET" }));
-  if (!assetRes.ok) {
-    assetRes = await assets.fetch(new Request(new URL("/panel/index.html", url), { method: "GET" }));
-  }
-  if (!assetRes.ok) return null;
+  const [parts, initialBoot] = await Promise.all([
+    loadSpaTemplateParts(assets, url, normalized),
+    getBootstrapJson(runtime, url),
+  ]);
+  if (!parts) return null;
 
-  const [template, bootstrap] = await Promise.all([assetRes.text(), buildPanelBootstrap(runtime, url)]);
-  const bootTag = `<script id="__unicorn_boot" type="application/json">${safeJsonForScript(bootstrap)}</script>`;
-  const html = template.includes("</head>") ? template.replace("</head>", `${bootTag}\n</head>`) : `${bootTag}${template}`;
+  let boot = initialBoot;
+  // If a cached bootstrap hit raced a mutation while awaiting the HTML template asset,
+  // recompute fresh bootstrap data without caching under the newer epoch.
+  if (boot.cacheHit && canCacheAcrossRequests(runtime.db) && getBootstrapEpoch(runtime.db) !== boot.epoch) {
+    const recomputeStart = performance.now();
+    const freshData = await buildPanelBootstrap(runtime, url);
+    const freshJson = JSON.stringify(freshData);
+    boot = {
+      json: freshJson,
+      etag: weakEtag(freshJson),
+      cacheHit: false,
+      durMs: boot.durMs + (performance.now() - recomputeStart),
+      epoch: getBootstrapEpoch(runtime.db),
+    };
+  }
+
+  const bootTag = `<script id="__unicorn_boot" type="application/json">${escapeJsonForScript(boot.json)}</script>`;
+  const html = `${parts[0]}${bootTag}${parts[1]}`;
   return new Response(html, {
     status: 200,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy":
         "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+      "x-frame-options": "DENY",
       "referrer-policy": "same-origin",
       "x-content-type-options": "nosniff",
       "strict-transport-security": "max-age=63072000; includeSubDomains",
       "cache-control": "private, no-store",
+      "server-timing": `bootstrap;dur=${boot.durMs.toFixed(1)};desc="${boot.cacheHit ? "hit" : "miss"}"`,
     },
   });
 }

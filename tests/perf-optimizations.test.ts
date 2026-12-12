@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,15 +6,20 @@ import { DatabaseSync } from "node:sqlite";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { createHostedApp } from "../server/app";
+import { directoryAssets } from "../server/assets";
 import { ControlStore } from "../server/control";
-import { clearCompressedCacheForTest, compressedCacheSize, pickCompression, sendResponse } from "../server/http";
+import { clearCompressedCacheForTest, compressedCacheSize, computeCacheScope, pickCompression, sendResponse } from "../server/http";
+import { renderAuthForm } from "../server/pages";
 import { wrapSqliteD1 } from "../server/sqlite-d1";
 import { TenantManager } from "../server/tenants";
+import { ACCESS_SETTINGS_KEY } from "../src/access";
 import { D1ActivityLog } from "../src/activity";
 import { D1BriefStore } from "../src/briefs";
-import { canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
+import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../src/db-cache";
+import { saveDeadlineMark } from "../src/deadline-marks";
 import { loadDigestSections } from "../src/digest";
-import { handleDoor } from "../src/index";
+import { HORN_SCRIPT } from "../src/horn";
+import { defaultFetch, handleDoor } from "../src/index";
 import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { normalizeIsoTimestamp } from "../src/kernel/item-fields";
@@ -23,14 +28,17 @@ import type { ItemInput } from "../src/kernel/types";
 import { D1McpRepository } from "../src/mcp/d1-repository";
 import { buildFtsOrQuery, D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer } from "../src/mcp/server";
+import { NotificationStore } from "../src/notify/store";
 import { togglePlanItem } from "../src/panel-campus";
+import { handleNotificationsPost, renderNotificationsPage } from "../src/panel-notifications";
 import type { PanelRuntime } from "../src/panel";
 import { CanvasPlugin, RequestLimiter } from "../src/plugins/campus/canvas-plugin";
 import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
 import { runCycle, syncErrorCode, type Env } from "../src/runtime/cycle";
-import { describeSourceError } from "../src/settings";
+import { computeCsrfToken, D1SettingsRepository, describeSourceError } from "../src/settings";
 import { D1SourceCredentialStore } from "../src/sources";
 import { D1UserToolStore } from "../src/tools/user-tools";
+import { extractPanelFragment, renderPage } from "../src/ui";
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../migrations");
 const ORIGIN = "https://unicorn.perf.test";
@@ -1983,7 +1991,7 @@ describe("performance optimizations regression suite", () => {
     expect(settingsPage.status).toBe(200);
     expect(settingsPage.headers.get("content-security-policy")).not.toContain("connect-src");
     const settingsHtml = await settingsPage.text();
-    expect(settingsHtml).not.toContain("<script data-shell>");
+    expect(settingsHtml).not.toContain("data-shell>");
     expect(settingsHtml).not.toContain('type="speculationrules"');
   });
 
@@ -2078,7 +2086,7 @@ describe("performance optimizations regression suite", () => {
     expect(connectRes.headers.get("etag")).toBeNull();
     const connectHtml = await connectRes.text();
     expect(connectHtml).not.toContain('type="speculationrules"');
-    expect(connectHtml).not.toContain("<script data-shell>");
+    expect(connectHtml).not.toContain("data-shell>");
 
     // 2. Other panel pages exclude /panel/connect & /panel/plans from Speculation Rules and mark Connect data-no-soft
     const overviewHtml = await (await app.fetch(new Request(`${ORIGIN}/panel/changes`, { headers: { cookie } }))).text();
@@ -2352,16 +2360,19 @@ describe("performance optimizations regression suite", () => {
         body: new URLSearchParams({ email: "alice@uni.edu", password: "correct-horse-1", next: "/panel" }).toString(),
       }),
     );
-    expect(signupA.headers.get("clear-site-data")).toBe('"cache"');
+    // Fresh signup with no prior session cookie must NOT emit Clear-Site-Data (preserves immutable /_next/static/* cache).
+    expect(signupA.headers.get("clear-site-data")).toBeNull();
     const cookieA = signupA.headers.get("set-cookie")!.split(";")[0]!;
 
+    // Signing up/in while already holding a session cookie MUST emit Clear-Site-Data: "cache" to flush previous user cache.
     const signupB = await app.fetch(
       new Request(`${ORIGIN}/signup`, {
         method: "POST",
-        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        headers: { origin: ORIGIN, cookie: cookieA, "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ email: "bob@uni.edu", password: "correct-horse-2", next: "/panel" }).toString(),
       }),
     );
+    expect(signupB.headers.get("clear-site-data")).toBe('"cache"');
     const cookieB = signupB.headers.get("set-cookie")!.split(";")[0]!;
 
     const [acctA, acctB] = control.list();
@@ -2409,8 +2420,8 @@ describe("performance optimizations regression suite", () => {
       }
     }
 
-    // Execute the rendered <script data-shell> in a simulated browser DOM to prove cross-tab switch safety end-to-end.
-    const shellMatch = htmlA.match(/<script data-shell>([\s\S]*?)<\/script>/);
+    // Execute the rendered <script data-cfasync="false" data-shell> in a simulated browser DOM to prove cross-tab switch safety end-to-end.
+    const shellMatch = htmlA.match(/<script\b[^>]*\bdata-shell\b[^>]*>([\s\S]*?)<\/script>/);
     expect(shellMatch).not.toBeNull();
     const shellCode = shellMatch![1]!;
 
@@ -2587,5 +2598,953 @@ describe("performance optimizations regression suite", () => {
     await flush();
     expect(curMain.innerHTML).toBe("<p>A:/panel/units</p>");
     expect(assignedUrls).toEqual([`${ORIGIN}/panel/changes`, `${ORIGIN}/panel/due`]);
+  });
+
+  it("structurally escapes <title> in renderPage without double-escaping, fixes extractPanelFragment entity order, and splits door vs app CSS", () => {
+    const xssTitle = `Unicorn — </title><script>alert(1)</script> & 'ok' &lt;raw`;
+    const html = renderPage({
+      title: xssTitle,
+      heading: "Search",
+      active: "/panel/search",
+      body: "<p>hello</p>",
+    });
+    expect(html).toContain("<title>Unicorn — &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; 'ok' &amp;lt;raw</title>");
+    expect(html).not.toContain("</title><script>alert(1)</script>");
+    expect(html).toContain('<a class="skip-link" href="#main">Skip to main content</a>');
+    expect(html).toContain('id="main" tabindex="-1"');
+
+    // extractPanelFragment restores exact original title without double-decoding &amp;lt;
+    const frag = extractPanelFragment(html);
+    expect(frag.title).toBe(xssTitle);
+
+    // Door layout omits APP_CSS -> substantially smaller HTML than app layout
+    const doorHtml = renderPage({ title: "Sign in", heading: "Sign in", active: "", layout: "door", body: "<form></form>" });
+    const appHtml = renderPage({ title: "Overview", heading: "Overview", active: "/panel", layout: "app", body: "<p>hi</p>" });
+    expect(doorHtml).not.toContain(".brief-body");
+    expect(doorHtml).not.toContain(".board{");
+    expect(doorHtml.length).toBeLessThan(appHtml.length - 8_000);
+    expect(doorHtml).toContain("door-foot");
+
+    // Non-popup auth form allows connect-src 'self' for DOOR_STATUS_SCRIPT and carries security headers
+    const authRes = renderAuthForm({
+      mode: "login",
+      next: "/panel",
+      signupOpen: true,
+      needsCode: false,
+      popup: false,
+    });
+    expect(authRes.headers.get("content-security-policy")).toContain("connect-src 'self'");
+    expect(authRes.headers.get("permissions-policy")).toContain("camera=()");
+    expect(authRes.headers.get("x-frame-options")).toBe("DENY");
+
+    // Popup auth form uses static .banner (not ephemeral .notice)
+    const popupRes = renderAuthForm({
+      mode: "login",
+      next: "/authorize?client_id=test",
+      signupOpen: false,
+      needsCode: false,
+      popup: true,
+    });
+    expect(popupRes.headers.get("content-security-policy")).not.toContain("connect-src");
+    return popupRes.text().then((popupHtml) => {
+      expect(popupHtml).toContain('class="banner"');
+      expect(popupHtml).not.toContain('class="notice"');
+    });
+  });
+
+  it("reads ACCESS_SETTINGS_KEY ('access_login') for deployment.emailSignIn and bumps dataEpoch on saveDeadlineMark", async () => {
+    const { db } = openMigratedDb();
+    await db
+      .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)")
+      .bind(
+        ACCESS_SETTINGS_KEY,
+        JSON.stringify({ teamDomain: "school.cloudflareaccess.com", aud: "aud-123", email: "student@school.edu" }),
+        new Date().toISOString(),
+      )
+      .run();
+
+    const env = {
+      DB: db,
+      ADMIN_TOKEN: "admin-secret-token",
+      MCP_TOKEN: "mcp-secret-token",
+      PUBLIC_URL: ORIGIN,
+    } as unknown as Env;
+
+    const bootRes = await defaultFetch(
+      new Request(`${ORIGIN}/panel/api/bootstrap`, {
+        headers: { authorization: `Basic ${btoa("unicorn:admin-secret-token")}` },
+      }),
+      env,
+      { waitUntil: () => undefined, passThroughOnException: () => undefined } as unknown as ExecutionContext,
+    );
+    expect(bootRes.status).toBe(200);
+    const boot = (await bootRes.json()) as { meta: { deployment?: { emailSignIn?: string | null } } };
+    expect(boot.meta.deployment?.emailSignIn).toBe("student@school.edu");
+
+    // saveDeadlineMark bumps dataEpoch for cache consistency
+    const beforeEpoch = getTenantCache(db).dataEpoch;
+    await saveDeadlineMark(db, "campus-moodle", "assessment:1", "done", new Date());
+    expect(getTenantCache(db).dataEpoch).toBeGreaterThan(beforeEpoch);
+  });
+
+  it("guards TenantManager.openEntry against pendingDestroy/pendingClose races and guarantees closeEntry cleanup on close throw", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-tm-race-"));
+    try {
+      const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+      const tenants = new TenantManager(
+        DatabaseSync,
+        control,
+        { dataDir: dir, migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" },
+        control.kv(),
+      );
+      const acct = await control.createAccount("race@uni.edu", "correct-horse-99");
+      const dbPath = tenants.tenantFilePath(acct.id)!;
+
+      // 1. pendingClose while leased -> next acquire clears pendingClose and reuses handle (no duplicate open)
+      const lease1 = tenants.acquire(acct.id);
+      tenants.close(acct.id); // marks pendingClose since inUse === 1
+      const lease2 = tenants.acquire(acct.id);
+      expect(tenants.openCount()).toBe(1);
+      lease1.release();
+      expect(tenants.isOpen(acct.id)).toBe(true);
+      lease2.release();
+      expect(tenants.isOpen(acct.id)).toBe(true); // pendingClose was cleared by lease2!
+
+      // 2. pendingDestroy while leased -> openEntry throws instead of opening duplicate handle
+      const lease3 = tenants.acquire(acct.id);
+      tenants.destroy(acct.id); // marks pendingDestroy since inUse === 1
+      expect(() => tenants.database(acct.id)).toThrow(/being destroyed/i);
+      lease3.release();
+      expect(existsSync(dbPath)).toBe(false);
+      expect(tenants.openCount()).toBe(0);
+
+      // 3. closeEntry runs map cleanup + unlinkFiles in finally even when sqlite.close() throws
+      const acct2 = await control.createAccount("throwclose@uni.edu", "correct-horse-99");
+      const dbPath2 = tenants.tenantFilePath(acct2.id)!;
+      tenants.database(acct2.id);
+      const openMap = (tenants as unknown as { open: Map<string, { sqlite: { close: () => void } }> }).open;
+      const entry = openMap.get(acct2.id)!;
+      const realClose = entry.sqlite.close.bind(entry.sqlite);
+      entry.sqlite.close = () => {
+        realClose();
+        throw new Error("simulated close failure");
+      };
+      expect(() => tenants.destroy(acct2.id)).toThrow("simulated close failure");
+      expect(tenants.openCount()).toBe(0);
+      expect(existsSync(dbPath2)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("caches and pre-compresses directoryAssets (br/gzip/304/HEAD), shares public cacheScope across cookies, fixes binary 304 Vary, and handles write backpressure", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-assets-cache-"));
+    try {
+      mkdirSync(path.join(dir, "_next", "static", "chunks"), { recursive: true });
+      const jsBody = `export const msg = "${"unicorn-fast-".repeat(250)}";\n`;
+      const chunkFile = path.join(dir, "_next", "static", "chunks", "app-abc123.js");
+      writeFileSync(chunkFile, jsBody, "utf8");
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+      writeFileSync(path.join(dir, "logo.png"), pngBytes);
+
+      const assets = directoryAssets(dir);
+
+      // 1. Brotli pre-compression + exact Content-Length + Vary: Accept-Encoding
+      const brRes = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/app-abc123.js`, { headers: { "accept-encoding": "gzip, br" } }),
+      );
+      expect(brRes.status).toBe(200);
+      expect(brRes.headers.get("content-encoding")).toBe("br");
+      expect(brRes.headers.get("vary")).toBe("Accept-Encoding");
+      expect(brRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      const brBuf = Buffer.from(await brRes.arrayBuffer());
+      expect(Number(brRes.headers.get("content-length"))).toBe(brBuf.byteLength);
+      expect(brotliDecompressSync(brBuf).toString("utf8")).toBe(jsBody);
+      const etag = brRes.headers.get("etag")!;
+
+      // 2. Gzip pre-compression negotiated directly from cache
+      const gzRes = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/app-abc123.js`, { headers: { "accept-encoding": "gzip" } }),
+      );
+      expect(gzRes.headers.get("content-encoding")).toBe("gzip");
+      expect(gunzipSync(Buffer.from(await gzRes.arrayBuffer())).toString("utf8")).toBe(jsBody);
+
+      // 3. HEAD matches GET headers exactly (including Content-Encoding and Content-Length)
+      const headRes = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/app-abc123.js`, { method: "HEAD", headers: { "accept-encoding": "br" } }),
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("content-encoding")).toBe("br");
+      expect(headRes.headers.get("content-length")).toBe(String(brBuf.byteLength));
+      expect(await headRes.text()).toBe("");
+
+      // 4. Immutable file served from memory with 304 on If-None-Match even without re-reading disk
+      rmSync(chunkFile);
+      const cached304 = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/app-abc123.js`, { headers: { "if-none-match": etag, "accept-encoding": "br" } }),
+      );
+      expect(cached304.status).toBe(304);
+      expect(cached304.headers.get("vary")).toBe("Accept-Encoding");
+
+      // 5. Non-compressible PNG omits Content-Encoding and Vary: Accept-Encoding (both 200 and 304)
+      const pngRes = await assets.fetch(new Request(`${ORIGIN}/logo.png`, { headers: { "accept-encoding": "br" } }));
+      expect(pngRes.headers.get("content-encoding")).toBeNull();
+      expect(pngRes.headers.get("vary")).toBeNull();
+      const png304 = await assets.fetch(
+        new Request(`${ORIGIN}/logo.png`, { headers: { "if-none-match": pngRes.headers.get("etag")!, "accept-encoding": "br" } }),
+      );
+      expect(png304.status).toBe(304);
+      expect(png304.headers.get("vary")).toBeNull();
+
+      // 6. sendResponse omits Vary: Accept-Encoding on non-compressible 304 responses
+      const pngMockHeaders = new Map<string, string | string[]>();
+      const pngMockRes = {
+        setHeader(k: string, v: string | string[]) {
+          pngMockHeaders.set(k.toLowerCase(), v);
+        },
+        writeHead() {
+          return this;
+        },
+        end() {
+          return this;
+        },
+      };
+      await sendResponse(
+        pngMockRes as unknown as ServerResponse,
+        new Response(null, { status: 304, headers: { "content-type": "image/png", etag: '"abc"' } }),
+        "br",
+      );
+      expect(pngMockHeaders.get("vary")).toBeUndefined();
+
+      // 7. computeCacheScope shares public responses across different cookies/auth headers, isolates private ones
+      const pubRes = new Response("hello", { headers: { "cache-control": "public, max-age=3600", "content-type": "application/javascript" } });
+      const scopePubA = computeCacheScope("/app.js", { cookie: "s=alice", authorization: "Bearer a" }, pubRes);
+      const scopePubB = computeCacheScope("/app.js", { cookie: "s=bob", authorization: "Bearer b" }, pubRes);
+      expect(scopePubA).toBeTruthy();
+      expect(scopePubA).toBe(scopePubB);
+
+      const privRes = new Response("secret", { headers: { "cache-control": "private, no-cache", "content-type": "text/html" } });
+      const scopePrivA = computeCacheScope("/panel", { cookie: "s=alice" }, privRes);
+      const scopePrivB = computeCacheScope("/panel", { cookie: "s=bob" }, privRes);
+      expect(scopePrivA).not.toBe(scopePrivB);
+
+      // 8. Streaming backpressure: sendResponse awaits 'drain' when res.write() returns false
+      let drainCb: (() => void) | null = null;
+      const written: Uint8Array[] = [];
+      let ended = false;
+      const slowRes = {
+        setHeader() {},
+        writeHead() {
+          return this;
+        },
+        write(chunk: Uint8Array) {
+          written.push(chunk);
+          return written.length > 1; // apply backpressure on first chunk
+        },
+        once(event: string, cb: () => void) {
+          if (event === "drain") drainCb = cb;
+          return this;
+        },
+        off() {
+          return this;
+        },
+        end() {
+          ended = true;
+          return this;
+        },
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("chunk-1"));
+          controller.enqueue(new TextEncoder().encode("chunk-2"));
+          controller.close();
+        },
+      });
+      const sendDone = sendResponse(
+        slowRes as unknown as ServerResponse,
+        new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+        "identity",
+      );
+      await new Promise((r) => setTimeout(r, 10));
+      expect(written.length).toBe(1);
+      expect(ended).toBe(false);
+      expect(drainCb).not.toBeNull();
+      drainCb!();
+      await sendDone;
+      expect(written.length).toBe(2);
+      expect(ended).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("caches /panel/api/bootstrap and /panel/api/unit/:code with ETag/304/Server-Timing, avoids VAPID writes on GET, and injects __unicorn_boot before async <script>", async () => {
+    const control = new ControlStore(new DatabaseSync(":memory:"), "s".repeat(40));
+    const tenants = new TenantManager(DatabaseSync, control, { dataDir: ":memory:", migrationsDir: MIGRATIONS_DIR, moodleBaseUrl: "https://learning.example" }, control.kv());
+    const app = createHostedApp({
+      control,
+      tenants,
+      config: { publicUrl: ORIGIN, operator: "Test", repoUrl: "https://github.com/TuuHub/unicorn", signupOpen: true },
+      log: () => undefined,
+    });
+
+    const signup = await app.fetch(
+      new Request(`${ORIGIN}/signup`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "boot@uni.edu", password: "correct-horse-99", next: "/panel" }).toString(),
+      }),
+    );
+    const cookie = signup.headers.get("set-cookie")!.split(";")[0]!;
+    const accountId = control.list()[0]!.id;
+    const db = tenants.env(accountId).DB;
+
+    // Seed one course + assessment so /panel/api/unit/FIT2004 has data
+    const now = new Date().toISOString();
+    await new Kernel(new D1ItemStore(db)).ingest([
+      {
+        source: "campus-moodle",
+        id: "course:31001",
+        kind: "course",
+        title: "FIT2004 Algorithms - S2 2026",
+        timestamp: now,
+        url: "https://m/course/1",
+        body: "",
+        raw: { id: 31001, shortname: "FIT2004_S2_2026" },
+        facets: [
+          {
+            type: "course-identity",
+            data: { platform: "moodle", platformId: "31001", code: "FIT2004_S2_2026", status: "active", term: "S2 2026" },
+            capabilities: [{ name: "has-visibility", primitive: "state", field: "status" }],
+          },
+        ],
+      },
+      {
+        source: "campus-moodle",
+        id: "a1",
+        kind: "assessment",
+        title: "A1",
+        timestamp: now,
+        url: "https://m/1",
+        body: "",
+        raw: {},
+        facets: [{ type: "course-ref", data: { platform: "moodle", platformId: "31001", courseCode: "FIT2004" }, capabilities: [] }],
+      },
+    ]);
+    await labelStructure(db);
+
+    // Cold GET /panel/api/bootstrap -> 200 with weak ETag, private no-cache, Vary, Server-Timing, AND ZERO VAPID rows written!
+    const boot1 = await app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie } }));
+    expect(boot1.status).toBe(200);
+    const etag = boot1.headers.get("etag")!;
+    expect(etag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+    expect(boot1.headers.get("cache-control")).toBe("private, no-cache");
+    expect(boot1.headers.get("vary")).toContain("Cookie");
+    expect(boot1.headers.get("server-timing")).toContain("bootstrap;");
+    const bootJson = (await boot1.json()) as { notifications: { vapidPublicKey: string } };
+    expect(bootJson.notifications.vapidPublicKey).toBe("");
+
+    // Confirm ZERO VAPID keys were written to notification_channels during GET /panel/api/bootstrap or GET /panel
+    const vapidRow = await db.prepare("SELECT id FROM notification_channels WHERE id = 'push_vapid'").first();
+    expect(vapidRow).toBeNull();
+
+    // Warm 200 hit + 304 hit -> ZERO tenant DB queries!
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const bootWarm = await app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie } }));
+    expect(bootWarm.status).toBe(200);
+    expect(bootWarm.headers.get("server-timing")).toContain('desc="hit"');
+    const boot304 = await app.fetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: { cookie, "if-none-match": etag } }));
+    expect(boot304.status).toBe(304);
+    expect(prepareSpy).not.toHaveBeenCalled();
+
+    // /panel/api/unit/FIT2004 also supports ETag/304 & epoch cache
+    prepareSpy.mockRestore();
+    const unit1 = await app.fetch(new Request(`${ORIGIN}/panel/api/unit/FIT2004`, { headers: { cookie } }));
+    expect(unit1.status).toBe(200);
+    const unitEtag = unit1.headers.get("etag")!;
+    expect(unitEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+    const prepareSpy2 = vi.spyOn(db, "prepare");
+    const unit304 = await app.fetch(new Request(`${ORIGIN}/panel/api/unit/FIT2004`, { headers: { cookie, "if-none-match": unitEtag } }));
+    expect(unit304.status).toBe(304);
+    expect(prepareSpy2).not.toHaveBeenCalled();
+    prepareSpy2.mockRestore();
+
+    // servePanelSpa injects __unicorn_boot BEFORE async <script src="..."> in <head> and forwards If-None-Match on .txt
+    let templateFetches = 0;
+    const fakeAssets: Fetcher = {
+      async fetch(input: RequestInfo | URL) {
+        const req = input instanceof Request ? input : new Request(String(input));
+        const p = new URL(req.url).pathname;
+        if (p === "/panel/index.html") {
+          templateFetches += 1;
+          if (req.headers.get("if-none-match") === '"spa-v1"') {
+            return new Response(null, { status: 304, headers: { etag: '"spa-v1"' } });
+          }
+          return new Response(
+            '<!doctype html><html><head><link rel="stylesheet" href="/a.css"><script src="/chunk.js" async></script></head><body><div id="root"></div></body></html>',
+            { headers: { "content-type": "text/html; charset=utf-8", etag: '"spa-v1"' } },
+          );
+        }
+        if (p === "/panel/units.txt") {
+          if (req.headers.get("if-none-match") === '"rsc-v1"') {
+            return new Response(null, { status: 304, headers: { etag: '"rsc-v1"' } });
+          }
+          return new Response("0:{}", { headers: { "content-type": "text/x-component", etag: '"rsc-v1"' } });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    } as unknown as Fetcher;
+
+    const spaEnv = { ...tenants.env(accountId), ASSETS: fakeAssets } as unknown as Env;
+    const authHeader = { authorization: `Basic ${btoa(`unicorn:${spaEnv.ADMIN_TOKEN}`)}` };
+    const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined } as unknown as ExecutionContext;
+    const spa1 = await defaultFetch(new Request(`${ORIGIN}/panel`, { headers: authHeader }), spaEnv, ctx);
+    expect(spa1.status).toBe(200);
+    expect(spa1.headers.get("permissions-policy")).toContain("camera=()");
+    expect(spa1.headers.get("x-frame-options")).toBe("DENY");
+    const spaHtml = await spa1.text();
+    const bootIdx = spaHtml.indexOf('<script id="__unicorn_boot"');
+    const chunkIdx = spaHtml.indexOf('<script src="/chunk.js" async>');
+    expect(bootIdx).toBeGreaterThan(-1);
+    expect(chunkIdx).toBeGreaterThan(bootIdx);
+
+    // Second SPA load sends If-None-Match and reuses cached split parts cleanly
+    const spa2 = await defaultFetch(new Request(`${ORIGIN}/panel`, { headers: authHeader }), spaEnv, ctx);
+    expect(spa2.status).toBe(200);
+    expect(templateFetches).toBe(2);
+
+    // .txt RSC payload forwards If-None-Match -> 304
+    const rsc304 = await defaultFetch(
+      new Request(`${ORIGIN}/panel/units.txt`, { headers: { ...authHeader, "if-none-match": '"rsc-v1"' } }),
+      spaEnv,
+      ctx,
+    );
+    expect(rsc304.status).toBe(304);
+
+    // safeNext strips CR/LF/NUL control characters so login redirect cannot inject headers or open-redirect
+    const crlfRes = await app.fetch(new Request(`${ORIGIN}/login?next=%2Fpanel%0d%0aSet-Cookie%3Aevil%3D1`, { headers: { cookie } }));
+    expect(crlfRes.status).toBe(303);
+    expect(crlfRes.headers.get("location")).toBe("/panel");
+  });
+
+  it("keeps src/horn.ts syntactically valid, leak-free, layout-thrash-free, and respectful of reduced motion & power efficiency", () => {
+    const match = HORN_SCRIPT.match(/^<script data-cfasync="false">([\s\S]*)<\/script>$/);
+    expect(match).not.toBeNull();
+    const code = match![1]!;
+    expect(() => new Function(code)).not.toThrow();
+
+    // FRAG stays inside the IIFE (no global window.FRAG leak)
+    expect(code.indexOf("var FRAG")).toBeGreaterThan(code.indexOf("(function ()"));
+
+    // Power & startup optimizations present
+    expect(code).toContain('powerPreference: "low-power"');
+    expect(code).toContain("preserveDrawingBuffer: false");
+    expect(code).toContain("requestIdleCallback");
+    expect(code).toContain("IntersectionObserver");
+    expect(code).toContain("saveData");
+    expect(code).toContain("pointercancel");
+    expect(code).toContain("reducedQuery.addEventListener");
+
+    // Zero getBoundingClientRect calls inside hot render/pointer functions
+    const hotSection = code.slice(code.indexOf("function readHorn()"), code.indexOf("function drawAscii()"));
+    expect(hotSection).not.toContain("getBoundingClientRect");
+    const pointerMoveIdx = code.indexOf('window.addEventListener("pointermove"');
+    const pointerMoveBlock = code.slice(pointerMoveIdx, pointerMoveIdx + 450);
+    expect(pointerMoveBlock).not.toContain("getBoundingClientRect");
+
+    // Reduced-motion scroll still updates cached rects and renders a single aligned static frame
+    const scrollIdx = code.indexOf('window.addEventListener("scroll"');
+    const scrollBlock = code.slice(scrollIdx, scrollIdx + 350);
+    expect(scrollBlock).not.toContain("if (reduced || scrollRaf)");
+    expect(scrollBlock).toContain("measureRects()");
+    expect(scrollBlock).toContain("renderStatic()");
+    expect(code).toContain("tip.x < 0 || reduced");
+  });
+
+  it("converges concurrent VAPID creation via INSERT OR IGNORE and lets preloaded SSR notifications fetch VAPID key on first subscribe", async () => {
+    const { db } = openMigratedDb();
+    const adminToken = "vapid-test-admin-secret";
+
+    // 1. Concurrent vapid() calls from two independent NotificationStore instances MUST converge on ONE key pair
+    const storeA = new NotificationStore(db, adminToken);
+    const storeB = new NotificationStore(db, adminToken);
+    const [keysA, keysB] = await Promise.all([
+      storeA.vapid(ORIGIN),
+      storeB.vapid(ORIGIN),
+    ]);
+    expect(keysA.publicKey).toBe(keysB.publicKey);
+    expect(keysA.privateKey).toBe(keysB.privateKey);
+    const persisted = await new NotificationStore(db, adminToken).peekVapid();
+    expect(persisted).toEqual(keysA);
+
+    // 2. Preloaded SSR notifications page renders with empty data-key and zero VAPID DB writes,
+    //    then client PUSH_SCRIPT fetches POST /panel/notifications/push/vapid on click and subscribes cleanly
+    const { db: freshDb } = openMigratedDb();
+    const freshRuntime = {
+      db: freshDb,
+      adminToken,
+      timezone: "UTC",
+      hosted: false,
+      demo: false,
+      now: () => new Date("2026-12-11T10:00:00Z"),
+    } as unknown as PanelRuntime;
+
+    const preloadRes = await renderNotificationsPage(freshRuntime, new URL(`${ORIGIN}/panel/notifications`), undefined, undefined, { readOnly: true });
+    const preloadHtml = await preloadRes.text();
+    expect(preloadHtml).toContain('data-key=""');
+    expect(await freshDb.prepare("SELECT id FROM notification_channels WHERE id = 'webpush-vapid'").first()).toBeNull();
+
+    const scripts = [...preloadHtml.matchAll(/<script data-cfasync="false">([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const pushScriptCode = scripts.find((s) => s.includes("[data-push]"))!;
+    expect(pushScriptCode).toBeTruthy();
+    expect(() => new Function(pushScriptCode)).not.toThrow();
+
+    const csrf = await computeCsrfToken(adminToken);
+    const attrs: Record<string, string> = { "data-key": "", "data-csrf": csrf };
+    const onListeners: Array<() => void> = [];
+    const onBtn = {
+      hidden: true,
+      disabled: false,
+      addEventListener(ev: string, cb: () => void) {
+        if (ev === "click") onListeners.push(cb);
+      },
+    };
+    const offBtn = { hidden: true, disabled: false, addEventListener() {} };
+    const statusEl = { textContent: "" };
+    const fakeBox = {
+      getAttribute: (name: string) => attrs[name] ?? null,
+      setAttribute: (name: string, val: string) => {
+        attrs[name] = val;
+      },
+      querySelector(sel: string) {
+        if (sel === "[data-push-on]") return onBtn;
+        if (sel === "[data-push-off]") return offBtn;
+        if (sel === "[data-push-status]") return statusEl;
+        return null;
+      },
+    };
+    let capturedAppKey: Uint8Array | null = null;
+    const fakeSub = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/preloaded-sub-1",
+      keys: { p256dh: "A".repeat(87), auth: "B".repeat(22) },
+      toJSON() {
+        return { endpoint: this.endpoint, keys: this.keys };
+      },
+    };
+    const fetchedPaths: string[] = [];
+    let reloaded = false;
+    const fakeFetch = async (pathStr: string, init: RequestInit) => {
+      fetchedPaths.push(pathStr);
+      const form = new FormData();
+      for (const [k, v] of new URLSearchParams(String(init.body))) form.append(k, v);
+      return handleNotificationsPost(freshRuntime, pathStr, form, new URL(`${ORIGIN}${pathStr}`), true);
+    };
+    const fakeNotification = { permission: "default", requestPermission: async () => "granted" };
+    const fakeWindow = { PushManager: function PushManager() {}, Notification: fakeNotification };
+    const fakeDoc = { querySelector: (sel: string) => (sel === "[data-push]" ? fakeBox : null) };
+    const fakeNav = {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0",
+      serviceWorker: {
+        register: async () => ({
+          pushManager: {
+            getSubscription: async () => null,
+            subscribe: async (opts: { applicationServerKey: Uint8Array }) => {
+              capturedAppKey = opts.applicationServerKey;
+              return fakeSub;
+            },
+          },
+        }),
+      },
+    };
+    const fakeLocation = {
+      reload() {
+        reloaded = true;
+      },
+    };
+
+    const runPush = new Function(
+      "window",
+      "document",
+      "navigator",
+      "Notification",
+      "fetch",
+      "location",
+      pushScriptCode,
+    );
+    runPush(fakeWindow, fakeDoc, fakeNav, fakeNotification, fakeFetch, fakeLocation);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(onBtn.hidden).toBe(false);
+    expect(onListeners).toHaveLength(1);
+
+    // Click "Turn on in this browser" with initially empty data-key=""
+    onListeners[0]!();
+    for (let i = 0; i < 40 && !reloaded; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    expect(fetchedPaths).toEqual(["/panel/notifications/push/vapid", "/panel/notifications/push/subscribe"]);
+    expect(attrs["data-key"].length).toBeGreaterThan(80);
+    expect(capturedAppKey).toBeInstanceOf(Uint8Array);
+    expect(capturedAppKey!.byteLength).toBe(65);
+    expect(reloaded).toBe(true);
+    const savedSubs = await new NotificationStore(freshDb, adminToken).subscriptions();
+    expect(savedSubs.map((s) => s.endpoint)).toEqual(["https://fcm.googleapis.com/fcm/send/preloaded-sub-1"]);
+
+    // 3. Error case: when /panel/notifications/push/vapid fails (e.g. demo 403), button re-enables and subscribe is never called
+    const demoRuntime = { ...freshRuntime, demo: true } as unknown as PanelRuntime;
+    const demoAttrs: Record<string, string> = { "data-key": "", "data-csrf": csrf };
+    const demoOnListeners: Array<() => void> = [];
+    const demoOnBtn = {
+      hidden: true,
+      disabled: false,
+      addEventListener(ev: string, cb: () => void) {
+        if (ev === "click") demoOnListeners.push(cb);
+      },
+    };
+    const demoStatusEl = { textContent: "" };
+    const demoBox = {
+      getAttribute: (name: string) => demoAttrs[name] ?? null,
+      setAttribute: (name: string, val: string) => {
+        demoAttrs[name] = val;
+      },
+      querySelector(sel: string) {
+        if (sel === "[data-push-on]") return demoOnBtn;
+        if (sel === "[data-push-off]") return { hidden: true, disabled: false, addEventListener() {} };
+        if (sel === "[data-push-status]") return demoStatusEl;
+        return null;
+      },
+    };
+    let subscribeCalledOnError = false;
+    runPush(
+      fakeWindow,
+      { querySelector: (sel: string) => (sel === "[data-push]" ? demoBox : null) },
+      {
+        userAgent: fakeNav.userAgent,
+        serviceWorker: {
+          register: async () => ({
+            pushManager: {
+              getSubscription: async () => null,
+              subscribe: async () => {
+                subscribeCalledOnError = true;
+                return fakeSub;
+              },
+            },
+          }),
+        },
+      },
+      fakeNotification,
+      async (pathStr: string, init: RequestInit) => {
+        const form = new FormData();
+        for (const [k, v] of new URLSearchParams(String(init.body))) form.append(k, v);
+        return handleNotificationsPost(demoRuntime, pathStr, form, new URL(`${ORIGIN}${pathStr}`), true);
+      },
+      fakeLocation,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    demoOnListeners[0]!();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(subscribeCalledOnError).toBe(false);
+    expect(demoOnBtn.disabled).toBe(false);
+    expect(demoStatusEl.textContent).toBe("Couldn't turn it on. Try again.");
+  });
+
+  it("prevents stale bootstrap cache poisoning across buildPanelRuntime and re-checks epoch in tryServePanelSpaCached", async () => {
+    const { db } = openMigratedDb();
+    const repo = new D1SettingsRepository(db);
+    await repo.save({
+      retentionDays: 180,
+      syncEnabled: true,
+      timezone: "UTC",
+      gmailDomains: [],
+      gmailAllowlist: [],
+      disabledSources: [],
+      addedSources: [],
+      gradeScale: "percent",
+    });
+
+    const env = {
+      DB: db,
+      ADMIN_TOKEN: "stale-epoch-secret",
+      MCP_TOKEN: "mcp-secret",
+      HOSTED: "1",
+    } as unknown as Env;
+    const authHeader = { authorization: `Basic ${btoa("unicorn:stale-epoch-secret")}` };
+    const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined } as unknown as ExecutionContext;
+
+    // 1. Mutate timezone from UTC -> Asia/Tokyo mid-flight inside buildPanelRuntime's D1 batch read.
+    const origBatch = db.batch.bind(db);
+    let injected = false;
+    const batchSpy = vi.spyOn(db, "batch").mockImplementation(async (stmts) => {
+      const res = await origBatch(stmts);
+      if (!injected) {
+        injected = true;
+        await repo.save({
+          retentionDays: 180,
+          syncEnabled: true,
+          timezone: "Asia/Tokyo",
+          gmailDomains: [],
+          gmailAllowlist: [],
+          disabledSources: [],
+          addedSources: [],
+          gradeScale: "percent",
+        });
+      }
+      return res;
+    });
+
+    const boot1 = await defaultFetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: authHeader }), env, ctx);
+    batchSpy.mockRestore();
+    expect(boot1.status).toBe(200);
+    // Response 1 ran with stale runtime timezone ("UTC"), but MUST NOT poison cache under the newer epoch!
+    const boot2 = await defaultFetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: authHeader }), env, ctx);
+    expect(boot2.status).toBe(200);
+    expect(boot2.headers.get("server-timing")).toContain('desc="miss"');
+    const boot2Json = (await boot2.json()) as { meta: { timezone: string } };
+    expect(boot2Json.meta.timezone).toBe("Asia/Tokyo");
+
+    // 3rd call hits the freshly cached Asia/Tokyo bootstrap
+    const boot3 = await defaultFetch(new Request(`${ORIGIN}/panel/api/bootstrap`, { headers: authHeader }), env, ctx);
+    expect(boot3.headers.get("server-timing")).toContain('desc="hit"');
+
+    // 2. tryServePanelSpaCached must abort warm hit if a mutation occurs while awaiting the HTML template asset
+    let mutateOnce = true;
+    const mutatingAssets: Fetcher = {
+      async fetch(input: RequestInfo | URL) {
+        const req = input instanceof Request ? input : new Request(String(input));
+        if (new URL(req.url).pathname === "/panel/index.html") {
+          if (mutateOnce) {
+            mutateOnce = false;
+            await repo.save({
+              retentionDays: 180,
+              syncEnabled: true,
+              timezone: "Europe/London",
+              gmailDomains: [],
+              gmailAllowlist: [],
+              disabledSources: [],
+              addedSources: [],
+              gradeScale: "percent",
+            });
+          }
+          return new Response("<!doctype html><html><head><script src='/a.js' async></script></head><body></body></html>", {
+            headers: { "content-type": "text/html; charset=utf-8", etag: '"v1"' },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    } as unknown as Fetcher;
+
+    const spaRes = await defaultFetch(
+      new Request(`${ORIGIN}/panel`, { headers: authHeader }),
+      { ...env, ASSETS: mutatingAssets } as unknown as Env,
+      ctx,
+    );
+    expect(spaRes.status).toBe(200);
+    const spaHtml = await spaRes.text();
+    expect(spaHtml).toContain('"timezone":"Europe/London"');
+    expect(spaHtml).not.toContain('"timezone":"Asia/Tokyo"');
+  });
+
+  it("matches encoded unit API paths identically on cold and warm caches (/panel/api/unit/%46IT2004)", async () => {
+    const { db } = openMigratedDb();
+    const now = new Date().toISOString();
+    await new Kernel(new D1ItemStore(db)).ingest([
+      {
+        source: "campus-moodle",
+        id: "course:4001",
+        kind: "course",
+        title: "FIT2004 Algorithms",
+        timestamp: now,
+        url: "https://m/course/4001",
+        body: "",
+        raw: { id: 4001, shortname: "FIT2004_S2_2026" },
+        facets: [
+          {
+            type: "course-identity",
+            data: { platform: "moodle", platformId: "4001", code: "FIT2004_S2_2026", status: "active", term: "S2 2026" },
+            capabilities: [{ name: "has-visibility", primitive: "state", field: "status" }],
+          },
+        ],
+      },
+    ]);
+    await labelStructure(db);
+
+    const env = { DB: db, ADMIN_TOKEN: "unit-parity-secret", MCP_TOKEN: "mcp", HOSTED: "1" } as unknown as Env;
+    const authHeader = { authorization: `Basic ${btoa("unicorn:unit-parity-secret")}` };
+    const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined } as unknown as ExecutionContext;
+
+    // Cold request with percent-encoded 'F' (%46) MUST return 200 (not 404!)
+    const coldEncoded = await defaultFetch(new Request(`${ORIGIN}/panel/api/unit/%46IT2004`, { headers: authHeader }), env, ctx);
+    expect(coldEncoded.status).toBe(200);
+    expect(((await coldEncoded.json()) as { unit: { code: string } }).unit.code).toBe("FIT2004");
+
+    // Warm request with percent-encoded 'F' (%46) hits cache identically
+    const warmEncoded = await defaultFetch(new Request(`${ORIGIN}/panel/api/unit/%46IT2004`, { headers: authHeader }), env, ctx);
+    expect(warmEncoded.status).toBe(200);
+    expect(warmEncoded.headers.get("server-timing")).toContain('desc="hit"');
+
+    // Invalid/malformed encoded unit segments return 404 consistently on both warm and cold caches
+    for (const bad of ["/panel/api/unit/FIT%2F2004", "/panel/api/unit/%ZZ", "/panel/api/unit/A"]) {
+      const res = await defaultFetch(new Request(`${ORIGIN}${bad}`, { headers: authHeader }), env, ctx);
+      expect(res.status, bad).toBe(404);
+    }
+  });
+
+  it("lazily compresses directoryAssets only on negotiated GETs, enforces byte-bounded eviction, and cancels upstream reader on client disconnect", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "unicorn-assets-lazy-"));
+    try {
+      mkdirSync(path.join(dir, "_next", "static", "chunks"), { recursive: true });
+      mkdirSync(path.join(dir, "panel"), { recursive: true });
+      const bodyA = `export const a = "${"alpha-payload-".repeat(220)}";\n`; // ~3.1 KiB
+      const bodyB = `export const b = "${"bravo-payload-".repeat(220)}";\n`; // ~3.1 KiB
+      const htmlBody = `<!doctype html><html><head></head><body>${"<p>panel</p>".repeat(150)}</body></html>`;
+      const fileA = path.join(dir, "_next", "static", "chunks", "a.js");
+      const fileB = path.join(dir, "_next", "static", "chunks", "b.js");
+      const htmlFile = path.join(dir, "panel", "index.html");
+      writeFileSync(fileA, bodyA, "utf8");
+      writeFileSync(fileB, bodyB, "utf8");
+      writeFileSync(htmlFile, htmlBody, "utf8");
+
+      // 1. Cold HEAD does NOT compress (returns raw length without content-encoding, while still emitting Vary)
+      const assets = directoryAssets(dir, { maxBytes: 4_500 });
+      const coldHead = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/a.js`, { method: "HEAD", headers: { "accept-encoding": "br, gzip" } }),
+      );
+      expect(coldHead.status).toBe(200);
+      expect(coldHead.headers.get("content-encoding")).toBeNull();
+      expect(Number(coldHead.headers.get("content-length"))).toBe(Buffer.byteLength(bodyA));
+      expect(coldHead.headers.get("vary")).toBe("Accept-Encoding");
+
+      // 2. Identity GET (internal SPA template read) returns raw HTML without compressing
+      const spaTemplateRes = await assets.fetch(new Request(`${ORIGIN}/panel/index.html`));
+      expect(spaTemplateRes.status).toBe(200);
+      expect(spaTemplateRes.headers.get("content-encoding")).toBeNull();
+      expect(await spaTemplateRes.text()).toBe(htmlBody);
+
+      // 3. Negotiated GET lazily computes Brotli (q5) and caches it; subsequent HEAD reuses cached br headers
+      const brGet = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/a.js`, { headers: { "accept-encoding": "br" } }),
+      );
+      expect(brGet.status).toBe(200);
+      expect(brGet.headers.get("content-encoding")).toBe("br");
+      const brBytes = Buffer.from(await brGet.arrayBuffer());
+      expect(brotliDecompressSync(brBytes).toString("utf8")).toBe(bodyA);
+      const warmHead = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/a.js`, { method: "HEAD", headers: { "accept-encoding": "br" } }),
+      );
+      expect(warmHead.headers.get("content-encoding")).toBe("br");
+      expect(warmHead.headers.get("content-length")).toBe(String(brBytes.byteLength));
+
+      // 4. Byte budget (4_500 bytes): loading b.js (~3.1 KiB) evicts a.js (~3.2 KiB) so cache stays within budget
+      const bGet = await assets.fetch(
+        new Request(`${ORIGIN}/_next/static/chunks/b.js`, { headers: { "accept-encoding": "gzip" } }),
+      );
+      expect(bGet.status).toBe(200);
+      expect(bGet.headers.get("content-encoding")).toBe("gzip");
+      expect(gunzipSync(Buffer.from(await bGet.arrayBuffer())).toString("utf8")).toBe(bodyB);
+
+      rmSync(fileA);
+      rmSync(fileB);
+      // a.js was evicted by byte budget -> 404 now that disk file is gone; b.js stays cached -> 200!
+      expect((await assets.fetch(new Request(`${ORIGIN}/_next/static/chunks/a.js`))).status).toBe(404);
+      expect((await assets.fetch(new Request(`${ORIGIN}/_next/static/chunks/b.js`))).status).toBe(200);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 5. sendResponse breaks immediately on already-closed response after write()=false and cancels upstream reader
+    let cancelledA = false;
+    const streamA = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode("chunk"));
+      },
+      cancel() {
+        cancelledA = true;
+      },
+    });
+    const closedRes = {
+      destroyed: false,
+      writableEnded: false,
+      closed: false,
+      writeHead() {
+        return this;
+      },
+      write() {
+        this.destroyed = true;
+        this.closed = true;
+        return false; // would hang forever if listener registered after close!
+      },
+      once() {
+        if (this.destroyed || this.closed) {
+          throw new Error("must not register drain/close listener after response is already destroyed");
+        }
+        return this;
+      },
+      off() {
+        return this;
+      },
+      end() {
+        this.writableEnded = true;
+        return this;
+      },
+    };
+    await sendResponse(
+      closedRes as unknown as ServerResponse,
+      new Response(streamA, { headers: { "content-type": "text/event-stream" } }),
+      "identity",
+    );
+    expect(cancelledA).toBe(true);
+
+    // 6. sendResponse cancels upstream reader and cleans up listeners when 'close' fires mid-backpressure
+    let cancelledB = false;
+    let readsB = 0;
+    const streamB = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        readsB += 1;
+        controller.enqueue(new TextEncoder().encode(`chunk-${readsB}`));
+      },
+      cancel() {
+        cancelledB = true;
+      },
+    });
+    const listeners = new Map<string, Set<() => void>>();
+    const abortingRes = {
+      destroyed: false,
+      writableEnded: false,
+      closed: false,
+      writeHead() {
+        return this;
+      },
+      write() {
+        return false;
+      },
+      once(event: string, cb: () => void) {
+        const set = listeners.get(event) ?? new Set();
+        set.add(cb);
+        listeners.set(event, set);
+        return this;
+      },
+      off(event: string, cb: () => void) {
+        listeners.get(event)?.delete(cb);
+        return this;
+      },
+      end() {
+        this.writableEnded = true;
+        return this;
+      },
+    };
+    const sendB = sendResponse(
+      abortingRes as unknown as ServerResponse,
+      new Response(streamB, { headers: { "content-type": "text/event-stream" } }),
+      "identity",
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    abortingRes.closed = true;
+    for (const cb of [...(listeners.get("close") ?? [])]) cb();
+    await sendB;
+    expect(cancelledB).toBe(true);
+    expect(listeners.get("drain")?.size ?? 0).toBe(0);
+    expect(listeners.get("close")?.size ?? 0).toBe(0);
+    expect(listeners.get("error")?.size ?? 0).toBe(0);
+    expect(bumpDataEpoch).toBeTypeOf("function");
   });
 });

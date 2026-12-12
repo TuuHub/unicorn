@@ -5,7 +5,7 @@ import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { ArrowRight, Check } from "lucide-react";
 import { PasteStep, PromptStep, StaffOffer, useImportApi } from "@/components/MemoryImport";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, text, leading, tracking } from "@/styles/tokens.stylex";
 
@@ -16,27 +16,37 @@ import { colors, text, leading, tracking } from "@/styles/tokens.stylex";
 const DISMISS_KEY = "unicorn.onboarding.dismissed";
 
 export function Onboarding() {
-  const { data } = usePanel();
-  const { api, pending, setPending } = useImportApi();
+  const { data } = usePanelData();
   const [dismissed, setDismissed] = useState(true);
 
-  useEffect(() => setDismissed(window.localStorage.getItem(DISMISS_KEY) === "1"), []);
+  useEffect(() => {
+    try {
+      setDismissed(window.localStorage.getItem(DISMISS_KEY) === "1");
+    } catch {
+      setDismissed(false);
+    }
+  }, []);
 
-  if (!data || !api) return null;
+  if (!data || dismissed) return null;
   const profile = data.memory.stores.find((store) => store.target === "user")?.items.length ?? 0;
-  if (dismissed || (profile > 0 && pending.length === 0)) return null;
-
-  const dismiss = () => {
-    window.localStorage.setItem(DISMISS_KEY, "1");
+  return <OnboardingInner profile={profile} onDismiss={() => {
+    try {
+      window.localStorage.setItem(DISMISS_KEY, "1");
+    } catch {}
     setDismissed(true);
-  };
+  }} />;
+}
+
+function OnboardingInner({ profile, onDismiss }: { profile: number; onDismiss: () => void }) {
+  const { api, pending, setPending } = useImportApi();
+  if (!api || (profile > 0 && pending.length === 0)) return null;
 
   return (
     <section aria-label="Get started" {...stylex.props(ui.frame, s.frame)}>
       <header {...stylex.props(s.head)}>
         <h2 {...stylex.props(s.title)}>Teach Unicorn who you are</h2>
         <span {...stylex.props(s.sub)}>Three steps, about two minutes. Nothing is saved until you check it.</span>
-        <button type="button" onClick={dismiss} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, s.later)}>
+        <button type="button" onClick={onDismiss} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm, s.later)}>
           Not now
         </button>
       </header>

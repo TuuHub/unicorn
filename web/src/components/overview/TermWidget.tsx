@@ -5,7 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Plus, X } from "lucide-react";
 import { Select } from "@/components/Select";
 import { addDays, daysBetween, mondayOf, schedule, slotStart, termDates, termWeek, type Slot, type TermBreak, type TermDates } from "@/lib/term-week";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text, leading } from "@/styles/tokens.stylex";
@@ -387,7 +387,7 @@ function TermBar({ dates, today, aria, numbered = false }: { dates: TermDates; t
 }
 
 function TermForm({ term, onDone }: { term: TermSetting; onDone: () => void }) {
-  const { saveWidgets, pushToast } = usePanel();
+  const { saveWidgets, pushToast } = usePanelActions();
   const id = useId();
   const [start, setStart] = useState(term.start ?? "");
   const [weeks, setWeeks] = useState(String(term.weeks));

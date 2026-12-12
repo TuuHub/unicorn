@@ -11,7 +11,8 @@ import { PageFrame } from "@/components/Shell";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { invalidateQuery, useCachedJson } from "@/lib/query-cache";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text, tracking } from "@/styles/tokens.stylex";
 import type { SerializedGrade, SerializedItem, UnitDetailPayload } from "@/types";
@@ -233,25 +234,17 @@ function ItemLink({ item }: { item: SerializedItem }) {
  * an assessment open under its row.
  */
 export function UnitDetail({ code }: { code: string }) {
-  const { data, pushToast } = usePanel();
-  const [detail, setDetail] = useState<UnitDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetch(`/panel/api/unit/${encodeURIComponent(code)}`, { credentials: "same-origin" })
-      .then((r) => r.json())
-      .then((json: UnitDetailPayload) => {
-        if (!cancelled && json.ok) setDetail(json);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code]);
+  const { data } = usePanelData();
+  const { pushToast } = usePanelActions();
+  const unitUrl = `/panel/api/unit/${encodeURIComponent(code)}`;
+  const {
+    data: rawDetail,
+    loading,
+    error,
+    reload,
+    setData: setDetail,
+  } = useCachedJson<UnitDetailPayload>(unitUrl, { staleMs: 30_000 });
+  const detail = rawDetail?.ok ? rawDetail : null;
 
   const grades = useMemo(() => (data ? data.grades.filter((g) => g.course === code) : []), [data, code]);
 
@@ -270,7 +263,16 @@ export function UnitDetail({ code }: { code: string }) {
     return (
       <PageFrame title={code} wide actions={back}>
         <section {...stylex.props(ui.card)}>
-          <p {...stylex.props(s.empty)}>{loading ? `Loading ${code}…` : `We couldn’t find ${code}.`}</p>
+          {error ? (
+            <div {...stylex.props(ui.empty)} role="alert">
+              <span>{error}</span>
+              <button type="button" onClick={() => void reload(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p {...stylex.props(s.empty)}>{loading ? `Loading ${code}…` : `We couldn’t find ${code}.`}</p>
+          )}
         </section>
       </PageFrame>
     );
@@ -309,6 +311,7 @@ export function UnitDetail({ code }: { code: string }) {
       });
       const json = (await res.json()) as { ok?: boolean };
       if (!res.ok || !json.ok) throw new Error("move_failed");
+      invalidateQuery(unitUrl);
     } catch {
       setDetail(prev);
       pushToast("Couldn't move that item.", { tone: "error" });

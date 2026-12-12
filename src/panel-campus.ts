@@ -1116,7 +1116,7 @@ export async function renderSearch(runtime: PanelRuntime, url: URL): Promise<str
     }</div>
     ${PANEL_STYLE}${CAMPUS_STYLE}${PANEL_SCRIPT}`;
   return renderPage({
-    title: q ? `Unicorn — ${escapeHtml(q)}` : "Unicorn — search",
+    title: q ? `Unicorn — ${q}` : "Unicorn — search",
     active: "/panel/search",
     heading: "Search",
     subtitle: "The same full-text index your agents query with search_items.",
@@ -1172,25 +1172,29 @@ export const CAMPUS_STYLE = "";
 
 export async function renderEdThread(runtime: PanelRuntime, threadId: number): Promise<string> {
   const at = now(runtime);
-  const known = await runtime.db
-    .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
-    .bind(`thread:${threadId}`)
-    .first<{ title: string; url: string | null; course: string | null }>()
-    .catch(() => null);
-  let problem: string | null = null;
-  let view = null;
-  if (!runtime.edThread) {
-    problem = 'Ed isn\'t connected. Add an Ed token in <a href="/settings#source-ed">Settings</a> to read threads here.';
-  } else {
-    try {
-      view = await runtime.edThread(threadId);
-    } catch (error) {
-      problem =
-        error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
-          ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
-          : "Couldn't reach Ed just now. Try again in a minute.";
-    }
-  }
+  const [known, fetched] = await Promise.all([
+    runtime.db
+      .prepare("SELECT title, url, course FROM items WHERE source = 'campus-ed' AND item_id = ?")
+      .bind(`thread:${threadId}`)
+      .first<{ title: string; url: string | null; course: string | null }>()
+      .catch(() => null),
+    runtime.edThread
+      ? runtime.edThread(threadId).then(
+          (view) => ({ view, problem: null as string | null }),
+          (error) => ({
+            view: null,
+            problem:
+              error instanceof HttpStatusError && (error.status === 404 || error.status === 403)
+                ? "Ed doesn't show this thread to your token any more. It may have been deleted or made private."
+                : "Couldn't reach Ed just now. Try again in a minute.",
+          }),
+        )
+      : Promise.resolve({
+          view: null,
+          problem: 'Ed isn\'t connected. Add an Ed token in <a href="/settings#source-ed">Settings</a> to read threads here.',
+        }),
+  ]);
+  const { view, problem } = fetched;
   const edUrl = view?.url ?? known?.url ?? null;
   const course = known?.course ? `<a class="badge course" href="/panel/units/${encodeURIComponent(known.course)}">${escapeHtml(known.course)}</a> ` : "";
   const post = (entry: EdPost, kind: "question" | "answer" | "comment"): string => {
