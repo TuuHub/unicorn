@@ -79,17 +79,18 @@ export function renderAuthForm(options: AuthFormOptions): Response {
         <li>${icon("units")}<span><strong>Check your university's rules</strong> on using your own tokens with a third-party tool.</span></li>
       </ul>`
     : "";
+  const errAttrs = options.error ? ' aria-invalid="true" aria-describedby="auth-error"' : "";
   const body = `
-    ${options.popup ? `<p class="notice" role="status">An app wants to connect to your unicorn. Sign in to continue.</p>` : ""}
-    ${options.error ? `<p class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
-    <form class="auth-form" method="post" action="/${isSignup ? "signup" : "login"}">
+    ${options.popup ? `<p class="banner" role="status">An app wants to connect to your unicorn. Sign in to continue.</p>` : ""}
+    ${options.error ? `<p id="auth-error" class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
+    <form class="auth-form" method="post" action="/${isSignup ? "signup" : "login"}" data-submit-guard>
       ${nextField}
       <label class="field" for="email">Email</label>
-      <input id="email" name="email" type="email" autocomplete="email" required value="${escapeHtml(options.email ?? "")}">
+      <input id="email" name="email" type="email" inputmode="email" autocomplete="email" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs} value="${escapeHtml(options.email ?? "")}">
       <label class="field" for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="${isSignup ? "new-password" : "current-password"}" minlength="${isSignup ? 10 : 1}" required>
-      ${isSignup && options.needsCode ? `<label class="field" for="code">Invite code</label><input id="code" name="code" type="text" autocomplete="off" required>` : ""}
-      <button type="submit" class="lg auth-submit">${isSignup ? "Create account" : "Sign in"}${icon("arrow")}</button>
+      <input id="password" name="password" type="password" autocomplete="${isSignup ? "new-password" : "current-password"}" minlength="${isSignup ? 10 : 1}" required${errAttrs}>
+      ${isSignup && options.needsCode ? `<label class="field" for="code">Invite code</label><input id="code" name="code" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs}>` : ""}
+      <button type="submit" class="lg auth-submit" data-pending="${isSignup ? "Creating account…" : "Signing in…"}">${isSignup ? "Create account" : "Sign in"}${icon("arrow")}</button>
       ${isSignup ? `<p class="fine">Provided as is, without warranty. Delete everything any time from Account.</p>` : ""}
     </form>
     ${switchLink ? `<p class="auth-switch">${switchLink}</p>` : ""}
@@ -110,6 +111,7 @@ export function renderAuthForm(options: AuthFormOptions): Response {
       actions: meta,
     }),
     options.error ? 400 : 200,
+    options.popup ? {} : { connectSelf: true },
   );
 }
 
@@ -123,14 +125,15 @@ export interface DemoDoorOptions {
 }
 
 export function renderDemoDoor(options: DemoDoorOptions): Response {
+  const errAttrs = options.error ? ' aria-invalid="true" aria-describedby="auth-error"' : "";
   const body = `
-    ${options.popup ? `<p class="notice" role="status">An app wants to connect to your demo copy.</p>` : ""}
-    ${options.error ? `<p class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
-    <form class="auth-form" method="post" action="/login">
+    ${options.popup ? `<p class="banner" role="status">An app wants to connect to your demo copy.</p>` : ""}
+    ${options.error ? `<p id="auth-error" class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
+    <form class="auth-form" method="post" action="/login" data-submit-guard>
       <input type="hidden" name="next" value="${escapeHtml(options.next)}">
       <label class="field" for="token">Token</label>
-      <input id="token" name="token" type="text" autocomplete="off" required value="${escapeHtml(options.token)}">
-      <button type="submit" class="lg auth-submit" autofocus>Open the demo${icon("arrow")}</button>
+      <input id="token" name="token" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs} value="${escapeHtml(options.token)}">
+      <button type="submit" class="lg auth-submit" data-pending="Opening demo…" autofocus>Open the demo${icon("arrow")}</button>
     </form>
     <ul class="demo-points" aria-label="Demo details">
       <li>${icon("server")}<span>Isolated demo copy with sample data</span></li>
@@ -224,17 +227,18 @@ export interface AccountPageOptions {
 
 export function renderAccountPage(options: AccountPageOptions): Response {
   const csrf = `<input type="hidden" name="csrf" value="${escapeHtml(options.csrf)}">`;
+  const errAttrs = options.error ? ' aria-invalid="true" aria-describedby="account-error"' : "";
   const body = `
     ${options.notice ? `<p class="notice" role="status">${escapeHtml(options.notice)}</p>` : ""}
-    ${options.error ? `<p class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
+    ${options.error ? `<p id="account-error" class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
     <div class="settings">
       <div class="setting">
         <div class="setting-text"><h3>Signed in as</h3><p>Member since ${escapeHtml(options.createdAt.slice(0, 10))}.</p></div>
-        <div class="setting-control"><div class="identity"><span class="tile-mark md mono">${escapeHtml((options.email[0] ?? "?").toUpperCase())}</span><span class="truncate">${escapeHtml(options.email)}</span><form method="post" action="/logout" style="margin:0 0 0 auto">${csrf}<button type="submit" class="secondary sm">${icon("signout")}Sign out</button></form></div></div>
+        <div class="setting-control"><div class="identity"><span class="tile-mark md mono">${escapeHtml((options.email[0] ?? "?").toUpperCase())}</span><span class="truncate">${escapeHtml(options.email)}</span><form method="post" action="/logout" data-submit-guard style="margin:0 0 0 auto">${csrf}<button type="submit" class="secondary sm" data-pending="Signing out…">${icon("signout")}Sign out</button></form></div></div>
       </div>
       <div class="setting">
         <div class="setting-text"><h3>Personal access token</h3><p>The bearer token on Connect, for clients without OAuth. Rotating it disconnects anything using the old one; OAuth-connected apps stay connected.</p></div>
-        <div class="setting-control"><form method="post" action="/account/rotate-token" style="margin:0">${csrf}<button type="submit" class="secondary">${icon("sync")}Rotate token</button></form></div>
+        <div class="setting-control"><form method="post" action="/account/rotate-token" data-submit-guard data-confirm="Rotate your personal access token? Anything using the old token will stop working until you update it." style="margin:0">${csrf}<button type="submit" class="secondary" data-pending="Rotating…">${icon("sync")}Rotate token</button></form></div>
       </div>
       <div class="setting">
         <div class="setting-text"><h3>Your data</h3><p>One SQLite file on this server, separate from every other account. Source tokens in it are encrypted with a key derived for your account; the operator can still read synced items, memory and plans. Self-host if that matters to you.</p></div>
@@ -242,9 +246,9 @@ export function renderAccountPage(options: AccountPageOptions): Response {
       </div>
       <div class="setting">
         <div class="setting-text"><h3 class="danger-title">Delete account</h3><p>Deletes your database (items, memory, plans, activity, encrypted source tokens), signs out every connected app, and removes your account. This cannot be undone.</p></div>
-        <div class="setting-control"><form method="post" action="/account/delete" style="margin:0">${csrf}
-          <input id="confirm" name="confirm" type="email" autocomplete="off" required placeholder="Type your email to confirm" aria-label="Type your email to confirm">
-          <div class="setting-actions"><button type="submit" class="danger-solid">Delete everything</button></div>
+        <div class="setting-control"><form method="post" action="/account/delete" data-submit-guard style="margin:0">${csrf}
+          <input id="confirm" name="confirm" type="email" inputmode="email" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs} placeholder="Type your email to confirm" aria-label="Type your email to confirm">
+          <div class="setting-actions"><button type="submit" class="danger-solid" data-pending="Deleting…">Delete everything</button></div>
         </form></div>
       </div>
     </div>

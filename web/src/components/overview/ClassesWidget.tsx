@@ -8,10 +8,10 @@ import { dayKey, formatIn, relativeTime } from "@/lib/date";
 import { addDays, daysBetween, mondayOf } from "@/lib/term-week";
 import { useFit } from "@/lib/widget-fit";
 import { useNow } from "@/lib/use-now";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { Timetable, TimetableClass } from "@/types";
 import { SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -56,14 +56,14 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   from: {
-    fontSize: 13,
-    lineHeight: "18px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     fontWeight: 500,
     color: colors.fg,
   },
   to: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   // A rule beside each class; the current one fills from the top as the class goes on.
@@ -89,8 +89,8 @@ const s = stylex.create({
     minWidth: 0,
   },
   name: {
-    fontSize: 14,
-    lineHeight: "19px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.fg,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -103,8 +103,8 @@ const s = stylex.create({
     color: colors.fg2,
   },
   where: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -112,7 +112,7 @@ const s = stylex.create({
   },
   status: {
     alignSelf: "center",
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     whiteSpace: "nowrap",
     fontVariantNumeric: "tabular-nums",
@@ -155,8 +155,8 @@ const s = stylex.create({
     borderLeftColor: colors.fg,
   },
   gapText: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -173,9 +173,9 @@ const s = stylex.create({
   },
   nowLabel: {
     justifySelf: "end",
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
     color: colors.fg,
   },
@@ -197,10 +197,10 @@ const s = stylex.create({
     borderRadius: radii.pill,
     backgroundColor: colors.fg,
     color: colors.surface,
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
   },
   // Compact rows drop the status column and put it under the name.
@@ -218,7 +218,7 @@ const s = stylex.create({
     paddingTop: 4,
     paddingBottom: 4,
     paddingLeft: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -256,13 +256,13 @@ const s = stylex.create({
     paddingBottom: 6,
   },
   weekDow: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   weekNum: {
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
   },
@@ -288,16 +288,16 @@ const s = stylex.create({
     opacity: 0.5,
   },
   cardTime: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: "inherit",
     opacity: 0.7,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
   cardName: {
-    fontSize: 13,
-    lineHeight: "17px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -308,8 +308,8 @@ const s = stylex.create({
     opacity: 0.75,
   },
   cardWhere: {
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     opacity: 0.7,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -319,8 +319,8 @@ const s = stylex.create({
     paddingLeft: 8,
     paddingTop: 1,
     paddingBottom: 1,
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -336,20 +336,20 @@ const s = stylex.create({
     borderLeftColor: colors.fg,
   },
   weekNowLabel: {
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 600,
-    letterSpacing: "0.02em",
+    letterSpacing: tracking.caps,
     textTransform: "uppercase",
     color: colors.fg,
   },
   weekNowText: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
   },
   weekEmpty: {
     paddingLeft: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
   },
   importBody: {
@@ -369,7 +369,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     "::before": { content: '""', flex: 1, height: 1, backgroundColor: colors.separator },
     "::after": { content: '""', flex: 1, height: 1, backgroundColor: colors.separator },
@@ -433,7 +433,7 @@ function ClassName({ c }: { c: TimetableClass }) {
 }
 
 function ImportForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
-  const { saveTimetable, pushToast } = usePanel();
+  const { saveTimetable, pushToast } = usePanelActions();
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const [link, setLink] = useState("");
@@ -520,8 +520,8 @@ function ImportForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () =>
 }
 
 /** The day's classes from the imported timetable, with the one on now and the next one marked. */
-export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable | null; zone: string; title: string }) {
-  const { saveTimetable, pushToast } = usePanel();
+export const ClassesWidget = React.memo(function ClassesWidget({ timetable, zone, title }: { timetable: Timetable | null; zone: string; title: string }) {
+  const { saveTimetable, pushToast } = usePanelActions();
   const now = useNow(30_000);
   const nowMs = now.getTime();
   const today = dayKey(now.toISOString(), zone);
@@ -534,7 +534,12 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
     const map = new Map<string, TimetableClass[]>();
     for (const c of timetable?.classes ?? []) {
       const key = dayKey(c.start, zone);
-      map.set(key, [...(map.get(key) ?? []), c]);
+      const list = map.get(key);
+      if (list) list.push(c);
+      else map.set(key, [c]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
     }
     return map;
   }, [timetable, zone]);
@@ -571,8 +576,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
 
   const compact = fit === "xs";
   // A day of the week view: cards, the free time between them, and a now line on today.
-  const weekColumn = (d: string, unsorted: TimetableClass[]) => {
-    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const weekColumn = (d: string, items: TimetableClass[]) => {
     const out: React.ReactNode[] = [];
     const nowLine = (key: string, text: string) => (
       <div key={key} {...stylex.props(s.weekNow)} aria-current="time">
@@ -614,8 +618,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
 
   // One day as the student lives it: each class, the time between two classes (and the walk when
   // the room changes), and where "now" is, during a class or between two.
-  const dayList = (d: string, unsorted: TimetableClass[]) => {
-    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const dayList = (d: string, items: TimetableClass[]) => {
     const isToday = d === today;
     const rows: React.ReactNode[] = [];
     const nowRow = (key: string, text: string) => (
@@ -813,4 +816,4 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
       </div>
     </>
   );
-}
+});

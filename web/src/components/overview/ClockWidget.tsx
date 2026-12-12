@@ -1,14 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import Clock from "react-clock";
-import { dayKey, formatIn } from "@/lib/date";
+import { cachedFormatter, dayKey, formatIn } from "@/lib/date";
 import { useNow } from "@/lib/use-now";
 import { useFit, type Fit } from "@/lib/widget-fit";
 import type { TimetableClass } from "@/types";
 import { glance as g } from "@/styles/glance";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
 
@@ -20,10 +19,10 @@ const s = stylex.create({
     gap: 18,
     minWidth: 0,
   },
-  // react-clock draws with plain elements; globals.css tints them from this colour.
   face: {
     flexShrink: 0,
     color: colors.fg,
+    lineHeight: 0,
   },
   time: {
     display: "flex",
@@ -31,9 +30,9 @@ const s = stylex.create({
     gap: 2,
   },
   seconds: {
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 500,
-    letterSpacing: "-0.01em",
+    letterSpacing: tracking.title,
     color: colors.muted,
   },
   half: {
@@ -53,7 +52,6 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
   },
-  // Full width: the clock on the left, today's classes along a line of hours on the right.
   wide: {
     flex: 1,
     display: "grid",
@@ -63,9 +61,9 @@ const s = stylex.create({
     minWidth: 0,
   },
   bigM: {
-    fontSize: 40,
-    lineHeight: "44px",
-    letterSpacing: "-0.045em",
+    fontSize: text.display,
+    lineHeight: leading.display,
+    letterSpacing: tracking.display,
   },
   next: {
     display: "flex",
@@ -79,7 +77,7 @@ const s = stylex.create({
     minWidth: 0,
   },
   nextWhat: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
     whiteSpace: "nowrap",
@@ -130,8 +128,8 @@ const s = stylex.create({
     borderRadius: 6,
     backgroundColor: colors.surface,
     boxShadow: `inset 0 0 0 1px ${colors.border}`,
-    fontSize: 12,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     fontWeight: 500,
     color: colors.fg,
     whiteSpace: "nowrap",
@@ -163,14 +161,14 @@ const s = stylex.create({
   hour: {
     position: "absolute",
     transform: "translateX(-50%)",
-    fontSize: 11,
-    lineHeight: "14px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
   otherTime: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
@@ -179,6 +177,52 @@ const s = stylex.create({
 
 type ClockPrefs = { face: "analog" | "digital"; hour12: boolean; seconds: boolean; studyZone: boolean };
 const DEFAULTS: ClockPrefs = { face: "analog", hour12: true, seconds: false, studyZone: true };
+
+const DIAL_TICKS = Array.from({ length: 12 }, (_, i) => i * 30);
+
+/** Lightweight pure SVG analog clock dial — replaces react-clock (~65 DOM divs + global CSS). */
+const AnalogDial = React.memo(function AnalogDial({
+  hours,
+  minutes,
+  seconds,
+  size,
+  showSeconds,
+}: {
+  hours: number;
+  minutes: number;
+  seconds: number;
+  size: number;
+  showSeconds: boolean;
+}) {
+  const hourAngle = ((hours % 12) + minutes / 60) * 30;
+  const minAngle = (minutes + (showSeconds ? seconds / 60 : 0)) * 6;
+  const secAngle = seconds * 6;
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={{ display: "block" }}>
+      <circle cx="50" cy="50" r="48.5" fill="currentColor" fillOpacity="0.03" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1.2" />
+      {DIAL_TICKS.map((deg) => (
+        <line
+          key={deg}
+          x1="50"
+          y1="6.5"
+          x2="50"
+          y2={deg % 90 === 0 ? "13.5" : "11"}
+          stroke="currentColor"
+          strokeOpacity={deg % 90 === 0 ? "0.72" : "0.34"}
+          strokeWidth={deg % 90 === 0 ? "1.8" : "1.2"}
+          strokeLinecap="round"
+          transform={`rotate(${deg} 50 50)`}
+        />
+      ))}
+      <line x1="50" y1="54" x2="50" y2="25" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" transform={`rotate(${hourAngle} 50 50)`} />
+      <line x1="50" y1="55" x2="50" y2="15" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" transform={`rotate(${minAngle} 50 50)`} />
+      {showSeconds ? (
+        <line x1="50" y1="58" x2="50" y2="12" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.2" strokeLinecap="round" transform={`rotate(${secAngle} 50 50)`} />
+      ) : null}
+      <circle cx="50" cy="50" r="3" fill="currentColor" />
+    </svg>
+  );
+});
 
 function deviceZone(): string | null {
   try {
@@ -192,21 +236,32 @@ function cityOf(zone: string): string {
   return zone.split("/").pop()!.replace(/_/g, " ");
 }
 
-function pieces(date: Date, hour12: boolean, zone?: string): { h: string; m: string; s: string; half: string | null } {
-  const parts = new Intl.DateTimeFormat("en-AU", {
+function pieces(date: Date, hour12: boolean, zone?: string): { h: string; m: string; s: string; h24: number; mNum: number; sNum: number; half: string | null } {
+  const parts = cachedFormatter("en-AU", {
     ...(zone ? { timeZone: zone } : {}),
     hour: hour12 ? "numeric" : "2-digit",
     minute: "2-digit",
     second: "2-digit",
     hourCycle: hour12 ? "h12" : "h23",
   }).formatToParts(date);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return { h: get("hour"), m: get("minute"), s: get("second"), half: hour12 ? get("dayPeriod").toLowerCase() || null : null };
+  let h = "";
+  let m = "";
+  let sStr = "";
+  let half = "";
+  for (const p of parts) {
+    if (p.type === "hour") h = p.value;
+    else if (p.type === "minute") m = p.value;
+    else if (p.type === "second") sStr = p.value;
+    else if (p.type === "dayPeriod") half = p.value.toLowerCase();
+  }
+  const rawH = Number(h) || 0;
+  const h24 = hour12 ? (half.startsWith("p") ? (rawH % 12) + 12 : rawH % 12) : rawH;
+  return { h, m, s: sStr, h24, mNum: Number(m) || 0, sNum: Number(sStr) || 0, half: hour12 ? half || null : null };
 }
 
-/** Days between two zones' calendar dates: -1, 0 or 1. */
 function dayShift(date: Date, zone: string): number {
-  const key = (z?: string) => new Intl.DateTimeFormat("en-CA", { ...(z ? { timeZone: z } : {}), year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  const key = (z?: string) =>
+    cachedFormatter("en-CA", { ...(z ? { timeZone: z } : {}), year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
   const a = Date.parse(key(zone));
   const b = Date.parse(key());
   return Math.round((a - b) / 86_400_000);
@@ -216,9 +271,14 @@ const DIAL: Record<Fit, number> = { xs: 72, s: 88, m: 112, l: 128 };
 
 function hourIn(iso: string | Date, zone: string): number {
   const d = typeof iso === "string" ? new Date(iso) : iso;
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d);
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  return get("hour") + get("minute") / 60;
+  const parts = cachedFormatter("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  let hh = 0;
+  let mm = 0;
+  for (const p of parts) {
+    if (p.type === "hour") hh = Number(p.value) || 0;
+    else if (p.type === "minute") mm = Number(p.value) || 0;
+  }
+  return hh + mm / 60;
 }
 
 function clockTime(iso: string, zone: string, hour12: boolean): string {
@@ -237,43 +297,68 @@ function className(c: TimetableClass): string {
   return c.unit ? `${c.unit}${c.kind ? ` ${c.kind}` : ""}` : c.title;
 }
 
-/** Today's classes on a line of hours, with where the day is now. Plain boxes, no drawing. */
-function DayLine({ classes, now, zone, hour12 }: { classes: TimetableClass[]; now: Date; zone: string; hour12: boolean }) {
-  const first = Math.min(...classes.map((c) => hourIn(c.start, zone)));
-  const last = Math.max(...classes.map((c) => hourIn(c.end, zone)));
-  const from = Math.max(0, Math.min(9, Math.floor(first)));
-  const nowAt = hourIn(now, zone);
-  const to = Math.min(24, Math.max(17, Math.ceil(last), Math.ceil(nowAt + 0.5)));
-  const span = to - from;
-  const at = (h: number) => `${((h - from) / span) * 100}%`;
-  const nowH = nowAt;
-  const nowMs = now.getTime();
-  const step = span > 10 ? 3 : 2;
-  const marks: number[] = [];
-  for (let h = Math.ceil(from / step) * step; h <= to; h += step) marks.push(h);
+interface ParsedClass {
+  cls: TimetableClass;
+  startMs: number;
+  endMs: number;
+  startHour: number;
+  endHour: number;
+  day: string;
+}
+
+const DayLine = React.memo(function DayLine({
+  classes,
+  nowMs,
+  nowAt,
+  zone,
+  hour12,
+}: {
+  classes: ParsedClass[];
+  nowMs: number;
+  nowAt: number;
+  zone: string;
+  hour12: boolean;
+}) {
+  const layout = useMemo(() => {
+    let first = 24;
+    let last = 0;
+    for (const c of classes) {
+      if (c.startHour < first) first = c.startHour;
+      if (c.endHour > last) last = c.endHour;
+    }
+    const from = Math.max(0, Math.min(9, Math.floor(first)));
+    const to = Math.min(24, Math.max(17, Math.ceil(last), Math.ceil(nowAt + 0.5)));
+    const span = Math.max(1, to - from);
+    const step = span > 10 ? 3 : 2;
+    const marks: number[] = [];
+    for (let h = Math.ceil(from / step) * step; h <= to; h += step) marks.push(h);
+    return { from, to, span, marks };
+  }, [classes, nowAt]);
+
+  const at = (h: number) => `${((h - layout.from) / layout.span) * 100}%`;
+
   return (
     <div {...stylex.props(s.day)}>
       <div {...stylex.props(s.track)}>
-        {classes.map((c) => {
-          const a = hourIn(c.start, zone);
-          const b = hourIn(c.end, zone);
-          const live = Date.parse(c.start) <= nowMs && nowMs < Date.parse(c.end);
-          const past = Date.parse(c.end) <= nowMs;
+        {classes.map((item) => {
+          const { cls: c, startMs, endMs, startHour, endHour } = item;
+          const live = startMs <= nowMs && nowMs < endMs;
+          const past = endMs <= nowMs;
           return (
             <div
               key={c.id}
               title={`${className(c)} · ${clockTime(c.start, zone, hour12)}–${clockTime(c.end, zone, hour12)}${c.location ? ` · ${c.location}` : ""}`}
               {...stylex.props(s.block, past && s.blockPast, live && s.blockNow)}
-              style={{ left: `calc(${at(a)} + 1px)`, width: `calc(${((b - a) / span) * 100}% - 2px)` }}
+              style={{ left: `calc(${at(startHour)} + 1px)`, width: `calc(${((endHour - startHour) / layout.span) * 100}% - 2px)` }}
             >
               {c.unit ?? c.title}
             </div>
           );
         })}
-        {nowH >= from && nowH <= to ? <div {...stylex.props(s.nowLine)} style={{ left: at(nowH) }} aria-hidden="true" /> : null}
+        {nowAt >= layout.from && nowAt <= layout.to ? <div {...stylex.props(s.nowLine)} style={{ left: at(nowAt) }} aria-hidden="true" /> : null}
       </div>
       <div {...stylex.props(s.hours)} aria-hidden="true">
-        {marks.map((h) => (
+        {layout.marks.map((h) => (
           <span key={h} {...stylex.props(s.hour)} style={{ left: at(h) }}>
             {hour12 ? `${h % 12 || 12}${h < 12 || h === 24 ? "am" : "pm"}` : `${String(h).padStart(2, "0")}:00`}
           </span>
@@ -281,32 +366,70 @@ function DayLine({ classes, now, zone, hour12 }: { classes: TimetableClass[]; no
       </div>
     </div>
   );
-}
+});
 
-/**
- * The time on this device, large, with the clock face beside it. When the student's study zone
- * (Settings) is somewhere else, its time sits underneath.
- */
-export function ClockWidget({ zone, title, classes = [] }: { zone: string; title: string; classes?: TimetableClass[] }) {
+export const ClockWidget = React.memo(function ClockWidget({
+  zone,
+  title,
+  classes = [],
+}: {
+  zone: string;
+  title: string;
+  classes?: TimetableClass[];
+}) {
   const [prefs, setPrefs] = usePrefs("clock", DEFAULTS);
   const fit = useFit();
   const now = useNow(prefs.seconds ? 1000 : 60_000);
-  // The device's zone is only known in the browser; until then show the study zone's.
   const [device, setDevice] = useState<string | null>(null);
   useEffect(() => setDevice(deviceZone()), []);
+
   const here = device ?? zone;
   const t = pieces(now, prefs.hour12, here);
-  const differs = device !== null && device !== zone && pieces(now, true, zone).h + pieces(now, true, zone).m !== pieces(now, true, here).h + pieces(now, true, here).m;
   const other = pieces(now, prefs.hour12, zone);
+  const differs = device !== null && device !== zone && (other.h24 !== t.h24 || other.mNum !== t.mNum);
   const shift = differs ? dayShift(now, zone) : 0;
   const nowMs = now.getTime();
-  const today = dayKey(now.toISOString(), zone);
-  const todays = classes.filter((c) => dayKey(c.start, zone) === today).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-  const upcoming = classes.filter((c) => Date.parse(c.end) > nowMs).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0] ?? null;
+  // Bucket timetable recalculation to the current minute so 1s clock ticks never re-scan classes.
+  const minuteBucket = Math.floor(nowMs / 60_000);
+
+  const parsedClasses = useMemo<ParsedClass[]>(() => {
+    const out = classes.map((cls) => ({
+      cls,
+      startMs: Date.parse(cls.start),
+      endMs: Date.parse(cls.end),
+      startHour: hourIn(cls.start, zone),
+      endHour: hourIn(cls.end, zone),
+      day: dayKey(cls.start, zone),
+    }));
+    out.sort((a, b) => a.startMs - b.startMs);
+    return out;
+  }, [classes, zone]);
+
+  const { today, todays, upcoming, soon, nowAt, dateLabel } = useMemo(() => {
+    const snap = new Date(minuteBucket * 60_000);
+    const snapMs = snap.getTime();
+    const todayStr = dayKey(snap.toISOString(), zone);
+    const todayList = parsedClasses.filter((c) => c.day === todayStr);
+    const nextCls = parsedClasses.find((c) => c.endMs > snapMs) ?? null;
+    const soonList = todayList.length === 0 ? parsedClasses.filter((c) => c.startMs > snapMs).slice(0, 3) : [];
+    const dateStr = cachedFormatter("en-AU", {
+      ...(device ? {} : { timeZone: zone }),
+      weekday: fit === "xs" ? "short" : "long",
+      day: "numeric",
+      month: fit === "xs" ? "short" : "long",
+    }).format(snap);
+    return {
+      today: todayStr,
+      todays: todayList,
+      upcoming: nextCls,
+      soon: soonList,
+      nowAt: hourIn(snap, zone),
+      dateLabel: dateStr,
+    };
+  }, [parsedClasses, minuteBucket, zone, device, fit]);
+
   const wide = fit === "l";
   const showNext = fit === "m" && upcoming !== null;
-  // Full width with no classes left today: the next few instead of a day line.
-  const soon = wide && todays.length === 0 ? classes.filter((c) => Date.parse(c.start) > nowMs).sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(0, 3) : [];
 
   return (
     <>
@@ -349,25 +472,7 @@ export function ClockWidget({ zone, title, classes = [] }: { zone: string; title
           <div {...stylex.props(s.clock)}>
             {prefs.face === "analog" ? (
               <div {...stylex.props(s.face)} aria-hidden="true">
-                <Clock
-                  value={now}
-                  size={DIAL[fit]}
-                  renderNumbers={false}
-                  renderSecondHand={prefs.seconds}
-                  hourMarksLength={12}
-                  hourMarksWidth={1.5}
-                  minuteMarksLength={5}
-                  minuteMarksWidth={1}
-                  hourHandLength={50}
-                  hourHandOppositeLength={8}
-                  hourHandWidth={3}
-                  minuteHandLength={72}
-                  minuteHandOppositeLength={8}
-                  minuteHandWidth={2}
-                  secondHandLength={80}
-                  secondHandOppositeLength={14}
-                  secondHandWidth={1}
-                />
+                <AnalogDial hours={t.h24} minutes={t.mNum} seconds={t.sNum} size={DIAL[fit]} showSeconds={prefs.seconds} />
               </div>
             ) : null}
             <div {...stylex.props(g.readout)}>
@@ -380,14 +485,7 @@ export function ClockWidget({ zone, title, classes = [] }: { zone: string; title
                 {prefs.seconds ? <span {...stylex.props(s.seconds)}>:{t.s}</span> : null}
                 {t.half ? <span {...stylex.props(g.bigUnit, s.half)}>{t.half}</span> : null}
               </p>
-              <p {...stylex.props(g.line)}>
-                {new Intl.DateTimeFormat("en-AU", {
-                  ...(device ? {} : { timeZone: zone }),
-                  weekday: fit === "xs" ? "short" : "long",
-                  day: "numeric",
-                  month: fit === "xs" ? "short" : "long",
-                }).format(now)}
-              </p>
+              <p {...stylex.props(g.line)}>{dateLabel}</p>
               {differs && prefs.studyZone ? (
                 <p {...stylex.props(g.meta, s.other)}>
                   <span>{cityOf(zone)}</span>
@@ -400,22 +498,22 @@ export function ClockWidget({ zone, title, classes = [] }: { zone: string; title
               ) : null}
               {showNext && upcoming ? (
                 <p {...stylex.props(g.meta, s.next)}>
-                  <span {...stylex.props(s.nextWhat)}>{className(upcoming)}</span>
+                  <span {...stylex.props(s.nextWhat)}>{className(upcoming.cls)}</span>
                   <span>
-                    {Date.parse(upcoming.start) <= nowMs
-                      ? `until ${clockTime(upcoming.end, zone, prefs.hour12)}`
-                      : dayKey(upcoming.start, zone) === today
-                        ? inMinutes(Date.parse(upcoming.start) - nowMs)
-                        : formatIn(upcoming.start, zone, { weekday: "short", hour: "numeric", minute: "2-digit", hour12: prefs.hour12 })}
+                    {upcoming.startMs <= nowMs
+                      ? `until ${clockTime(upcoming.cls.end, zone, prefs.hour12)}`
+                      : upcoming.day === today
+                        ? inMinutes(upcoming.startMs - nowMs)
+                        : formatIn(upcoming.cls.start, zone, { weekday: "short", hour: "numeric", minute: "2-digit", hour12: prefs.hour12 })}
                   </span>
                 </p>
               ) : null}
             </div>
           </div>
-          {wide && todays.length > 0 ? <DayLine classes={todays} now={now} zone={zone} hour12={prefs.hour12} /> : null}
-          {soon.length ? (
+          {wide && todays.length > 0 ? <DayLine classes={todays} nowMs={nowMs} nowAt={nowAt} zone={zone} hour12={prefs.hour12} /> : null}
+          {wide && soon.length > 0 ? (
             <ul {...stylex.props(s.soon)} aria-label="Next classes">
-              {soon.map((c) => (
+              {soon.map(({ cls: c }) => (
                 <li key={c.id} {...stylex.props(s.soonRow)}>
                   <span {...stylex.props(s.nextWhat)}>{className(c)}</span>
                   <span {...stylex.props(g.meta)}>
@@ -430,4 +528,4 @@ export function ClockWidget({ zone, title, classes = [] }: { zone: string; title
       </div>
     </>
   );
-}
+});

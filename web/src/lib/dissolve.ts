@@ -11,19 +11,19 @@ export function wait(ms: number): Promise<void> {
 }
 
 /**
- * A finished task fades, softens and folds away, so the list closes over the gap instead of
- * jumping. `gap` is the flex/grid gap after the element, folded in with it.
+ * A finished task fades and folds away cleanly without expensive filter blur, staying inside the
+ * panel's <300ms motion budget. `gap` is the flex/grid gap after the element, folded in with it.
  */
 export async function dissolve(el: HTMLElement | null, gap = 0): Promise<void> {
   if (!el || reduced()) return;
   const h = el.getBoundingClientRect().height;
   const anim = el.animate(
     [
-      { opacity: 1, filter: "blur(0px)", transform: "translateY(0)", height: `${h}px`, marginBottom: "0px", overflow: "hidden" },
-      { opacity: 0, filter: "blur(3px)", transform: "translateY(-3px)", height: `${h}px`, marginBottom: "0px", overflow: "hidden", offset: 0.5 },
-      { opacity: 0, filter: "blur(3px)", transform: "translateY(-3px)", height: "0px", paddingTop: "0px", paddingBottom: "0px", marginBottom: `${-gap}px`, overflow: "hidden" },
+      { opacity: 1, transform: "translateY(0)", height: `${h}px`, marginBottom: "0px", overflow: "hidden" },
+      { opacity: 0, transform: "translateY(-3px)", height: `${h}px`, marginBottom: "0px", overflow: "hidden", offset: 0.45 },
+      { opacity: 0, transform: "translateY(-3px)", height: "0px", paddingTop: "0px", paddingBottom: "0px", marginBottom: `${-gap}px`, overflow: "hidden" },
     ],
-    { duration: 440, easing: EASE_CSS, fill: "forwards" },
+    { duration: 220, easing: EASE_CSS, fill: "forwards" },
   );
   await anim.finished.catch(() => undefined);
 }
@@ -31,7 +31,6 @@ export async function dissolve(el: HTMLElement | null, gap = 0): Promise<void> {
 /** Where a task lands after a move: it settles in rather than appearing. */
 export function settle(el: HTMLElement | null): void {
   if (!el) return;
-  // A row that folded away and came back is the same DOM node: drop the folded end state first.
   for (const a of el.getAnimations()) a.cancel();
   if (reduced()) return;
   el.animate(
@@ -39,6 +38,6 @@ export function settle(el: HTMLElement | null): void {
       { opacity: 0.35, transform: "translateY(4px) scale(0.985)" },
       { opacity: 1, transform: "none" },
     ],
-    { duration: 260, easing: EASE_CSS },
+    { duration: 200, easing: EASE_CSS },
   );
 }

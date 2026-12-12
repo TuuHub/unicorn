@@ -13,10 +13,6 @@
 // An ask prompt goes out in the user's voice, so text a source wrote (an item title, a bucket
 // label, a sync error) is never spliced in bare: sourceQuote() keeps it on one line, short, and
 // labelled as the source's words, so a forum title cannot speak for the user.
-//
-// Every function here is pure — no bridge, no DOM — so widgets and tests
-// import the exact same string. Dual-mode module: see markdown.js's header
-// for why this also runs as a plain inlined script.
 
 const HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/gu;
 
@@ -75,22 +71,4 @@ export function checklistToggleSummary(plan, item, checkedNow, done, total) {
   const subject = plan.kind === "weekly" ? `plan ${plan.subject}` : `plan "${plan.subject}"`;
   const verb = checkedNow ? "checked" : "unchecked";
   return `User ${verb} "${item.text}" in ${subject} (${done}/${total} done).`;
-}
-
-if (typeof window !== "undefined") {
-  window.Unicorn = window.Unicorn || {};
-  window.Unicorn.prompts = {
-    oneLine,
-    sourceQuote,
-    discussBriefPrompt,
-    decomposeAssignmentPrompt,
-    askStaffOpinionPrompt,
-    whatMattersPrompt,
-    planAroundPrompt,
-    replanRestPrompt,
-    fixSourcePrompt,
-    ackBriefSummary,
-    ackAllBriefsSummary,
-    checklistToggleSummary,
-  };
 }

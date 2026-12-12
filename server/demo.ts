@@ -6,6 +6,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { seedDemo } from "../src/demo/seed";
 import type { Account, ControlStore } from "./control";
@@ -41,6 +42,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const TOKEN_HMAC_KEY = randomBytes(32);
 const TENANT_FILE_RE = /^(t[0-9a-f]{20})\.sqlite(?:-wal|-shm)?$/;
+const DEMO_TEMPLATE_FILE = "_demo-template.sqlite";
 
 export class DemoLimitError extends Error {
   constructor(message: string) {
@@ -55,7 +57,10 @@ export class DemoInstances {
   private readonly registerHits = new Map<string, number[]>();
   private readonly mcpHits = new Map<string, number[]>();
   private readonly panelWriteHits = new Map<string, number[]>();
+  private readonly provisioning = new Set<string>();
   private readonly expectedTokenDigest: Buffer;
+  private templateDay: string | null = null;
+  private templateBuild: Promise<string> | null = null;
 
   constructor(
     private readonly control: ControlStore,
@@ -150,65 +155,41 @@ export class DemoInstances {
     return true;
   }
 
-  /**
-   * Opens a fresh seeded demo copy for a visitor: enforces the per-IP hourly sliding window,
-   * reaps expired copies, evicts the oldest live copies when at capacity, creates a passwordless
-   * account, runs migrations + `seedDemo`, and truncates the WAL so the file starts compact.
-   */
-  async open(ip: string): Promise<{ account: Account; expiresAt: Date }> {
-    const nowDate = this.now();
-    const nowMs = nowDate.getTime();
-    const ipCutoff = nowMs - HOUR_MS;
-    const recentIp = (this.ipHits.get(ip) ?? []).filter((ts) => ts > ipCutoff);
-    if (recentIp.length >= this.options.perIpPerHour) {
-      this.ipHits.set(ip, recentIp);
-      throw new DemoLimitError(
-        `Too many demo copies opened from this network (limit: ${this.options.perIpPerHour} per hour). Wait a bit and try again.`,
-      );
+  private async ensureTemplate(dir: string, at: Date): Promise<string> {
+    const day = at.toISOString().slice(0, 10);
+    const templatePath = join(dir, DEMO_TEMPLATE_FILE);
+    for (;;) {
+      if (this.templateDay === day && existsSync(templatePath)) {
+        return templatePath;
+      }
+      if (this.templateBuild) {
+        await this.templateBuild.catch(() => undefined);
+        continue;
+      }
+      const tmpPath = join(dir, `_demo-template-${randomBytes(4).toString("hex")}.tmp.sqlite`);
+      const build = (async () => {
+        try {
+          await this.tenants.buildDemoTemplateFile(tmpPath, at);
+          await rename(tmpPath, templatePath);
+          this.templateDay = day;
+          return templatePath;
+        } catch (error) {
+          for (const suffix of ["", "-wal", "-shm"]) {
+            if (existsSync(tmpPath + suffix)) rmSync(tmpPath + suffix, { force: true });
+          }
+          throw error;
+        }
+      })().finally(() => {
+        if (this.templateBuild === build) {
+          this.templateBuild = null;
+        }
+      });
+      this.templateBuild = build;
+      return build;
     }
-    // Record synchronously before any await so concurrent bursts from one IP cannot race the cap.
-    recentIp.push(nowMs);
-    this.ipHits.set(ip, recentIp);
-
-    this.reap();
-
-    // Evict oldest demo accounts until there is room for one more.
-    const liveDemo = this.control.list().filter((account) => this.isDemoAccount(account));
-    let remaining = liveDemo.length;
-    for (const oldest of liveDemo) {
-      if (remaining < this.options.maxInstances) break;
-      this.remove(oldest.id, "evicted");
-      remaining -= 1;
-    }
-
-    const email = `visitor-${randomBytes(6).toString("hex")}@${DEMO_EMAIL_DOMAIN}`;
-    const account = this.control.createDemoAccount(email);
-    const started = Date.now();
-    try {
-      await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, this.now()));
-      this.tenants.checkpoint(account.id);
-    } catch (error) {
-      this.remove(account.id, "seed_failed");
-      throw error;
-    }
-
-    const live = this.control.list().filter((entry) => this.isDemoAccount(entry)).length;
-    this.log({ event: "demo_opened", tenant: account.id, ms: Date.now() - started, live });
-    return { account, expiresAt: this.expiresAt(account) };
   }
 
-  /** Deletes every expired demo copy and drops stale in-memory rate-limit counters. */
-  reap(): number {
-    const nowMs = this.now().getTime();
-    let removed = 0;
-    for (const account of this.control.list()) {
-      if (!this.isDemoAccount(account)) continue;
-      if (Date.parse(account.createdAt) + this.options.ttlMs <= nowMs) {
-        this.remove(account.id, "expired");
-        removed += 1;
-      }
-    }
-
+  private pruneRateLimits(nowMs: number): void {
     const ipCutoff = nowMs - HOUR_MS;
     for (const [ip, hits] of this.ipHits) {
       const kept = hits.filter((ts) => ts > ipCutoff);
@@ -234,6 +215,97 @@ export class DemoInstances {
       if (kept.length === 0) this.panelWriteHits.delete(tenantId);
       else if (kept.length !== hits.length) this.panelWriteHits.set(tenantId, kept);
     }
+  }
+
+  /**
+   * Opens a fresh seeded demo copy for a visitor: enforces the per-IP hourly sliding window,
+   * reaps expired copies, evicts the oldest live copies when at capacity, creates a passwordless
+   * account, and clones the reusable daily golden SQLite template asynchronously (falling back
+   * to in-memory seeding when no filesystem directory is configured).
+   */
+  async open(ip: string): Promise<{ account: Account; expiresAt: Date }> {
+    const nowDate = this.now();
+    const nowMs = nowDate.getTime();
+    const ipCutoff = nowMs - HOUR_MS;
+    const recentIp = (this.ipHits.get(ip) ?? []).filter((ts) => ts > ipCutoff);
+    if (recentIp.length >= this.options.perIpPerHour) {
+      this.ipHits.set(ip, recentIp);
+      throw new DemoLimitError(
+        `Too many demo copies opened from this network (limit: ${this.options.perIpPerHour} per hour). Wait a bit and try again.`,
+      );
+    }
+    // Single control.list() pass: reap expired demo copies and collect live ones in creation order.
+    // Accounts actively being provisioned are protected from expiry and eviction.
+    const liveDemo: Account[] = [];
+    for (const existing of this.control.list()) {
+      if (!this.isDemoAccount(existing)) continue;
+      if (!this.provisioning.has(existing.id) && Date.parse(existing.createdAt) + this.options.ttlMs <= nowMs) {
+        this.remove(existing.id, "expired");
+      } else {
+        liveDemo.push(existing);
+      }
+    }
+    this.pruneRateLimits(nowMs);
+
+    // Evict oldest non-provisioning demo accounts until there is room for one more.
+    let remaining = liveDemo.length;
+    for (const oldest of liveDemo) {
+      if (remaining < this.options.maxInstances) break;
+      if (this.provisioning.has(oldest.id)) continue;
+      this.remove(oldest.id, "evicted");
+      remaining -= 1;
+    }
+    if (remaining >= this.options.maxInstances) {
+      throw new DemoLimitError(
+        "Too many demo copies are opening at once. Wait a moment and try again.",
+      );
+    }
+
+    // Record synchronously before any await so concurrent bursts from one IP cannot race the cap.
+    recentIp.push(nowMs);
+    this.ipHits.set(ip, recentIp);
+
+    const email = `visitor-${randomBytes(6).toString("hex")}@${DEMO_EMAIL_DOMAIN}`;
+    const account = this.control.createDemoAccount(email);
+    this.provisioning.add(account.id);
+    const started = Date.now();
+    try {
+      const dir = this.tenants.tenantsDir();
+      const destPath = this.tenants.tenantFilePath(account.id);
+      if (dir && destPath) {
+        const templatePath = await this.ensureTemplate(dir, nowDate);
+        await copyFile(templatePath, destPath);
+        // Open handle to apply runtime PRAGMAs (WAL, max_page_count, trusted_schema) and warm LRU.
+        this.tenants.database(account.id);
+      } else {
+        await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, nowDate));
+        this.tenants.checkpoint(account.id);
+      }
+    } catch (error) {
+      this.remove(account.id, "seed_failed");
+      throw error;
+    } finally {
+      this.provisioning.delete(account.id);
+    }
+
+    const live = remaining + 1;
+    this.log({ event: "demo_opened", tenant: account.id, ms: Date.now() - started, live });
+    return { account, expiresAt: this.expiresAt(account) };
+  }
+
+  /** Deletes every expired demo copy and drops stale in-memory rate-limit counters. */
+  reap(): number {
+    const nowMs = this.now().getTime();
+    let removed = 0;
+    for (const account of this.control.list()) {
+      if (!this.isDemoAccount(account) || this.provisioning.has(account.id)) continue;
+      if (Date.parse(account.createdAt) + this.options.ttlMs <= nowMs) {
+        this.remove(account.id, "expired");
+        removed += 1;
+      }
+    }
+
+    this.pruneRateLimits(nowMs);
 
     return removed;
   }
@@ -269,7 +341,7 @@ export class DemoInstances {
     const nowMs = this.now().getTime();
     let removed = 0;
     for (const [id, files] of grouped) {
-      if (known.has(id) || this.tenants.isOpen(id)) continue;
+      if (known.has(id) || this.tenants.isOpen(id) || this.provisioning.has(id)) continue;
       let newestMtime = 0;
       for (const file of files) {
         try {

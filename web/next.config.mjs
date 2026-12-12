@@ -7,8 +7,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nextConfig = {
   output: "export",
   trailingSlash: true,
+  reactStrictMode: true,
   images: {
     unoptimized: true,
+  },
+  experimental: {
+    optimizePackageImports: ["lucide-react", "@base-ui/react"],
   },
   turbopack: {
     root: __dirname,

@@ -4,11 +4,11 @@ import React, { useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Check, ChevronDown, ChevronRight, Copy, Sparkles } from "lucide-react";
-import { ClientLogo } from "@/components/BrandMark";
+import { ClientLogo } from "@/components/ClientLogo";
 import { ASK_APPS, askApp, copyText, openInApp, openedNote } from "@/lib/ask-apps";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { AskClient } from "@/types";
 
 // One way to hand a prompt to the student's chat app, everywhere in the panel. The button opens
@@ -38,7 +38,7 @@ const s = stylex.create({
     backgroundColor: { default: colors.control, ":hover": colors.controlHover },
     color: colors.fg2,
     fontFamily: fonts.sans,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     transitionProperty: "background-color, color",
@@ -100,7 +100,7 @@ const s = stylex.create({
     paddingRight: 10,
     borderRadius: radii.sm,
     fontFamily: fonts.sans,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg,
     cursor: "default",
     userSelect: "none",
@@ -113,7 +113,7 @@ const s = stylex.create({
     flex: 1,
   },
   hint: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   separator: {
@@ -126,7 +126,7 @@ const s = stylex.create({
     paddingTop: 4,
     paddingBottom: 2,
     paddingLeft: 8,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
 });
@@ -140,8 +140,8 @@ function wrapLine(line: string): string {
 
 /** The whole prompt behind a chip's line, from the panel's prompt library. */
 export function usePromptFor(line: string, prompt?: string): string {
-  const { data } = usePanel();
-  return prompt ?? data?.meta.prompts?.[line] ?? wrapLine(line);
+  const libraryPrompt = usePanelSelector((st) => st.data?.meta.prompts?.[line]);
+  return prompt ?? libraryPrompt ?? wrapLine(line);
 }
 
 export function PromptButton({
@@ -158,10 +158,11 @@ export function PromptButton({
   icon?: React.ReactNode;
   onOpened?: (note: string) => void;
 }) {
-  const { data, pushToast, saveAskClient } = usePanel();
+  const askClient = usePanelSelector((st) => st.data?.meta.askClient ?? null);
+  const { pushToast, saveAskClient } = usePanelActions();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
-  const current = askApp(data?.meta.askClient);
+  const current = askApp(askClient);
   // The onboarding button always names an app; a chip with no default asks which.
   const direct = current ?? (variant === "button" ? ASK_APPS[0]! : null);
 

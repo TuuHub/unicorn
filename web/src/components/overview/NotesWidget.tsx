@@ -7,9 +7,9 @@ import { ArrowRight, ArrowUp, Bot, Lock } from "lucide-react";
 import { NoteMeta, noteHeading } from "@/components/notes/note-kit";
 import { useNow } from "@/lib/use-now";
 import { useFit, type Fit } from "@/lib/widget-fit";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { Note } from "@/types";
 
@@ -41,8 +41,8 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.fg,
     fontFamily: "inherit",
-    fontSize: 13,
-    lineHeight: "20px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     outline: "none",
     fieldSizing: "content",
   },
@@ -65,7 +65,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
@@ -88,7 +88,7 @@ const s = stylex.create({
     cursor: { default: "pointer", ":disabled": "default" },
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
   },
-  hint: { fontSize: 12, color: colors.muted },
+  hint: { fontSize: text.caption, color: colors.muted },
   list: { display: "flex", flexDirection: "column", marginLeft: -8, marginRight: -8 },
   row: {
     display: "flex",
@@ -106,28 +106,29 @@ const s = stylex.create({
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
     outlineOffset: -2,
   },
-  rowTitle: { fontSize: 13, fontWeight: 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, lineHeight: "16px", color: colors.muted },
-  empty: { margin: 0, paddingTop: 6, paddingBottom: 6, fontSize: 13, lineHeight: "19px", color: colors.muted },
-  error: { margin: 0, fontSize: 12, color: colors.dangerText },
+  rowTitle: { fontSize: text.small, fontWeight: 500, lineHeight: leading.small, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  privateMeta: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: text.caption, lineHeight: leading.caption, color: colors.muted },
+  empty: { margin: 0, paddingTop: 6, paddingBottom: 6, fontSize: text.small, lineHeight: leading.small, color: colors.muted },
+  error: { margin: 0, fontSize: text.caption, color: colors.dangerText },
 });
 
 /**
  * The notebook on the Overview: jot a note in one line, or leave one for your agent, and see the
  * latest few (more as the widget gets wider). The whole notebook is on the Notes page.
  */
-export function NotesWidget({ title }: { title: string }) {
-  const { data, saveNote } = usePanel();
+export const NotesWidget = React.memo(function NotesWidget({ title }: { title: string }) {
+  const notebook = usePanelSelector((s) => s.data?.overview.notebook);
+  const { saveNote } = usePanelActions();
   const now = useNow();
   const [draft, setDraft] = useState("");
   const [forAgent, setForAgent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const notes: Note[] = (data?.overview.notebook?.notes ?? []).filter((note) => !note.archivedAt);
+  const notes: Note[] = React.useMemo(() => (notebook?.notes ?? []).filter((note) => !note.archivedAt), [notebook]);
   // The old private scratchpad, until the student moves or deletes it on the Notes page.
-  const hasPrivate = Boolean(data?.overview.notebook?.privateNote);
-  const open = data?.overview.notebook?.openForAgent ?? 0;
+  const hasPrivate = Boolean(notebook?.privateNote);
+  const open = notebook?.openForAgent ?? 0;
   const fit = useFit();
 
   const submit = async () => {
@@ -230,4 +231,4 @@ export function NotesWidget({ title }: { title: string }) {
       </div>
     </>
   );
-}
+});

@@ -1,15 +1,16 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { ArrowLeft, Check, ExternalLink } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { shortAgo } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { useCachedJson } from "@/lib/query-cache";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   post: {
@@ -29,7 +30,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     flexWrap: "wrap",
-    fontSize: 14,
+    fontSize: text.body,
   },
   body: {
     whiteSpace: "pre-wrap",
@@ -101,22 +102,11 @@ function PostView({ post, nowMs }: { post: EdPost; nowMs: number }) {
 function EdContent() {
   const params = useSearchParams();
   const id = params.get("id") ?? "";
-  const { data } = usePanel();
-  const [payload, setPayload] = useState<EdApiPayload | null>(null);
-
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    fetch(`/panel/api/ed/${encodeURIComponent(id)}`, { credentials: "same-origin" })
-      .then((r) => r.json())
-      .then((json: EdApiPayload) => {
-        if (!cancelled) setPayload(json);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
+  const { data } = usePanelData();
+  const { data: payload, loading, error, reload } = useCachedJson<EdApiPayload>(
+    id ? `/panel/api/ed/${encodeURIComponent(id)}` : null,
+    { staleMs: 30_000 },
+  );
 
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
   const title = payload?.view?.title ?? payload?.known?.title ?? "Ed thread";
@@ -142,9 +132,18 @@ function EdContent() {
         </>
       }
     >
-      {!payload ? (
+      {error && !payload ? (
         <section {...stylex.props(ui.card)}>
-          <div {...stylex.props(ui.cardBody, ui.empty)}>Loading thread…</div>
+          <div {...stylex.props(ui.cardBody, ui.empty)} role="alert">
+            <span>{error}</span>
+            <button type="button" onClick={() => void reload(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              Retry
+            </button>
+          </div>
+        </section>
+      ) : !payload ? (
+        <section {...stylex.props(ui.card)}>
+          <div {...stylex.props(ui.cardBody, ui.empty)}>{loading ? "Loading thread…" : "No thread selected."}</div>
         </section>
       ) : payload.view ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>

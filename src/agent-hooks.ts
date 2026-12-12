@@ -275,9 +275,13 @@ export class AgentHooks {
       .run();
   }
 
-  /** Calls every enabled hook (or the one named) with the event, and records how each went. */
-  async fire(event: WakeEvent, options: { id?: string; fetcher?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<HookOutcome[]> {
-    const hooks = await this.load(!options.id, options.id);
+  /**
+   * Calls every enabled hook (or the one named) with the event, and records how each went. `first`
+   * calls only the first enabled hook that still decrypts: a dream is one run, not one per hook.
+   */
+  async fire(event: WakeEvent, options: { id?: string; first?: boolean; fetcher?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<HookOutcome[]> {
+    const loaded = await this.load(!options.id, options.id);
+    const hooks = options.first ? loaded.filter((hook) => hook.config).slice(0, 1) : loaded;
     const at = this.now();
     const outcomes = await Promise.all(hooks.map((hook) => fireOne(hook, event, at, options.fetcher ?? fetch, options.sleep ?? defaultSleep)));
     await Promise.all(outcomes.map((outcome) => this.record(outcome, at.toISOString()).catch(() => undefined)));
@@ -289,8 +293,10 @@ export class AgentHooks {
 // --- firing --------------------------------------------------------------------------------------
 
 export interface WakeEvent {
-  type: "note.for_agent" | "test";
+  type: "note.for_agent" | "test" | "dream";
   note?: Note;
+  /** A dream (src/dreams.ts): the run's id and the jobs unicorn picked for it. */
+  dream?: { id: string; level: string; jobs: Array<{ name: string; course?: string; why: string }> };
   askedAgain?: boolean;
   /** The door's URL, so a receiver knows which unicorn to connect to. */
   mcpUrl: string | null;
@@ -321,6 +327,7 @@ export function wakeText(event: WakeEvent): string {
       "Nothing to do. When the student leaves you a note, a run like this one gets the note's id: read it with the unicorn connector's notebook tool and answer with write_note.",
     ].join("\n");
   }
+  if (event.type === "dream") return dreamText(event);
   const note = event.note!;
   const lines = [
     `The student left you a message in unicorn${event.askedAgain ? " (asked again after an earlier reply)" : ""}: note ${note.id}, "${noteHeading(note)}".`,
@@ -333,6 +340,22 @@ export function wakeText(event: WakeEvent): string {
     note.title ? `# ${note.title}\n\n${note.body}` : note.body,
   ];
   return lines.filter((line, index) => line !== "" || lines[index - 1] !== "").join("\n").slice(0, ROUTINE_TEXT_LIMIT);
+}
+
+/** A dream's wake: nobody is waiting, so the run works through the jobs and files one brief. */
+function dreamText(event: WakeEvent): string {
+  const dream = event.dream!;
+  return [
+    `unicorn dream ${dream.id}: the student is away and their dream level (${dream.level}) allows a run now. unicorn picked these jobs:`,
+    ...dream.jobs.map((job) => `- ${job.name}${job.course ? ` (${job.course})` : ""}: ${job.why}`),
+    "",
+    `With the unicorn connector: call run_playbook({name:"dream"}) and follow it. It runs each job's playbook, then files write_brief({kind:"dream", idempotencyKey:"${dream.id}"}) so unicorn knows the run finished.`,
+    "Nobody is watching this run: never wait for an answer; put questions for the student in the dream brief.",
+    event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
+  ]
+    .filter((line, index, all) => line !== "" || all[index - 1] !== "")
+    .join("\n")
+    .slice(0, ROUTINE_TEXT_LIMIT);
 }
 
 export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): Record<string, unknown> {
@@ -348,6 +371,7 @@ export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): 
             reply: { tool: "write_note", arguments: { action: "reply", id: note.id } },
           }
         : {}),
+      ...(event.dream ? { dream: { ...event.dream, playbook: { tool: "run_playbook", arguments: { name: "dream" } } } } : {}),
       mcpUrl: event.mcpUrl,
       panelUrl: event.panelUrl,
       text: wakeText(event),

@@ -61,12 +61,12 @@ export const SOURCE_PRESETS: SourcePreset[] = [
     id: "moodle",
     label: "Moodle",
     fields: [
-      { key: "baseUrl", label: "Base URL", type: "text", placeholder: "https://learning.monash.edu" },
+      { key: "baseUrl", label: "Base URL", type: "text", placeholder: "https://moodle.example.edu" },
       { key: "session", label: "Session cookie (advanced)", type: "password" },
     ],
-    instructions: "Run `npm run moodle:push` from your clone, or paste a session cookie.",
+    instructions: "Run `npm run moodle:push -- <Moodle URL>` from your clone, or paste a session cookie.",
     hostedInstructions:
-      "After `okta login`, run `npm run moodle:push -- --hosted <this site> --token <your token from Connect>` from a clone of unicorn — or paste your MoodleSession cookie below.",
+      "After `okta login`, run `npm run moodle:push -- --hosted <this site> --token <your token from Connect> <Moodle URL>` from a clone of unicorn — or paste your MoodleSession cookie below.",
     instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources#moodle",
   },
   {
@@ -321,7 +321,7 @@ function fieldsOf(lookup: CredentialLookup): Record<string, string> | undefined 
 // don't have to fake bindings this module never touches.
 export interface SourceEnv extends OktaEnv {
   ED_API_TOKEN?: string;
-  MOODLE_BASE_URL: string;
+  MOODLE_BASE_URL?: string;
   MOODLE_SESSION?: string;
   CANVAS_BASE_URL?: string;
   PLUGIN_SECRET_CANVAS_TOKEN?: string;
@@ -335,14 +335,9 @@ function secretWins(envValue: string | undefined, stored: string | undefined): s
   return envValue && envValue.length > 0 ? envValue : stored || undefined;
 }
 
-// Base-URL precedence for Moodle only: MOODLE_BASE_URL is a plain `vars` default
-// checked into wrangler.jsonc for the one school this repo ships configured for,
-// not an operator secret — a student at a different institution has no other way
-// to point unicorn at their own Moodle without a redeploy, so a value saved in
-// /settings overrides the shipped default. (Canvas has no shipped default, and
-// CANVAS_BASE_URL is treated as a secret-grade override above like the ADR lists it.)
-function configWins(stored: string | undefined, envValue: string): string {
-  return stored && stored.length > 0 ? stored : envValue;
+// A student's saved Moodle address takes precedence over an optional operator default.
+function moodleUrl(stored?: string, envValue?: string): string {
+  return stored?.trim() || envValue?.trim() || "";
 }
 
 export function resolveEdCredentials(env: SourceEnv, lookup: CredentialLookup): EdPluginOptions | null {
@@ -390,11 +385,12 @@ export async function detectEdRegion(token: string, fetcher: typeof fetch = fetc
 export function resolveMoodleCredentials(env: SourceEnv, lookup: CredentialLookup): MoodlePluginOptions | null {
   const stored = fieldsOf(lookup);
   const session = stored?.session || env.MOODLE_SESSION || "";
-  if (!session && !oktaLogin(env, stored)) {
+  const baseUrl = moodleUrl(stored?.baseUrl, env.MOODLE_BASE_URL);
+  if (!baseUrl || (!session && !oktaLogin(env, stored))) {
     return null;
   }
   return {
-    baseUrl: configWins(stored?.baseUrl, env.MOODLE_BASE_URL),
+    baseUrl,
     session,
     ...(stored?.session && stored.cookieName ? { cookieName: stored.cookieName } : {}),
   };
@@ -419,7 +415,7 @@ export function nonSecretPrefill(id: SourceId, env: SourceEnv, lookup: Credentia
     return { region: isEdRegion(stored?.region) ? stored.region : "au" };
   }
   if (id === "moodle") {
-    return { baseUrl: configWins(stored?.baseUrl, env.MOODLE_BASE_URL) };
+    return { baseUrl: moodleUrl(stored?.baseUrl, env.MOODLE_BASE_URL) };
   }
   if (id === "canvas") {
     return { baseUrl: secretWins(env.CANVAS_BASE_URL, stored?.baseUrl) ?? "" };

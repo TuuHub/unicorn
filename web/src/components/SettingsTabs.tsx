@@ -3,8 +3,8 @@
 import React from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { usePanel } from "@/store/PanelProvider";
-import { colors } from "@/styles/tokens.stylex";
+import { usePanelSelector } from "@/store/PanelProvider";
+import { colors, text } from "@/styles/tokens.stylex";
 
 export type SettingsTab = "sources" | "preferences" | "notifications" | "deployment";
 
@@ -23,7 +23,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     height: 34,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     whiteSpace: "nowrap",
     color: {
@@ -49,12 +49,12 @@ const s = stylex.create({
 
 /** One settings area, four pages: the sidebar links to Settings once and these tabs do the rest. */
 export function SettingsTabs({ active }: { active: SettingsTab }) {
-  const { data } = usePanel();
+  const hasDeployment = usePanelSelector((s) => Boolean(s.data?.meta.deployment));
   const tabs: Array<{ id: SettingsTab; label: string; href: string }> = [
     { id: "sources", label: "Sources", href: "/panel/settings/" },
     { id: "preferences", label: "Preferences", href: "/panel/settings/?tab=preferences" },
     { id: "notifications", label: "Notifications", href: "/panel/notifications/" },
-    ...(data?.meta.deployment ? [{ id: "deployment" as const, label: "Deployment", href: "/panel/deployment/" }] : []),
+    ...(hasDeployment ? [{ id: "deployment" as const, label: "Deployment", href: "/panel/deployment/" }] : []),
   ];
   return (
     <nav aria-label="Settings" {...stylex.props(s.bar)}>

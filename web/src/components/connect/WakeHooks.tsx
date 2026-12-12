@@ -6,7 +6,7 @@ import { Check, Copy, Eye, EyeOff, Send } from "lucide-react";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { relativeTime } from "@/lib/date";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { AgentHook } from "@/types";
 
 const s = stylex.create({
@@ -19,20 +19,20 @@ const s = stylex.create({
     paddingBottom: 10,
   },
   rowMain: { flex: "1 1 240px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 },
-  rowName: { fontWeight: 500, fontSize: 14 },
-  rowMeta: { fontSize: 12, color: colors.muted },
+  rowName: { fontWeight: 500, fontSize: text.body },
+  rowMeta: { fontSize: text.caption, color: colors.muted },
   rowError: { color: colors.dangerText },
   off: { opacity: 0.55 },
   form: { display: "flex", flexDirection: "column", gap: 10, marginTop: 16 },
   formFirst: { marginTop: 0 },
-  field: { display: "flex", flexDirection: "column", gap: 5, fontSize: 13, fontWeight: 500 },
+  field: { display: "flex", flexDirection: "column", gap: 5, fontSize: text.small, fontWeight: 500 },
   steps: {
     margin: 0,
     paddingLeft: 18,
     display: "flex",
     flexDirection: "column",
     gap: 6,
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.fg2,
   },
   pre: {
@@ -42,7 +42,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.6,
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
@@ -59,8 +59,8 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
   },
-  secretCode: { flex: 1, minWidth: 0, fontFamily: fonts.mono, fontSize: 12, overflowX: "auto", whiteSpace: "nowrap", scrollbarWidth: "none" },
-  error: { margin: 0, fontSize: 13, color: colors.dangerText },
+  secretCode: { flex: 1, minWidth: 0, fontFamily: fonts.mono, fontSize: text.caption, overflowX: "auto", whiteSpace: "nowrap", scrollbarWidth: "none" },
+  error: { margin: 0, fontSize: text.small, color: colors.dangerText },
   actions: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" },
 });
 
@@ -68,7 +68,9 @@ const s = stylex.create({
 // Claude Code treats as data unless the routine's own prompt says to act on it, so this one does.
 const ROUTINE_PROMPT = `You are my study agent, connected to Unicorn through its connector.
 
-Unicorn fires this routine when I leave you a message in my notes. The routine-fire-payload block says which note: read it with Unicorn's notebook tool, do what it asks with Unicorn's tools, then answer it with write_note (action "reply", the note's id) so I see your answer under the note.
+Unicorn fires this routine in two cases, and the routine-fire-payload block says which:
+- I left you a message in my notes: read it with Unicorn's notebook tool, do what it asks with Unicorn's tools, then answer it with write_note (action "reply", the note's id) so I see your answer under the note.
+- It is time to dream (I'm away): run Unicorn's "dream" playbook with run_playbook and do the jobs it lists, then file the dream brief it asks for.
 
 If the payload says it is a test, do nothing.`;
 
@@ -120,7 +122,7 @@ function SigningSecret({ secret }: { secret: string }) {
   const [shown, setShown] = useState(false);
   return (
     <div role="status" style={{ marginTop: 12 }}>
-      <div style={{ fontSize: 13, fontWeight: 500 }}>Signing secret</div>
+      <div style={{ fontSize: text.small, fontWeight: 500 }}>Signing secret</div>
       <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 0" }}>
         For checking the webhook-signature header. Shown only once.
       </p>

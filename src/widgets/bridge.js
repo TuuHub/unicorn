@@ -1,68 +1,16 @@
-// Minimal MCP Apps host bridge (ADR-0037) — only what the six unicorn widgets
-// use: the initialize handshake, reading a tool result, the host's theme,
-// calling a door tool, opening a link, handing a prompt to the model,
-// telling the model what just happened, and reporting our own size.
-//
-// Spec verified against https://github.com/modelcontextprotocol/ext-apps
-// (SEP-1865), specification/2026-01-26/apps.mdx, read 2026-09-26. Exact
-// method names used below, all JSON-RPC 2.0 over postMessage:
-//   ui/initialize                        (view -> host, request; result carries
-//                                          hostCapabilities and hostContext)
-//   ui/notifications/initialized         (view -> host, notification)
-//   ui/notifications/tool-result         (host -> view, notification; carries
-//                                          CallToolResult incl. structuredContent)
-//   ui/notifications/host-context-changed (host -> view, notification; theme,
-//                                          displayMode, safeAreaInsets, styles)
-//   tools/call                           (view -> host, request)
-//   ui/open-link                         (view -> host, request)
-//   ui/message                           (view -> host, request; hands the host
-//                                          a user-role message to hand to the
-//                                          model — "Discuss this", etc.)
-//   ui/update-model-context              (view -> host, request; advisory —
-//                                          tells the model what a widget action
-//                                          just did, without asking it to reply)
-//   ui/notifications/size-changed        (view -> host, notification)
-//
-// ChatGPT's Apps SDK predates this extension and never speaks this postMessage
-// protocol at all — it reads `structuredContent` off `window.openai.toolOutput`
-// and injects `window.openai.callTool`/`window.openai.sendFollowUpMessage`
-// directly as globals. src/widgets/index.ts declares both the MCP Apps
-// `_meta.ui.resourceUri` and the legacy `openai/outputTemplate` alias so the
-// same resource renders under either host; sendMessage() below prefers
-// `window.openai.sendFollowUpMessage` when present and falls back to
-// `ui/message` otherwise.
-//
-// Capability gating: the view checks `hostCapabilities.message` before sending
-// ui/message and `hostCapabilities.updateModelContext` before sending
-// ui/update-model-context (both returned in the ui/initialize result, spec
-// "Capability Discovery"). ChatGPT's `window.openai.sendFollowUpMessage` also
-// counts as message support. A host that declares neither gets hidden
-// buttons, never dead ones — degrade per declared capability, never per brand.
-//
-// No host present (opened as a plain file, or under test): renders from
-// window.__UNICORN_PREVIEW__ instead. That is the only fallback; there is no
-// network call anywhere in this file.
+// Minimal MCP Apps + ChatGPT Apps SDK host bridge (ADR-0037).
+
+const isFn = (v) => typeof v === "function";
+const isObj = (v) => !!(v && typeof v === "object");
 
 export function detectCapabilities(hostCapabilities, openaiGlobal) {
-  const caps = hostCapabilities || {};
-  const hasFollowUp = !!(openaiGlobal && typeof openaiGlobal.sendFollowUpMessage === "function");
+  const c = hostCapabilities || {};
   return {
-    message: hasFollowUp || !!caps.message,
-    updateModelContext: !!caps.updateModelContext,
+    message: isFn(openaiGlobal?.sendFollowUpMessage) || !!c.message,
+    updateModelContext: !!c.updateModelContext,
   };
 }
 
-// True only for a message whose `source` really is the frame we did our
-// handshake with. `window.addEventListener("message", ...)` fires for a
-// postMessage from *any* window that got a handle to this iframe — not just
-// our host — and this bridge has no fixed host origin to check against (the
-// resourceUri can be embedded by any MCP Apps host). Without this check, any
-// other frame that obtains a reference to this widget's window could resolve
-// a pending callTool()/request() promise itself (spoofing a tool result) or
-// fire a fake ui/notifications/tool-result with attacker-chosen
-// structuredContent. Checking event.source's identity — rather than trusting
-// jsonrpc shape alone — is the check that still works without knowing the
-// host's origin in advance.
 export function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
@@ -77,165 +25,289 @@ export const INITIALIZE_PARAMS = Object.freeze({
   appInfo: { name: "unicorn-widget", version: "0.1.0" },
 });
 
-const SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
+const SAFE_SCHEMES = new Set(["http", "https", "mailto"]);
+const CTRL_RE = /[\u0000-\u001f\u007f]/;
+const WS_RE = /[\t\n\r\f\v ]+/g;
+const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 
-// Mirrors markdown.js's safeUrl allowlist. openLink's url can come from
-// ingested item/course data (an Ed post, a Gmail message, a Canvas item) —
-// none of it trustworthy — and it is handed either to window.open() directly
-// (preview mode) or to the host via ui/open-link, neither of which is
-// guaranteed to reject a "javascript:"/"data:" URL on its own.
 export function isSafeLinkUrl(url) {
-  const trimmed = String(url ?? "").trim();
-  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  if (!schemeMatch) return true; // relative or "#anchor" — never a script/data URL
-  return SAFE_LINK_SCHEMES.has(schemeMatch[1].toLowerCase());
+  const raw = String(url ?? "");
+  if (CTRL_RE.test(raw)) return false;
+  const m = raw.trim().replace(WS_RE, "").match(SCHEME_RE);
+  return m ? SAFE_SCHEMES.has(m[1].toLowerCase()) : true;
 }
 
-(function () {
-  "use strict";
+const ALLOWED_VAR_RE =
+  /^--(color-(background-(primary|secondary)|border-primary|text-(primary|secondary)|accent)|font-sans|border-radius-md)$/;
+const UNSAFE_CSS_RE = /[;{}]|url\s*\(|expression\s*\(/i;
+const SIDES = ["top", "right", "bottom", "left"];
 
-  const inIframe = typeof window !== "undefined" && window.parent && window.parent !== window;
-  let requestId = 0;
-  const pending = new Map();
+export function applyHostContext(context, targetDoc) {
+  const el = (targetDoc || (typeof document !== "undefined" ? document : null))?.documentElement;
+  if (!isObj(context) || !el) return;
+  const st = el.style;
 
-  function post(message) {
-    window.parent.postMessage(message, "*");
+  if (context.theme === "dark" || context.theme === "light") {
+    el.dataset.theme = st.colorScheme = context.theme;
   }
 
-  function request(method, params) {
-    const id = ++requestId;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+  const vars = context.styles?.variables;
+  if (isObj(vars)) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (ALLOWED_VAR_RE.test(k) && typeof v === "string" && v.length <= 200 && !UNSAFE_CSS_RE.test(v)) {
+        st.setProperty(k, v);
+      }
+    }
+  }
+
+  const insets = context.safeAreaInsets;
+  if (isObj(insets)) {
+    for (const s of SIDES) {
+      const n = Number(insets[s]);
+      if (Number.isFinite(n) && n >= 0) st.setProperty(`--u-safe-${s}`, `${Math.min(n, 200)}px`);
+    }
+  }
+}
+
+if (typeof window !== "undefined") {
+  const w = window;
+  const doc = document;
+  const rootEl = doc.documentElement;
+  const N = "ui/notifications/";
+  const par = w.parent;
+  const inIframe = !!(par && par !== w);
+  let reqId = 0;
+  let onResult = null;
+  let onCtx = null;
+  let sizeObs = null;
+  let sizeRaf = 0;
+  let oaBound = false;
+  let liveEl = null;
+  const pending = new Map();
+  const timers = new WeakMap();
+
+  const getOa = () => (isObj(w.openai) ? w.openai : null);
+  const escSel = (v) => {
+    const s = String(v ?? "");
+    return typeof CSS !== "undefined" && isFn(CSS.escape) ? CSS.escape(s) : s.replace(/["\\]/g, "\\$&");
+  };
+  const post = (m) => par.postMessage(m, "*");
+  const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
+
+  const req = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = ++reqId;
+      const t = setTimeout(() => pending.delete(id) && reject(new Error(`${method} timed out`)), 15000);
+      pending.set(id, { resolve, reject, t });
       post({ jsonrpc: "2.0", id, method, params });
     });
-  }
 
-  function notify(method, params) {
-    post({ jsonrpc: "2.0", method, params });
-  }
+  const unwrap = (name, r, raw) => {
+    if (r?.isError) {
+      throw new Error((r.content || []).map((b) => b.text).filter(Boolean).join(" ") || `${name} failed`);
+    }
+    return isObj(r) && "structuredContent" in r ? (r.structuredContent ?? null) : raw ? (r ?? null) : null;
+  };
+
+  const announce = (msg) => {
+    const b = doc.body;
+    if (!b) return;
+    if (!liveEl || !b.contains(liveEl)) {
+      liveEl = doc.createElement("div");
+      liveEl.className = "u-sr-only";
+      liveEl.setAttribute("role", "status");
+      liveEl.setAttribute("aria-live", "polite");
+      b.appendChild(liveEl);
+    }
+    liveEl.textContent = "";
+    liveEl.textContent = msg;
+  };
+
+  const oaCtx = (oa) => ({ theme: oa.theme, safeAreaInsets: oa.safeArea?.insets });
+  const pushCtx = (ctx) => {
+    if (!ctx) return;
+    applyHostContext(ctx);
+    onCtx?.(ctx);
+  };
 
   if (inIframe) {
-    window.addEventListener("message", (event) => {
-      if (!isTrustedMessageSource(event.source, window.parent)) return;
-      const data = event.data;
-      if (!data || data.jsonrpc !== "2.0") return;
-      if (typeof data.id !== "undefined" && pending.has(data.id)) {
-        const { resolve, reject } = pending.get(data.id);
-        pending.delete(data.id);
-        if (data.error) reject(new Error(data.error.message || "request failed"));
-        else resolve(data.result);
+    w.addEventListener("message", (ev) => {
+      if (!isTrustedMessageSource(ev.source, par)) return;
+      const d = ev.data;
+      if (d?.jsonrpc !== "2.0") return;
+      // Host requests use a separate id space and can overlap our pending calls.
+      if (d.id !== undefined && (d.method === "ping" || d.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: d.id, result: {} });
         return;
       }
-      // Requests from the host need an answer, or the host waits on it.
-      if (typeof data.id !== "undefined" && (data.method === "ping" || data.method === "ui/resource-teardown")) {
-        post({ jsonrpc: "2.0", id: data.id, result: {} });
-        return;
-      }
-      if (data.method === "ui/notifications/tool-result") {
-        bridge._onToolResult && bridge._onToolResult((data.params && data.params.structuredContent) ?? null);
-      } else if (data.method === "ui/notifications/host-context-changed") {
-        bridge._onHostContext && bridge._onHostContext(data.params || {});
+      if (d.id !== undefined && d.method === undefined && pending.has(d.id)) {
+        const p = pending.get(d.id);
+        pending.delete(d.id);
+        clearTimeout(p.t);
+        d.error ? p.reject(new Error(d.error.message || "request failed")) : p.resolve(d.result);
+      } else if (d.method === `${N}tool-result`) {
+        onResult?.(d.params?.structuredContent ?? null);
+      } else if (d.method === `${N}host-context-changed`) {
+        pushCtx(d.params || {});
       }
     });
   }
 
   const bridge = {
-    _onToolResult: null,
-    _onHostContext: null,
-    // { message: boolean, updateModelContext: boolean } — set once by init(),
-    // before the first onToolResult/onHostContext callback fires, so widget
-    // code can read it synchronously wherever it decides what to render.
     capabilities: { message: false, updateModelContext: false },
+    isSafeLinkUrl,
+    escapeSelector: escSel,
 
-    // Wires the two data callbacks and, in a real host, performs the
-    // handshake; in preview/standalone mode it plays back the fixture once so
-    // widget code never has to branch on "am I embedded".
     async init({ onToolResult, onHostContext } = {}) {
-      bridge._onToolResult = onToolResult || null;
-      bridge._onHostContext = onHostContext || null;
-      const openaiGlobal = typeof window !== "undefined" ? window.openai : undefined;
-
-      if (!inIframe) {
-        const fixture = (typeof window !== "undefined" && window.__UNICORN_PREVIEW__) || {};
-        bridge.capabilities = detectCapabilities(fixture.hostCapabilities, openaiGlobal);
-        if (onHostContext) onHostContext(fixture.hostContext || {});
-        if (onToolResult) onToolResult(fixture.structuredContent ?? null);
+      onResult = onToolResult || null;
+      onCtx = onHostContext || null;
+      const oa = getOa();
+      if (oa) {
+        bridge.capabilities = detectCapabilities(null, oa);
+        pushCtx(oaCtx(oa));
+        onResult?.(oa.toolOutput ?? null);
+        if (!oaBound) {
+          oaBound = true;
+          w.addEventListener("openai:set_globals", (ev) => {
+            const g = ev?.detail?.globals || getOa();
+            if (!g) return;
+            if (g.theme || g.safeArea) pushCtx(oaCtx(g));
+            if ("toolOutput" in g) onResult?.(g.toolOutput ?? null);
+          });
+        }
         return;
       }
-
-      const result = await request("ui/initialize", INITIALIZE_PARAMS);
-      bridge.capabilities = detectCapabilities(result && result.hostCapabilities, openaiGlobal);
-      notify("ui/notifications/initialized", {});
-      // The initial structuredContent is not in this response — it arrives via
-      // its own ui/notifications/tool-result right after, handled by the
-      // message listener above and delivered to onToolResult from there.
-      if (onHostContext && result && result.hostContext) onHostContext(result.hostContext);
+      if (!inIframe) {
+        const f = w.__UNICORN_PREVIEW__ || {};
+        bridge.capabilities = detectCapabilities(f.hostCapabilities, null);
+        pushCtx(f.hostContext || {});
+        onResult?.(f.structuredContent ?? null);
+        return;
+      }
+      const r = await req("ui/initialize", INITIALIZE_PARAMS);
+      bridge.capabilities = detectCapabilities(r?.hostCapabilities, null);
+      notify(`${N}initialized`, {});
+      pushCtx(r?.hostContext);
     },
 
-    // Calls a door tool (e.g. ack_briefs, save_plan) and resolves with its
-    // structuredContent, or throws with the tool's own error text.
     async callTool(name, args) {
-      if (!inIframe) throw new Error("callTool is unavailable outside a host");
-      const result = await request("tools/call", { name, arguments: args || {} });
-      if (result && result.isError) {
-        const text = (result.content || [])
-          .map((block) => block.text)
-          .filter(Boolean)
-          .join(" ");
-        throw new Error(text || `${name} failed`);
-      }
-      return (result && result.structuredContent) ?? null;
+      const oa = getOa();
+      if (isFn(oa?.callTool)) return unwrap(name, await oa.callTool(name, args || {}), true);
+      if (!inIframe) throw new Error("callTool unavailable");
+      return unwrap(name, await req("tools/call", { name, arguments: args || {} }), false);
     },
 
     openLink(url) {
       if (!isSafeLinkUrl(url)) return Promise.reject(new Error("Unsafe link scheme"));
-      if (!inIframe) {
-        window.open(url, "_blank", "noopener,noreferrer");
+      const oa = getOa();
+      if (isFn(oa?.openExternal)) return Promise.resolve(oa.openExternal({ href: url }));
+      if (!inIframe || oa) {
+        w.open(url, "_blank", "noopener,noreferrer");
         return Promise.resolve();
       }
-      return request("ui/open-link", { url });
+      return req("ui/open-link", { url });
     },
 
-    // Hands a precise, id-bearing prompt to the model as if the user typed
-    // it — the "Discuss this" / "Break this down" family of buttons. Callers
-    // must check bridge.capabilities.message before showing such a button;
-    // this still throws if called anyway, rather than pretending to succeed.
     sendMessage(text) {
-      const openaiGlobal = typeof window !== "undefined" ? window.openai : undefined;
-      if (openaiGlobal && typeof openaiGlobal.sendFollowUpMessage === "function") {
-        return Promise.resolve(openaiGlobal.sendFollowUpMessage({ prompt: text }));
-      }
-      if (!inIframe) return Promise.reject(new Error("sendMessage is unavailable outside a host"));
-      return request("ui/message", { role: "user", content: { type: "text", text } });
+      const oa = getOa();
+      if (isFn(oa?.sendFollowUpMessage)) return Promise.resolve(oa.sendFollowUpMessage({ prompt: text }));
+      if (!inIframe || oa) return Promise.reject(new Error("sendMessage unavailable"));
+      return req("ui/message", { role: "user", content: [{ type: "text", text }] });
     },
 
-    // Tells the model what a widget action just did (a one-line factual
-    // summary), without asking it to reply. Purely advisory: unsupported or
-    // failed calls are swallowed rather than surfaced as a widget error, same
-    // as the action they describe already succeeded on unicorn's own state.
-    updateModelContext(summary) {
-      if (!bridge.capabilities.updateModelContext || !inIframe) return Promise.resolve();
-      return request("ui/update-model-context", { content: [{ type: "text", text: summary }] }).catch(() => {});
-    },
-
-    // Hosts size the iframe from this notification; without it a tall widget
-    // gets clipped and scrolls inside its own inner scrollbar.
-    watchSize() {
-      if (!inIframe || typeof ResizeObserver === "undefined") return;
-      let last = -1;
-      const report = () => {
-        const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
-        if (height === last) return;
-        last = height;
-        notify("ui/notifications/size-changed", { width: document.documentElement.clientWidth, height });
+    async sendPrompt(btn, text) {
+      const ds = btn?.dataset;
+      if (!ds || ds.sending || btn.disabled) return;
+      const orig = (ds.origLabel ||= btn.textContent);
+      clearTimeout(timers.get(btn));
+      ds.sending = "1";
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Sending…";
+      const end = (ok) => {
+        btn.removeAttribute("aria-busy");
+        const lbl = ok ? "Sent" : "Failed — retry";
+        btn.textContent = lbl;
+        announce(ok ? "Sent to chat" : "Could not send message.");
+        if (!ok) {
+          delete ds.sending;
+          btn.disabled = false;
+        }
+        timers.set(
+          btn,
+          setTimeout(() => {
+            if (ok) {
+              delete ds.sending;
+              btn.disabled = false;
+              btn.textContent = orig;
+            } else if (btn.textContent === lbl) btn.textContent = orig;
+          }, ok ? 1600 : 2600),
+        );
       };
-      new ResizeObserver(report).observe(document.documentElement);
-      report();
+      try {
+        const res = await bridge.sendMessage(text);
+        end(!res || res.isError !== true);
+      } catch {
+        end(false);
+      }
+    },
+
+    updateModelContext(summary) {
+      if (!bridge.capabilities.updateModelContext || !inIframe || getOa()) return Promise.resolve();
+      return req("ui/update-model-context", { content: [{ type: "text", text: summary }] }).catch(() => {});
+    },
+
+    preserveRender(el, fn) {
+      if (!el) return fn();
+      const act = doc.activeElement;
+      const fk = act && el.contains(act) ? act.dataset?.focusKey : null;
+      const q = (s) => el.querySelectorAll(s);
+      const open = new Set();
+      q("details[open][data-details-key]").forEach((d) => open.add(d.dataset.detailsKey));
+      fn();
+      open.size && q("details[data-details-key]").forEach((d) => open.has(d.dataset.detailsKey) && (d.open = true));
+      const next = fk && el.querySelector(`[data-focus-key="${escSel(fk)}"]`);
+      next && !next.disabled && next.focus?.({ preventScroll: true });
+    },
+
+    watchSize() {
+      sizeObs?.disconnect();
+      sizeRaf && w.cancelAnimationFrame?.(sizeRaf);
+      sizeObs = null;
+      sizeRaf = 0;
+      const oa = getOa();
+      if ((!inIframe && !oa) || typeof ResizeObserver === "undefined") return;
+      let lw = 0;
+      let lh = 0;
+      let nw = 0;
+      let nh = 0;
+      const flush = () => {
+        sizeRaf = 0;
+        const width = nw || rootEl.clientWidth;
+        const height = nh || Math.ceil(rootEl.getBoundingClientRect().height);
+        nw = nh = 0;
+        if (width === lw && height === lh) return;
+        lw = width;
+        lh = height;
+        if (isFn(oa?.notifyIntrinsicHeight)) oa.notifyIntrinsicHeight(height);
+        else if (inIframe && !oa) notify(`${N}size-changed`, { width, height });
+      };
+      const sched = (width, height) => {
+        if (width > 0) nw = width;
+        if (height > 0) nh = height;
+        sizeRaf ||= w.requestAnimationFrame(flush);
+      };
+      sizeObs = new ResizeObserver((entries) => {
+        for (const e of entries) {
+          const b = e.borderBoxSize?.[0] || e.borderBoxSize;
+          const r = e.contentRect;
+          sched(Math.ceil(b?.inlineSize ?? r?.width ?? 0), Math.ceil(b?.blockSize ?? r?.height ?? 0));
+        }
+      });
+      sizeObs.observe(rootEl);
+      sched(0, 0);
     },
   };
 
-  if (typeof window !== "undefined") {
-    window.Unicorn = window.Unicorn || {};
-    window.Unicorn.bridge = bridge;
-  }
-})();
+  w.Unicorn = { ...(w.Unicorn || {}), bridge };
+}

@@ -22,6 +22,21 @@ export interface CachedPanelPage {
   sessionScope?: string;
 }
 
+export interface CachedBootstrap {
+  key: string;
+  epoch: string;
+  minute: number;
+  json: string;
+  etag: string;
+}
+
+export interface CachedJsonEntry {
+  epoch: string;
+  minute: number;
+  json: string;
+  etag: string;
+}
+
 export interface TenantCache {
   dataEpoch: number;
   memoryEpoch: number;
@@ -35,10 +50,13 @@ export interface TenantCache {
   compiledUserTools?: { epoch: number; value: unknown };
   cjkOverflow?: { epoch: number; hasOverflow: boolean };
   deadlineSay?: { epoch: number; marks: unknown; rules: unknown };
+  bootstrap?: CachedBootstrap;
+  unitApis: Map<string, CachedJsonEntry>;
   panelPages: Map<string, CachedPanelPage>;
 }
 
 const PANEL_PAGE_CACHE_LIMIT = 32;
+const UNIT_API_CACHE_LIMIT = 32;
 const caches = new WeakMap<D1Database, TenantCache>();
 const localSqliteDbs = new WeakSet<D1Database>();
 
@@ -59,11 +77,21 @@ export function getTenantCache(db: D1Database): TenantCache {
       dataEpoch: 1,
       memoryEpoch: 1,
       activityEpoch: 1,
+      unitApis: new Map(),
       panelPages: new Map(),
     };
     caches.set(db, state);
   }
   return state;
+}
+
+export function getDataEpoch(db: D1Database): number {
+  return getTenantCache(db).dataEpoch;
+}
+
+export function getBootstrapEpoch(db: D1Database): string {
+  const tc = getTenantCache(db);
+  return `${tc.dataEpoch}:${tc.memoryEpoch}:${tc.activityEpoch}`;
 }
 
 /** Bumps dataEpoch + activityEpoch (and optionally memoryEpoch). */
@@ -135,4 +163,57 @@ export function setCachedPanelPage(db: D1Database, key: string, entry: CachedPan
     if (oldest !== undefined) state.panelPages.delete(oldest);
   }
   state.panelPages.set(key, entry);
+}
+
+export function getCachedBootstrap(
+  db: D1Database,
+  key: string,
+  epoch: string,
+  minute: number,
+): CachedBootstrap | null {
+  if (!canCacheAcrossRequests(db)) return null;
+  const state = caches.get(db);
+  if (!state?.bootstrap) return null;
+  const hit = state.bootstrap;
+  if (hit.key !== key || hit.epoch !== epoch || hit.minute !== minute) {
+    return null;
+  }
+  return hit;
+}
+
+export function setCachedBootstrap(db: D1Database, entry: CachedBootstrap): void {
+  if (!canCacheAcrossRequests(db)) return;
+  const state = getTenantCache(db);
+  state.bootstrap = entry;
+}
+
+export function getCachedUnitApi(
+  db: D1Database,
+  key: string,
+  epoch: string,
+  minute: number,
+): CachedJsonEntry | null {
+  if (!canCacheAcrossRequests(db)) return null;
+  const state = caches.get(db);
+  if (!state) return null;
+  const hit = state.unitApis.get(key);
+  if (!hit || hit.epoch !== epoch || hit.minute !== minute) {
+    if (hit) state.unitApis.delete(key);
+    return null;
+  }
+  state.unitApis.delete(key);
+  state.unitApis.set(key, hit);
+  return hit;
+}
+
+export function setCachedUnitApi(db: D1Database, key: string, entry: CachedJsonEntry): void {
+  if (!canCacheAcrossRequests(db)) return;
+  const state = getTenantCache(db);
+  if (state.unitApis.has(key)) {
+    state.unitApis.delete(key);
+  } else if (state.unitApis.size >= UNIT_API_CACHE_LIMIT) {
+    const oldest = state.unitApis.keys().next().value;
+    if (oldest !== undefined) state.unitApis.delete(oldest);
+  }
+  state.unitApis.set(key, entry);
 }

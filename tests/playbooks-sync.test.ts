@@ -118,9 +118,9 @@ function calledTools(procedure: string): string[] {
 }
 
 describe("playbooks.ts sync with playbooks/*.md", () => {
-  it("has exactly the nine door playbooks", () => {
+  it("has exactly the eleven door playbooks", () => {
     expect(PLAYBOOKS.map((playbook) => playbook.id).sort()).toEqual(
-      ["catch-up", "consolidate", "decompose-assignment", "exam-prep", "forum-brief", "learn-habits", "onboard", "triage", "weekly-plan"],
+      ["catch-up", "consolidate", "decompose-assignment", "dream", "exam-prep", "forum-brief", "learn-habits", "onboard", "triage", "weekly-plan", "zoom-out"],
     );
   });
 
