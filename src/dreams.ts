@@ -73,7 +73,7 @@ export const LEVELS: Record<DreamLevel, LevelInfo> = {
   },
   standard: {
     label: "Standard",
-    about: "At most once a night: tidies memory, catches up on what changed, and on Sundays plans the week and zooms out.",
+    about: "At most once a night: tidies memory, catches up on what changed, and before each Monday plans the week and zooms out.",
     weeklyTokens: 400_000,
     minDaysApart: 1,
     jobs: ["consolidate", "catch-up", "weekly-plan", "zoom-out"],
@@ -203,7 +203,9 @@ export function planDream(input: DreamPlanInput): DreamPlan | null {
   }
 
   const allowed = new Set(level.jobs);
-  const sunday = localWeekday(now, timeZone) === 0;
+  // The night before Monday: a 3 am run on Monday, or a 10 pm run on Sunday. Twelve hours on from
+  // the run lands on Monday either way, so the weekly plan is ready for the week it covers.
+  const weekStarts = localWeekday(new Date(now.getTime() + 12 * 3_600_000), timeZone) === 1;
   const wanted: DreamJob[] = [];
   const add = (name: DreamJobName, why: string, course?: string) => {
     if (allowed.has(name)) wanted.push({ name, why, tokens: JOB_TOKENS[name], ...(course ? { course } : {}) });
@@ -214,11 +216,11 @@ export function planDream(input: DreamPlanInput): DreamPlan | null {
   if (signals.unplanned > 0) add("decompose-assignment", `${signals.unplanned} assessment${signals.unplanned === 1 ? "" : "s"} due within 10 days without a plan`);
   if (signals.changes > 0) add("catch-up", `${signals.changes} change${signals.changes === 1 ? "" : "s"} since the last run`);
   if (signals.notices > 0) add("forum-brief", `${signals.notices} staff notice${signals.notices === 1 ? "" : "s"} since the last run`);
-  if (sunday || input.manual) {
-    add("weekly-plan", "a new week starts tomorrow");
-    add("zoom-out", "the week is ending: step back to the whole term");
+  if (weekStarts || input.manual) {
+    add("weekly-plan", "a new week starts");
+    add("zoom-out", "a week ended: step back to the whole term");
   }
-  if (sunday) add("learn-habits", "weekly look at how the student works");
+  if (weekStarts) add("learn-habits", "weekly look at how the student works");
   if (!wanted.length) return null;
 
   const week = localIsoWeek(now, timeZone);

@@ -11,9 +11,11 @@ const TZ = "Australia/Melbourne"; // UTC+11 in December
 const ADMIN = "admin-token-admin-token-0001";
 const ROUTINE = "https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJKLMNOPQRSTUVW/fire";
 const TOKEN = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz";
-// Saturday 12 Dec, 3:30 am in Melbourne; and the Sunday after.
+// Saturday 12 Dec, 3:30 am in Melbourne; the Sunday and Monday after.
 const SAT_0330 = new Date("2026-12-11T16:30:00.000Z");
 const SUN_0330 = new Date("2026-12-12T16:30:00.000Z");
+const MON_0330 = new Date("2026-12-13T16:30:00.000Z");
+const SUN_2230 = new Date("2026-12-13T11:30:00.000Z");
 const SAT_1400 = new Date("2026-12-12T03:00:00.000Z");
 
 const EMPTY: DreamState = { lastDate: null, lastAt: null, week: null, spent: 0, pending: null, history: [] };
@@ -55,17 +57,21 @@ describe("dreams: what a night does", () => {
     expect(planDream({ now: SAT_0330, timeZone: TZ, config: { level: "light", hour: 3 }, state: ranTuesday, signals: BUSY })).toBeNull();
   });
 
-  it("standard catches up nightly and plans the week and zooms out on Sunday", () => {
+  it("standard catches up nightly and plans the week and zooms out the night before Monday", () => {
     const saturday = planDream({ now: SAT_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: EMPTY, signals: BUSY });
     expect(saturday?.jobs.map((job) => job.name)).toEqual(["consolidate", "catch-up"]);
-    const sunday = planDream({ now: SUN_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: { ...EMPTY, lastDate: "2026-12-12" }, signals: QUIET });
-    expect(sunday?.jobs.map((job) => job.name)).toEqual(["weekly-plan", "zoom-out"]);
+    expect(planDream({ now: SUN_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: { ...EMPTY, lastDate: "2026-12-12" }, signals: QUIET })).toBeNull();
+    const monday = planDream({ now: MON_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: { ...EMPTY, lastDate: "2026-12-13" }, signals: QUIET });
+    expect(monday?.jobs.map((job) => job.name)).toEqual(["weekly-plan", "zoom-out"]);
+    // A 10 pm run on Sunday is the same night.
+    const evening = planDream({ now: SUN_2230, timeZone: TZ, config: { level: "standard", hour: 22 }, state: { ...EMPTY, lastDate: "2026-12-12" }, signals: QUIET });
+    expect(evening?.jobs.map((job) => job.name)).toEqual(["weekly-plan", "zoom-out"]);
     // Once a night.
-    expect(planDream({ now: SUN_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: { ...EMPTY, lastDate: "2026-12-13" }, signals: BUSY })).toBeNull();
+    expect(planDream({ now: MON_0330, timeZone: TZ, config: { level: "standard", hour: 3 }, state: { ...EMPTY, lastDate: "2026-12-14" }, signals: BUSY })).toBeNull();
   });
 
   it("deep adds exam prep, assignment plans, forum briefs and habits", () => {
-    const plan = planDream({ now: SUN_0330, timeZone: TZ, config: { level: "deep", hour: 3 }, state: EMPTY, signals: BUSY });
+    const plan = planDream({ now: MON_0330, timeZone: TZ, config: { level: "deep", hour: 3 }, state: EMPTY, signals: BUSY });
     expect(plan?.jobs.map((job) => job.name)).toEqual(["consolidate", "exam-prep", "decompose-assignment", "catch-up", "forum-brief", "weekly-plan", "zoom-out", "learn-habits"]);
     expect(plan?.jobs.find((job) => job.name === "exam-prep")?.course).toBe("FIT2004");
   });
@@ -160,8 +166,8 @@ describe("dreams: waking the agent", () => {
   });
 
   it("names the dream in a webhook's payload", () => {
-    const event = { type: "dream" as const, dream: { id: "dream_1", level: "deep", jobs: [{ name: "zoom-out", why: "Sunday" }] }, mcpUrl: null, panelUrl: null };
-    expect(wakeText(event)).toContain("- zoom-out: Sunday");
+    const event = { type: "dream" as const, dream: { id: "dream_1", level: "deep", jobs: [{ name: "zoom-out", why: "Monday" }] }, mcpUrl: null, panelUrl: null };
+    expect(wakeText(event)).toContain("- zoom-out: Monday");
     expect(webhookPayload(event, "msg_1", SAT_0330)).toMatchObject({ type: "dream", data: { dream: { id: "dream_1", playbook: { tool: "run_playbook", arguments: { name: "dream" } } } } });
   });
 });
@@ -256,6 +262,17 @@ describe("dreams: the door's dream and zoom-out playbooks", () => {
     expect(manual.dream.manual).toBe(true);
     expect(manual.dream.jobs.map((job) => job.name)).toContain("zoom-out");
     await later.close();
+  });
+
+  it("plans the week ahead from Sunday noon", async () => {
+    const db = await createTestDb();
+    await new D1SettingsRepository(db).save({ ...(await new D1SettingsRepository(db).get()), timezone: TZ });
+    const morning = await door(db, SUN_0330);
+    expect((await morning.run("weekly-plan")).isoWeek).toBe("2026-W50");
+    await morning.close();
+    const evening = await door(db, SUN_2230);
+    expect((await evening.run("weekly-plan")).isoWeek).toBe("2026-W51");
+    await evening.close();
   });
 
   it("zoom-out prefetches the whole term in one call", async () => {

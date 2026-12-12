@@ -80,7 +80,7 @@ import { agentRuleKey, listCandidates, proposeCandidate } from "../memory-candid
 import { blockedPreview, IMPORT_KINDS, IMPORT_MAX_ENTRIES, IMPORT_QUESTIONS, IMPORT_TEXT_MAX, runImport, staffSeen } from "../memory-import";
 import { loadTermCourses } from "../term";
 import { loadGrades } from "../panel-grades";
-import { DreamStore, gatherSignals, newDreamId, planDream } from "../dreams";
+import { DreamStore, gatherSignals, localWeekday, newDreamId, planDream } from "../dreams";
 import { studentDeadlines } from "../deadline-marks";
 import { SOUL } from "../soul.generated";
 import { INSTRUCTIONS_MAX, instructionsSection, readInstructions } from "../agent-instructions";
@@ -2592,7 +2592,10 @@ async function playbookData(
   const record = (value: Record<string, unknown>): Record<string, JsonValue> => toJson(value) as Record<string, JsonValue>;
   switch (name) {
     case "weekly-plan": {
-      const isoWeek = isoWeekOf(now, timeZone);
+      // From Sunday noon, "plan my week" (or a dream the night before Monday) means the week ahead.
+      const { hour } = localDateParts(now, timeZone);
+      const sundayEvening = localWeekday(now, timeZone) === 0 && hour >= 12;
+      const isoWeek = isoWeekOf(sundayEvening ? new Date(now.getTime() + 24 * 3_600_000) : now, timeZone);
       const [items, plan] = await Promise.all([
         repo.upcoming({ days: 14, includeOverdue: false, now }),
         repo.getPlan("weekly", isoWeek),
