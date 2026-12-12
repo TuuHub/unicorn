@@ -20,8 +20,11 @@ async function context(runtime: PanelRuntime) {
 
 /** GET /panel/api/memory-import: the two prompts, tailored to this student, and what waits for review. */
 export async function handleImportApi(runtime: PanelRuntime): Promise<Response> {
-  const { today, courses } = await context(runtime);
-  const [pending, staff] = await Promise.all([listImports(runtime.db), staffSeen(runtime.db)]);
+  const [{ today, courses }, pending, staff] = await Promise.all([
+    context(runtime),
+    listImports(runtime.db),
+    staffSeen(runtime.db),
+  ]);
   return Response.json(
     {
       staffSeen: staff.length,

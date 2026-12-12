@@ -14,7 +14,7 @@ import { wrapSqliteD1 } from "./sqlite-d1";
 export interface TenantConfig {
   dataDir: string;
   migrationsDir: string;
-  moodleBaseUrl: string;
+  moodleBaseUrl?: string;
   canvasBaseUrl?: string;
   googleClientId?: string;
   googleClientSecret?: string;
@@ -88,6 +88,32 @@ export class TenantManager {
     return this.config.dataDir === ":memory:" ? null : join(this.config.dataDir, "tenants");
   }
 
+  tenantFilePath(id: string): string | null {
+    return this.config.dataDir === ":memory:" ? null : this.pathOf(id);
+  }
+
+  /**
+   * Builds a standalone, fully migrated & demo-seeded SQLite file at `filePath` with its WAL
+   * cleanly checkpointed and folded into the main file (journal_mode = DELETE) so visitors can
+   * clone it via async `copyFile` instead of running `seedDemo` synchronously per visitor.
+   */
+  async buildDemoTemplateFile(filePath: string, at: Date): Promise<void> {
+    const sqlite = new this.DatabaseSync(filePath);
+    try {
+      sqlite.exec(DEMO_TENANT_PRAGMAS);
+      this.migrate(sqlite);
+      sqlite.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;");
+      const d1 = wrapSqliteD1(sqlite);
+      await seedDemo(d1, at, { origin: this.config.publicUrl });
+      sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;");
+    } finally {
+      sqlite.close();
+      for (const suffix of ["-wal", "-shm"]) {
+        if (existsSync(filePath + suffix)) rmSync(filePath + suffix, { force: true });
+      }
+    }
+  }
+
   isOpen(id: string): boolean {
     const entry = this.open.get(id);
     return Boolean(entry && !entry.closed);
@@ -98,23 +124,26 @@ export class TenantManager {
   }
 
   private closeEntry(id: string, entry: OpenTenantEntry): void {
-    if (!entry.closed) {
-      if (!entry.pendingDestroy && this.config.dataDir !== ":memory:") {
-        try {
-          entry.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-        } catch {
-          // Best-effort WAL compaction before closing.
+    try {
+      if (!entry.closed) {
+        if (!entry.pendingDestroy && this.config.dataDir !== ":memory:") {
+          try {
+            entry.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+          } catch {
+            // Best-effort WAL compaction before closing.
+          }
         }
+        entry.closed = true;
+        entry.sqlite.close();
       }
-      entry.closed = true;
-      entry.sqlite.close();
-    }
-    if (this.open.get(id) === entry) {
-      this.open.delete(id);
-    }
-    if (entry.pendingDestroy) {
-      entry.pendingDestroy = false;
-      this.unlinkFiles(id);
+    } finally {
+      if (this.open.get(id) === entry) {
+        this.open.delete(id);
+      }
+      if (entry.pendingDestroy) {
+        entry.pendingDestroy = false;
+        this.unlinkFiles(id);
+      }
     }
   }
 
@@ -145,7 +174,13 @@ export class TenantManager {
   private openEntry(id: string): OpenTenantEntry {
     const nowMs = this.now().getTime();
     const cached = this.open.get(id);
-    if (cached && !cached.pendingClose && !cached.pendingDestroy) {
+    if (cached && !cached.closed) {
+      if (cached.pendingDestroy) {
+        throw new Error("Tenant is being destroyed.");
+      }
+      if (cached.pendingClose) {
+        cached.pendingClose = false;
+      }
       cached.lastUsedAt = nowMs;
       if (this.open.size > 1) {
         this.open.delete(id);

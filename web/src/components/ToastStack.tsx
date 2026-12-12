@@ -2,17 +2,15 @@
 
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
-import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check } from "lucide-react";
-import { EASE_OUT } from "@/lib/motion";
-import { usePanel } from "@/store/PanelProvider";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { usePanelToasts } from "@/store/PanelProvider";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   host: {
     position: "fixed",
-    right: 20,
-    bottom: 20,
+    right: "max(20px, env(safe-area-inset-right))",
+    bottom: "max(20px, env(safe-area-inset-bottom))",
     zIndex: 95,
     display: "flex",
     flexDirection: "column",
@@ -34,9 +32,13 @@ const s = stylex.create({
     backgroundColor: colors.float,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
-    lineHeight: "19px",
+    lineHeight: leading.small,
+    animationName: "unicorn-toast-in",
+    animationDuration: "180ms",
+    animationTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+    animationFillMode: "both",
   },
   toastError: {
     backgroundColor: colors.dangerSoft,
@@ -72,53 +74,47 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },
 });
 
 export function ToastStack() {
-  const { toasts, dismissToast } = usePanel();
+  const { toasts, dismissToast } = usePanelToasts();
   return (
     <div {...stylex.props(s.host)} aria-live="polite" role="status">
-      <AnimatePresence mode="popLayout">
-        {toasts.map((toast) => (
-          <motion.div
-            key={toast.id}
-            layout
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.96 }}
-            transition={{ duration: 0.2, ease: EASE_OUT }}
-            {...stylex.props(s.toast, toast.tone === "error" && s.toastError)}
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          role={toast.tone === "error" ? "alert" : undefined}
+          {...stylex.props(s.toast, toast.tone === "error" && s.toastError)}
+        >
+          <span
+            {...stylex.props(
+              s.dot,
+              toast.tone === "success" && s.dotSuccess,
+              toast.tone === "error" && s.dotError,
+            )}
+            aria-hidden="true"
           >
-            <span
-              {...stylex.props(
-                s.dot,
-                toast.tone === "success" && s.dotSuccess,
-                toast.tone === "error" && s.dotError,
-              )}
-              aria-hidden="true"
+            {toast.tone === "error" ? <AlertCircle size={11} strokeWidth={2.2} /> : <Check size={11} strokeWidth={2.4} />}
+          </span>
+          <span>{toast.message}</span>
+          {toast.actionLabel && toast.onAction ? (
+            <button
+              type="button"
+              onClick={() => {
+                dismissToast(toast.id);
+                toast.onAction?.();
+              }}
+              {...stylex.props(s.action)}
             >
-              {toast.tone === "error" ? <AlertCircle size={11} strokeWidth={2.2} /> : <Check size={11} strokeWidth={2.4} />}
-            </span>
-            <span>{toast.message}</span>
-            {toast.actionLabel && toast.onAction ? (
-              <button
-                type="button"
-                onClick={() => {
-                  dismissToast(toast.id);
-                  toast.onAction?.();
-                }}
-                {...stylex.props(s.action)}
-              >
-                {toast.actionLabel}
-              </button>
-            ) : null}
-          </motion.div>
-        ))}
-      </AnimatePresence>
+              {toast.actionLabel}
+            </button>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }

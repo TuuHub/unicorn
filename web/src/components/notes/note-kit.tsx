@@ -3,9 +3,9 @@
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Pin } from "lucide-react";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { shortAgo } from "@/lib/date";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text, leading } from "@/styles/tokens.stylex";
 import type { Note } from "@/types";
 
 export const NOTE_TITLE_LIMIT = 120;
@@ -31,8 +31,8 @@ const s = stylex.create({
     alignItems: "center",
     gap: 6,
     minWidth: 0,
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   waiting: { color: colors.fg, fontWeight: 500 },

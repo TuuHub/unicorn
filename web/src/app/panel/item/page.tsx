@@ -10,7 +10,7 @@ import { describeChange } from "@/lib/changes";
 import { formatIn, relativeTime } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedChange } from "@/types";
 
 const s = stylex.create({
@@ -21,14 +21,14 @@ const s = stylex.create({
     columnGap: 20,
     rowGap: 12,
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
   },
   term: { color: colors.muted, margin: 0 },
   value: { margin: 0, color: colors.fg, overflowWrap: "anywhere" },
   feedback: { whiteSpace: "pre-wrap", lineHeight: 1.6, margin: 0 },
-  note: { display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, lineHeight: 1.5, color: colors.muted },
+  note: { display: "flex", gap: 10, alignItems: "flex-start", fontSize: text.body, lineHeight: 1.5, color: colors.muted },
   noteIcon: { flexShrink: 0, marginTop: 2 },
-  history: { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10, fontSize: 14 },
+  history: { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10, fontSize: text.body },
   historyRow: { display: "flex", justifyContent: "space-between", gap: 12 },
 });
 

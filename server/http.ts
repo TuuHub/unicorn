@@ -10,7 +10,7 @@ const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
 const COMPRESS_MIN_BYTES = 1024;
-const COMPRESSED_CACHE_LIMIT = 64;
+const COMPRESSED_CACHE_LIMIT = 256;
 const compressedCache = new Map<string, Buffer>();
 const BROTLI_OPTIONS = {
   params: {
@@ -69,7 +69,7 @@ export function pickCompression(acceptEncoding: string | undefined): "br" | "gzi
   return brQ >= gzipQ ? "br" : "gzip";
 }
 
-function isCompressibleContentType(contentType: string | null): boolean {
+export function isCompressibleContentType(contentType: string | null): boolean {
   if (!contentType) return false;
   const mime = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (!mime || mime === "text/event-stream") return false;
@@ -147,6 +147,48 @@ export function toRequest(req: IncomingMessage, publicUrl: string, maxBodyBytes?
   } as RequestInit);
 }
 
+/**
+ * Computes the compression cache scope for a response.
+ * Public responses that do not vary on Cookie/Authorization share a single scope across all
+ * visitors; private or credential-varying responses stay isolated by cookie/authorization hash.
+ */
+export function computeCacheScope(
+  reqUrl: string,
+  reqHeaders: IncomingMessage["headers"],
+  response: Response,
+): string | undefined {
+  if (
+    response.headers.has("content-encoding") ||
+    response.status < 200 ||
+    response.status === 204 ||
+    response.status === 304
+  ) {
+    return undefined;
+  }
+  const cc = response.headers.get("cache-control") ?? "";
+  if (/\bno-store\b/i.test(cc)) {
+    return undefined;
+  }
+  const varyTokens = new Set(
+    (response.headers.get("vary") ?? "")
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (
+    /\bpublic\b/i.test(cc) &&
+    !/\bprivate\b/i.test(cc) &&
+    !varyTokens.has("*") &&
+    !varyTokens.has("cookie") &&
+    !varyTokens.has("authorization")
+  ) {
+    return `public:${reqUrl}`;
+  }
+  return createHash("sha256")
+    .update(`${reqUrl}\0${reqHeaders.cookie ?? ""}\0${reqHeaders.authorization ?? ""}`)
+    .digest("base64url");
+}
+
 export async function sendResponse(
   res: ServerResponse,
   response: Response,
@@ -163,9 +205,15 @@ export async function sendResponse(
   if (cookies.length > 0) headers["set-cookie"] = cookies;
 
   const isHead = (method ?? "GET").toUpperCase() === "HEAD";
-  const hasContentType = isCompressibleContentType(response.headers.get("content-type"));
+  const rawContentType = response.headers.get("content-type");
+  const hasContentType = isCompressibleContentType(rawContentType);
   // RFC 9110: 304 Not Modified must preserve the same Vary header as the 200 response.
-  if (response.status === 304 && (headers["etag"] !== undefined || headers["vary"] !== undefined || hasContentType)) {
+  // Only add Vary: Accept-Encoding when the representation is compressible (or when Content-Type
+  // was omitted on a 304 that already declares Vary, such as panel HTML 304 responses).
+  if (
+    response.status === 304 &&
+    (hasContentType || (!rawContentType && headers["vary"] !== undefined))
+  ) {
     headers["vary"] = mergeVary(headers["vary"], "Accept-Encoding");
   }
 
@@ -236,15 +284,74 @@ export async function sendResponse(
     res.end();
     return;
   }
+  const isClosed = () => Boolean(res.destroyed || res.writableEnded || (res as unknown as { closed?: boolean }).closed);
+  if (isClosed()) {
+    await response.body.cancel().catch(() => undefined);
+    return;
+  }
   const reader = response.body.getReader();
+  let streamDone = false;
+  let clientClosed = false;
+  const active: { cleanup: (() => void) | null } = { cleanup: null };
+  const onClientClose = () => {
+    clientClosed = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  if (typeof (res as unknown as { once?: unknown }).once === "function") {
+    res.once("close", onClientClose);
+    res.once("error", onClientClose);
+  }
   try {
     for (;;) {
+      if (clientClosed || isClosed()) break;
       const { done, value } = await reader.read();
-      if (done) break;
-      res.write(value);
+      if (done) {
+        streamDone = true;
+        break;
+      }
+      if (clientClosed || isClosed()) break;
+      if (!res.write(value)) {
+        if (isClosed()) break;
+        if (typeof (res as unknown as { once?: unknown }).once === "function") {
+          const aborted = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const finish = (didAbort: boolean) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(didAbort);
+            };
+            const onDrain = () => finish(false);
+            const onAbort = () => finish(true);
+            const cleanup = () => {
+              res.off?.("drain", onDrain);
+              res.off?.("close", onAbort);
+              res.off?.("error", onAbort);
+              if (active.cleanup === cleanup) active.cleanup = null;
+            };
+            active.cleanup = cleanup;
+            res.once("drain", onDrain);
+            res.once("close", onAbort);
+            res.once("error", onAbort);
+            if (isClosed()) {
+              finish(true);
+            }
+          });
+          if (aborted || isClosed()) break;
+        }
+      }
     }
   } finally {
-    res.end();
+    res.off?.("close", onClientClose);
+    res.off?.("error", onClientClose);
+    active.cleanup?.();
+    if (!streamDone) {
+      await reader.cancel().catch(() => undefined);
+    }
+    reader.releaseLock();
+    if (!res.writableEnded && !res.destroyed) {
+      res.end();
+    }
   }
 }
 

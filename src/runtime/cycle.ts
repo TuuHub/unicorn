@@ -18,6 +18,7 @@ import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { detectHabits } from "../memory-candidates";
 import { D1MemoryStore } from "../memory";
 import { checkMemoryMaintenance } from "../memory-maintenance";
+import { dream, type DreamOutcome } from "../dreams";
 import { refreshTermMemory } from "../term";
 import { refreshTimetableIfStale } from "../timetable";
 import { DEMO_SOURCES, reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
@@ -34,7 +35,7 @@ export interface Env {
   ED_API_TOKEN?: string;
   MCP_TOKEN: string;
   // Optional Cloudflare Access login for the human pages (src/access.ts).
-  MOODLE_BASE_URL: string;
+  MOODLE_BASE_URL?: string;
   MOODLE_SESSION?: string;
   // Optional: the Worker signs in to Moodle through Okta by itself (src/moodle-okta.ts).
   OKTA_USERNAME?: string;
@@ -248,9 +249,19 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   );
 
   const archived = await runRetention(new D1RetentionRepository(env.DB), settings.retentionDays, now());
-  await checkMemoryMaintenance(new D1MemoryStore(env.DB, now), new D1BriefStore(env.DB, now), now()).catch((error) => {
+  const maintenance = await checkMemoryMaintenance(new D1MemoryStore(env.DB, now), new D1BriefStore(env.DB, now), now()).catch((error) => {
     console.error(JSON.stringify({ event: "memory_maintenance_failed", message: errorMessage(error) }));
+    return null;
   });
+  // Dreams: when the student's level allows it and there is work, wake their agent. Never fails
+  // the cycle, and logs counts only.
+  const dreamed = await dream({ db: env.DB, adminToken: env.ADMIN_TOKEN, now: now(), timeZone: settings.timezone, health: maintenance?.health ?? null }).catch((error): DreamOutcome => {
+    console.error(JSON.stringify({ event: "dream_failed", message: errorMessage(error) }));
+    return { status: "failed" };
+  });
+  if (dreamed.status === "woke" || (dreamed.status === "failed" && dreamed.run)) {
+    console.log(JSON.stringify({ event: "dream", status: dreamed.status, jobs: dreamed.run?.jobs.length ?? 0, tokens: dreamed.run?.tokens ?? 0 }));
+  }
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.

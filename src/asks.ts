@@ -116,6 +116,26 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
         "Each habit goes to me as a suggestion with the evidence; nothing is saved until I keep it in the panel. Don't propose anything you saw fewer than three times.",
       ),
     },
+    "zoom-out": {
+      label: "Zoom out on my term.",
+      prompt: lines(
+        `Zoom out on my term: the big picture, not this week's to-do list. ${CONNECTOR}${today}${units(ctx)}`,
+        "",
+        'Run Unicorn\'s "zoom-out" playbook. If you can\'t run playbooks, use upcoming (150 days), course for each unit and get_memory.',
+        "Lead with the three things that matter most over the next few weeks and why. Then one line per unit: marks so far, what is left, the next big piece. Name the heavy weeks ahead.",
+        "If my memory says what I'm aiming for, tell me plainly whether it still fits. Propose any pattern you see in how I work as a suggestion; save nothing else to memory.",
+        HONEST,
+      ),
+    },
+    dream: {
+      label: "Tidy up and get things ready.",
+      prompt: lines(
+        `Do the housekeeping you would do while I'm away. ${CONNECTOR}${today}`,
+        "",
+        'Run Unicorn\'s "dream" playbook and do the jobs it lists: tidy memory, catch up on changes, and prepare briefs and plans.',
+        "Only make memory changes that are clearly safe; ask me about the rest at the end. Finish with two or three lines on what each job did.",
+      ),
+    },
     triage: {
       label: "Sort my unsorted items.",
       prompt: lines(

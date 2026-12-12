@@ -4,13 +4,14 @@ import React, { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { AlertCircle, Search } from "lucide-react";
 import { ActivityChart } from "@/components/ActivityChart";
-import { ClientBadge, SourceDot } from "@/components/BrandMark";
+import { SourceDot } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { formatIn, dayKey, shortAgo } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, fonts, text, leading } from "@/styles/tokens.stylex";
 import type { SerializedActivity } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 960px)";
@@ -86,8 +87,8 @@ const s = stylex.create({
   summary: {
     margin: 0,
     marginBottom: 22,
-    fontSize: 14,
-    lineHeight: "22px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.muted,
     maxWidth: 760,
   },
@@ -114,7 +115,7 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    fontSize: 13,
+    fontSize: text.small,
   },
   toolbar: {
     display: "flex",
@@ -128,7 +129,7 @@ const s = stylex.create({
     marginTop: 22,
     marginBottom: 2,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -146,23 +147,23 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    fontSize: 14,
+    fontSize: text.body,
   },
   rowText: { flex: 1, minWidth: 0 },
   who: { fontWeight: 500 },
   tech: {
-    fontFamily: "var(--font-paper-mono), ui-monospace, monospace",
-    fontSize: 12,
+    fontFamily: fonts.mono,
+    fontSize: text.caption,
     color: colors.faint,
     whiteSpace: "nowrap",
   },
-  err: { display: "block", fontSize: 12, color: colors.dangerText, marginTop: 2 },
-  when: { flexShrink: 0, fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" },
+  err: { display: "block", fontSize: text.caption, color: colors.dangerText, marginTop: 2 },
+  when: { flexShrink: 0, fontSize: text.caption, color: colors.muted, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" },
   syncIcon: { display: "inline-flex", gap: 4, alignItems: "center", verticalAlign: "top" },
 });
 
 export default function ActivityPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
   const [kind, setKind] = useState<"" | "tool" | "sync" | "memory" | "action">("");
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [details, setDetails] = useState(false);
@@ -179,32 +180,41 @@ export default function ActivityPage() {
     });
   }, [data, errorsOnly, kind, q]);
 
+  const idByName = useMemo(
+    () => new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId])),
+    [data],
+  );
+
+  const tz = data?.meta.timezone ?? "Australia/Melbourne";
+  const nowIso = data?.meta.now ?? "";
+  const groups = useMemo(() => {
+    if (!nowIso) return [];
+    const nowMs = Date.parse(nowIso);
+    const todayKey = dayKey(nowIso, tz);
+    const yesterdayKey = dayKey(new Date(nowMs - 86_400_000).toISOString(), tz);
+    const dayLabel = (iso: string) => {
+      const k = dayKey(iso, tz);
+      if (k === todayKey) return "Today";
+      if (k === yesterdayKey) return "Yesterday";
+      return formatIn(iso, tz, { weekday: "long", day: "numeric", month: "short" });
+    };
+    const lines = fold(filtered);
+    const out: Array<{ label: string; lines: Line[] }> = [];
+    for (const line of lines) {
+      const at = line.type === "one" ? line.entry.at : line.at;
+      const label = dayLabel(at);
+      const g = out[out.length - 1];
+      if (g && g.label === label) g.lines.push(line);
+      else out.push({ label, lines: [line] });
+    }
+    return out;
+  }, [filtered, nowIso, tz]);
+
   if (!data) return null;
   const { stats } = data.activity;
-  const tz = data.meta.timezone;
   const topTools = stats.topTools7d ?? [];
   const clients7d = stats.clients7d ?? [];
   const nowMs = Date.parse(data.meta.now);
-  // Logos for the clients of the week, matched by name from the entries that carry their id.
-  const idByName = new Map(data.activity.entries.map((e) => [e.actorName.toLowerCase(), e.actorId]));
-  const todayKey = dayKey(data.meta.now, tz);
-  const yesterdayKey = dayKey(new Date(nowMs - 86_400_000).toISOString(), tz);
-  const dayLabel = (iso: string) => {
-    const k = dayKey(iso, tz);
-    if (k === todayKey) return "Today";
-    if (k === yesterdayKey) return "Yesterday";
-    return formatIn(iso, tz, { weekday: "long", day: "numeric", month: "short" });
-  };
-
-  const lines = fold(filtered);
-  const groups: Array<{ label: string; lines: Line[] }> = [];
-  for (const line of lines) {
-    const at = line.type === "one" ? line.entry.at : line.at;
-    const label = dayLabel(at);
-    const g = groups[groups.length - 1];
-    if (g && g.label === label) g.lines.push(line);
-    else groups.push({ label, lines: [line] });
-  }
 
   return (
     <PageFrame title="Activity" subtitle="What your agents and Unicorn did, newest first" wide>
@@ -320,16 +330,19 @@ export default function ActivityPage() {
           ) : null}
         </div>
       ) : (
-        groups.map((g) => (
+        groups.map((g) => {
+          const rowProps = stylex.props(s.row);
+          const rowCls = `${rowProps.className ?? ""} unicorn-cv-row`;
+          return (
           <section key={g.label} aria-label={g.label}>
-            <h3 {...stylex.props(s.day)}>{g.label}</h3>
+            <h2 {...stylex.props(s.day)}>{g.label}</h2>
             <ul {...stylex.props(s.list)}>
               {g.lines.map((line) => {
                 if (line.type === "syncs") {
                   const sources = [...new Map(line.entries.map((e) => [e.sourceName ?? e.name, e.sourceHue])).entries()];
                   const runs = Math.ceil(line.entries.length / Math.max(sources.length, 1));
                   return (
-                    <li key={`s${line.id}`} {...stylex.props(s.row)}>
+                    <li key={`s${line.id}`} {...rowProps} className={rowCls}>
                       <ClientBadge actorId={line.entries[0]!.actorId} name="Unicorn" size="sm" />
                       <span {...stylex.props(s.rowText)}>
                         Synced{" "}
@@ -352,7 +365,7 @@ export default function ActivityPage() {
                 const failed = e.status !== "ok";
                 const message = typeof e.detail?.error === "string" ? e.detail.error : null;
                 return (
-                  <li key={e.id} {...stylex.props(s.row)}>
+                  <li key={e.id} {...rowProps} className={rowCls}>
                     <ClientBadge actorId={e.actorId} name={e.actorName} size="sm" />
                     <span {...stylex.props(s.rowText)}>
                       {e.kind === "sync" ? (
@@ -381,7 +394,8 @@ export default function ActivityPage() {
               })}
             </ul>
           </section>
-        ))
+          );
+        })
       )}
     </PageFrame>
   );

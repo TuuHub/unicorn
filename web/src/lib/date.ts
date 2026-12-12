@@ -1,14 +1,37 @@
+// Module-level Intl.DateTimeFormat cache — avoids creating hundreds of formatters per second
+// across ClockWidget, ClassesWidget, Deadlines, Changes and Activity views.
+const FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
+
+export function cachedFormatter(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key =
+    `${locale}|${options.timeZone ?? ""}|${options.year ?? ""}|${options.month ?? ""}|${options.day ?? ""}|` +
+    `${options.weekday ?? ""}|${options.hour ?? ""}|${options.minute ?? ""}|${options.second ?? ""}|` +
+    `${options.hour12 === undefined ? "" : options.hour12 ? "1" : "0"}|${options.hourCycle ?? ""}|` +
+    `${options.dateStyle ?? ""}|${options.timeStyle ?? ""}`;
+  let fmt = FORMATTER_CACHE.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, options);
+    if (FORMATTER_CACHE.size > 128) FORMATTER_CACHE.clear();
+    FORMATTER_CACHE.set(key, fmt);
+  }
+  return fmt;
+}
+
+const WEEK_RANGE_FMT = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+
 export function formatIn(iso: string, zone: string, options: Intl.DateTimeFormatOptions): string {
+  const d = new Date(iso);
   try {
-    return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: zone }).format(new Date(iso));
+    return cachedFormatter("en-AU", { ...options, timeZone: zone }).format(d);
   } catch {
-    return new Intl.DateTimeFormat("en-AU", options).format(new Date(iso));
+    return cachedFormatter("en-AU", options).format(d);
   }
 }
 
 export function dayKey(iso: string, zone: string): string {
+  const d = new Date(iso);
   try {
-    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone }).format(new Date(iso));
+    return cachedFormatter("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone }).format(d);
   } catch {
     return iso.slice(0, 10);
   }
@@ -67,9 +90,7 @@ export function shiftIsoWeek(week: string, delta: number): string {
 export function formatWeekRange(week: string): string {
   const mon = mondayOfWeek(week);
   const sun = new Date(mon.getTime() + 6 * 86_400_000);
-  const fmt = (dt: Date) =>
-    new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" }).format(dt);
-  return `${fmt(mon)} – ${fmt(sun)}`;
+  return `${WEEK_RANGE_FMT.format(mon)} – ${WEEK_RANGE_FMT.format(sun)}`;
 }
 
 export function labelForIsoWeek(week: string, current: string): string {
@@ -81,11 +102,7 @@ export function labelForIsoWeek(week: string, current: string): string {
 
 export function dayMonth(dateStr: string): string {
   try {
-    return new Date(`${dateStr.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-AU", {
-      day: "numeric",
-      month: "short",
-      timeZone: "UTC",
-    });
+    return WEEK_RANGE_FMT.format(new Date(`${dateStr.slice(0, 10)}T00:00:00Z`));
   } catch {
     return dateStr;
   }

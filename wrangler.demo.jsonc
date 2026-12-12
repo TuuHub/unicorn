@@ -57,7 +57,6 @@
     }
   ],
   "vars": {
-    "MOODLE_BASE_URL": "https://learning.monash.edu",
     "UNICORN_DEMO": "1",
     "DEMO_ORIGIN": "https://unicorn-demo.bunizao.workers.dev"
   },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, formatRelativeTime, groupByDay, phraseChange, sourceLabel } from "../src/widgets/format.js";
+import { dayLabel, formatDateTime, formatRelativeTime, groupByDay, phraseChange, sourceLabel } from "../src/widgets/format.js";
 
 const TZ = "Australia/Melbourne";
 // A fixed "now" so every test is deterministic regardless of when it runs.
@@ -123,5 +123,23 @@ describe("phraseChange", () => {
 
   it("falls back to the raw type for an event type it does not recognise", () => {
     expect(phraseChange({ type: "some.future.type", title: "X" }, TZ)).toBe("X");
+  });
+});
+
+describe("invalid timezone resilience", () => {
+  it("falls back to default timezone without throwing for malformed IANA names", () => {
+    const badTz = "Mars/Olympus_Mons";
+    expect(() => formatDateTime("2026-09-26T12:00:00.000Z", badTz, { hour: "2-digit", minute: "2-digit" })).not.toThrow();
+    expect(formatDateTime("2026-09-26T12:00:00.000Z", badTz, { year: "numeric" })).toContain("2026");
+    expect(() => dayLabel("2026-09-26T12:00:00.000Z", NOW, badTz)).not.toThrow();
+    expect(() =>
+      groupByDay([{ title: "task", dueAt: "2026-09-26T12:00:00.000Z" }], NOW, badTz),
+    ).not.toThrow();
+    expect(
+      phraseChange(
+        { type: "deadline.changed", before: "2026-10-03T23:55:00.000Z", after: "2026-10-06T09:00:00.000Z" },
+        badTz,
+      ),
+    ).toContain("Deadline moved");
   });
 });

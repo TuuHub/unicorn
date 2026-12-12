@@ -43,7 +43,7 @@ async function setup(feed: (url: string) => Response = () => new Response(ICS)) 
 describe("panel settings for agents (ADR-0060)", () => {
   it("lists the panel sections after the built-in ones", async () => {
     const { registry } = await setup();
-    expect(registry.ids()).toEqual(["general", "sources", "gmail", "notifications", "overview", "term", "timetable", "widgets"]);
+    expect(registry.ids()).toEqual(["general", "sources", "gmail", "notifications", "overview", "dreams", "term", "timetable", "widgets"]);
   });
 
   it("sets the semester's weeks and breaks, moving week 1 to its Monday", async () => {
