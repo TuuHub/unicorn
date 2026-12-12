@@ -1719,15 +1719,18 @@ export function notesForYouSection(notes: Note[], total: number): string {
 // --- shared result/error helpers --------------------------------------------
 
 /**
- * Older shapes agents still send, folded into the one the tool documents: `op` for `action`,
- * `supersede` (now a patch: history keeps the earlier version), `evidences` for a list in
- * `evidence`. `tags` are dropped: the reader's `queries` bridge wording at search time.
+ * Older or borrowed shapes agents still send, folded into the one the tool documents: `op` for
+ * `action`, `text` for `content`, `supersede` (now a patch: history keeps the earlier version),
+ * `evidences` for a list in `evidence`. `tags`, `kind` and `importance` are dropped: the reader's
+ * `queries` bridge wording at search time, and only the user pins.
  */
 function legacyMemoryOperation(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const { op, evidences, tags: _tags, ...rest } = raw as Record<string, unknown>;
+  const { op, evidences, text, kind: _kind, tags: _tags, ...rest } = raw as Record<string, unknown>;
   const next: Record<string, unknown> = { ...rest };
   next.action ??= op;
+  // Haiku sometimes borrows remember's `text` (and a `kind`) for an add.
+  next.content ??= text;
   if (next.action === "supersede") next.action = "patch";
   if (next.evidence === undefined && evidences !== undefined) next.evidence = evidences;
   return next;

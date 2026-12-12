@@ -242,6 +242,19 @@ describe("door memory tools and instructions", () => {
     if (process.env.PRINT_SCHEMA) console.log("memory tool chars", JSON.stringify(memTool).length);
   });
 
+  it("still takes the shapes agents send that the tool no longer documents", async () => {
+    const db = await createTestDb();
+    const client = await connect(db);
+    // Seen from Haiku in the write-path A/B: remember's `text` and a `kind` on an add.
+    const added = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", kind: "course", text: "FIT2004 consultation is Thursday 11am", importance: 5, tags: ["答疑"] }] } });
+    expect(added.isError).toBeFalsy();
+    const id = (added.structuredContent as { touched: string[] }).touched[0]!;
+    const superseded = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ op: "supersede", id, content: "FIT2004 consultation is Friday 2pm" }] } });
+    expect(superseded.isError).toBeFalsy();
+    const items = await new D1MemoryStore(db).items("notes");
+    expect(items).toEqual([expect.objectContaining({ id, content: "FIT2004 consultation is Friday 2pm", pinned: false, tags: [] })]);
+  });
+
   it("tells agents what the user undid, refuses to re-add it, and flags the stale snapshot", async () => {
     const db = await createTestDb();
     const activity = new D1ActivityLog(db, () => NOW);
