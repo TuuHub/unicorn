@@ -2582,6 +2582,43 @@ async function proposeToInbox(
   return toolResult({ proposed: outcomes }, text);
 }
 
+const PLAYBOOK_EVENTS_MAX_BYTES = 18_000;
+const EXAM_ITEMS_MAX_BYTES = 4_200;
+
+/**
+ * Pages an ascending change-event slice to stay inside a byte budget so large forums never
+ * balloon a playbook response; callers continue from `nextCursor` whenever `hasMore` is true.
+ */
+function pagePlaybookEvents(
+  events: ChangeEvent[],
+  fallbackCursor: string,
+  rawHasMore: boolean,
+  maxBytes: number = PLAYBOOK_EVENTS_MAX_BYTES,
+): { events: ChangeEvent[]; nextCursor: string; hasMore: boolean } {
+  if (events.length === 0) {
+    return { events: [], nextCursor: fallbackCursor, hasMore: rawHasMore };
+  }
+  const kept: ChangeEvent[] = [];
+  let used = 2; // []
+  for (const event of events) {
+    const size = JSON.stringify(compactPlaybookData(event)).length + 1;
+    if (kept.length > 0 && used + size > maxBytes) {
+      return {
+        events: kept,
+        nextCursor: kept[kept.length - 1]!.cursor,
+        hasMore: true,
+      };
+    }
+    kept.push(event);
+    used += size;
+  }
+  return {
+    events: kept,
+    nextCursor: kept[kept.length - 1]!.cursor,
+    hasMore: rawHasMore,
+  };
+}
+
 async function playbookData(
   name: PlaybookName,
   repo: DoorRepository,
@@ -2620,7 +2657,8 @@ async function playbookData(
         types: ["notice.posted", "content.changed"],
         ...(rawCourse ? { course: scope } : {}),
       });
-      return record({ scope, cursor, events: page.events, nextCursor: page.nextCursor, hasMore: page.hasMore });
+      const paged = pagePlaybookEvents(page.events, page.nextCursor, page.hasMore);
+      return record({ scope, cursor, events: paged.events, nextCursor: paged.nextCursor, hasMore: paged.hasMore });
     }
     case "triage": {
       const [items, courses] = await Promise.all([repo.unlabeledItems(100), repo.listKnownCourseCodes()]);
@@ -2692,7 +2730,8 @@ async function playbookData(
         cursor && !extra.since
           ? await repo.changesSince({ cursor, limit: 300 })
           : await repo.changesSince({ cursor: "0", limit: 300, since: sinceIso! });
-      const events = sinceIso ? page.events.filter((event) => event.at >= sinceIso) : page.events;
+      const filtered = sinceIso ? page.events.filter((event) => event.at >= sinceIso) : page.events;
+      const paged = pagePlaybookEvents(filtered, page.nextCursor, page.hasMore);
       const [overdue, upcoming] = await Promise.all([
         // Missed means past due and not handed in: a marked quiz from week 3 is not overdue.
         repo
@@ -2700,7 +2739,7 @@ async function playbookData(
           .then((items) => items.filter((item) => item.dueAt !== null && item.dueAt < now.toISOString() && !SUBMITTED_OR_COMPLETED_STATES.has((item.state ?? "").toLowerCase()))),
         repo.upcoming({ days: 10, includeOverdue: false, now }),
       ]);
-      return record({ since: sinceIso ?? `cursor ${cursor}`, events, nextCursor: page.nextCursor, hasMore: page.hasMore, overdue, upcoming });
+      return record({ since: sinceIso ?? `cursor ${cursor}`, events: paged.events, nextCursor: paged.nextCursor, hasMore: paged.hasMore, overdue, upcoming });
     }
     case "exam-prep": {
       const code = extra.course ?? "";
@@ -2712,22 +2751,41 @@ async function playbookData(
           repo.searchItems({ query, course: code, limit: 10 }).catch((): ItemSummary[] => []),
         ),
       ]);
+      // Round-robin across the five exam queries so one noisy query cannot crowd out another
+      // (e.g. "exam" reminders crowding out "past paper" hits).
       const seen = new Set<string>();
       const rawExamItems: ItemSummary[] = [];
-      for (const hits of termHits) {
-        for (const item of hits) {
+      const maxHitDepth = Math.max(0, ...termHits.map((hits) => hits.length));
+      for (let rank = 0; rank < maxHitDepth; rank += 1) {
+        for (const hits of termHits) {
+          const item = hits[rank];
+          if (!item) continue;
           const key = subjectOf(item);
           if (seen.has(key)) continue;
           seen.add(key);
           rawExamItems.push(item);
         }
       }
+      const rawCourse = course;
+      const compactedCourse: CourseView = rawCourse.ambiguous
+        ? rawCourse
+        : {
+            ...rawCourse,
+            buckets: rawCourse.buckets.map((group) => {
+              if (!isSubmittedOrCompletedState(group.state) || group.items.length <= 2) return group;
+              const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
+              const finalItems = kept.length > 0 ? kept : group.items.slice(0, 1);
+              const dropped = group.items.length - finalItems.length;
+              if (dropped <= 0) return group;
+              return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
+            }),
+          };
       const courseSnippetByRef = new Map<string, boolean>();
-      for (const group of course.buckets) {
+      for (const group of compactedCourse.buckets) {
         for (const item of group.items) courseSnippetByRef.set(subjectOf(item), Boolean(item.snippet));
       }
-      for (const item of course.unlabeled) courseSnippetByRef.set(subjectOf(item), Boolean(item.snippet));
-      const examItems = rawExamItems.map((item) => {
+      for (const item of compactedCourse.unlabeled) courseSnippetByRef.set(subjectOf(item), Boolean(item.snippet));
+      const allExamItems = rawExamItems.map((item) => {
         const ref = subjectOf(item);
         if (!courseSnippetByRef.has(ref)) return item;
         return {
@@ -2736,11 +2794,19 @@ async function playbookData(
           ...(!courseSnippetByRef.get(ref) && item.snippet ? { snippet: item.snippet } : {}),
         };
       });
+      const examItems: typeof allExamItems = [];
+      let examBytes = 2;
+      for (const entry of allExamItems) {
+        const size = JSON.stringify(compactPlaybookData(entry)).length + 1;
+        if (examItems.length >= 8 && examBytes + size > EXAM_ITEMS_MAX_BYTES) break;
+        examItems.push(entry);
+        examBytes += size;
+      }
       const upcoming = rawUpcoming.map((item) => {
         const ref = subjectOf(item);
         return courseSnippetByRef.has(ref) ? { ref, title: item.title, dueAt: item.dueAt } : item;
       });
-      return record({ course, examItems, upcoming });
+      return record({ course: compactedCourse, examItems, upcoming });
     }
     case "consolidate": {
       const store = extra.memory as Partial<MemoryItemStore> | undefined;
@@ -2803,10 +2869,11 @@ async function playbookData(
 }
 
 const REDUNDANT_FALSE_KEYS = new Set(["unlabeled", "staff"]);
+const REDUNDANT_BUCKET_ITEM_KEYS = new Set(["course", "bucket", "labeledBy"]);
 
-function compactPlaybookData(value: unknown): unknown {
+function compactPlaybookData(value: unknown, insideBucketItems = false): unknown {
   if (Array.isArray(value)) {
-    return value.map(compactPlaybookData);
+    return value.map((entry) => compactPlaybookData(entry, insideBucketItems));
   }
   if (!isPlainObject(value)) {
     return value;
@@ -2818,17 +2885,19 @@ function compactPlaybookData(value: unknown): unknown {
     ? formatContentDiff((value.before ?? null) as JsonValue | null, (value.after ?? null) as JsonValue | null)
     : null;
   const fallbackClip = isContentChange && diffText === null;
+  const isBucketGroup = typeof value.bucket === "string" && Array.isArray(value.items);
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value)) {
     if (val === null || val === undefined || val === "") continue;
     if (val === false && REDUNDANT_FALSE_KEYS.has(key)) continue;
+    if (insideBucketItems && REDUNDANT_BUCKET_ITEM_KEYS.has(key)) continue;
     if (key === "matches" && Array.isArray(val) && val.length === 0) continue;
     if (diffText !== null && (key === "before" || key === "after")) continue;
     if (fallbackClip && (key === "before" || key === "after")) {
       out[key] = typeof val === "string" ? safeClip(val, CONTENT_DIFF_EXCERPT_LIMIT) : safeClip(JSON.stringify(val), CONTENT_DIFF_EXCERPT_LIMIT);
       continue;
     }
-    out[key] = compactPlaybookData(val);
+    out[key] = compactPlaybookData(val, isBucketGroup && key === "items");
   }
   if (diffText !== null) {
     out.diff = diffText;

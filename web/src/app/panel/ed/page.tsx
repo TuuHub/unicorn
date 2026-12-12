@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
-import { ArrowLeft, Check, ExternalLink } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, User } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { shortAgo } from "@/lib/date";
 import { usePanel } from "@/store/PanelProvider";
@@ -30,6 +30,38 @@ const s = stylex.create({
     gap: 8,
     flexWrap: "wrap",
     fontSize: 14,
+  },
+  avatar: {
+    display: "inline-grid",
+    placeItems: "center",
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    flexShrink: 0,
+    fontSize: 10,
+    fontWeight: 600,
+    letterSpacing: "0.02em",
+    lineHeight: 1,
+    userSelect: "none",
+  },
+  avatarAnon: {
+    backgroundColor: colors.control,
+    color: colors.muted,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.separator,
+  },
+  avatarStaff: {
+    backgroundColor: colors.opalSoft,
+    color: colors.opalText,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: colors.opalSoft,
+  },
+  avatarStudent: {
+    color: colors.fg,
+    borderWidth: 1,
+    borderStyle: "solid",
   },
   body: {
     whiteSpace: "pre-wrap",
@@ -69,10 +101,64 @@ interface EdApiPayload {
   problem: string | null;
 }
 
+const AVATAR_HUES = [210, 165, 32, 265, 340, 190, 85, 18] as const;
+
+function authorInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((p) => !/^(?:dr|prof|mr|ms|mrs)\.?$/i.test(p));
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}
+
+function avatarHue(name: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < name.length; i += 1) {
+    hash ^= name.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return AVATAR_HUES[(hash >>> 0) % AVATAR_HUES.length]!;
+}
+
+function AuthorAvatar({ author, role }: { author: string; role: string }) {
+  const isAnon = !author.trim() || author.trim().toLowerCase() === "anonymous";
+  if (isAnon) {
+    return (
+      <span {...stylex.props(s.avatar, s.avatarAnon)} aria-hidden="true">
+        <User size={13} strokeWidth={1.8} />
+      </span>
+    );
+  }
+  const initials = authorInitials(author);
+  if (role && role !== "student") {
+    return (
+      <span {...stylex.props(s.avatar, s.avatarStaff)} aria-hidden="true">
+        {initials}
+      </span>
+    );
+  }
+  const hue = avatarHue(author);
+  return (
+    <span
+      {...stylex.props(s.avatar, s.avatarStudent)}
+      style={{
+        backgroundColor: `hsla(${hue}, 52%, 48%, 0.14)`,
+        borderColor: `hsla(${hue}, 46%, 48%, 0.26)`,
+      }}
+      aria-hidden="true"
+    >
+      {initials}
+    </span>
+  );
+}
+
 function PostView({ post, nowMs }: { post: EdPost; nowMs: number }) {
   return (
     <article {...stylex.props(s.post)}>
       <header {...stylex.props(s.by)}>
+        <AuthorAvatar author={post.author} role={post.role} />
         <strong>{post.author}</strong>
         {post.role && post.role !== "student" ? <span {...stylex.props(ui.badge)}>{post.role === "admin" ? "staff" : post.role}</span> : null}
         {post.endorsed ? (

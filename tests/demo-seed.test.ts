@@ -88,13 +88,134 @@ describe("demo semester content", () => {
   });
 
   it("gives each thread a unique id, a unit with Ed, and replies no later than now", async () => {
-    const { THREADS } = await import("../src/demo/semester");
+    const { ASSESSMENTS, DEMO_STAFF, THREADS, UNITS } = await import("../src/demo/semester");
     const { MORE_THREADS } = await import("../src/demo/semester-forum");
-    const { UNITS } = await import("../src/demo/semester");
-    const all = [...THREADS, ...MORE_THREADS];
+    const { GENERATED_THREAD_ID_START, STAFF_SLOTS, STUDENT_NAME_POOL, STUDENT_NAME_SET, generatedThreads } = await import("../src/demo/forum-generator");
+    const { matchCategoryToAssessment } = await import("../src/kernel/courses");
+
+    const generated = generatedThreads();
+    expect(generated).toEqual(generatedThreads());
+    expect(STUDENT_NAME_POOL.length).toBeGreaterThanOrEqual(300);
+
+    const staffNames = new Set(DEMO_STAFF.flatMap((s) => [s.admin, s.tutor, s.tutor2]));
+    for (const name of STUDENT_NAME_POOL) {
+      expect(staffNames.has(name)).toBe(false);
+    }
+
+    const handwritten = [...THREADS, ...MORE_THREADS];
+    const all = [...handwritten, ...generated];
+    expect(all.length).toBeGreaterThan(1000);
     expect(new Set(all.map((t) => t.id)).size).toBe(all.length);
-    expect(all.length).toBeGreaterThan(150);
-    for (const t of all) expect(UNITS[t.unit]!.ed).not.toBeNull();
+    for (const t of generated) {
+      expect(t.id).toBeGreaterThanOrEqual(GENERATED_THREAD_ID_START);
+    }
+
+    // Each Ed unit (0..3) has 250..350 threads; Moodle-only units have 0.
+    for (let u = 0; u < UNITS.length; u += 1) {
+      const count = all.filter((t) => t.unit === u).length;
+      if (UNITS[u]!.ed === null) {
+        expect(count).toBe(0);
+      } else {
+        expect(count).toBeGreaterThanOrEqual(250);
+        expect(count).toBeLessThanOrEqual(350);
+      }
+    }
+
+    // Per-unit titles are unique across hand-written and generated threads.
+    const titlesByUnit = new Map<number, Set<string>>();
+    const assessmentsByUnit = new Map<number, string[]>();
+    for (const a of ASSESSMENTS) {
+      const list = assessmentsByUnit.get(a.unit) ?? [];
+      list.push(a.name);
+      assessmentsByUnit.set(a.unit, list);
+    }
+    for (const t of all) {
+      expect(UNITS[t.unit]!.ed).not.toBeNull();
+      const set = titlesByUnit.get(t.unit) ?? new Set<string>();
+      const norm = t.title.trim().toLowerCase();
+      expect(set.has(norm), `Duplicate title in ${UNITS[t.unit]!.code}: ${t.title}`).toBe(false);
+      set.add(norm);
+      titlesByUnit.set(t.unit, set);
+
+      // Every assignment (and assessment-linked) subcategory names an existing assessment of that unit.
+      if (t.subcategory) {
+        const unitAssessments = assessmentsByUnit.get(t.unit) ?? [];
+        expect(
+          matchCategoryToAssessment(t.subcategory, unitAssessments),
+          `Subcategory "${t.subcategory}" did not match any assessment in ${UNITS[t.unit]!.code}`,
+        ).not.toBeNull();
+      }
+    }
+
+    // Every generated thread and post author belongs strictly to the name pool, staff slots, or "anon",
+    // and every reply occurs chronologically at or after its parent and no later than now.
+    const staffSlotSet = new Set<string>(STAFF_SLOTS);
+    const isAllowedGeneratedAuthor = (by: string | undefined): boolean =>
+      by !== undefined && (by === "anon" || staffSlotSet.has(by) || STUDENT_NAME_SET.has(by));
+    for (const t of generated) {
+      expect(isAllowedGeneratedAuthor(t.by), `Unexpected thread author: ${String(t.by)}`).toBe(true);
+      const maxHours = t.daysAgo * 24;
+      const checkPosts = (posts: typeof t.posts, minH: number): void => {
+        for (const post of posts ?? []) {
+          expect(isAllowedGeneratedAuthor(post.by), `Unexpected post author: ${String(post.by)}`).toBe(true);
+          expect(post.h).toBeGreaterThanOrEqual(minH);
+          expect(post.h).toBeLessThanOrEqual(maxHours);
+          checkPosts(post.replies, post.h);
+        }
+      };
+      checkPosts(t.posts, 0);
+    }
+  });
+
+  it("stays within SQLite copy size and MCP response size budgets", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { D1BriefStore } = await import("../src/briefs");
+    const { D1DoorRepository } = await import("../src/mcp/door-repository");
+    const { handleDoorStatelessRequest } = await import("../src/mcp/door");
+    const { D1SettingsRepository } = await import("../src/settings");
+
+    const raw = await openRawSqlite();
+    const migrationsDir = join(process.cwd(), "migrations");
+    for (const file of readdirSync(migrationsDir).filter((name) => name.endsWith(".sql")).sort()) {
+      raw.exec(readFileSync(join(migrationsDir, file), "utf8"));
+    }
+    const db = wrapSqliteD1(raw);
+    await seedDemo(db, NOW, { origin: "https://try.example.test" });
+
+    const pageCount = (raw.prepare("PRAGMA page_count").get() as { page_count: number }).page_count;
+    const pageSize = (raw.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    expect(pageCount * pageSize).toBeLessThan(10 * 1024 * 1024);
+
+    const deps = {
+      briefs: new D1BriefStore(db, () => NOW),
+      memory: new D1MemoryStore(db, () => NOW),
+      repo: new D1DoorRepository(db),
+      settings: new D1SettingsRepository(db),
+      schedulerStatus: async () => ({ running: true }),
+      now: () => NOW,
+      db,
+    };
+    const call = async (name: string, args: Record<string, unknown>): Promise<number> => {
+      const req = new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      });
+      const res = await handleDoorStatelessRequest(req, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, deps);
+      const parsed = (await res!.json()) as { result: { content: Array<{ text: string }> } };
+      return parsed.result.content[0]!.text.length;
+    };
+
+    expect(await call("run_playbook", { name: "catch-up" })).toBeLessThan(30_000);
+    expect(await call("run_playbook", { name: "forum-brief" })).toBeLessThan(30_000);
+    expect(await call("run_playbook", { name: "exam-prep", course: "FIT2004" })).toBeLessThan(30_000);
+    expect(await call("run_playbook", { name: "exam-prep", course: "FIT3171" })).toBeLessThan(30_000);
+    for (const code of ["FIT2004", "FIT2086", "FIT3171", "MAT1830"]) {
+      expect(await call("course", { code })).toBeLessThan(30_000);
+    }
+    expect(await call("changes_since", {})).toBeLessThan(30_000);
+    expect(await call("changes_since", { cursor: "0", limit: 100 })).toBeLessThan(30_000);
+    expect(await call("search_items", { query: "exam" })).toBeLessThan(30_000);
   });
 
   it("serves a thread's question, answers and comments to the demo's Ed reader", async () => {

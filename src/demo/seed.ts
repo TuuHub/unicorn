@@ -22,9 +22,11 @@ import { zonedToUtc } from "../timetable";
 import { detectDeadlineHabits, proposeCandidate } from "../memory-candidates";
 import { ASSESSMENTS, DEMO_STAFF, GRADES, THREADS as CORE_THREADS, UNITS, type Assessment, type By, type DemoPost, type Grade, type Thread, type Unit } from "./semester";
 import { MORE_THREADS } from "./semester-forum";
+import { generatedThreads } from "./forum-generator";
 
-// Every unit's Ed forum: the threads the briefs, plans and memory refer to, and the everyday rest.
-const THREADS: Thread[] = [...CORE_THREADS, ...MORE_THREADS];
+// Every unit's Ed forum: the threads the briefs, plans and memory refer to, the everyday rest,
+// and the deterministic semester-scale generated threads.
+const THREADS: Thread[] = [...CORE_THREADS, ...MORE_THREADS, ...generatedThreads()];
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -117,6 +119,9 @@ export async function seedDemo(db: D1Database, now: Date = new Date(), options: 
   // --- items, through a series of syncs -----------------------------------------------------
   const syncs = [70, 60, 50, 42, 35, 30, 24, 16, 12, 9, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.05];
   const store = new D1ItemStore(db);
+  // Only push a thread when it first appears or its visible posts, answered state, or edited body
+  // change (the Kernel never archives items omitted from a batch), keeping 26-sync seeding fast.
+  const threadState = new Map<number, string>();
   for (const syncAgo of syncs) {
     const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit, termStart, links), ...(unit.ed === null ? [] : [edCourse(unit, unit.ed, links)])])];
     for (const a of ASSESSMENTS) {
@@ -130,8 +135,13 @@ export async function seedDemo(db: D1Database, now: Date = new Date(), options: 
     for (const g of GRADES) {
       batch.push(grade(g, g.releasedAgo >= syncAgo, ago(Math.max(g.releasedAgo, 0)).toISOString(), links));
     }
+    const syncedAt = NOW - syncAgo * DAY;
     for (const t of THREADS) {
       if (t.daysAgo < syncAgo) continue;
+      const created = NOW - t.daysAgo * DAY;
+      const sig = visibleThreadSignature(t, created, syncedAt, syncAgo);
+      if (threadState.get(t.id) === sig) continue;
+      threadState.set(t.id, sig);
       batch.push(thread(t, NOW, syncAgo, links));
     }
     await new Kernel(store, () => ago(syncAgo)).ingest(batch);
@@ -496,7 +506,7 @@ export async function cloneSchema(target: D1Database, scratch: D1Database): Prom
   }
 }
 
-const COPY_CHUNK_CHARS = 60_000;
+const COPY_CHUNK_CHARS = 95_000;
 
 /** Replaces the demo tables (and the demo marker setting) in `target` with `scratch`'s rows, atomically. */
 export async function copyDemo(scratch: D1Database, target: D1Database): Promise<void> {
@@ -640,6 +650,27 @@ function author(unit: number, by: By): { name: string; role: string | null } {
   return { name: by, role: "student" };
 }
 
+function visibleThreadSignature(t: Thread, created: number, at: number, syncAgo: number): string {
+  let count = 0;
+  let answered = false;
+  const isQuestion = (t.type ?? (t.role === "student" ? "question" : "announcement")) === "question";
+  const walk = (posts: DemoPost[] | undefined): void => {
+    if (!posts) return;
+    for (const post of posts) {
+      if (created + post.h * HOUR > at) continue;
+      count += 1;
+      if (isQuestion && !answered && post.kind === "answer" && (post.endorsed || post.by === "admin" || post.by === "tutor" || post.by === "tutor2")) {
+        answered = true;
+      }
+      walk(post.replies);
+    }
+  };
+  walk(t.posts);
+  const effectiveAnswered = isQuestion && (t.answeredAgo !== undefined ? t.answeredAgo >= syncAgo : answered);
+  const edited = Boolean(t.editedAgo && t.editedAgo.days >= syncAgo);
+  return `${count}:${effectiveAnswered ? 1 : 0}:${edited ? 1 : 0}`;
+}
+
 /** The thread's posts as they stood at `at` (ms): later posts don't exist yet. */
 function postsAt(t: Thread, created: number, at: number): { answers: StoredDemoPost[]; comments: StoredDemoPost[]; count: number; answeredAt: number | null } {
   let count = 0;
@@ -669,7 +700,7 @@ function thread(t: Thread, now: number, syncAgo: number, links: DemoLinks): Item
   const answered = isQuestion && (t.answeredAgo !== undefined ? t.answeredAgo >= syncAgo : answeredAt !== null);
   const body = t.editedAgo && t.editedAgo.days >= syncAgo ? t.editedAgo.body : t.body;
   const poster = author(t.unit, t.by ?? (t.role === "student" ? "anon" : t.role));
-  const votes = t.votes ? Math.round(t.votes * Math.min(1, 0.4 + Math.max(0, t.daysAgo - syncAgo) / Math.max(t.daysAgo, 0.01))) : 0;
+  const votes = t.votes ?? 0;
   const number = t.id - 8000;
   return {
     id: `thread:${t.id}`,

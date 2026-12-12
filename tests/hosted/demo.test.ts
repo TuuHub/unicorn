@@ -281,7 +281,7 @@ describe("per-visitor demo mode", () => {
     const otherIp = await openCopy(h.app, "198.51.100.8");
     expect(otherIp.response.status).toBe(303);
     expect(h.control.count()).toBe(13);
-  });
+  }, 15_000);
 
   it("reaps expired copies after 24 h, deleting account, sessions, grants, and SQLite files", async () => {
     const h = create();

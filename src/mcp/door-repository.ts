@@ -323,24 +323,29 @@ function titleCase(slug: string): string {
 }
 
 const DEFAULT_SUMMARY_BUCKET_LIMIT = 12;
+const HANDED_IN_SUMMARY_BUCKET_LIMIT = 3;
 const DEFAULT_FULL_BUCKET_LIMIT = 200;
 const NOISY_BUCKET_STUDENT_THRESHOLD = 5;
 const NOISY_BUCKET_SNIPPET_KEEP = 3;
 
-function resolveBucketLimits(options?: BucketListOptions): { detail: "summary" | "full"; limit: number } {
+function resolveBucketLimits(options?: BucketListOptions, defaultSummaryLimit = DEFAULT_SUMMARY_BUCKET_LIMIT): { detail: "summary" | "full"; limit: number } {
   const detail = options?.detail ?? "summary";
   const limit = Math.max(
     1,
     Math.min(
       DEFAULT_FULL_BUCKET_LIMIT,
-      Math.trunc(options?.limitPerBucket ?? (detail === "full" ? DEFAULT_FULL_BUCKET_LIMIT : DEFAULT_SUMMARY_BUCKET_LIMIT)),
+      Math.trunc(options?.limitPerBucket ?? (detail === "full" ? DEFAULT_FULL_BUCKET_LIMIT : defaultSummaryLimit)),
     ),
   );
   return { detail, limit };
 }
 
+function isCorePriorityItem(item: ItemSummary): boolean {
+  return ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade" || item.dueAt !== null;
+}
+
 function isPriorityItem(item: ItemSummary): boolean {
-  return ASSESSMENT_KINDS.has(item.kind) || item.staff || item.kind === "announcement" || item.dueAt !== null;
+  return isCorePriorityItem(item) || item.staff || item.kind === "announcement";
 }
 
 function orderBucketItems(bucketItems: ItemSummary[]): ItemSummary[] {
@@ -365,26 +370,33 @@ function applyBucketBounds(
   ordered: ItemSummary[],
   options?: BucketListOptions,
   sqlBucketTotal?: number,
+  handedIn = false,
 ): { items: ItemSummary[]; omittedCount: number } {
-  const { detail, limit } = resolveBucketLimits(options);
+  const defaultSummary = handedIn ? HANDED_IN_SUMMARY_BUCKET_LIMIT : DEFAULT_SUMMARY_BUCKET_LIMIT;
+  const { detail, limit } = resolveBucketLimits(options, defaultSummary);
   const totalInBucket = Math.max(ordered.length, sqlBucketTotal ?? 0);
 
   if (detail === "full") {
     const items = ordered.length <= limit ? ordered : ordered.slice(0, limit);
     return { items, omittedCount: Math.max(0, totalInBucket - items.length) };
   }
-  const priority: ItemSummary[] = [];
+  const corePriority: ItemSummary[] = [];
+  const staffPriority: ItemSummary[] = [];
   const other: ItemSummary[] = [];
   for (const item of ordered) {
-    if (isPriorityItem(item)) {
-      priority.push(item);
+    if (isCorePriorityItem(item)) {
+      corePriority.push(item);
+    } else if (isPriorityItem(item)) {
+      staffPriority.push(item);
     } else {
       other.push(item);
     }
   }
-  const maxOther = Math.max(0, limit - priority.length);
+  const maxStaff = Math.max(0, limit - corePriority.length);
+  const keptStaff = staffPriority.slice(0, maxStaff);
+  const maxOther = Math.max(0, limit - corePriority.length - keptStaff.length);
   const keptOtherRaw = other.slice(0, maxOther);
-  const totalOther = Math.max(other.length, totalInBucket - priority.length);
+  const totalOther = Math.max(other.length, totalInBucket - corePriority.length - staffPriority.length);
   // Small buckets (<=5 non-priority items) stay completely untouched. In noisy
   // buckets, keep full snippets on all priority items (assessments, staff,
   // announcements, dated items) plus the 3 newest student items.
@@ -393,7 +405,7 @@ function applyBucketBounds(
       ? keptOtherRaw.map((item, idx) => (idx < NOISY_BUCKET_SNIPPET_KEEP ? item : { ...item, snippet: null }))
       : keptOtherRaw;
 
-  const items = [...priority, ...keptOther];
+  const items = [...corePriority, ...keptStaff, ...keptOther];
   return { items, omittedCount: Math.max(0, totalInBucket - items.length) };
 }
 
@@ -419,13 +431,15 @@ function groupBuckets(
   const groups: BucketGroup[] = [];
   for (const [bucket, bucketItems] of byBucket) {
     const assessment = bucketItems.find((item) => ASSESSMENT_KINDS.has(item.kind)) ?? null;
+    const state = assessment?.state ?? null;
+    const handedIn = Boolean(state && HANDED_IN_STATES.has(state.toLowerCase()));
     const ordered = orderBucketItems(bucketItems);
-    const bounded = applyBucketBounds(ordered, options, bucketTotals?.get(bucket));
+    const bounded = applyBucketBounds(ordered, options, bucketTotals?.get(bucket), handedIn);
     groups.push({
       bucket,
       label: bucketLabel(bucket, assessment?.title ?? null),
       dueAt: assessment?.dueAt ?? null,
-      state: assessment?.state ?? null,
+      state,
       items: bounded.items,
       ...(bounded.omittedCount > 0 ? { omittedCount: bounded.omittedCount } : {}),
     });
@@ -891,7 +905,7 @@ export class D1DoorRepository implements DoorRepository {
           `WITH ranked AS (
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
                CASE
-                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'announcement')
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'grade', 'announcement')
                    OR i.is_staff != 0
                    OR i.due_at IS NOT NULL
                  THEN 1 ELSE 0
@@ -901,8 +915,9 @@ export class D1DoorRepository implements DoorRepository {
                  ORDER BY
                    CASE
                      WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
-                     WHEN i.kind = 'announcement' OR i.is_staff != 0 OR i.due_at IS NOT NULL THEN 1
-                     ELSE 2
+                     WHEN i.kind = 'grade' OR i.due_at IS NOT NULL THEN 1
+                     WHEN i.kind = 'announcement' OR i.is_staff != 0 THEN 2
+                     ELSE 3
                    END,
                    i.timestamp DESC
                ) AS bucket_rn,
@@ -966,7 +981,7 @@ export class D1DoorRepository implements DoorRepository {
           `WITH ranked AS (
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
                CASE
-                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'announcement')
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'grade', 'announcement')
                    OR i.is_staff != 0
                    OR i.due_at IS NOT NULL
                  THEN 1 ELSE 0
@@ -976,8 +991,9 @@ export class D1DoorRepository implements DoorRepository {
                  ORDER BY
                    CASE
                      WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
-                     WHEN i.kind = 'announcement' OR i.is_staff != 0 OR i.due_at IS NOT NULL THEN 1
-                     ELSE 2
+                     WHEN i.kind = 'grade' OR i.due_at IS NOT NULL THEN 1
+                     WHEN i.kind = 'announcement' OR i.is_staff != 0 THEN 2
+                     ELSE 3
                    END,
                    i.timestamp DESC
                ) AS bucket_rn,
