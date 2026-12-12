@@ -12,6 +12,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { invalidateQuery } from "@/lib/query-cache";
 import { darkTheme, lightTheme } from "@/styles/themes";
 import type {
   AskClient,
@@ -44,7 +45,7 @@ export interface PanelActionsValue {
   setShortcutsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   pushToast: (message: string, opts?: Omit<ToastItem, "id" | "message">) => void;
   dismissToast: (id: number) => void;
-  refreshBootstrap: () => Promise<void>;
+  refreshBootstrap: (force?: boolean) => Promise<void>;
   markDeadline: (source: string, itemId: string, mark: "done" | "ignored" | "clear") => void;
   decideSuggestion: (id: string, decision: "accept" | "reject" | "reopen") => Promise<boolean>;
   setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
@@ -258,14 +259,15 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     toastTimers.current.set(id, timer);
   }, []);
 
-  const refreshBootstrap = useCallback(async () => {
-    if (bootstrapInFlight.current) return bootstrapInFlight.current;
+  const refreshBootstrap = useCallback(async (force = false) => {
+    // A read started before a completed mutation cannot confirm its result.
+    if (!force && bootstrapInFlight.current) return bootstrapInFlight.current;
     const seq = ++bootstrapReqSeq.current;
     let run: Promise<void> | null = null;
     run = (async () => {
       try {
         const headers: Record<string, string> = { accept: "application/json" };
-        if (bootstrapEtag.current && dataRef.current) {
+        if (!force && bootstrapEtag.current && dataRef.current) {
           headers["if-none-match"] = bootstrapEtag.current;
         }
         const res = await fetch("/panel/api/bootstrap", {
@@ -274,18 +276,18 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
           headers,
         });
         if (seq !== bootstrapReqSeq.current) return;
-        lastFetchedAt.current = Date.now();
         if (res.status === 304) {
+          lastFetchedAt.current = Date.now();
           setDataState((prev) => (prev.loading || prev.error ? { ...prev, loading: false, error: null } : prev));
           return;
         }
         if (!res.ok) {
           throw new Error(res.status === 401 ? "Session expired. Please sign in again." : `Couldn't load workspace (${res.status}).`);
         }
-        const etag = res.headers.get("etag");
-        if (etag) bootstrapEtag.current = etag;
         const next = (await res.json()) as PanelBootstrap;
         if (seq !== bootstrapReqSeq.current) return;
+        bootstrapEtag.current = res.headers.get("etag");
+        lastFetchedAt.current = Date.now();
         dataRef.current = next;
         const state: PanelDataState = { data: next, loading: false, error: null };
         dataStateRef.current = state;
@@ -946,8 +948,8 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error ?? "Sync failed.");
-      bootstrapEtag.current = null;
-      await refreshBootstrap();
+      invalidateQuery();
+      await refreshBootstrap(true);
       pushToast("Synced.", { tone: "success" });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "Sync failed.", { tone: "error" });

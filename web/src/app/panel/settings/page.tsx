@@ -567,9 +567,9 @@ function SettingsContent() {
           setCardResults((cur) => ({ ...cur, [json.cardResult!.id]: { ok: json.cardResult!.ok, text: json.cardResult!.text } }));
         }
         if (json.ok) {
-          invalidateQuery("/settings/api");
+          invalidateQuery(path === "/settings/sync-now" ? undefined : "/settings/api");
           if (!opts?.silentToast && json.message) pushToast(json.message, { tone: "success" });
-          void refreshBootstrap();
+          void refreshBootstrap(true);
         } else if (json.error && !opts?.silentToast) {
           pushToast(json.error, { tone: "error" });
         }

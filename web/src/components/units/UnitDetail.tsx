@@ -11,7 +11,7 @@ import { PageFrame } from "@/components/Shell";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
-import { useCachedJson } from "@/lib/query-cache";
+import { invalidateQuery, useCachedJson } from "@/lib/query-cache";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text, tracking } from "@/styles/tokens.stylex";
@@ -236,13 +236,14 @@ function ItemLink({ item }: { item: SerializedItem }) {
 export function UnitDetail({ code }: { code: string }) {
   const { data } = usePanelData();
   const { pushToast } = usePanelActions();
+  const unitUrl = `/panel/api/unit/${encodeURIComponent(code)}`;
   const {
     data: rawDetail,
     loading,
     error,
     reload,
     setData: setDetail,
-  } = useCachedJson<UnitDetailPayload>(`/panel/api/unit/${encodeURIComponent(code)}`, { staleMs: 30_000 });
+  } = useCachedJson<UnitDetailPayload>(unitUrl, { staleMs: 30_000 });
   const detail = rawDetail?.ok ? rawDetail : null;
 
   const grades = useMemo(() => (data ? data.grades.filter((g) => g.course === code) : []), [data, code]);
@@ -310,6 +311,7 @@ export function UnitDetail({ code }: { code: string }) {
       });
       const json = (await res.json()) as { ok?: boolean };
       if (!res.ok || !json.ok) throw new Error("move_failed");
+      invalidateQuery(unitUrl);
     } catch {
       setDetail(prev);
       pushToast("Couldn't move that item.", { tone: "error" });

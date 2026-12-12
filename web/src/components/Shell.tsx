@@ -820,7 +820,6 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           match: "/panel/connect",
           label: "Connect",
           icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" />,
-          prefetch: "/panel/api/connect",
         },
       ],
     },

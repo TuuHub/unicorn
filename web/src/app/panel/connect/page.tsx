@@ -7,7 +7,6 @@ import { ClientBadge } from "@/components/ClientLogo";
 import { Dreams } from "@/components/connect/Dreams";
 import { WakeHooks } from "@/components/connect/WakeHooks";
 import { formatIn, relativeTime, shortAgo } from "@/lib/date";
-import { useCachedJson } from "@/lib/query-cache";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { usePanelData } from "@/store/PanelProvider";
@@ -111,9 +110,21 @@ function RevokeButton({ csrf, grantId, name }: { csrf: string; grantId: string; 
 
 export default function ConnectPage() {
   const { data } = usePanelData();
-  const { data: rawInfo } = useCachedJson<ConnectPayload>("/panel/api/connect");
-  const info = rawInfo?.ok ? rawInfo : null;
+  const [info, setInfo] = useState<ConnectPayload | null>(null);
   const [client, setClient] = useState<"claude" | "chatgpt" | "claude-code" | "gemini-cli" | "cursor" | "cherrystudio" | "mcp">("claude");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/panel/api/connect", { credentials: "same-origin", cache: "no-store" })
+      .then((r) => r.json())
+      .then((json: ConnectPayload) => {
+        if (!cancelled && json.ok) setInfo(json);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const doorUrl = info?.doorUrl ?? data?.meta.doorUrl ?? "";
   const token = info?.bearerToken ?? "<your-token>";

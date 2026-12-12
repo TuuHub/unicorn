@@ -166,7 +166,7 @@ function UnitsContent() {
     return data.units.filter((u) => !q || `${u.code} ${u.shortName} ${u.title ?? ""}`.toLowerCase().includes(q));
   }, [data, filter]);
 
-  if (activeCode) return <UnitDetail code={activeCode} />;
+  if (activeCode) return <UnitDetail key={activeCode} code={activeCode} />;
   if (!data) return null;
 
   const term = data.units.find((u) => u.term)?.term;

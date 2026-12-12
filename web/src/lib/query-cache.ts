@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// Lightweight stale-while-revalidate JSON cache with in-flight deduplication, AbortController
-// cancellation, and hover prefetching for secondary panel API routes.
+// Lightweight stale-while-revalidate JSON cache with in-flight deduplication,
+// invalidation, and hover prefetching for secondary panel API routes.
 
 interface CacheEntry<T> {
   data: T;
   fetchedAt: number;
 }
 
+const subscribers = new Set<(prefix?: string) => void>();
 const CACHE = new Map<string, CacheEntry<unknown>>();
 const IN_FLIGHT = new Map<string, { promise: Promise<unknown>; gen: number }>();
 const KEY_GEN = new Map<string, number>();
@@ -41,6 +42,9 @@ export function invalidateQuery(urlOrPrefix?: string) {
     globalGen = nextGen;
     CACHE.clear();
     IN_FLIGHT.clear();
+    KEY_GEN.clear();
+    PREFIX_GEN.clear();
+    for (const notify of subscribers) notify();
     return;
   }
   PREFIX_GEN.set(urlOrPrefix, nextGen);
@@ -57,6 +61,7 @@ export function invalidateQuery(urlOrPrefix?: string) {
       IN_FLIGHT.delete(key);
     }
   }
+  for (const notify of subscribers) notify(urlOrPrefix);
 }
 
 export function getCachedQuery<T>(url: string): T | null {
@@ -116,27 +121,26 @@ export function useCachedJson<T>(
   const [data, setData] = useState<T | null>(() => (url ? getCachedQuery<T>(url) : null));
   const [loading, setLoading] = useState<boolean>(() => Boolean(url && !getCachedQuery<T>(url)));
   const [error, setError] = useState<string | null>(null);
-  const urlRef = useRef(url);
-  urlRef.current = url;
+  const requestSeq = useRef(0);
 
   const reload = useCallback(
     async (force = true) => {
-      const target = urlRef.current;
-      if (!target) return;
+      if (!url) return;
+      const seq = ++requestSeq.current;
       setError(null);
-      if (!getCachedQuery<T>(target)) setLoading(true);
+      if (!getCachedQuery<T>(url)) setLoading(true);
       try {
-        const next = await fetchCachedJson<T>(target, { force, staleMs });
-        if (urlRef.current === target) setData(next);
+        const next = await fetchCachedJson<T>(url, { force, staleMs });
+        if (requestSeq.current === seq) setData(next);
       } catch (err) {
-        if (urlRef.current === target) {
+        if (requestSeq.current === seq) {
           setError(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't load data. Check your connection and try again.");
         }
       } finally {
-        if (urlRef.current === target) setLoading(false);
+        if (requestSeq.current === seq) setLoading(false);
       }
     },
-    [staleMs],
+    [url, staleMs],
   );
 
   useEffect(() => {
@@ -152,24 +156,17 @@ export function useCachedJson<T>(
     setError(null);
     setLoading(!cached);
 
-    let cancelled = false;
-    fetchCachedJson<T>(url, { staleMs })
-      .then((next) => {
-        if (!cancelled) {
-          setData(next);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error && err.message !== "Failed to fetch" ? err.message : "Couldn't load data. Check your connection and try again.");
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
+    // Revalidate mounted consumers too. Superseded reads must not overwrite local state.
+    const onInvalidate = (prefix?: string) => {
+      if (!prefix || url.startsWith(prefix)) void reload(false);
     };
-  }, [url, staleMs]);
+    subscribers.add(onInvalidate);
+    void reload(false);
+    return () => {
+      subscribers.delete(onInvalidate);
+      requestSeq.current++;
+    };
+  }, [url, reload]);
 
   return { data, loading, error, reload, setData };
 }
