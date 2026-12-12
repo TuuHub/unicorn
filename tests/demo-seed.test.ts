@@ -148,16 +148,20 @@ describe("demo semester content", () => {
     }
 
     // Every generated thread and post author belongs strictly to the name pool, staff slots, or "anon",
-    // and every reply occurs chronologically at or after its parent and no later than now.
+    // no unresolved persona slot tokens leak into text, and every reply occurs chronologically at or
+    // after its parent and no later than now.
     const staffSlotSet = new Set<string>(STAFF_SLOTS);
+    const leakedSlotRe = /@?student[2-9]\b/i;
     const isAllowedGeneratedAuthor = (by: string | undefined): boolean =>
       by !== undefined && (by === "anon" || staffSlotSet.has(by) || STUDENT_NAME_SET.has(by));
     for (const t of generated) {
       expect(isAllowedGeneratedAuthor(t.by), `Unexpected thread author: ${String(t.by)}`).toBe(true);
+      expect(leakedSlotRe.test(t.body), `Unresolved slot token in thread ${t.id}`).toBe(false);
       const maxHours = t.daysAgo * 24;
       const checkPosts = (posts: typeof t.posts, minH: number): void => {
         for (const post of posts ?? []) {
           expect(isAllowedGeneratedAuthor(post.by), `Unexpected post author: ${String(post.by)}`).toBe(true);
+          expect(leakedSlotRe.test(post.text), `Unresolved slot token in post of thread ${t.id}`).toBe(false);
           expect(post.h).toBeGreaterThanOrEqual(minH);
           expect(post.h).toBeLessThanOrEqual(maxHours);
           checkPosts(post.replies, post.h);
@@ -208,9 +212,8 @@ describe("demo semester content", () => {
 
     expect(await call("run_playbook", { name: "catch-up" })).toBeLessThan(30_000);
     expect(await call("run_playbook", { name: "forum-brief" })).toBeLessThan(30_000);
-    expect(await call("run_playbook", { name: "exam-prep", course: "FIT2004" })).toBeLessThan(30_000);
-    expect(await call("run_playbook", { name: "exam-prep", course: "FIT3171" })).toBeLessThan(30_000);
     for (const code of ["FIT2004", "FIT2086", "FIT3171", "MAT1830"]) {
+      expect(await call("run_playbook", { name: "exam-prep", course: code })).toBeLessThan(30_000);
       expect(await call("course", { code })).toBeLessThan(30_000);
     }
     expect(await call("changes_since", {})).toBeLessThan(30_000);

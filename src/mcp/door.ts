@@ -2586,6 +2586,7 @@ async function proposeToInbox(
 
 const PLAYBOOK_EVENTS_MAX_BYTES = 18_000;
 const EXAM_ITEMS_MAX_BYTES = 4_200;
+const EXAM_PREP_OPEN_BUCKET_LIMIT = 4;
 
 /**
  * Pages an ascending change-event slice to stay inside a byte budget so large forums never
@@ -2777,12 +2778,23 @@ async function playbookData(
         : {
             ...rawCourse,
             buckets: rawCourse.buckets.map((group) => {
-              if (!isSubmittedOrCompletedState(group.state) || group.items.length <= 2) return group;
-              const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
-              const finalItems = kept.length > 0 ? kept : group.items.slice(0, 1);
-              const dropped = group.items.length - finalItems.length;
-              if (dropped <= 0) return group;
-              return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
+              if (isSubmittedOrCompletedState(group.state) && group.items.length > 2) {
+                const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
+                const finalItems = kept.length > 0 ? kept : group.items.slice(0, 1);
+                const dropped = group.items.length - finalItems.length;
+                if (dropped <= 0) return group;
+                return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
+              }
+              if (!group.bucket.endsWith("/general") && group.items.length > EXAM_PREP_OPEN_BUCKET_LIMIT) {
+                const core = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
+                const rest = group.items.filter((item) => !ASSESSMENT_KINDS.has(item.kind) && item.kind !== "grade");
+                const extraSlots = Math.max(0, EXAM_PREP_OPEN_BUCKET_LIMIT - core.length);
+                const finalItems = [...core, ...rest.slice(0, extraSlots)];
+                const dropped = group.items.length - finalItems.length;
+                if (dropped <= 0) return group;
+                return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
+              }
+              return group;
             }),
           };
       const courseSnippetByRef = new Map<string, boolean>();
