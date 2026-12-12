@@ -14,7 +14,6 @@ import {
   EyeOff,
   GripVertical,
   Plus,
-  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
@@ -45,6 +44,10 @@ import { widget as w } from "@/styles/widget";
 import type { BoardSlot, SerializedItem, WidgetId, WidgetSize, WidgetState } from "@/types";
 
 const TABLET = "@media (max-width: 1060px)";
+// Due soon list heights: six 38px rows or five 48px stacked ones, with the list padding.
+const DUE_LIST_H = 238;
+const DUE_LIST_STACKED_H = 250;
+const DUE_WEEK_H = 260;
 const MOBILE = "@media (max-width: 680px)";
 
 const s = stylex.create({
@@ -289,8 +292,20 @@ const s = stylex.create({
     columnGap: 16,
   },
   // Full width: the next seven days side by side, each with what is due on it.
+  // Due soon keeps one height whatever day is picked, so the widgets beside it never jump: the
+  // list holds six rows (five stacked ones when compact) and scrolls past that.
+  dueScroll: {
+    height: DUE_LIST_H,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    scrollbarWidth: "thin",
+  },
+  dueScrollStacked: {
+    height: DUE_LIST_STACKED_H,
+  },
   weekBoard: {
     display: "grid",
+    height: DUE_WEEK_H,
     gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
     gap: 0,
     marginLeft: -14,
@@ -300,11 +315,13 @@ const s = stylex.create({
     flex: 1,
   },
   weekCol: {
+    overflowY: "auto",
+    scrollbarWidth: "none",
     display: "flex",
     flexDirection: "column",
     gap: 4,
     minWidth: 0,
-    minHeight: 180,
+    minHeight: 0,
     paddingTop: 12,
     paddingBottom: 12,
     paddingLeft: 8,
@@ -573,6 +590,12 @@ const s = stylex.create({
     boxShadow: colors.shadowCard,
     color: colors.fg,
   },
+  // Customize is a rare act, so it waits under the board instead of competing in the header.
+  boardFoot: {
+    display: "flex",
+    justifyContent: "center",
+    marginTop: 16,
+  },
   editHint: {
     display: "flex",
     alignItems: "center",
@@ -634,7 +657,7 @@ const s = stylex.create({
     fontWeight: 500,
     cursor: "grabbing",
   },
-  // The header's summary: the day (and the semester week), then what needs attention as chips.
+  // The header's summary: the day (and the semester week), then a chip if something is overdue.
   summary: {
     display: "flex",
     alignItems: "center",
@@ -658,11 +681,6 @@ const s = stylex.create({
     width: 1,
     height: 14,
     backgroundColor: colors.border,
-  },
-  chips: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 6,
   },
   chip: {
     display: "inline-flex",
@@ -688,12 +706,6 @@ const s = stylex.create({
     backgroundColor: { default: colors.dangerSoft, ":hover": colors.dangerSoft },
     color: colors.dangerText,
   },
-  chipQuiet: {
-    backgroundColor: "transparent",
-    paddingLeft: 0,
-    color: colors.muted,
-    fontWeight: 400,
-  },
   chipDot: {
     width: 6,
     height: 6,
@@ -702,12 +714,6 @@ const s = stylex.create({
   },
   chipArrow: {
     opacity: 0.55,
-  },
-  spin: {
-    animationName: "spin",
-    animationDuration: "800ms",
-    animationTimingFunction: "linear",
-    animationIterationCount: "infinite",
   },
 });
 
@@ -815,7 +821,7 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 }
 
 export default function OverviewPage() {
-  const { data, syncing, syncNow, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
+  const { data, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
@@ -863,7 +869,7 @@ export default function OverviewPage() {
   });
 
   // The page's one-line answer to "anything I should worry about?": the day and the semester
-  // week, then a chip for what is overdue and one for what is coming, each a way to the list.
+  // week, and a chip only when something is overdue. What is coming is the Due soon widget's job.
   const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
   const termNow = (() => {
     const dates = termDates(widgets.term);
@@ -880,24 +886,16 @@ export default function OverviewPage() {
         {today}
         {termNow ? <span {...stylex.props(s.summaryWeek)}> · {termNow}</span> : null}
       </span>
-      <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
-      <span {...stylex.props(s.chips)}>
-        {overdue.length > 0 ? (
+      {overdue.length > 0 ? (
+        <>
+          <span aria-hidden="true" {...stylex.props(s.summaryRule)} />
           <Link href="/panel/due/" {...stylex.props(s.chip, s.chipDanger)}>
             <span aria-hidden="true" {...stylex.props(s.chipDot)} />
             {overdue.length} overdue
             <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
           </Link>
-        ) : null}
-        {ahead.length > 0 ? (
-          <Link href="/panel/due/" {...stylex.props(s.chip)}>
-            {ahead.length} due in 14 days
-            <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" {...stylex.props(s.chipArrow)} />
-          </Link>
-        ) : overdue.length === 0 ? (
-          <span {...stylex.props(s.chip, s.chipQuiet)}>Nothing due in the next 14 days</span>
-        ) : null}
-      </span>
+        </>
+      ) : null}
     </div>
   );
 
@@ -1333,15 +1331,17 @@ export default function OverviewPage() {
               </div>
               ) : null}
 
-              {visibleItems.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>
-                  {selectedDay ? "Nothing due on this day." : "Nothing due in the next 14 days."}
-                </div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {visibleItems.map((item) => dueRow(item, fit === "xs"))}
-                </ul>
-              )}
+              <div data-due-scroll {...stylex.props(s.dueScroll, fit === "xs" && s.dueScrollStacked)}>
+                {visibleItems.length === 0 ? (
+                  <div {...stylex.props(ui.empty)}>
+                    {selectedDay ? "Nothing due on this day." : "Nothing due in the next 14 days."}
+                  </div>
+                ) : (
+                  <ul {...stylex.props(s.listPad)}>
+                    {visibleItems.map((item) => dueRow(item, fit === "xs"))}
+                  </ul>
+                )}
+              </div>
             </div>
             )}
           </>
@@ -1526,14 +1526,6 @@ export default function OverviewPage() {
         editing ? null : (
           <>
             {topAsk ? <AskChip line={topAsk.label} prompt={topAsk.prompt} /> : null}
-            <button type="button" onClick={syncNow} disabled={syncing} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-              <RefreshCw size={13} strokeWidth={1.7} {...stylex.props(syncing && s.spin)} />
-              <span>{syncing ? "Syncing…" : "Sync now"}</span>
-            </button>
-            <button type="button" data-board-edit onClick={startEdit} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-              <SlidersHorizontal size={13} strokeWidth={1.7} />
-              <span>Customize</span>
-            </button>
           </>
         )
       }
@@ -1647,6 +1639,15 @@ export default function OverviewPage() {
             )
           : null}
       </>
+
+      {editing ? null : (
+        <div {...stylex.props(s.boardFoot)}>
+          <button type="button" data-board-edit onClick={startEdit} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+            <SlidersHorizontal size={13} strokeWidth={1.7} />
+            <span>Customize Overview</span>
+          </button>
+        </div>
+      )}
 
       {editing ? (
         <div {...stylex.props(ui.frame, s.tray)}>
