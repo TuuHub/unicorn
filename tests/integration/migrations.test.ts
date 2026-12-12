@@ -95,6 +95,30 @@ describe("migrations", () => {
     expect(dropped.results).toEqual([]);
   });
 
+  it("0025 turns importance 5 into a user pin and leaves every other entry unpinned", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const before0025 = files.slice(0, files.findIndex((file) => file.includes("0025_memory_pinned")));
+    for (const file of before0025) applyMigrationFile(sqlite, file);
+    sqlite.exec(`
+      INSERT INTO memory_items (id, store, content, importance, position, author, created_at, updated_at)
+      VALUES ('m_00000001', 'notes', 'Standing rule: no quizzes count in FIT2099', 5, 0, 'user', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z'),
+             ('m_00000002', 'notes', 'Studies with Alex on Tuesdays', 4, 1, 'agent', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z'),
+             ('m_00000003', 'notes', 'Likes long walks', 1, 2, 'agent', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+    `);
+    applyMigrationFile(sqlite, files.find((file) => file.includes("0025_memory_pinned"))!);
+    const db = wrapSqliteD1(sqlite);
+    const rows = await db.prepare("SELECT id, pinned FROM memory_items ORDER BY id").all<{ id: string; pinned: number }>();
+    expect(rows.results).toEqual([
+      { id: "m_00000001", pinned: 1 },
+      { id: "m_00000002", pinned: 0 },
+      { id: "m_00000003", pinned: 0 },
+    ]);
+    // New rows need no importance: the old column keeps its default.
+    sqlite.exec("INSERT INTO memory_items (id, store, content, position, author, created_at, updated_at) VALUES ('m_00000004', 'notes', 'x', 3, 'agent', '2026-12-02T00:00:00.000Z', '2026-12-02T00:00:00.000Z')");
+    expect(await db.prepare("SELECT pinned FROM memory_items WHERE id = 'm_00000004'").first<{ pinned: number }>()).toEqual({ pinned: 0 });
+  });
+
   it("0012 copies existing v1 events into v2 changes, preserving old type names and item state", async () => {
     const sqlite = await openRawSqlite();
     const files = listMigrationFiles();

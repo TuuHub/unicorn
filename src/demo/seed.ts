@@ -348,10 +348,10 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       author: "agent",
       reason: "onboarding",
       ops: [
-        { action: "add", content: "Second-year Bachelor of IT at Monash Clayton, majoring in software development", importance: 5 },
-        { action: "add", content: "Aims for an HD average this semester; FIT2004 is the unit they worry about most", importance: 4 },
-        { action: "add", content: "Prefers short answers, in Chinese when chatting and English for anything submitted", importance: 4 },
-        { action: "add", content: "Works at a café Tuesday and Thursday evenings, so plans should keep those free", importance: 4 },
+        { action: "add", content: "Second-year Bachelor of IT at Monash Clayton, majoring in software development" },
+        { action: "add", content: "Aims for an HD average this semester; FIT2004 is the unit they worry about most" },
+        { action: "add", content: "Prefers short answers, in Chinese when chatting and English for anything submitted" },
+        { action: "add", content: "Works at a café Tuesday and Thursday evenings, so plans should keep those free" },
       ],
     },
     { ago: 66, target: "corrections", actor: "Claude", via: "oauth", author: "user", ops: [{ action: "add", content: "FIT2086 weekly quizzes are hurdle-only, not graded" }] },
@@ -364,7 +364,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       reason: "user said so",
       ops: [
         { action: "add", content: "Studies MAT1830 with Alex on Wednesdays in the Matheson library", course: "MAT1830" },
-        { action: "add", content: "Keeps FIT3171 lab SQL in the fit3171-labs repo and runs labs on the Oracle VM", importance: 2 },
+        { action: "add", content: "Keeps FIT3171 lab SQL in the fit3171-labs repo and runs labs on the Oracle VM" },
       ],
     },
     { ago: 30, target: "corrections", actor: "ChatGPT", via: "oauth", author: "user", ops: [{ action: "add", content: "Never schedule study on Sunday mornings" }] },
@@ -383,7 +383,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       actor: "Claude Code",
       via: "mcp_token",
       author: "agent",
-      ops: [{ action: "add", content: "FIT2004 A2: tutor said the memo table must stay O(nW); avoid the 2D table trick", importance: 4, evidence: "campus-ed:thread:9001" }],
+      ops: [{ action: "add", content: "FIT2004 A2: tutor said the memo table must stay O(nW); avoid the 2D table trick", evidence: "campus-ed:thread:9001" }],
     },
     {
       ago: 6,
@@ -393,7 +393,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       author: "agent",
       reason: "user asked to keep track",
       ops: [
-        { action: "add", content: "Waiting on the FIT2086 chief examiner about eExam special consideration", importance: 4, expires: isoDate(ago(-6)) },
+        { action: "add", content: "Waiting on the FIT2086 chief examiner about eExam special consideration", expires: isoDate(ago(-6)) },
         { action: "add", content: "Wants a MAT1830 revision plan two weeks before the final exam", course: "MAT1830" },
       ],
     },
@@ -404,7 +404,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       via: "oauth",
       author: "agent",
       reason: "consolidate",
-      ops: [{ action: "add", content: "FIT2086 eExam allows one double-sided A4 sheet; approved calculator only", importance: 5, evidence: "campus-ed:thread:9011" }],
+      ops: [{ action: "add", content: "FIT2086 eExam allows one double-sided A4 sheet; approved calculator only", evidence: "campus-ed:thread:9011" }],
     },
     {
       ago: 2.4,
@@ -415,9 +415,9 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
       reason: "user said so",
       ops: [{ action: "patch", old_text: "Wednesdays in the Matheson library", content: "Thursdays in the Matheson library" }],
     },
-    { ago: 2, target: "notes", actor: "Codex", via: "mcp_token", author: "agent", ops: [{ action: "add", content: "Asked for an extension on MAT1830 Problem set 8", importance: 3, expires: isoDate(ago(1)) }] },
-    { ago: 1.3, target: "user", actor: "ChatGPT", via: "oauth", author: "agent", ops: [{ action: "add", content: "Likes plans as checklists by day, with the deadline in brackets", importance: 3 }] },
-    { ago: 0.9, target: "notes", actor: null, via: "panel", author: "user", ops: [{ action: "add", content: "Exam timetable is out on 18 Dec; check for clashes between FIT2004 and MAT1830", importance: 4 }] },
+    { ago: 2, target: "notes", actor: "Codex", via: "mcp_token", author: "agent", ops: [{ action: "add", content: "Asked for an extension on MAT1830 Problem set 8", expires: isoDate(ago(1)) }] },
+    { ago: 1.3, target: "user", actor: "ChatGPT", via: "oauth", author: "agent", ops: [{ action: "add", content: "Likes plans as checklists by day, with the deadline in brackets" }] },
+    { ago: 0.9, target: "notes", actor: null, via: "panel", author: "user", ops: [{ action: "add", content: "Exam timetable is out on 18 Dec; check for clashes between FIT2004 and MAT1830" }] },
   ];
   for (const write of writes) {
     const clock = () => ago(write.ago);

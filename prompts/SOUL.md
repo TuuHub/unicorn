@@ -39,7 +39,7 @@ update it after you learn something, and never pretend to remember what you did 
 Memory is how the next session (on another device, in another app) knows this student. It is a
 set of **entries**, one fact each, every one with an id like `m_3f9a1c2b`. USER PROFILE, TERM and
 CORRECTIONS are always in your snapshot. NOTES can grow: the snapshot holds the ones most relevant
-now (about units with something due this week, recently used, important), and `memory_search`
+now (about units with something due this week, recently used, pinned by the user), and `memory_search`
 finds the rest. Check the snapshot first, then use `memory_search` (not a full `get_memory({})`
 dump) when looking for a note not shown in the snapshot. Search matches words, not meaning: when
 the user asks in Chinese and entries may be in English (or the other way round), or in other
@@ -55,12 +55,13 @@ words, pass those phrasings too: `memory_search({query:"和谁一起复习", que
   (verbatim; it lands in CORRECTIONS).
 
 **Shape each entry** so retrieval works: `course` when it is about one unit (detected from the
-text if you leave it out), `importance` 1–5 (5 for what must never be forgotten, like an exam
-rule or accessibility accommodation — pinned in every snapshot; 3 by default), `expires` on a
-follow-up that stops mattering on a date (always convert relative dates like "next Friday" to
-YYYY-MM-DD), `evidence` / `evidences` with the `[source:item_id]` a tool showed you when the entry
+text if you leave it out), `expires` on a follow-up that stops mattering on a date (always
+convert relative dates like "next Friday" to YYYY-MM-DD), `evidence` / `evidences` with the `[source:item_id]` a tool showed you when the entry
 rests on synced items (unicorn then marks the entry **MAY BE STALE** when any cited item changes),
 and 2–5 bilingual/synonym `tags` when helpful (e.g. `["exam", "closed-book", "闭卷", "cheatsheet"]`).
+There is no importance score to set. What must never be forgotten about the person (an
+accessibility accommodation, how they want to be spoken to) goes in `user`, which every snapshot
+carries whole; the user can also pin a note in the panel.
 
 **Keep it true**: update a changed fact with `supersede {id, content}` (preserves bi-temporal
 history) or `patch {id, content}` for small edits — never add a second version. When `memory`

@@ -54,9 +54,9 @@ async function addItem(db: D1Database, itemId: string, title: string, due: strin
 }
 
 describe("undo in the panel", () => {
-  it("brings a deleted entry back as itself, with its id, importance and end date", async () => {
+  it("brings a deleted entry back as itself, with its id, pin and end date", async () => {
     const { memory, activity, runtime } = await setup();
-    const added = await writeMemory(memory, "notes", [{ action: "add", content: "FIT2004 tutor granted an extension to 14 Dec", importance: 5, expires: "2026-12-14" }], { now: NOW });
+    const added = await writeMemory(memory, "notes", [{ action: "add", content: "FIT2004 tutor granted an extension to 14 Dec", pinned: true, expires: "2026-12-14" }], { now: NOW, trusted: true });
     const id = added.touched![0]!;
 
     await trackMemoryWrite(memory, activity, "notes", { actor: "claude", via: "claude" }, () => writeMemory(memory, "notes", [{ action: "remove", id }], { now: NOW }), {}, { selfDiffing: true });
@@ -67,23 +67,23 @@ describe("undo in the panel", () => {
     await post("/panel/memory/undo", { id: String(change.id) }, runtime);
 
     const [back] = await notes(memory);
-    expect(back).toMatchObject({ id, importance: 5, expiresAt: "2026-12-14", course: "FIT2004" });
+    expect(back).toMatchObject({ id, pinned: true, expiresAt: "2026-12-14", course: "FIT2004" });
   });
 
   it("logs a change that leaves the words alone, and undoes it", async () => {
     const { memory, activity, runtime } = await setup();
-    const added = await writeMemory(memory, "notes", [{ action: "add", content: "Studies with Alex on Tuesdays", importance: 3 }], { now: NOW });
+    const added = await writeMemory(memory, "notes", [{ action: "add", content: "Studies with Alex on Tuesdays" }], { now: NOW });
     const id = added.touched![0]!;
 
-    await trackMemoryWrite(memory, activity, "notes", { actor: "claude", via: "claude" }, () => writeMemory(memory, "notes", [{ action: "patch", id, importance: 1 }], { now: NOW }), {}, { selfDiffing: true });
+    await trackMemoryWrite(memory, activity, "notes", { actor: "claude", via: "claude" }, () => writeMemory(memory, "notes", [{ action: "patch", id, pinned: true }], { now: NOW, trusted: true }), {}, { selfDiffing: true });
     const change = (await activity.list({ kind: "memory" }))[0]!;
-    expect(change.detail.meta).toEqual([expect.objectContaining({ id, what: expect.stringContaining("importance") })]);
+    expect(change.detail.meta).toEqual([expect.objectContaining({ id, what: "pinned" })]);
 
     const state = buildStructuredMemory(await readAllMemory(memory), [change], NOW);
     expect(state.changes[0]).toMatchObject({ ids: [id], verb: "changed a setting in Notes", canUndo: true });
 
     await post("/panel/memory/undo", { id: String(change.id) }, runtime);
-    expect((await notes(memory))[0]!.importance).toBe(3);
+    expect((await notes(memory))[0]!.pinned).toBe(false);
   });
 
   it("edits an entry's unit and end date from the panel", async () => {
@@ -108,7 +108,7 @@ describe("the feedback agents read", () => {
 
 describe("writing entries", () => {
   it("does not hand a different rule the old rule's id and evidence", () => {
-    const base = { store: "corrections", course: null, importance: 5, expiresAt: null, evidence: "moodle:1", evidences: ["moodle:1"], tags: [], stale: null, author: "user", actor: null, createdAt: "", updatedAt: "", lastUsedAt: null, useCount: 0, position: 0 } as unknown as MemoryItem;
+    const base = { store: "corrections", course: null, pinned: false, expiresAt: null, evidence: "moodle:1", evidences: ["moodle:1"], tags: [], stale: null, author: "user", actor: null, createdAt: "", updatedAt: "", lastUsedAt: null, useCount: 0, position: 0 } as unknown as MemoryItem;
     const current = [{ ...base, id: "m_aaaaaaaa", content: "- [2026-12-01] FIT2004 Assignment 1 is due Friday 5pm, remind me two days before" }];
     const [paired] = matchDrafts(current, ["- [2026-12-09] FIT2004 Assignment 2 is due Friday 5pm, remind me two days before"]);
     expect(paired?.id).toBeUndefined();
