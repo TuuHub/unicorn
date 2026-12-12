@@ -34,7 +34,8 @@
     "eval": "vitest run --config vitest.eval.config.ts evals/door.eval.ts",
     "eval:memory": "vitest run --config vitest.eval.config.ts evals/memory.eval.ts",
     "bench:memory": "node evals/memory/run-bench.mjs",
-    "eval:agent": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts"
+    "eval:agent": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts",
+    "eval:write-ab": "node evals/run-claude-write-ab.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

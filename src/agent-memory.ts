@@ -8,7 +8,7 @@
 //   corrections  verbatim standing rules, via `remember`             — the client agent
 //
 // Supports add / patch / remove / confirm / merge / supersede operations, pure in-memory O(1)-SQL
-// write-time similarity detection, exact-rendered snapshot budgeting with importance=5 pinning,
+// write-time similarity detection, exact-rendered snapshot budgeting with user pins,
 // evidence validation, and priority-ordered maintenance nudges.
 
 import type { ActivityLog } from "./activity";
@@ -30,6 +30,7 @@ import {
   type MemoryWriter,
   MemoryConflictError,
   recencyOf,
+  useOf,
   splitNote,
 } from "./memory";
 
@@ -109,8 +110,11 @@ export interface MemoryOperation {
   old_text?: string;
   /** add/patch/merge/supersede: unit code the entry is about; null clears it. */
   course?: string | null;
-  /** add/patch/merge/supersede: 1 (trivia) … 5 (never forget). */
-  importance?: number;
+  /**
+   * add/patch: pin the entry so every snapshot carries it. Only the user (panel) and unicorn
+   * itself may set it; an agent's own sense of importance is not a signal (ADR-0057 amendment).
+   */
+  pinned?: boolean;
   /** add/patch/merge/supersede: YYYY-MM-DD after which the entry no longer holds; null clears it. */
   expires?: string | null;
   /** add/patch/merge/supersede: primary "source:item_id" of the synced item the entry rests on. */
@@ -163,7 +167,7 @@ function itemsFromNote(spec: MemoryTargetSpec, note: MemoryNote | null): MemoryI
     store: spec.target,
     content,
     course: detectCourse(content),
-    importance: 3,
+    pinned: false,
     expiresAt: null,
     evidence: null,
     evidences: [],
@@ -282,8 +286,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const COURSE = /^[A-Za-z]{2,4}\d{3,4}[A-Za-z]?(?:\/[A-Za-z]{2,4}\d{3,4}[A-Za-z]?)?$/;
 const EVIDENCE = /^[a-z0-9][a-z0-9-]*:\S+$/;
 
-function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence" | "evidences" | "tags"> {
-  const meta: Pick<MemoryDraft, "course" | "importance" | "expiresAt" | "evidence" | "evidences" | "tags"> = {};
+function metadataOf(operation: MemoryOperation, trusted = false): Pick<MemoryDraft, "course" | "pinned" | "expiresAt" | "evidence" | "evidences" | "tags"> {
+  const meta: Pick<MemoryDraft, "course" | "pinned" | "expiresAt" | "evidence" | "evidences" | "tags"> = {};
   if (operation.evidences !== undefined) {
     const cleaned = (operation.evidences ?? []).map((ref) => ref.trim().replace(/^\[|\]$/g, "")).filter(Boolean);
     for (const ref of cleaned) {
@@ -307,11 +311,11 @@ function metadataOf(operation: MemoryOperation): Pick<MemoryDraft, "course" | "i
     }
     meta.course = operation.course ? operation.course.toUpperCase() : null;
   }
-  if (operation.importance !== undefined) {
-    if (!Number.isInteger(operation.importance) || operation.importance < 1 || operation.importance > 5) {
-      throw new MemoryOperationError("invalid", "importance must be a whole number from 1 to 5.");
+  if (operation.pinned !== undefined) {
+    if (!trusted) {
+      throw new MemoryOperationError("invalid", "Only the user can pin an entry, from the panel. Put what must always be known in USER instead.");
     }
-    meta.importance = operation.importance;
+    meta.pinned = Boolean(operation.pinned);
   }
   if (operation.expires !== undefined) {
     if (operation.expires !== null && operation.expires !== "" && !DATE.test(operation.expires)) {
@@ -363,7 +367,7 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
       if (duplicate) {
         throw new MemoryOperationError("duplicate", `That entry is already in memory${duplicate.id ? ` as ${duplicate.id}` : ""} — no duplicate added. Patch it by id if it needs to change.`);
       }
-      next.push({ content: entry, ...metadataOf(operation) });
+      next.push({ content: entry, ...metadataOf(operation, options.trusted) });
       continue;
     }
 
@@ -390,11 +394,11 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
       if (spec.target === "corrections" && !/^- \[\d{4}-\d{2}-\d{2}\]/.test(content)) {
         content = `- [${today}] ${content.replace(/^-\s*/, "")}`;
       }
-      const meta = metadataOf(operation);
+      const meta = metadataOf(operation, options.trusted);
       const inherited: MemoryDraft = {
         content,
         course: meta.course !== undefined ? meta.course : entry.course,
-        importance: meta.importance !== undefined ? meta.importance : entry.importance,
+        pinned: meta.pinned !== undefined ? meta.pinned : entry.pinned,
         expiresAt: meta.expiresAt !== undefined ? meta.expiresAt : entry.expiresAt,
         evidence: meta.evidence !== undefined ? meta.evidence : entry.evidence,
         evidences: meta.evidences !== undefined ? meta.evidences : entry.evidences,
@@ -419,7 +423,7 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
         }
         droppedEntries.push(next[dropIdx]!);
       }
-      const meta = metadataOf(operation);
+      const meta = metadataOf(operation, options.trusted);
       let content = entry.content;
       if (operation.content !== undefined) {
         screenEntry(operation.content);
@@ -437,15 +441,13 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
         meta.tags !== undefined
           ? (meta.tags ?? [])
           : [...new Set([entry, ...droppedEntries].flatMap((d) => d.tags ?? []))].slice(0, 12);
-      const mergedImportance =
-        meta.importance !== undefined
-          ? meta.importance
-          : Math.max(entry.importance ?? 3, ...droppedEntries.map((d) => d.importance ?? 3));
+      // A merge keeps a pin any of its parts carried: the user asked for that fact to stay in view.
+      const mergedPinned = meta.pinned !== undefined ? meta.pinned : [entry, ...droppedEntries].some((d) => d.pinned === true);
       const updated: MemoryDraft = {
         ...entry,
         ...meta,
         content,
-        importance: mergedImportance,
+        pinned: mergedPinned,
         evidence: mergedEvidences[0] ?? null,
         evidences: mergedEvidences,
         tags: mergedTags,
@@ -461,7 +463,7 @@ export function applyDraftOperations(spec: MemoryTargetSpec, drafts: MemoryDraft
 
     // patch by id: content replaces the whole entry (or is omitted to change only metadata).
     // patch by old_text: content replaces that span inside the entry.
-    const meta = metadataOf(operation);
+    const meta = metadataOf(operation, options.trusted);
     let content = entry.content;
     if (operation.id) {
       if (operation.content !== undefined) {
@@ -532,7 +534,7 @@ export interface MemoryWriteResult {
   touchedItems?: MemoryItem[];
   /** Ids the batch deleted or superseded, so an undo can restore those very entries. */
   removedIds?: string[];
-  /** Edits that left the text alone (importance, unit, expiry, source, tags, a confirm). */
+  /** Edits that left the text alone (pin, unit, expiry, source, tags, a confirm). */
   metaChanges?: MetaChange[];
   /** Older entries that look like they say the same thing as a new one. */
   similar?: SimilarEntry[];
@@ -542,16 +544,14 @@ export interface MetaChange {
   id: string;
   /** The entry's text. Not named `content`: the activity log shortens fields with that name. */
   entry: string;
-  /** What changed, in the user's words: "importance Normal → Never forget". */
+  /** What changed, in the user's words: "pinned", "unit FIT2004 → none". */
   what: string;
 }
-
-const IMPORTANCE_WORDS: Record<number, string> = { 1: "Trivia", 2: "Low", 3: "Normal", 4: "High", 5: "Never forget" };
 
 /** One line saying what an edit changed besides the text, or null when it changed nothing else. */
 export function describeMetaChange(before: Partial<MemoryItem>, after: Partial<MemoryItem>, confirmed = false): string | null {
   const parts: string[] = [];
-  if (before.importance !== after.importance) parts.push(`importance ${IMPORTANCE_WORDS[before.importance ?? 3] ?? before.importance} → ${IMPORTANCE_WORDS[after.importance ?? 3] ?? after.importance}`);
+  if ((before.pinned ?? false) !== (after.pinned ?? false)) parts.push(after.pinned ? "pinned" : "unpinned");
   if ((before.course ?? null) !== (after.course ?? null)) parts.push(`unit ${before.course ?? "none"} → ${after.course ?? "none"}`);
   if ((before.expiresAt ?? null) !== (after.expiresAt ?? null)) parts.push(after.expiresAt ? `holds until ${after.expiresAt.slice(0, 10)}` : "no end date any more");
   const sources = (item: Partial<MemoryItem>) => (item.evidences?.length ? item.evidences : item.evidence ? [item.evidence] : []).join(", ");
@@ -568,7 +568,7 @@ export interface SimilarEntry {
 }
 
 // Pure content-similarity threshold (IDF-weighted cosine over lexical tokens, unit codes stripped).
-// Computed in memory from the already-loaded store items (0 extra SQL queries, immune to recency/importance eviction).
+// Computed in memory from the already-loaded store items (0 extra SQL queries, immune to recency/use eviction).
 const SIMILAR_THRESHOLD = 0.42;
 
 function findSimilarInMemory(allItems: MemoryItem[], added: MemoryItem[]): SimilarEntry[] {
@@ -637,7 +637,7 @@ export async function writeMemory(
     const refsToCheck: string[] = [];
     let courseHint: string | null = null;
     for (const op of operations) {
-      const meta = metadataOf(op);
+      const meta = metadataOf(op, trusted);
       if (meta.evidences?.length) refsToCheck.push(...meta.evidences);
       else if (meta.evidence) refsToCheck.push(meta.evidence);
       courseHint ??= meta.course ?? (op.content ? detectCourse(op.content) : null);
@@ -658,7 +658,7 @@ export async function writeMemory(
         id: item.id,
         content: item.content,
         course: item.course,
-        importance: item.importance,
+        pinned: item.pinned,
         expiresAt: item.expiresAt,
         evidence: item.evidence,
         evidences: item.evidences,
@@ -674,7 +674,7 @@ export async function writeMemory(
           throw new MemoryOperationError("not_found", `No ${target} entry has id ${operation.id ?? "(none)"} to restore.`);
         }
         if (!gone.deletedAt || next.some((draft) => draft.id === gone.id)) continue;
-        next.push({ id: gone.id, content: gone.content, course: gone.course, importance: gone.importance, expiresAt: gone.expiresAt, evidence: gone.evidence, evidences: gone.evidences ?? [], tags: gone.tags ?? [] });
+        next.push({ id: gone.id, content: gone.content, course: gone.course, pinned: gone.pinned, expiresAt: gone.expiresAt, evidence: gone.evidence, evidences: gone.evidences ?? [], tags: gone.tags ?? [] });
       }
       checkLimits(spec, next);
       try {
@@ -752,10 +752,11 @@ function isFocused(item: MemoryItem, focus: Set<string>): boolean {
  * Picks the notes a session starts with. Agents seldom search for notes they were told exist
  * but cannot see (read-path A/B: 73% answered with a 2,200-char snapshot, 98% with every note),
  * so the snapshot carries every live note while they fit in `budgetTokens`. Past that:
- *   1. `importance === 5` ("never forget") entries are pinned first so trivia never evicts them.
+ *   1. Entries the user pinned come first so nothing evicts them.
  *   2. Follow-ups whose date is still ahead come next: they matter until that day and not after.
- *   3. The rest rank by focus (unit due soon) + importance. Only dated entries (follow-ups, "2026-11-06: ...")
- *      decay with age; a standing preference or a person does not get less true for being old.
+ *   3. The rest rank by focus (unit due soon) + use (how often agents used them).
+ *      Agents do not rate importance: their 1-5 scores drifted up and did not agree across
+ *      sessions. Only dated entries (follow-ups, "2026-11-06: ...") decay with age; a standing preference or a person does not get less true for being old.
  * Cost is each entry's rendered line, so the block stays inside the budget.
  */
 export function rankNotes(items: MemoryItem[], now: Date, budgetTokens: number, options: SnapshotOptions = {}): RankedNotes {
@@ -768,12 +769,12 @@ export function rankNotes(items: MemoryItem[], now: Date, budgetTokens: number, 
       return {
         item,
         score:
-          (item.importance === 5 ? 10 : 0) +
+          (item.pinned ? 10 : 0) +
           (item.expiresAt !== null ? 3 : 0) +
           (item.stale ? 1.5 : 0) +
           (isFocused(item, focus) ? 1.0 : 0) +
           0.5 * (dated ? recencyOf(item, now) : 1) +
-          0.8 * (item.importance / 5),
+          0.8 * useOf(item),
       };
     })
     .sort((left, right) => right.score - left.score || left.item.position - right.item.position);
@@ -799,11 +800,10 @@ export function renderEntry(item: MemoryItem, options: { meta?: boolean } = {}):
   const meta: string[] = [];
   if (options.meta !== false) {
     if (item.course) meta.push(item.course);
-    if (item.importance !== 3) meta.push(`importance ${item.importance}`);
+    if (item.pinned) meta.push("pinned");
     if (item.expiresAt) meta.push(`until ${item.expiresAt.slice(0, 10)}`);
     const evidences = item.evidences && item.evidences.length > 0 ? item.evidences : item.evidence ? [item.evidence] : [];
     if (evidences.length > 0) meta.push(`from ${evidences.map((ref) => `[${ref}]`).join(", ")}`);
-    if (item.tags && item.tags.length > 0) meta.push(`tags: ${item.tags.join(", ")}`);
   }
   const text = item.content.replace(/^-\s*/, "").replace(/\n/g, "\n  ");
   const stale = item.stale
@@ -918,7 +918,7 @@ export async function trackMemoryWrite<T>(
     ? writeResult.view.entries
     : splitEntries((await store.get(spec.domain)).content, spec.split);
   const { added, removed } = diffEntries(before, after);
-  // An edit that leaves the text alone (importance, expiry, source, a confirm) still changes what
+  // An edit that leaves the text alone (pin, expiry, source, a confirm) still changes what
   // agents see, so it is logged and undoable like any other (ADR-0049).
   const meta = Array.isArray(writeResult?.metaChanges) ? writeResult.metaChanges : [];
   if (added.length || removed.length || meta.length) {

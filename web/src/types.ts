@@ -230,7 +230,7 @@ export interface MemoryItemView {
   date: string | null;
   old: boolean;
   course: string | null;
-  importance: number;
+  pinned: boolean;
   expiresAt: string | null;
   useCount: number;
   author: string;
@@ -268,7 +268,7 @@ export interface MemoryChangeView {
   removed: string[];
   /** Ids of the entries this change touched. */
   ids?: string[];
-  /** Changes that left the words alone, such as importance or an end date. */
+  /** Changes that left the words alone, such as a pin or an end date. */
   meta?: Array<{ id: string; entry: string; what: string }>;
   reason: string | null;
   canUndo: boolean;

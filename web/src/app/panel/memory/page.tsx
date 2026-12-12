@@ -3,8 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { AlertTriangle, Check, ChevronDown, History, Pencil, Search, X } from "lucide-react";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
+import { AlertTriangle, ChevronDown, History, Pencil, Pin, PinOff, Search, X } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/ClientLogo";
 import { PageFrame } from "@/components/Shell";
@@ -410,23 +409,21 @@ const s = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
   },
-  importanceBtn: {
+  pinBtn: {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
     height: 26,
     paddingLeft: 8,
-    paddingRight: 6,
+    paddingRight: 8,
     borderWidth: 0,
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
-    color: colors.fg,
+    color: colors.muted,
     fontSize: text.small,
     cursor: "pointer",
   },
-  importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
-  importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
-  importanceHint: { fontSize: text.caption, color: colors.muted },
+  pinOn: { color: colors.fg, backgroundColor: colors.control },
   linked: {
     backgroundColor: colors.surface2,
   },
@@ -536,45 +533,15 @@ const s = stylex.create({
   },
 });
 
-const IMPORTANCE_LABELS: Record<number, string> = {
-  1: "Trivia",
-  2: "Low",
-  3: "Normal",
-  4: "High",
-  5: "Never forget",
-};
+const PIN_HINT = "Pinned notes are always in your agent's context, whatever else it has to leave out.";
 
-const IMPORTANCE_HINTS: Record<number, string> = {
-  1: "First to go when memory is tidied",
-  2: "Mostly found by search",
-  3: "At session start when there is room",
-  4: "Usually at session start",
-  5: "First in line at session start",
-};
-// You and Rules are short and always sent whole, so importance only orders them.
-const ALWAYS_HINT = "Always in your agent's context. Importance only decides the order.";
-
-/** How hard your agent holds on to an entry, said in words with what each level does. */
-function ImportancePicker({ value, onChange, always = false }: { value: number; onChange: (v: number) => void; always?: boolean }) {
+/** The one ranking signal the student sets: keep this note in every session. */
+function PinToggle({ pinned, onChange }: { pinned: boolean; onChange: (v: boolean) => void }) {
   return (
-    <Menu>
-      <MenuTrigger {...stylex.props(s.importanceBtn)} aria-label={`Importance: ${IMPORTANCE_LABELS[value]}`} title={always ? ALWAYS_HINT : undefined}>
-        <span {...stylex.props(ui.muted)}>Importance</span>
-        <span>{IMPORTANCE_LABELS[value]}</span>
-        <ChevronDown size={13} {...stylex.props(ui.muted)} />
-      </MenuTrigger>
-      <MenuPopup align="start" side="top">
-        {[5, 4, 3, 2, 1].map((v) => (
-          <MenuItem key={v} onClick={() => onChange(v)}>
-            <span {...stylex.props(s.importanceCheck)}>{v === value ? <Check size={13} /> : null}</span>
-            <span {...stylex.props(s.importanceOpt)}>
-              <span>{IMPORTANCE_LABELS[v]}</span>
-              {always ? null : <span {...stylex.props(s.importanceHint)}>{IMPORTANCE_HINTS[v]}</span>}
-            </span>
-          </MenuItem>
-        ))}
-      </MenuPopup>
-    </Menu>
+    <button type="button" aria-pressed={pinned} title={PIN_HINT} onClick={() => onChange(!pinned)} {...stylex.props(s.pinBtn, pinned && s.pinOn)}>
+      {pinned ? <Pin size={13} /> : <PinOff size={13} />}
+      {pinned ? "Pinned" : "Pin"}
+    </button>
   );
 }
 
@@ -997,7 +964,7 @@ function MemoryEntryRow({
   const { mutateMemory } = usePanelActions();
   const link = React.useContext(LinkContext);
   const [draft, setDraft] = useState(item.text);
-  const [importance, setImportance] = useState(item.importance);
+  const [pinned, setPinned] = useState(item.pinned);
   const [unit, setUnit] = useState(item.course ?? "");
   const [ends, setEnds] = useState(item.expiresAt ?? "");
   const [busy, setBusy] = useState(false);
@@ -1007,12 +974,12 @@ function MemoryEntryRow({
 
   useEffect(() => {
     setDraft(item.text);
-    setImportance(item.importance);
+    setPinned(item.pinned);
     setUnit(item.course ?? "");
     setEnds(item.expiresAt ?? "");
     setArmed(false);
     setPast(null);
-  }, [item.text, item.importance, item.course, item.expiresAt, isEditing]);
+  }, [item.text, item.pinned, item.course, item.expiresAt, isEditing]);
 
   const unitChanged = unit.trim().toUpperCase() !== (item.course ?? "").toUpperCase();
   const endsChanged = ends !== (item.expiresAt ?? "");
@@ -1032,7 +999,7 @@ function MemoryEntryRow({
       id: item.id,
       old: item.content,
       content: draft.trim(),
-      importance: String(importance),
+      ...(op === "edit" && pinned !== item.pinned ? { pinned: pinned ? "1" : "0" } : {}),
       // Only what the student changed is sent, so an untouched field is never rewritten.
       ...(op === "edit" && unitChanged ? { course: unit.trim().toUpperCase() } : {}),
       ...(op === "edit" && endsChanged ? { expires: ends } : {}),
@@ -1067,7 +1034,7 @@ function MemoryEntryRow({
             {...stylex.props(s.editText)}
           />
           <div {...stylex.props(s.editBar)}>
-            <ImportancePicker value={importance} onChange={setImportance} always={target !== "notes"} />
+            {target === "notes" ? <PinToggle pinned={pinned} onChange={setPinned} /> : null}
             {target === "notes" ? (
               <label {...stylex.props(s.field)}>
                 <span {...stylex.props(ui.muted)}>Unit</span>
@@ -1102,7 +1069,7 @@ function MemoryEntryRow({
             </button>
             <button
               type="button"
-              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && importance === item.importance && !unitChanged && !endsChanged)}
+              disabled={busy || !draft.trim() || (draft.trim() === item.text.trim() && pinned === item.pinned && !unitChanged && !endsChanged)}
               onClick={() => void submitOp("edit")}
               title="Save (⌘ Enter)"
               {...stylex.props(ui.btn, ui.btnSm)}
@@ -1139,10 +1106,10 @@ function MemoryEntryRow({
       </Link>,
     );
   }
-  if (item.importance !== 3) {
+  if (item.pinned) {
     parts.push(
-      <span key="i" title={IMPORTANCE_HINTS[item.importance]} {...stylex.props(item.importance >= 4 && s.metaStrong)}>
-        {IMPORTANCE_LABELS[item.importance]}
+      <span key="p" title={PIN_HINT} {...stylex.props(s.metaStrong)}>
+        Pinned
       </span>,
     );
   }

@@ -2,7 +2,7 @@
 // an improved zero-LLM reference retriever/ranker (v3.5) for controlled A/B/C comparison
 // against Memory v2 and PR #14 Memory v3.
 
-import { estimateTokens, isExpired, recencyOf, type MemoryItem, type MemorySearchOptions, type MemoryStoreName, type ScoredMemory } from "../../src/memory";
+import { estimateTokens, isExpired, recencyOf, useOf, type MemoryItem, type MemorySearchOptions, type MemoryStoreName, type ScoredMemory } from "../../src/memory";
 import { renderEntry, type RankedNotes, type SnapshotOptions } from "../../src/agent-memory";
 
 // --- Standard IR Metrics ---------------------------------------------------------------------
@@ -219,14 +219,14 @@ export function searchV35(items: MemoryItem[], query: string, now: Date, options
     // Course boosts already-matched items (or selects when query is empty)
     const relevance = qTokens.length === 0 ? (courseMatch ? 1 : 0.5) : Math.min(1, lexical + (courseMatch ? 0.15 : 0));
     const recency = recencyOf(item, now);
-    const importance = item.importance / 5;
-    // Relevance-dominant weighting (0.72 / 0.14 / 0.14) — prevents recency+importance from drowning exact matches
-    const score = 0.72 * relevance + 0.14 * recency + 0.14 * importance;
+    const use = useOf(item);
+    // Relevance-dominant weighting (0.72 / 0.14 / 0.14) — prevents recency+use from drowning exact matches
+    const score = 0.72 * relevance + 0.14 * recency + 0.14 * use;
     scored.push({
       item,
       relevance: Math.round(relevance * 1000) / 1000,
       recency: Math.round(recency * 1000) / 1000,
-      importance: Math.round(importance * 1000) / 1000,
+      use: Math.round(use * 1000) / 1000,
       score: Math.round(score * 1000) / 1000,
     });
   }
@@ -263,7 +263,7 @@ export function contentSimilarityV35(a: string, b: string, dfMap?: Map<string, n
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-/** Fixed snapshot ranker: pins importance=5, checks content for focus courses, budgets actual rendered length. */
+/** Fixed snapshot ranker: user pins first, checks content for focus courses, budgets actual rendered length. */
 export function rankNotesV35(items: MemoryItem[], now: Date, charBudget: number, options: SnapshotOptions = {}): RankedNotes & { renderedChars: number; renderedTokens: number } {
   const focus = (options.focus ?? []).map((code) => code.toUpperCase());
   const expired = items.filter((item) => isExpired(item, now));
@@ -275,8 +275,8 @@ export function rankNotesV35(items: MemoryItem[], now: Date, charBudget: number,
   const ranked = live
     .map((item) => ({
       item,
-      pinned: item.importance === 5,
-      score: (item.importance === 5 ? 10 : 0) + (isFocused(item) ? 1.0 : 0) + 0.5 * recencyOf(item, now) + 0.8 * (item.importance / 5),
+      pinned: item.pinned,
+      score: (item.pinned ? 10 : 0) + (isFocused(item) ? 1.0 : 0) + 0.5 * recencyOf(item, now) + 0.8 * useOf(item),
     }))
     .sort((a, b) => b.score - a.score || a.item.position - b.item.position);
 
