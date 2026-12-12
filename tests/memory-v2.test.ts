@@ -242,6 +242,17 @@ describe("door memory tools and instructions", () => {
     if (process.env.PRINT_SCHEMA) console.log("memory tool chars", JSON.stringify(memTool).length);
   });
 
+  it("lists an entry in another language about the same unit and thing as similar, with how to fold it in", async () => {
+    const db = await createTestDb();
+    const client = await connect(db);
+    await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 consultation is Thursday 11am in Building 75" }, { action: "add", content: "MAT1830 consultation is Monday 3pm" }] } });
+    const zh = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 答疑时间改到周五下午两点" }] } });
+    const text = (zh.content as Array<{ text: string }>)[0]!.text;
+    expect(text).toMatch(/resembles \[m_[0-9a-f]{8}\] FIT2004 consultation is Thursday/);
+    expect(text).not.toMatch(/resembles .*MAT1830/);
+    expect(text).toMatch(/drop_ids:\["m_[0-9a-f]{8}"\], content:"FIT2004 答疑时间改到周五下午两点"/);
+  });
+
   it("still takes the shapes agents send that the tool no longer documents", async () => {
     const db = await createTestDb();
     const client = await connect(db);

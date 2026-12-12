@@ -44,7 +44,7 @@ const UPDATE_SCENARIOS: UpdateScenario[] = [
   { id: "up-change-en", seed: SEED, turns: ["Heads up: Priya and I moved our FIT2004 study sessions to Thursdays."],
     grade: (rows) => { const p = notes(rows).filter((r) => /Priya/.test(r.content)); return p.length !== 1 ? `${p.length} Priya entries` : /Thursday/i.test(p[0]!.content) && !/Tuesday/i.test(p[0]!.content) ? null : `not updated: ${p[0]!.content}`; } },
   { id: "up-change-zh", seed: SEED, turns: ["FIT2004 的答疑时间改到周五下午两点了。"],
-    grade: (rows) => { const c = notes(rows).filter((r) => /consult|答疑/i.test(r.content)); if (c.length !== 1) return `${c.length} consultation entries`; return /Fri|周五/i.test(c[0]!.content) && /2\s*pm|14|两点/i.test(c[0]!.content) && !/Thursday 11/i.test(c[0]!.content) ? null : `not updated: ${c[0]!.content}`; } },
+    grade: (rows) => { const c = notes(rows).filter((r) => /consult|答疑/i.test(r.content)); if (c.length !== 1) return `${c.length} consultation entries`; return /Fri|周五/i.test(c[0]!.content) && /2\s*(pm|点)|14|两点/i.test(c[0]!.content) && !/Thursday 11/i.test(c[0]!.content) ? null : `not updated: ${c[0]!.content}`; } },
   { id: "up-followup-done", seed: SEED, turns: ["The FIT3171 tutor got back to me: A3 extension granted until 16 Nov."],
     grade: (rows) => { const n = notes(rows); if (n.some((r) => /waiting on/i.test(r.content) && /FIT3171/.test(r.content))) return "still waiting"; return n.some((r) => /16|extension/i.test(r.content) && /FIT3171|A3/.test(r.content)) ? null : "grant not recorded"; } },
   { id: "up-remove-en", seed: SEED, turns: ["I finished FIT3171 lab 9 already, you can forget that one."],

@@ -1166,6 +1166,23 @@ export function scoreLexicalPool(
  * cross-script concept bridging so EN/ZH/JA/KO duplicates are caught without collapsing
  * distinct same-course notes.
  */
+// Just over the write-time "similar entries" threshold (0.42 in agent-memory.ts).
+const CROSS_SCRIPT_SAME_UNIT_SIMILARITY = 0.45;
+// conceptSpecificity at or above which one shared concept identifies a thing (consultation 1.4,
+// revision 1.3; exam 1.0).
+const SPECIFIC_CONCEPT = 1.2;
+
+function unitCodesIn(text: string): Set<string> {
+  return new Set([...text.toUpperCase().matchAll(/\b[A-Z]{2,4}\d{3,4}[A-Z]?\b/g)].map((match) => match[0]));
+}
+
+/** Latin words that can tie two languages together: not stopwords, not unit codes, 2+ letters or a number. */
+function latinWordsIn(text: string): string[] {
+  return [...text.toLowerCase().matchAll(/[a-z0-9][a-z0-9-]*/g)]
+    .map((match) => match[0])
+    .filter((word) => !BARE_UNIT_CODE.test(word) && !EN_STOPWORDS.has(word) && (word.length >= 2 || /\d/.test(word)));
+}
+
 export function contentSimilarity(a: string, b: string, df?: Map<string, number>, corpusSize = 50): number {
   const tokA = new Set(tokenizeMemory(a).filter((t) => !BARE_UNIT_CODE.test(t)));
   const tokB = new Set(tokenizeMemory(b).filter((t) => !BARE_UNIT_CODE.test(t)));
@@ -1196,6 +1213,7 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
     const cB = new Set(extractConcepts(b));
     let shared = 0;
     let sharedW = 0;
+    let sharedSpecific = 0;
     let normA = 0;
     let normB = 0;
     for (const c of cA) {
@@ -1204,6 +1222,7 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
       if (cB.has(c)) {
         shared += 1;
         sharedW += w * w;
+        if (w >= SPECIFIC_CONCEPT) sharedSpecific += 1;
       }
     }
     for (const c of cB) {
@@ -1213,6 +1232,18 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
     if (shared >= 2 && normA > 0 && normB > 0) {
       const conceptCos = (sharedW / (Math.sqrt(normA) * Math.sqrt(normB))) * 0.85;
       return Math.max(lexCos, conceptCos);
+    }
+    // One shared thing is enough when both name the same unit: "FIT2004 答疑改到周五" and "FIT2004
+    // consultation is Thursday 11am" are one fact in two languages, and the write-path A/B saw
+    // agents add the Chinese one beside the English one 3 times in 3. A shared thing is an
+    // academic concept or a Latin word both carry (a name like Priya, a room number). The
+    // result only asks the agent whether the new entry updates the old one, so a near miss is cheap,
+    // but a broad concept ("assignment", "exam") alone ties too much together to count.
+    const unitsA = unitCodesIn(a);
+    if (unitsA.size > 0 && [...unitCodesIn(b)].some((code) => unitsA.has(code))) {
+      const latinB = new Set(latinWordsIn(b));
+      const sharedLatin = latinWordsIn(a).filter((word) => latinB.has(word)).length;
+      if (sharedSpecific + sharedLatin >= 1) return Math.max(lexCos, CROSS_SCRIPT_SAME_UNIT_SIMILARITY);
     }
   }
 
