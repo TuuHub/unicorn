@@ -214,8 +214,8 @@ describe("settings", () => {
     );
     const html = await response.text();
 
-    expect(html).toContain("<code>npm run moodle:push</code>");
-    expect(html).not.toContain("`npm run moodle:push`");
+    expect(html).toContain("<code>npm run moodle:push -- &lt;Moodle URL&gt;</code>");
+    expect(html).not.toContain("`npm run moodle:push --");
   });
 
   it("shows a compact synced/item-count line per source, and the error only when one exists", async () => {

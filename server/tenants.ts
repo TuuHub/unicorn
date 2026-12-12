@@ -14,7 +14,7 @@ import { wrapSqliteD1 } from "./sqlite-d1";
 export interface TenantConfig {
   dataDir: string;
   migrationsDir: string;
-  moodleBaseUrl: string;
+  moodleBaseUrl?: string;
   canvasBaseUrl?: string;
   googleClientId?: string;
   googleClientSecret?: string;

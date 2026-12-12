@@ -472,7 +472,11 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
     return tenants.withEnv(owner.id, async (env) => {
       const store = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
       const existing = await store.get("moodle");
-      const baseUrl = typeof body.baseUrl === "string" && /^https:\/\//.test(body.baseUrl) ? body.baseUrl : existing.status === "ok" ? existing.fields.baseUrl ?? env.MOODLE_BASE_URL : env.MOODLE_BASE_URL;
+      const savedUrl = existing.status === "ok" ? existing.fields.baseUrl : undefined;
+      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : savedUrl || env.MOODLE_BASE_URL;
+      if (!baseUrl || !URL.canParse(baseUrl) || new URL(baseUrl).protocol !== "https:") {
+        return Response.json({ error: "invalid_base_url" }, { status: 400 });
+      }
       await store.save("moodle", { ...(existing.status === "ok" ? existing.fields : {}), baseUrl, session });
       log({ event: "moodle_session_pushed", tenant: owner.id });
       return Response.json({ ok: true, baseUrl });

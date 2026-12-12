@@ -170,6 +170,14 @@ describe("credential resolution precedence", () => {
   });
 
   describe("resolveMoodleCredentials", () => {
+    it("leaves Moodle unconfigured until a site is supplied", () => {
+      expect(nonSecretPrefill("moodle", {}, none())).toEqual({ baseUrl: "" });
+      expect(resolveMoodleCredentials({ MOODLE_SESSION: "s" }, none())).toBeNull();
+      expect(resolveMoodleCredentials({ MOODLE_BASE_URL: "  " }, ok({ session: "s" }))).toBeNull();
+      expect(resolveMoodleCredentials({}, ok({ baseUrl: "https://moodle.example.edu", session: "s" })))
+        .toEqual({ baseUrl: "https://moodle.example.edu", session: "s" });
+    });
+
     it("prefers a stored session over the env secret, since only a later sign-in writes one", () => {
       const options = resolveMoodleCredentials(sourceEnv({ MOODLE_SESSION: "env-session" }), ok({ session: "stored-session", cookieName: "MoodleSessionx" }));
 
@@ -183,7 +191,7 @@ describe("credential resolution precedence", () => {
       expect(okta?.session).toBe("");
     });
 
-    it("lets a stored baseUrl override the shipped MOODLE_BASE_URL default", () => {
+    it("lets a stored baseUrl override the operator-provided MOODLE_BASE_URL default", () => {
       const options = resolveMoodleCredentials(
         sourceEnv({ MOODLE_SESSION: "env-session" }),
         ok({ baseUrl: "https://learning.otherschool.edu" }),
@@ -192,7 +200,7 @@ describe("credential resolution precedence", () => {
       expect(options?.baseUrl).toBe("https://learning.otherschool.edu");
     });
 
-    it("falls back to the shipped MOODLE_BASE_URL when nothing is stored", () => {
+    it("falls back to the operator-provided MOODLE_BASE_URL when nothing is stored", () => {
       const options = resolveMoodleCredentials(sourceEnv({ MOODLE_SESSION: "env-session" }), none());
 
       expect(options?.baseUrl).toBe("https://learning.monash.edu");

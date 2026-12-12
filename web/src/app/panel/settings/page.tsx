@@ -800,6 +800,8 @@ function SettingsContent() {
               {shownSources.length === 0 && payload.plugins.length === 0 ? null : (
                 <div {...stylex.props(s.srcGrid)} data-sources-grid>
                   {shownSources.map((src) => {
+                    // Before a site is chosen there is no host to probe for Okta support.
+                    const offerOkta = src.id === "moodle" && (src.usesOkta || !src.prefill.baseUrl);
                     const isOpen = expandedCards[src.id] ?? !src.configured;
                     const resBanner = cardResults[src.id];
                     const confirming = confirmRemove === src.id;
@@ -877,7 +879,7 @@ function SettingsContent() {
                                     </a>
                                   </p>
 
-                                  {src.id === "moodle" && src.usesOkta ? (
+                                  {offerOkta ? (
                                     // Two ways in. Show one form at a time so the page asks one question.
                                     <SegmentedControl
                                       layoutKey="moodle-method"
@@ -891,7 +893,7 @@ function SettingsContent() {
                                     />
                                   ) : null}
 
-                                  {src.id === "moodle" && src.usesOkta && moodleMethod === "okta" ? (
+                                  {offerOkta && moodleMethod === "okta" ? (
                                     <form
                                       onSubmit={async (e) => {
                                         e.preventDefault();
@@ -907,14 +909,14 @@ function SettingsContent() {
                                       {!src.configured ? (
                                         <div {...stylex.props(s.field)}>
                                           <label htmlFor="moodle-okta-url" {...stylex.props(s.label)}>Moodle address</label>
-                                          <input id="moodle-okta-url" name="baseUrl" type="url" defaultValue={src.prefill.baseUrl ?? ""} placeholder="https://learning.monash.edu" spellCheck={false} autoCapitalize="off" {...stylex.props(ui.input)} />
+                                          <input id="moodle-okta-url" name="baseUrl" type="url" defaultValue={src.prefill.baseUrl ?? ""} placeholder="https://moodle.example.edu" spellCheck={false} autoCapitalize="off" {...stylex.props(ui.input)} />
                                         </div>
                                       ) : (
                                         <input type="hidden" name="baseUrl" value={src.prefill.baseUrl ?? ""} />
                                       )}
                                       <div {...stylex.props(s.field)}>
                                         <label htmlFor="moodle-okta-user" {...stylex.props(s.label)}>Okta username</label>
-                                        <input id="moodle-okta-user" name="oktaUsername" autoComplete="username" spellCheck={false} autoCapitalize="off" placeholder={src.okta?.state === "off" ? "you@student.monash.edu" : "Saved — type to replace"} {...stylex.props(ui.input)} />
+                                        <input id="moodle-okta-user" name="oktaUsername" autoComplete="username" spellCheck={false} autoCapitalize="off" placeholder={src.okta?.state === "off" ? "you@student.example.edu" : "Saved — type to replace"} {...stylex.props(ui.input)} />
                                       </div>
                                       <div {...stylex.props(s.field)}>
                                         <label htmlFor="moodle-okta-pass" {...stylex.props(s.label)}>Okta password</label>
@@ -932,7 +934,7 @@ function SettingsContent() {
                                     </form>
                                   ) : null}
 
-                                  {src.id === "moodle" && src.usesOkta && moodleMethod === "okta" ? null : (
+                                  {offerOkta && moodleMethod === "okta" ? null : (
                                   <form
                                     onSubmit={async (e) => {
                                       e.preventDefault();

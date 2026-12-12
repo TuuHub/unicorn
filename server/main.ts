@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     {
       dataDir,
       migrationsDir: resolve(env.UNICORN_MIGRATIONS ?? "./migrations"),
-      moodleBaseUrl: env.MOODLE_BASE_URL ?? "https://learning.monash.edu",
+      moodleBaseUrl: env.MOODLE_BASE_URL?.trim() || undefined,
       canvasBaseUrl: env.CANVAS_BASE_URL,
       googleClientId: demoEnabled ? undefined : env.GOOGLE_CLIENT_ID,
       googleClientSecret: demoEnabled ? undefined : env.GOOGLE_CLIENT_SECRET,

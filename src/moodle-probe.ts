@@ -3,7 +3,7 @@ const AJAX_PATH = "/lib/ajax/service.php";
 const TIMELINE_METHOD = "core_calendar_get_action_events_by_timesort";
 
 export interface MoodleProbeEnv {
-  MOODLE_BASE_URL: string;
+  MOODLE_BASE_URL?: string;
   MOODLE_SESSION: string;
 }
 
@@ -46,7 +46,10 @@ export async function probeMoodle(
   fetcher: typeof fetch = fetch,
   now: Date = new Date(),
 ): Promise<MoodleProbeResult> {
-  const baseUrl = env.MOODLE_BASE_URL.replace(/\/$/, "");
+  const baseUrl = env.MOODLE_BASE_URL?.trim().replace(/\/$/, "");
+  if (!baseUrl) {
+    throw new MoodleProbeError("base_url_missing", "MOODLE_BASE_URL is not configured.");
+  }
   const session = env.MOODLE_SESSION.trim();
   if (!session) {
     throw new MoodleProbeError("session_missing", "MOODLE_SESSION is not configured.");

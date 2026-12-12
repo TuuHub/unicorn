@@ -425,6 +425,15 @@ async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, ur
       merged[field.key] = submitted;
     }
   }
+  if (id === "moodle") {
+    const baseUrl = await moodleBaseUrl(runtime, merged.baseUrl);
+    if (!baseUrl) {
+      const error = "Enter your Moodle address, starting with https://.";
+      if (jsonMode) return Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
+      return htmlResponse(await renderSettingsPage(await runtime.repository.get(), runtime, url, { error }), 400);
+    }
+    merged.baseUrl = baseUrl;
+  }
   // An Ed token works on exactly one regional host; find it now so a wrong token fails here, not at 3am.
   if (id === "ed" && merged.token && merged.token !== base.token) {
     const region = await detectEdRegion(merged.token, runtime.fetch ?? fetch);
