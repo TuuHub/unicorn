@@ -10,6 +10,7 @@ const s = stylex.create({
   trigger: {
     display: "inline-flex",
     alignItems: "center",
+    lineHeight: 1,
     gap: 6,
     height: 32,
     paddingLeft: 11,
@@ -35,8 +36,12 @@ const s = stylex.create({
       ":disabled": 0.5,
     },
   },
+  // Every child is a 16px flex box centred on the 32px trigger, so text and icon share one middle
+  // instead of the icon riding the text baseline.
+  part: { display: "inline-flex", alignItems: "center", height: 16, lineHeight: "16px" },
   prefix: { color: colors.muted, fontWeight: 400 },
-  chevron: { color: colors.muted, flexShrink: 0 },
+  chevron: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 14, height: 16, color: colors.muted, flexShrink: 0 },
+  chevronSvg: { display: "block" },
   positioner: { zIndex: 60, outline: "none" },
   popup: {
     minWidth: "var(--anchor-width)",
@@ -104,10 +109,10 @@ export function Select<T extends string>({
   return (
     <BaseSelect.Root items={labels} value={value} onValueChange={(next) => next !== null && onChange(next as T)} disabled={disabled}>
       <BaseSelect.Trigger aria-label={ariaLabel} {...stylex.props(s.trigger)}>
-        {prefix ? <span {...stylex.props(s.prefix)}>{prefix}</span> : null}
-        <BaseSelect.Value />
+        {prefix ? <span {...stylex.props(s.part, s.prefix)}>{prefix}</span> : null}
+        <BaseSelect.Value {...stylex.props(s.part)} />
         <BaseSelect.Icon {...stylex.props(s.chevron)}>
-          <ChevronsUpDown size={13} />
+          <ChevronsUpDown size={13} strokeWidth={2} {...stylex.props(s.chevronSvg)} />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
