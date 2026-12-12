@@ -174,6 +174,10 @@ export interface DemoSeedResult {
 }
 
 /** Wipes the demo tables and writes one semester as of `now`. */
+// The sources the demo semester stands in for. The demo cycle stamps them as synced, and status
+// and settings count them as connected.
+export const DEMO_SOURCES: readonly string[] = ["campus-moodle", "campus-ed"];
+
 export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<DemoSeedResult> {
   const NOW = now.getTime();
   const ago = (days: number) => new Date(NOW - days * DAY);

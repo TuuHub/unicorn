@@ -20,6 +20,7 @@ import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notification
 import { D1ManifestStore } from "./plugins/declarative/store";
 import gmailPreset from "./plugins/presets/gmail.json";
 import { noteBuild } from "./build-info";
+import { DEMO_SOURCES } from "./demo/seed";
 import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
 import { createBrowserRunLogin } from "./moodle-browser";
 import { constantTimeEqual, DEFAULT_SETTINGS, D1SettingsRepository, handleSettings, isValidTimeZone, parseSettings, type LastCycleInfo } from "./settings";
@@ -133,6 +134,9 @@ function agentSettings(env: Env, origin: string): DoorDeps["agentSettings"] {
         new D1DoorRepository(env.DB).sourceStatus(),
       ]);
       const configured = new Set(plugins.map((plugin) => plugin.id));
+      // The demo has no credentials, but its seeded Moodle and Ed data stands in for a synced
+      // source (the demo cycle stamps both), so status must not call them "not configured".
+      if (env.UNICORN_DEMO === "1") for (const id of DEMO_SOURCES) configured.add(id);
       return SOURCE_PRESETS.map((preset) => {
         const pluginId = PLUGIN_ID[preset.id];
         const synced = status.sources.find((source) => source.id === pluginId);
@@ -202,6 +206,9 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
         new D1OAuthTokenStore(env.DB).has("gmail"),
       ]);
       const configured = new Set(plugins.map((plugin) => plugin.id));
+      // The demo has no credentials, but its seeded Moodle and Ed data stands in for a synced
+      // source (the demo cycle stamps both), so status must not call them "not configured".
+      if (env.UNICORN_DEMO === "1") for (const id of DEMO_SOURCES) configured.add(id);
       return SOURCE_PRESETS.map((preset) => {
         const id = PLUGIN_ID[preset.id];
         return { id, label: preset.label, configured: preset.id === "gmail" ? gmailConnected : configured.has(id) };

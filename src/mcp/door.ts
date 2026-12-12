@@ -79,6 +79,8 @@ import type { ActivityLog, CallerInfo } from "../activity";
 import { agentRuleKey, listCandidates, proposeCandidate } from "../memory-candidates";
 import { blockedPreview, IMPORT_KINDS, IMPORT_MAX_ENTRIES, IMPORT_QUESTIONS, IMPORT_TEXT_MAX, runImport, staffSeen } from "../memory-import";
 import { loadTermCourses } from "../term";
+import { loadGrades } from "../panel-grades";
+import { DreamStore, gatherSignals, localWeekday, newDreamId, planDream } from "../dreams";
 import { studentDeadlines } from "../deadline-marks";
 import { SOUL } from "../soul.generated";
 import { INSTRUCTIONS_MAX, instructionsSection, readInstructions } from "../agent-instructions";
@@ -1039,7 +1041,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "run_playbook",
     annotations: READ_ONLY,
     description:
-      "Fetch a playbook procedure plus prefetched data; follow the steps and write back via write_brief/save_plan/label_items/memory. Names: weekly-plan, decompose-assignment, forum-brief (opt course), triage, onboard, catch-up (opt since), exam-prep (req course), consolidate (tidy memory: merge duplicates, retire stale and finished entries), learn-habits (propose habits seen in the user's panel actions).",
+      "Fetch a playbook procedure plus prefetched data; follow the steps and write back via write_brief/save_plan/label_items/memory. Names: weekly-plan, decompose-assignment, forum-brief (opt course), triage, onboard, catch-up (opt since), exam-prep (req course), consolidate (tidy memory: merge duplicates, retire stale and finished entries), learn-habits (propose habits seen in the user's panel actions), zoom-out (the whole term from above: each unit, heavy weeks, goals, patterns), dream (the jobs unicorn picked for a run while the user is away).",
     inputShape: {
       name: z.enum(PLAYBOOK_NAMES as [PlaybookName, ...PlaybookName[]]),
       course: z.string().trim().min(1).max(64).optional().describe('exam-prep (required) / forum-brief (optional): unit code or offering, e.g. "FIT2004" or "FIT2004_S2_2026".'),
@@ -2590,7 +2592,10 @@ async function playbookData(
   const record = (value: Record<string, unknown>): Record<string, JsonValue> => toJson(value) as Record<string, JsonValue>;
   switch (name) {
     case "weekly-plan": {
-      const isoWeek = isoWeekOf(now, timeZone);
+      // From Sunday noon, "plan my week" (or a dream the night before Monday) means the week ahead.
+      const { hour } = localDateParts(now, timeZone);
+      const sundayEvening = localWeekday(now, timeZone) === 0 && hour >= 12;
+      const isoWeek = isoWeekOf(sundayEvening ? new Date(now.getTime() + 24 * 3_600_000) : now, timeZone);
       const [items, plan] = await Promise.all([
         repo.upcoming({ days: 14, includeOverdue: false, now }),
         repo.getPlan("weekly", isoWeek),
@@ -2736,6 +2741,67 @@ async function playbookData(
       });
       return record({ course, examItems, upcoming });
     }
+    case "zoom-out": {
+      const isoWeek = isoWeekOf(now, timeZone);
+      const store = extra.memory as Partial<MemoryItemStore> | undefined;
+      const [items, units, grades, upcoming, lastZoomOut, suggestions] = await Promise.all([
+        store && typeof store.items === "function" ? store.items() : Promise.resolve([] as MemoryItem[]),
+        extra.db ? loadTermCourses(extra.db).catch(() => []) : Promise.resolve([]),
+        extra.db ? loadGrades(extra.db).catch(() => []) : Promise.resolve([]),
+        repo.upcoming({ days: 150, includeOverdue: false, now, limit: 200 }),
+        briefs.latestByKind("zoom-out"),
+        extra.db ? listCandidates(extra.db).catch(() => []) : Promise.resolve([]),
+      ]);
+      const ahead = upcoming
+        .filter((item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state))
+        .map((item) => ({ ref: subjectOf(item), course: item.course, title: item.title, dueAt: item.dueAt, state: item.state }));
+      const load: Record<string, { count: number; items: string[] }> = {};
+      for (const item of ahead) {
+        const week = isoWeekOf(new Date(item.dueAt!), timeZone);
+        const entry = (load[week] ??= { count: 0, items: [] });
+        entry.count += 1;
+        entry.items.push(`${item.course ?? "?"}: ${item.title}`);
+      }
+      const marks = grades
+        .filter((row) => row.grade !== null)
+        .map((row) => ({ course: row.course, title: row.title, grade: row.grade, range: row.range, at: row.updatedAt }));
+      const live = items.filter((item) => !item.supersededBy);
+      const goals = live.filter((item) => item.store === "user").map((item) => ({ id: item.id, content: item.content }));
+      const notes = live
+        .filter((item) => item.store === "notes")
+        .sort((a, b) => b.importance - a.importance || (b.updatedAt > a.updatedAt ? 1 : -1))
+        .slice(0, 40)
+        .map((item) => ({ id: item.id, content: item.content, course: item.course, importance: item.importance }));
+      return record({
+        today: localDateParts(now, timeZone).date,
+        isoWeek,
+        units: units.map((unit) => ({ code: unit.code, title: unit.title, term: unit.term })),
+        marks,
+        ahead,
+        load,
+        goals,
+        notes,
+        habits: suggestions.slice(0, 40).map((c) => ({ content: c.content, status: c.status })),
+        lastZoomOut: lastZoomOut ? { subject: lastZoomOut.subject, body: lastZoomOut.body } : null,
+      });
+    }
+    case "dream": {
+      if (!extra.db) return record({ dream: null });
+      const dreams = new DreamStore(extra.db, () => now);
+      const pending = await dreams.pending();
+      if (pending) {
+        return record({ dream: { id: pending.id, level: (await dreams.config()).level, jobs: pending.jobs.map(({ name, course, why }) => ({ name, course, why })) } });
+      }
+      // Asked for in a conversation, with no run waiting: plan one now. The student is here, so the
+      // time window doesn't apply, and with dreams off it plans what Standard would.
+      const [config, state] = await Promise.all([dreams.config(), dreams.state()]);
+      const health = hasMemoryHealth(extra.memory) ? await (extra.memory as MemoryItemStore).health!(now) : null;
+      const signals = await gatherSignals(extra.db, { now, since: state.lastAt, health });
+      const plan = planDream({ now, timeZone, config: { ...config, level: config.level === "off" ? "standard" : config.level }, state, signals, manual: true });
+      return record({
+        dream: plan ? { id: newDreamId(now), level: config.level, manual: true, jobs: plan.jobs.map(({ name, course, why }) => ({ name, course, why })) } : null,
+      });
+    }
     case "consolidate": {
       const store = extra.memory as Partial<MemoryItemStore> | undefined;
       if (!store || typeof store.items !== "function") {
@@ -2794,6 +2860,10 @@ async function playbookData(
       });
     }
   }
+}
+
+function hasMemoryHealth(memory: MemoryStore | undefined): boolean {
+  return typeof (memory as Partial<MemoryItemStore> | undefined)?.health === "function";
 }
 
 const REDUNDANT_FALSE_KEYS = new Set(["unlabeled", "staff"]);

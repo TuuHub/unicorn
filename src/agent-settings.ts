@@ -13,6 +13,7 @@
 
 import { z } from "zod";
 
+import { DREAM_LEVELS, DreamStore, LEVELS, weekSpend, type DreamLevel } from "./dreams";
 import { GRADE_SCALES, type GradeScaleId } from "./grade-scale";
 import type { NotificationPrefs, RemindHour } from "./notify/store";
 import { REMIND_HOURS } from "./notify/store";
@@ -263,6 +264,7 @@ export function builtinSections(deps: BuiltinSectionDeps): SettingsSection[] {
     gmailSection(deps),
     notificationsSection(deps),
     overviewSection(deps),
+    dreamsSection(deps),
     ...panelSections({ db: deps.db, settings: deps.settings, now: deps.now ?? (() => new Date()), fetch: deps.fetch ?? ((input, init) => fetch(input, init)) }),
   ];
 }
@@ -310,6 +312,53 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         syncEnabled: next.syncEnabled as boolean,
         retentionDays: next.retentionDays as number,
       });
+    },
+  };
+}
+
+function dreamsSection(deps: BuiltinSectionDeps): SettingsSection {
+  const now = deps.now ?? (() => new Date());
+  const store = new DreamStore(deps.db, now);
+  const tokens = (n: number) => `about ${Math.round(n / 1000)}k tokens`;
+  return {
+    id: "dreams",
+    title: "Dreams: the agent working on its own while the student is away",
+    fields: [
+      {
+        key: "level",
+        type: DREAM_LEVELS.join(" | "),
+        about: `How much the student's agent may do on its own, by estimated tokens a week. ${DREAM_LEVELS.map((level) => `${level}: ${LEVELS[level].about}${LEVELS[level].weeklyTokens ? ` At most ${tokens(LEVELS[level].weeklyTokens)} a week.` : ""}`).join(" ")} unicorn wakes the agent only when there is work, through the hook on the panel's Connect page.`,
+      },
+      { key: "hour", type: "integer 0–23", about: "Local hour a night's run may start; it starts within three hours of it." },
+      { key: "weekTokens", type: "integer", about: "Estimated tokens this week's runs used.", readOnly: true },
+      { key: "weekAllowance", type: "integer", about: "The level's estimated weekly allowance.", readOnly: true },
+      { key: "lastRun", type: "object | null", about: "The last run: when, which jobs, whether the agent was woken and whether it finished.", readOnly: true },
+    ],
+    async read() {
+      const [config, state, settings] = await Promise.all([store.config(), store.state(), deps.settings.get()]);
+      const last = state.history[0] ?? null;
+      return {
+        level: config.level,
+        hour: config.hour,
+        weekTokens: weekSpend(state, now(), settings.timezone),
+        weekAllowance: LEVELS[config.level].weeklyTokens,
+        lastRun: last ? { at: last.at, jobs: last.jobs.map((job) => job.name), woke: last.ok, finished: last.ok ? await store.finished(last.id) : false, text: last.text } : null,
+      };
+    },
+    patch: z.strictObject({ level: z.enum(DREAM_LEVELS).optional(), hour: z.number().int().min(0).max(23).optional() }),
+    merge(current, patch) {
+      const next = { ...current, ...patch };
+      const warnings: string[] = [];
+      const from = LEVELS[current.level as DreamLevel];
+      const to = LEVELS[next.level as DreamLevel];
+      if (to.weeklyTokens > from.weeklyTokens) {
+        warnings.push(`The agent may use up to ${tokens(to.weeklyTokens)} a week of the student's own plan or API account, on nights unicorn finds work. It needs a hook on Connect to be woken.`);
+      }
+      return { next, warnings };
+    },
+    async write(next) {
+      const config = await store.config();
+      await store.saveConfig({ ...config, level: next.level as DreamLevel, hour: next.hour as number });
     },
   };
 }

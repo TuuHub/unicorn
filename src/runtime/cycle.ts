@@ -18,9 +18,10 @@ import { ACTIVITY_RETENTION_DAYS, D1ActivityLog } from "../activity";
 import { detectHabits } from "../memory-candidates";
 import { D1MemoryStore } from "../memory";
 import { checkMemoryMaintenance } from "../memory-maintenance";
+import { dream, type DreamOutcome } from "../dreams";
 import { refreshTermMemory } from "../term";
 import { refreshTimetableIfStale } from "../timetable";
-import { reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
+import { DEMO_SOURCES, reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
 import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
 
@@ -246,9 +247,19 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   );
 
   const archived = await runRetention(new D1RetentionRepository(env.DB), settings.retentionDays, now());
-  await checkMemoryMaintenance(new D1MemoryStore(env.DB, now), new D1BriefStore(env.DB, now), now()).catch((error) => {
+  const maintenance = await checkMemoryMaintenance(new D1MemoryStore(env.DB, now), new D1BriefStore(env.DB, now), now()).catch((error) => {
     console.error(JSON.stringify({ event: "memory_maintenance_failed", message: errorMessage(error) }));
+    return null;
   });
+  // Dreams: when the student's level allows it and there is work, wake their agent. Never fails
+  // the cycle, and logs counts only.
+  const dreamed = await dream({ db: env.DB, adminToken: env.ADMIN_TOKEN, now: now(), timeZone: settings.timezone, health: maintenance?.health ?? null }).catch((error): DreamOutcome => {
+    console.error(JSON.stringify({ event: "dream_failed", message: errorMessage(error) }));
+    return { status: "failed" };
+  });
+  if (dreamed.status === "woke" || (dreamed.status === "failed" && dreamed.run)) {
+    console.log(JSON.stringify({ event: "dream", status: dreamed.status, jobs: dreamed.run?.jobs.length ?? 0, tokens: dreamed.run?.tokens ?? 0 }));
+  }
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
@@ -275,7 +286,7 @@ async function runDemoCycle(env: Env, now: () => Date): Promise<CycleResult> {
   // 100,000 row writes a day across all its databases.
   const seeded = await reseedDemoIfStale(env.DB, now(), seed);
   const at = now().toISOString();
-  const sources: SourceCycleResult[] = ["campus-moodle", "campus-ed"].map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
+  const sources: SourceCycleResult[] = DEMO_SOURCES.map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
   const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };
   if (seeded) console.log(JSON.stringify({ event: "demo_seeded", ...seeded }));
   await recordCycle(env.DB, cycle);

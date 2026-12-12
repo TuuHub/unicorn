@@ -48,15 +48,20 @@ Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`
    - **Read soon** — staff answers on threads in an assessment bucket the user has work in, new lecture
      material for an upcoming assessment.
    - **Background** — everything else (student questions, minor edits, life items).
-3. For each **Act now** item give one line: what changed, the unit, the deadline in the user's timezone and
-   weekday, and the link. Group **Read soon** by unit. Collapse **Background** into a count per unit.
+3. Keep the answer short enough to read in one glance, about 150 words. **Act now**: at most five lines,
+   one per item: what changed, the unit, the deadline in the user's timezone and weekday, and the link.
+   **Read soon**: one line per unit. **Background**: one line of counts per unit, never the items.
+   If a card already shows the items (the client rendered \`changes_since\` or \`upcoming\` as a widget),
+   do not list them again: say what matters in them.
 4. If anything is overdue, say so plainly first, and suggest the concrete next step (ask for special
    consideration, email the unit's staff) — never draft a fake reason for them.
-5. Offer a recovery plan for the next 7 days. If accepted, save it with \`save_plan({kind:"weekly",
-   subject:<ISO week>, content:...})\` using \`- [ ]\` lines, respecting CORRECTIONS (e.g. no-Sunday rules).
+5. Offer a recovery plan for the next 7 days in one sentence; do not draft it until the user says yes.
+   If accepted, save it with \`save_plan({kind:"weekly", subject:<ISO week>, content:...})\` using \`- [ ]\`
+   lines, respecting CORRECTIONS (e.g. no-Sunday rules).
 6. File the summary: \`write_brief({kind:"catch-up", subject:<since>, title:"While you were away",
    body:..., idempotencyKey:"catch-up-<since>-<nextCursor>"})\`, and end the body with \`cursor: <nextCursor>\`.
-7. Add one dated entry to \`notes\` with \`memory\` naming the follow-ups the user committed to.`,
+   Do this quietly: no need to tell the user, and never list stale notes or ISO-week details in the reply.
+7. Only if the user committed to a follow-up, add one dated entry to \`notes\` with \`memory\` naming it.`,
   },
   {
     id: "consolidate",
@@ -151,6 +156,27 @@ stated weekend-work preference overrides the default in step 6.
 When run interactively: tell the user which assessment(s) got a new plan and read out the day-by-day list
 for each. For a named \`assignment\` argument that already had a plan, say so and show the existing plan
 (via \`get_plan\`) instead of silently doing nothing.`,
+  },
+  {
+    id: "dream",
+    title: "Dream",
+    description: "Use when a unicorn wake says it is time to dream, or the user asks you to tidy up and prepare things while they are away. Runs the housekeeping jobs unicorn picked for this run (tidy memory, catch up on changes, forum brief, plans for assignments and exams, the weekly plan, zoom out, habits) with nobody watching, then files one brief saying what changed.",
+    trigger: "woken by unicorn at the student's dream level; on-demand",
+    output: "whatever each job writes, plus one dream brief",
+    arguments: [],
+    procedure: `Goal: the student wakes up to memory that is smaller and truer, briefs that are ready, and one short note saying what you did. Do only the jobs listed, and only what each one needs.
+
+Door tools required: \`run_playbook\`, \`write_brief\`, and the tools each job's playbook names.
+
+1. The prefetched data holds \`dream\`: the run's \`id\`, the \`level\`, and \`jobs\` in priority order (each with \`name\`, an optional \`course\`, and \`why\` unicorn picked it). If \`dream\` is missing there is nothing to do: say so and stop. Do not invent jobs.
+2. In a run unicorn woke you for, nobody is watching. Never stop to ask the user anything; when a job's procedure says to ask, write the question into the dream brief instead. Never send anything outside unicorn.
+3. For each job, in order: call \`run_playbook({name:<job name>, course:<job course, if any>})\` and follow the procedure it returns, using its prefetched data instead of fetching again. Keep each job to what its procedure asks; the student chose a level by how many tokens it may use.
+4. **consolidate** in a dream makes only changes that are clearly safe: merge entries that say the same thing, confirm stale entries whose source still says the same, remove follow-ups that are clearly over. Leave anything you are unsure about as a question in the brief.
+5. **catch-up** in a dream files its brief and stops: no recovery plan, and a memory note only for a new commitment the student made.
+6. If a job fails or its data is empty, note it in one line and go on to the next. If the run is getting long, start no new job; the rest can wait for the next run.
+7. Finish with \`write_brief({kind:"dream", subject:<today>, title:"While you were away", body:<one line per job: what changed, with counts; then any questions for the student>, idempotencyKey:<dream id>})\`. The idempotency key must be the run's \`id\` exactly: it is how unicorn knows the run finished.
+
+When run interactively: tell the user in two or three lines what each job did, and read out any question.`,
   },
   {
     id: "exam-prep",
@@ -429,5 +455,26 @@ Respect every line \`run_playbook\` returned under \`corrections\` — they are 
 
 When run interactively: tell the user the ISO week the plan covers, how many items are on it, and read
 out the "Needs your input" section if one exists.`,
+  },
+  {
+    id: "zoom-out",
+    title: "Zoom out",
+    description: "Use when the user asks for the big picture of their term (\"how am I going overall\", \"what matters this semester\", \"zoom out\"), at the end of a week, or when a dream lists it. Steps back from this week's tasks to the whole term: where each unit stands, what is still ahead and which weeks are heavy, whether their goals still fit, and the patterns in how they work. Files one brief and proposes the patterns as memory.",
+    trigger: "on-demand; weekly in a standard or deep dream, the night before Monday",
+    output: "brief and memory suggestions",
+    arguments: [],
+    procedure: `Goal: the view from above. Not another task list: where the term is heading, what matters most over the next few weeks, and what the student keeps doing that they may not see.
+
+Door tools required: \`memory\` (with \`propose: true\`), \`memory_search\`, \`write_brief\`. \`course\` only to check a fact.
+
+1. The prefetched data holds \`today\`, \`isoWeek\`, \`units\` (this term's units), \`marks\` (every mark released so far, per unit, with its range when known), \`ahead\` (assessments still due this term, with \`dueAt\`, \`state\` and \`course\`), \`load\` (the same, counted per ISO week), \`goals\` (USER PROFILE), \`notes\` (the most important NOTES), \`habits\` (habit suggestions and how the student answered them) and \`lastZoomOut\` (the previous zoom-out brief; absent the first time).
+2. **Each unit, one line.** Marks so far (as a percentage where the range is known), what is left and when the next big piece is due. Give a weighting only when an item's title or text states it; otherwise write "weighting unknown". Never guess a weighting, a final mark or a grade boundary.
+3. **Trajectory.** If there is a \`lastZoomOut\`, say which units moved up, down or stalled since then; the first time, skip this. Compare with \`goals\`: if the student said what they are aiming for (a grade, a WAM, passing a hurdle), say plainly whether the marks and the work ahead still fit it.
+4. **The shape of what is left.** From \`load\`, name the heavy weeks (three or more deadlines, or one large assessment), any collisions, and the week where starting early pays off most.
+5. **What matters most.** At most three things for the next two to four weeks, each with one line on why. Prefer what moves a mark or a hurdle over what is merely next.
+6. **Patterns (zooming out on memory).** Read \`notes\`, \`habits\` and what you saw above for one to three higher-level patterns that hold across units and are not already in \`goals\` or \`notes\`, for example "Starts assignments two days before they are due in every unit (4 of the last 5)". Each needs at least three separate cases behind it. Drop anything a \`habits\` row shows the student rejected. Propose each with \`memory({target:"user", propose:true, operations:[{action:"add", content, evidences:[<item refs, if any>]}]})\`. Never write a pattern with \`memory\` without \`propose\`: the student keeps or turns it down on the Memory page.
+7. File it: \`write_brief({kind:"zoom-out", subject:<isoWeek>, title:"Zoom out — <isoWeek>", body:<the unit lines, trajectory, shape, what matters most, and the patterns you proposed>, idempotencyKey:"zoom-out-<isoWeek>"})\`.
+
+When run interactively: lead with the three things that matter most, then one line per unit. Offer to turn the first into a plan. Keep the whole answer short enough to read on a phone.`,
   },
 ];

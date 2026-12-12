@@ -22,6 +22,7 @@ describe("panel prompts", () => {
   it("are found by the line on the chip, and a specific assignment gets its own", () => {
     const library = askLibrary(CTX);
     expect(library["Catch me up."]).toContain("Act now");
+    expect(library["Catch me up."]).toContain("five short lines");
     expect(library["Plan my week."]).toContain("save_plan");
     expect(library["Find out who teaches each of my units and how to contact them."]).toContain('kind "staff"');
     const one = decomposePrompt({ course: "FIT2004", title: "Assignment 2", dueAt: "2026-12-13T13:00:00Z", ref: "campus-moodle:42" }, CTX);

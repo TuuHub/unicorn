@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/BrandMark";
+import { Dreams } from "@/components/connect/Dreams";
 import { WakeHooks } from "@/components/connect/WakeHooks";
 import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -309,6 +310,18 @@ export default function ConnectPage() {
           ) : null}
         </div>
       </section>
+
+      {info && !info.demo && info.dreams ? (
+        <section id="dreams" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
+          <div {...stylex.props(ui.cardHead)}>
+            <h2 {...stylex.props(ui.cardTitle)}>5. Let it dream (optional)</h2>
+            <p {...stylex.props(ui.cardSub)}>While you&apos;re away, your agent tidies its memory and gets briefs ready.</p>
+          </div>
+          <div {...stylex.props(ui.cardBody)}>
+            <Dreams csrf={info.csrf} initial={info.dreams} hasHook={(info.hooks ?? []).some((h) => h.enabled && !h.invalid)} nowMs={nowMs} />
+          </div>
+        </section>
+      ) : null}
     </PageFrame>
   );
 }
