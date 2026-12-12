@@ -35,7 +35,7 @@ export interface Env {
   ED_API_TOKEN?: string;
   MCP_TOKEN: string;
   // Optional Cloudflare Access login for the human pages (src/access.ts).
-  MOODLE_BASE_URL: string;
+  MOODLE_BASE_URL?: string;
   MOODLE_SESSION?: string;
   // Optional: the Worker signs in to Moodle through Okta by itself (src/moodle-okta.ts).
   OKTA_USERNAME?: string;

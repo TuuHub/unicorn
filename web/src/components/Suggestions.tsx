@@ -4,7 +4,7 @@ import React, { useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Repeat2 } from "lucide-react";
 import { dissolve } from "@/lib/dissolve";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedSuggestion } from "@/types";
@@ -33,7 +33,7 @@ function source(s: SerializedSuggestion): string {
 }
 
 function Row({ suggestion }: { suggestion: SerializedSuggestion }) {
-  const { decideSuggestion } = usePanel();
+  const { decideSuggestion } = usePanelActions();
   const ref = useRef<HTMLLIElement>(null);
   const [busy, setBusy] = useState(false);
   const decide = async (decision: "accept" | "reject") => {

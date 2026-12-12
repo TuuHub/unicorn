@@ -7,7 +7,7 @@ import { ArrowRight, ArrowUp, Bot, Lock } from "lucide-react";
 import { NoteMeta, noteHeading } from "@/components/notes/note-kit";
 import { useNow } from "@/lib/use-now";
 import { useFit, type Fit } from "@/lib/widget-fit";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
@@ -116,18 +116,19 @@ const s = stylex.create({
  * The notebook on the Overview: jot a note in one line, or leave one for your agent, and see the
  * latest few (more as the widget gets wider). The whole notebook is on the Notes page.
  */
-export function NotesWidget({ title }: { title: string }) {
-  const { data, saveNote } = usePanel();
+export const NotesWidget = React.memo(function NotesWidget({ title }: { title: string }) {
+  const notebook = usePanelSelector((s) => s.data?.overview.notebook);
+  const { saveNote } = usePanelActions();
   const now = useNow();
   const [draft, setDraft] = useState("");
   const [forAgent, setForAgent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const notes: Note[] = (data?.overview.notebook?.notes ?? []).filter((note) => !note.archivedAt);
+  const notes: Note[] = React.useMemo(() => (notebook?.notes ?? []).filter((note) => !note.archivedAt), [notebook]);
   // The old private scratchpad, until the student moves or deletes it on the Notes page.
-  const hasPrivate = Boolean(data?.overview.notebook?.privateNote);
-  const open = data?.overview.notebook?.openForAgent ?? 0;
+  const hasPrivate = Boolean(notebook?.privateNote);
+  const open = notebook?.openForAgent ?? 0;
   const fit = useFit();
 
   const submit = async () => {
@@ -230,4 +231,4 @@ export function NotesWidget({ title }: { title: string }) {
       </div>
     </>
   );
-}
+});

@@ -1,15 +1,15 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { Dreams } from "@/components/connect/Dreams";
 import { WakeHooks } from "@/components/connect/WakeHooks";
 import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { ConnectPayload } from "@/types";
@@ -65,10 +65,13 @@ function CopyLine({ value, prefix, secret = false, label }: { value: string; pre
   const [copied, setCopied] = useState(false);
   // A token stays hidden until asked for, so it never ends up in a screenshot or a screen share.
   const [shown, setShown] = useState(!secret);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
   const copy = () => {
     navigator.clipboard?.writeText(value).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1400);
     });
   };
   return (
@@ -106,7 +109,7 @@ function RevokeButton({ csrf, grantId, name }: { csrf: string; grantId: string; 
 }
 
 export default function ConnectPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
   const [info, setInfo] = useState<ConnectPayload | null>(null);
   const [client, setClient] = useState<"claude" | "chatgpt" | "claude-code" | "gemini-cli" | "cursor" | "cherrystudio" | "mcp">("claude");
 
@@ -148,7 +151,10 @@ export default function ConnectPage() {
     ? `This demo copy expires ${formatIn(demoExpiresAt, zone, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (${relativeTime(demoExpiresAt, nowMs)}).`
     : null;
   const recent = data?.activity.stats.clients7d ?? [];
-  const idByName = new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId]));
+  const idByName = useMemo(
+    () => new Map((data?.activity.entries ?? []).map((e) => [e.actorName.toLowerCase(), e.actorId])),
+    [data],
+  );
 
   return (
     <PageFrame

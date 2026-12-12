@@ -205,14 +205,15 @@ export async function renderDeployment(runtime: PanelRuntime, url: URL): Promise
 // --- email sign-in (access-setup.ts) ------------------------------------------------
 
 function renderEmailSignIn(email: string | null, csrf: string, error: string | null): string {
-  const form = `<form class="email-form" method="post" action="/panel/access">
+  const errAttrs = error ? ' aria-invalid="true" aria-describedby="access-error"' : "";
+  const form = `<form class="email-form" method="post" action="/panel/access" data-submit-guard>
       <input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
       <label class="field" for="access-email">Your email</label>
-      <input id="access-email" name="email" type="email" autocomplete="email" required value="${escapeHtml(email ?? "")}">
+      <input id="access-email" name="email" type="email" inputmode="email" autocomplete="email" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs} value="${escapeHtml(email ?? "")}">
       <label class="field" for="access-token">Cloudflare API token</label>
-      <input id="access-token" name="token" type="password" autocomplete="off" required>
+      <input id="access-token" name="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs}>
       <p class="hint"><a href="${escapeHtml(TOKEN_URL)}" target="_blank" rel="noopener">Create the token</a> with its permissions already filled in: pick your account, then Continue to summary and Create. unicorn uses it once and doesn't keep it, so you can delete it afterwards.</p>
-      <button type="submit">${email ? "Save" : "Turn on"}</button>
+      <button type="submit" data-pending="${email ? "Saving…" : "Setting up…"}">${email ? "Save" : "Turn on"}</button>
     </form>`;
   const body = email
     ? `<p class="email-on"><span><span class="dot ok" aria-hidden="true"></span>On for ${escapeHtml(email)}</span><a class="button ghost sm" href="/login/access?next=%2Fpanel%2Fdeployment">Try it</a></p>
@@ -221,7 +222,7 @@ function renderEmailSignIn(email: string | null, csrf: string, error: string | n
   return `<section class="card" id="email-sign-in">
       <div class="card-head"><h2>Sign in with email</h2><p class="card-sub">Get a one-time code by email instead of typing the admin token. It runs on Cloudflare Access, free on your own account, and the admin token keeps working.</p></div>
       <div class="card-body">
-        ${error ? `<p class="notice error" role="alert">${escapeHtml(error)}</p>` : ""}
+        ${error ? `<p id="access-error" class="notice error" role="alert">${escapeHtml(error)}</p>` : ""}
         ${body}
       </div>
     </section>`;

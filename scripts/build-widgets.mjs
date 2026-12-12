@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // Builds the six MCP Apps widgets (ADR-0037) from src/widgets/*.
 //
-// Why this exists: a ui:// resource is one self-contained text/html string —
-// there is no server inside the sandboxed iframe to fetch a separate
-// stylesheet or script from, so theme.css and the shared JS modules
-// (bridge.js, markdown.js, checklist.js, format.js) have to be inlined into
-// each widget's HTML at build time. The source files stay small and testable
-// (markdown.js etc. are also plain ES modules tests import directly); this
-// script produces the shippable artifact. tests/widgets-sync.test.ts
-// re-inlines everything independently and fails `npm run check` if
-// src/widgets.generated.ts has drifted — see tests/playbooks-sync.test.ts
-// for the same pattern with playbooks.
+// Each ui:// resource is one self-contained text/html string (no network
+// access inside the sandboxed iframe). This script:
+//   1. Minifies the shared theme.css and each widget's <style> via esbuild
+//      so every widget shares one compact base stylesheet.
+//   2. Bundles & minifies bridge.js once as a shared IIFE, and markdown.js
+//      once as a shared IIFE for the two widgets that render markdown.
+//   3. Bundles, tree-shakes, and minifies each widget's <script> with ONLY
+//      the shared helper functions it actually imports into a clean IIFE.
+//   4. Collapses excess HTML whitespace outside <pre>/<code>/<style>/<script>.
+//   5. Writes src/widgets.generated.ts sharing THEME_CSS, BRIDGE_JS,
+//      MARKDOWN_JS, and REL_JS as module constants so WIDGET_HTML[name] === buildWidgets()[name]
+//      byte-for-byte while keeping both generated TS and widget HTML compact.
 //
-// Also writes widgets-preview/*.html: the same inlined widgets fed the
-// fixtures in tests/fixtures/widgets/*.json, for visual review in a browser.
+// buildWidgets() is strictly synchronous because tests/widgets-sync.test.ts
+// invokes it at top-level describe().
 //
 // Run after editing anything in src/widgets/:
 //   npm run widgets:build
@@ -21,6 +23,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import * as esbuild from "esbuild";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -29,8 +32,6 @@ const fixturesDir = path.join(root, "tests/fixtures/widgets");
 const outFile = path.join(root, "src/widgets.generated.ts");
 const previewDir = path.join(root, "widgets-preview");
 
-// name (matches WIDGET_URIS in src/mcp/door-contracts.ts) -> html file, title,
-// and the fixture that stands in for that tool's structuredContent in preview.
 export const WIDGET_DEFS = [
   { name: "briefCard", file: "brief-card.html", title: "Briefs", fixture: "brief-card.json" },
   { name: "courseView", file: "course-view.html", title: "Course", fixture: "course-view.json" },
@@ -40,36 +41,262 @@ export const WIDGET_DEFS = [
   { name: "connectionStatus", file: "connection-status.html", title: "Connections", fixture: "connection-status.json" },
 ];
 
-// Shared modules are dual-mode (see markdown.js's header comment): plain ES
-// exports for `import` in tests, and a `window.Unicorn.*` assignment for
-// inlining as a classic (non-module) script. Stripping the `export` keyword
-// here is what makes the second mode a plain script — the function/const
-// declarations behind it are untouched.
-const SHARED_JS_FILES = ["bridge.js", "markdown.js", "checklist.js", "format.js", "prompts.js"];
+const THEME_MARKER = "/* UNICORN:THEME */";
+const SHARED_MARKER = "/* UNICORN:SHARED */";
+const MARKDOWN_MARKER = "/* UNICORN:MARKDOWN */";
+const REL_MARKER = "/* UNICORN:REL */";
+const STYLE_BLOCK_RE = /<style>([\s\S]*?)<\/style>/gi;
+const SCRIPT_BLOCK_RE = /<script>([\s\S]*?)<\/script>/gi;
+const PRESERVE_TAG_RE = /<(pre|code|style|script)\b[^>]*>[\s\S]*?<\/\1>/gi;
 
-function stripExports(source) {
-  return source.replace(/^export (function|const|class)\s/gm, "$1 ");
+const STATIC_CSS_TOKENS = {
+  "--u-space-1": "4px",
+  "--u-space-2": "8px",
+  "--u-space-3": "12px",
+  "--u-space-4": "16px",
+  "--u-space-5": "24px",
+  "--u-space-6": "32px",
+  "--u-radius-sm": "5px",
+};
+
+// Shortens internal --u-* / --_* CSS custom properties consistently across
+// theme.css and per-widget <style> blocks without touching host variables
+// (--color-*, --font-sans, --border-radius-md) or --u-safe-* set by bridge.js.
+const INTERNAL_CSS_VARS = {
+  "--u-accent-contrast": "--k",
+  "--u-text-muted": "--m",
+  "--u-font-title": "--t",
+  "--u-surface": "--s",
+  "--u-border": "--b",
+  "--u-accent": "--a",
+  "--u-danger": "--d",
+  "--u-radius": "--r",
+  "--u-text": "--x",
+  "--u-warn": "--w",
+  "--u-bg": "--g",
+  "--u-ok": "--o",
+  "--u-pad": "--p",
+  "--_bg": "--1",
+  "--_sf": "--2",
+  "--_bd": "--3",
+  "--_tx": "--4",
+  "--_tm": "--5",
+  "--_ac": "--6",
+};
+
+function minifyCss(css) {
+  if (!css.trim()) return "";
+  let out = css;
+  for (const [token, value] of Object.entries(STATIC_CSS_TOKENS)) {
+    out = out
+      .replace(new RegExp(`var\\(${token}\\)`, "g"), () => value)
+      .replace(new RegExp(`${token}\\s*:[^;]+;`, "g"), "");
+  }
+  for (const [longVar, shortVar] of Object.entries(INTERNAL_CSS_VARS)) {
+    out = out.replace(new RegExp(`${longVar}(?![a-zA-Z0-9_-])`, "g"), () => shortVar);
+  }
+  return esbuild
+    .transformSync(out, { loader: "css", minify: true, target: "es2022" })
+    .code.trim()
+    .replace(/(--[a-zA-Z0-9_-]+):\s+/g, "$1:")
+    .replace(/var\(([^)]+)\)/g, (_m, inner) => `var(${inner.replace(/\s*,\s*/g, ",")})`)
+    .replace(/<\/style/gi, "<\\/style");
+}
+
+// Safely collapses indentation/newlines between HTML tags inside widget JS
+// template literals (only runs on widget templates, never imported helpers).
+function collapseHtmlTemplateWhitespace(js) {
+  return js
+    .replace(/>[ \t]*\r?\n[ \t]*</g, "><")
+    .replace(/>[ \t]*\r?\n[ \t]*(\$\{)/g, ">$1")
+    .replace(/(`)[ \t]*\r?\n[ \t]*(<|\$\{)/g, "$1$2")
+    .replace(/(>)[ \t]*\r?\n[ \t]*(`)/g, "$1$2")
+    .replace(/(\})[ \t]*\r?\n[ \t]*(<\/?[a-zA-Z]|\$\{)/g, "$1$2");
+}
+
+function bundleBridgeScript() {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(widgetsDir, "bridge.js")],
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    charset: "ascii",
+    minify: true,
+    write: false,
+  });
+  let code = result.outputFiles[0].text.trim().replace(/<\/script/gi, "<\\/script");
+  if (code && !code.endsWith(";")) code += ";";
+  return code;
+}
+
+function bundleMarkdownScript() {
+  const result = esbuild.buildSync({
+    stdin: {
+      contents: `import { renderMarkdown, escapeHtml } from "./markdown.js"; window.Unicorn.md = { renderMarkdown, escapeHtml };`,
+      resolveDir: widgetsDir,
+      sourcefile: "markdown-runtime.js",
+      loader: "js",
+    },
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    charset: "ascii",
+    minify: true,
+    write: false,
+  });
+  let code = result.outputFiles[0].text.trim().replace(/<\/script/gi, "<\\/script");
+  if (code && !code.endsWith(";")) code += ";";
+  return code;
+}
+
+function bundleRelTimeScript() {
+  const result = esbuild.buildSync({
+    stdin: {
+      contents: `import { formatRelativeTime } from "./format.js"; window.Unicorn.rel = formatRelativeTime;`,
+      resolveDir: widgetsDir,
+      sourcefile: "rel-runtime.js",
+      loader: "js",
+    },
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    charset: "ascii",
+    minify: true,
+    write: false,
+  });
+  let code = result.outputFiles[0].text.trim().replace(/<\/script/gi, "<\\/script");
+  if (code && !code.endsWith(";")) code += ";";
+  return code;
+}
+
+function bundleWidgetScript(source, sourcefile, shareMarkdown, shareRelTime) {
+  if (!source.trim()) return "";
+  let contents = collapseHtmlTemplateWhitespace(source);
+  if (shareMarkdown) {
+    contents = contents.replace(
+      /import\s*\{([^}]+)\}\s*from\s*["']\.\/markdown\.js["'];?/g,
+      (_m, specifiers) => `const {${specifiers.replace(/\bas\b/g, ":")}} = window.Unicorn.md;`,
+    );
+  }
+  if (shareRelTime) {
+    contents = contents.replace(
+      /import\s*\{([^}]+)\}\s*from\s*["']\.\/format\.js["'];?/g,
+      (_m, specifiers) => {
+        const specs = specifiers
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const rest = specs.filter((s) => !/^formatRelativeTime(\s+as\s+\w+)?$/.test(s));
+        const relSpec = specs.find((s) => /^formatRelativeTime(\s+as\s+\w+)?$/.test(s));
+        const relAlias = relSpec?.match(/\bas\s+(\w+)/)?.[1] || "formatRelativeTime";
+        const importRest = rest.length ? `import { ${rest.join(", ")} } from "./format.js";\n` : "";
+        return `${importRest}const ${relAlias} = window.Unicorn.rel;`;
+      },
+    );
+  }
+  const result = esbuild.buildSync({
+    stdin: {
+      contents,
+      resolveDir: widgetsDir,
+      sourcefile,
+      loader: "js",
+    },
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    charset: "ascii",
+    minify: true,
+    treeShaking: true,
+    write: false,
+  });
+  return result.outputFiles[0].text.trim().replace(/<\/script/gi, "<\\/script");
+}
+
+// Collapses excess HTML whitespace outside <pre>, <code>, <style>, and <script>.
+export function minifyHtml(html) {
+  const saved = [];
+  let text = html.replace(PRESERVE_TAG_RE, (match) => {
+    const id = saved.length;
+    saved.push(match);
+    return `\u0000P${id}\u0000`;
+  });
+
+  text = text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/>\s*\n\s*</g, "><")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s*\n\s*/g, " ")
+    .replace(/>\s+</g, "><")
+    .replace(/>\s*(\u0000P\d+\u0000)/g, ">$1")
+    .replace(/(\u0000P\d+\u0000)\s*</g, "$1<")
+    .trim();
+
+  return text.replace(/\u0000P(\d+)\u0000/g, (_m, idx) => saved[Number(idx)]);
 }
 
 export function readSharedStyles() {
-  return readFileSync(path.join(widgetsDir, "theme.css"), "utf8");
+  return minifyCss(readFileSync(path.join(widgetsDir, "theme.css"), "utf8"));
 }
 
 export function readSharedScript() {
-  return SHARED_JS_FILES.map((file) => stripExports(readFileSync(path.join(widgetsDir, file), "utf8"))).join("\n");
+  return bundleBridgeScript();
 }
 
-// Inlines theme.css into the `/* UNICORN:THEME */` marker and the shared JS
-// into `/* UNICORN:SHARED */`. Fails loudly if a widget template has drifted
-// and lost a marker — a silently-un-inlined widget would ship broken.
+function compileWidgetTemplate(templateHtml, filename) {
+  if (!templateHtml.includes(THEME_MARKER)) {
+    throw new Error(`${filename}: widget template is missing the ${THEME_MARKER} marker`);
+  }
+  if (!templateHtml.includes(SHARED_MARKER)) {
+    throw new Error(`${filename}: widget template is missing the ${SHARED_MARKER} marker`);
+  }
+
+  const extraStyles = [];
+  let html = templateHtml.replace(STYLE_BLOCK_RE, (_match, css) => {
+    if (css.includes(THEME_MARKER)) return `<style>${THEME_MARKER}</style>`;
+    extraStyles.push(css);
+    return "";
+  });
+
+  const extraScripts = [];
+  html = html.replace(SCRIPT_BLOCK_RE, (_match, js) => {
+    if (js.includes(SHARED_MARKER)) return `<script>${SHARED_MARKER}</script>`;
+    extraScripts.push(js);
+    return "";
+  });
+
+  const rawScript = extraScripts.join("\n");
+  const usesMarkdown = /\brenderMarkdown\b/.test(rawScript);
+  const usesRelTime = /\bformatRelativeTime\b/.test(rawScript);
+  const widgetCss = minifyCss(extraStyles.join("\n"));
+  const widgetJs = bundleWidgetScript(rawScript, filename, usesMarkdown, usesRelTime);
+
+  const sharedSlots = `${SHARED_MARKER}${usesMarkdown ? MARKDOWN_MARKER : ""}${usesRelTime ? REL_MARKER : ""}`;
+  html = html
+    .replace(`<style>${THEME_MARKER}</style>`, () => `<style>${THEME_MARKER}${widgetCss}</style>`)
+    .replace(`<script>${SHARED_MARKER}</script>`, () => `<script>${sharedSlots}${widgetJs}</script>`);
+
+  html = minifyHtml(html);
+
+  const themeIdx = html.indexOf(THEME_MARKER);
+  const sharedIdx = html.indexOf(SHARED_MARKER);
+  if (themeIdx === -1 || sharedIdx === -1 || sharedIdx < themeIdx) {
+    throw new Error(`${filename}: markers could not be located after compilation`);
+  }
+
+  const part0 = html.slice(0, themeIdx);
+  const part1 = html.slice(themeIdx + THEME_MARKER.length, sharedIdx);
+  const part2 = html.slice(sharedIdx + sharedSlots.length);
+  return { part0, part1, part2, usesMarkdown, usesRelTime };
+}
+
 export function inlineWidget(templateHtml, styles, script) {
-  if (!templateHtml.includes("/* UNICORN:THEME */")) {
-    throw new Error("widget template is missing the /* UNICORN:THEME */ marker");
+  if (!templateHtml.includes(THEME_MARKER)) {
+    throw new Error(`widget template is missing the ${THEME_MARKER} marker`);
   }
-  if (!templateHtml.includes("/* UNICORN:SHARED */")) {
-    throw new Error("widget template is missing the /* UNICORN:SHARED */ marker");
+  if (!templateHtml.includes(SHARED_MARKER)) {
+    throw new Error(`widget template is missing the ${SHARED_MARKER} marker`);
   }
-  return templateHtml.replace("/* UNICORN:THEME */", styles).replace("/* UNICORN:SHARED */", script);
+  return templateHtml.replace(THEME_MARKER, () => styles).replace(SHARED_MARKER, () => script);
 }
 
 function escapeTemplate(text) {
@@ -77,8 +304,20 @@ function escapeTemplate(text) {
 }
 
 export function buildGeneratedFile(widgets) {
+  const themeCss = widgets[0]?.themeCss ?? readSharedStyles();
+  const bridgeJs = widgets[0]?.bridgeJs ?? readSharedScript();
+  const markdownJs = widgets[0]?.markdownJs ?? bundleMarkdownScript();
+  const relJs = widgets[0]?.relJs ?? bundleRelTimeScript();
+
   const entries = widgets
-    .map((widget) => `  ${widget.name}: \`${escapeTemplate(widget.html)}\`,`)
+    .map((widget) => {
+      if (widget.part0 !== undefined && widget.part1 !== undefined && widget.part2 !== undefined) {
+        const mdSlot = widget.usesMarkdown ? "${MARKDOWN_JS}" : "";
+        const relSlot = widget.usesRelTime ? "${REL_JS}" : "";
+        return `  ${widget.name}: \`${escapeTemplate(widget.part0)}\${THEME_CSS}${escapeTemplate(widget.part1)}\${BRIDGE_JS}${mdSlot}${relSlot}${escapeTemplate(widget.part2)}\`,`;
+      }
+      return `  ${widget.name}: \`${escapeTemplate(widget.html)}\`,`;
+    })
     .join("\n");
 
   return `// AUTO-GENERATED by scripts/build-widgets.mjs from src/widgets/*.
@@ -93,28 +332,27 @@ export type WidgetName =
   | "deadlineTimeline"
   | "connectionStatus";
 
+const THEME_CSS = \`${escapeTemplate(themeCss)}\`;
+const BRIDGE_JS = \`${escapeTemplate(bridgeJs)}\`;
+const MARKDOWN_JS = \`${escapeTemplate(markdownJs)}\`;
+const REL_JS = \`${escapeTemplate(relJs)}\`;
+
 export const WIDGET_HTML: Record<WidgetName, string> = {
 ${entries}
 };
 `;
 }
 
-// Injects the preview fixture as window.__UNICORN_PREVIEW__ right after
-// <head>, before any other script runs — bridge.js's init() reads it
-// synchronously in standalone mode (no parent host to postMessage to).
-//
-// hostCapabilities defaults to a host that supports both ui/message and
-// ui/update-model-context, so the ask-actions are visible for design review;
-// tests/widgets-prompts.test.ts exercises the "host lacks it" side directly
-// against detectCapabilities() instead of another preview variant.
-function buildPreviewHtml(inlinedHtml, structuredContent, theme) {
+// Injects the preview fixture as window.__UNICORN_PREVIEW__ right after <head>.
+// Escapes "<" as "\u003c" so fixture payloads can never break out of <script>.
+export function buildPreviewHtml(inlinedHtml, structuredContent, theme) {
   const fixture = JSON.stringify({
     structuredContent,
     hostContext: { theme },
     hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } },
-  });
-  const script = `<script>window.__UNICORN_PREVIEW__ = ${fixture};</script>`;
-  return inlinedHtml.replace("<head>", `<head>\n    ${script}`);
+  }).replace(/</g, "\\u003c");
+  const script = `<script>window.__UNICORN_PREVIEW__=${fixture};</script>`;
+  return inlinedHtml.replace("<head>", () => `<head>${script}`);
 }
 
 function buildPreviewIndex(widgets) {
@@ -153,27 +391,23 @@ ${rows}
 `;
 }
 
-// Pure: reads every source and inlines each widget, but writes nothing.
-// tests/widgets-sync.test.ts calls this to re-derive src/widgets.generated.ts
-// independently, the same way tests/playbooks-sync.test.ts re-parses markdown.
+// Pure & synchronous: reads every source and compiles each widget without writing.
+// tests/widgets-sync.test.ts calls this to verify src/widgets.generated.ts.
 export function buildWidgets() {
-  const styles = readSharedStyles();
-  const script = readSharedScript();
+  const themeCss = readSharedStyles();
+  const bridgeJs = readSharedScript();
+  const markdownJs = bundleMarkdownScript();
+  const relJs = bundleRelTimeScript();
 
   return WIDGET_DEFS.map((def) => {
     const template = readFileSync(path.join(widgetsDir, def.file), "utf8");
-    const html = inlineWidget(template, `\n      ${styles}\n    `, `\n      ${script}\n    `);
+    const { part0, part1, part2, usesMarkdown, usesRelTime } = compileWidgetTemplate(template, def.file);
+    const html = `${part0}${themeCss}${part1}${bridgeJs}${usesMarkdown ? markdownJs : ""}${usesRelTime ? relJs : ""}${part2}`;
     const structuredContent = JSON.parse(readFileSync(path.join(fixturesDir, def.fixture), "utf8"));
-    return { ...def, html, structuredContent };
+    return { ...def, html, structuredContent, part0, part1, part2, usesMarkdown, usesRelTime, themeCss, bridgeJs, markdownJs, relJs };
   });
 }
 
-// Design-review-only edge-case fixtures, kept separate from the WIDGET_DEFS
-// fixture each widget ships with: tests/fixtures/widgets/edge/<file-prefix>.<
-// suffix>.json (e.g. "brief-card.long-title.json") renders as an extra
-// <name>-<suffix>-<theme>.html preview, for checking truncation, empty
-// states, and error states that the normal fixture doesn't exercise. Never
-// read by buildWidgets() / widgets.generated.ts — preview-only.
 const edgeFixturesDir = path.join(fixturesDir, "edge");
 
 function readEdgeFixtures(filePrefix) {
@@ -213,8 +447,6 @@ function main() {
   console.log(`Wrote ${path.relative(root, outFile)} and widgets-preview/ from ${widgets.length} widget(s).`);
 }
 
-// Only run when invoked directly (`node scripts/build-widgets.mjs`), not when
-// tests/widgets-sync.test.ts imports this module for its pure helpers.
 if (import.meta.url === new URL(process.argv[1], "file:").href) {
   main();
 }

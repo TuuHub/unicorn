@@ -23,11 +23,14 @@
         padding-top: 0;
       }
       .source-row .u-dot {
-        margin-top: 4px;
+        margin-top: 5px;
       }
       .source-info {
         flex: 1;
         min-width: 0;
+      }
+      .source-count {
+        white-space: nowrap;
       }
       .source-error {
         margin-top: 2px;
@@ -39,110 +42,86 @@
         border-top: 1px solid var(--u-border);
         font-size: 12.5px;
       }
-      /* This button stands alone (no sibling buttons to keep intact on the
-         same line), so let its label wrap normally instead of overflowing
-         the card when the source's label is long. */
       .fix-source {
         white-space: normal;
         text-align: left;
         max-width: 100%;
+        margin-top: 4px;
       }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <main id="root"></main>
 
     <script>
       /* UNICORN:SHARED */
     </script>
     <script>
-      (function () {
-        const { bridge } = window.Unicorn;
-        const { escapeHtml: esc } = window.Unicorn.markdown;
-        const { formatDateTime, formatRelativeTime } = window.Unicorn.format;
-        const { fixSourcePrompt } = window.Unicorn.prompts;
+      import { escapeHtml as esc } from "./markdown.js";
+      import { formatDateTime, formatRelativeTime } from "./format.js";
+      import { fixSourcePrompt } from "./prompts.js";
 
-        const root = document.getElementById("root");
-        let data = null;
+      const { bridge } = window.Unicorn;
+      const root = document.getElementById("root");
+      const STALE_MS = 10800000;
+      const SYNC_OPTS = { dateStyle: "medium", timeStyle: "short" };
 
-        const STALE_MS = 3 * 60 * 60 * 1000;
+      let data = null;
+      const sourceMap = new Map();
 
-        function sourceState(source, now) {
-          if (!source.configured) return { dot: "off", label: "Not connected" };
-          if (source.lastError) return { dot: "danger", label: "Error" };
-          if (source.lastSyncAt && now.getTime() - new Date(source.lastSyncAt).getTime() > STALE_MS) {
-            return { dot: "warn", label: "Stale" };
-          }
-          return { dot: "ok", label: "Connected" };
-        }
+      function sourceState(s, now) {
+        if (!s.configured) return ["u-off", "Not connected"];
+        if (s.lastError) return ["u-danger", "Error"];
+        const ms = s.lastSyncAt ? Date.parse(s.lastSyncAt) : NaN;
+        if (Number.isFinite(ms) && now.getTime() - ms > STALE_MS) return ["u-warn", "Stale"];
+        return ["u-ok", "Connected"];
+      }
 
-        function sourceRow(source, now, timezone) {
-          const state = sourceState(source, now);
-          const absolute = source.lastSyncAt
-            ? formatDateTime(source.lastSyncAt, timezone, { dateStyle: "medium", timeStyle: "short" })
-            : null;
-          const lastSync = source.lastSyncAt
-            ? `Synced ${esc(formatRelativeTime(source.lastSyncAt, now, undefined, true))}`
-            : "Never synced";
-          return `
-            <div class="source-row">
-              <span class="u-dot ${state.dot}" title="${esc(state.label)}"></span>
-              <div class="source-info">
-                <div class="u-between">
-                  <span class="item-title-line">${esc(source.label)}</span>
-                  <span class="u-muted u-num" style="white-space:nowrap;">${source.items} item${source.items === 1 ? "" : "s"}</span>
-                </div>
-                <div class="u-muted" ${absolute ? `title="${esc(absolute)}"` : ""}>${lastSync}</div>
-                ${source.lastError ? `<div class="source-error u-danger">${esc(source.lastError)}</div>` : ""}
-                ${
-                  source.lastError && bridge.capabilities.message
-                    ? `<button type="button" class="u-quiet fix-source" data-id="${esc(source.id)}" style="margin-top:4px;">Help me fix ${esc(source.label)}</button>`
-                    : ""
-                }
-              </div>
-            </div>
-          `;
-        }
+      function sourceRow(s, now, tz) {
+        const [dot, label] = sourceState(s, now);
+        const abs = s.lastSyncAt ? formatDateTime(s.lastSyncAt, tz, SYNC_OPTS) : null;
+        const rel = s.lastSyncAt ? formatRelativeTime(s.lastSyncAt, now, tz, true) : null;
+        const sync = rel ? `Synced <time datetime="${esc(s.lastSyncAt)}">${esc(rel)}</time>` : "Never synced";
+        const n = Number(s.items) || 0;
+        return `<div class="source-row"><span class="u-dot ${dot}" role="img" aria-label="${label}" title="${label}"></span><div class="source-info"><div class="u-between"><span class="item-title-line">${esc(s.label)}</span><span class="u-muted u-num source-count">${n} item${n === 1 ? "" : "s"}</span></div><div class="u-muted"${abs ? ` title="${esc(abs)}"` : ""}>${sync}</div>${s.lastError ? `<div class="source-error u-danger">${esc(s.lastError)}</div>` : ""}${s.lastError && bridge.capabilities.message ? `<button type="button" class="u-quiet fix-source" data-id="${esc(s.id)}" data-focus-key="fix-${esc(s.id)}" aria-label="Help me fix ${esc(s.label)}">Help me fix ${esc(s.label)}</button>` : ""}</div></div>`;
+      }
 
-        function render() {
-          if (!data) return;
-          const now = new Date();
-          const timezone = data.timezone;
+      function render() {
+        if (!data) return;
+        const now = new Date();
+        const tz = data.timezone;
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        sourceMap.clear();
+        for (const s of sources) sourceMap.set(s.id, s);
 
-          const rows = data.sources.map((source) => sourceRow(source, now, timezone)).join("");
-          const schedulerText = data.scheduler.running
-            ? `Running — last cycle ${esc(formatRelativeTime(data.scheduler.lastCycleAt, now, undefined, true) || "never")}`
-            : "Not running";
+        const body = sources.length
+          ? `<div class="u-card u-card-tight">${sources.map((s) => sourceRow(s, now, tz)).join("")}</div>`
+          : '<div class="u-empty"><div class="u-empty-title">No sources connected</div><div>Connect a source to start syncing.</div></div>';
 
-          root.innerHTML = `
-            <div class="status-header">
-              <h1>Connections</h1>
-            </div>
-            <div class="u-card" style="padding: var(--u-space-1) var(--u-space-3);">${rows}</div>
-            <div class="scheduler-row u-between">
-              <span class="u-muted">${schedulerText}</span>
-              <span class="u-muted">${esc(timezone || "")}</span>
-            </div>
-          `;
+        const sched = data.scheduler;
+        const cycle = sched?.lastCycleAt ? formatRelativeTime(sched.lastCycleAt, now, tz, true) : null;
+        const schedText = sched?.running
+          ? `Running — last cycle ${cycle ? `<time datetime="${esc(sched.lastCycleAt)}">${esc(cycle)}</time>` : "never"}`
+          : "Not running";
 
-          root.querySelectorAll(".fix-source").forEach((button) => {
-            const source = data.sources.find((candidate) => candidate.id === button.dataset.id);
-            if (!source) return;
-            button.addEventListener("click", () => bridge.sendMessage(fixSourcePrompt(source)).catch(() => {}));
-          });
-        }
-
-        bridge.init({
-          onToolResult(structuredContent) {
-            data = structuredContent;
-            render();
-          },
-          onHostContext(context) {
-            if (context && context.theme) document.documentElement.dataset.theme = context.theme;
-          },
+        bridge.preserveRender(root, () => {
+          root.innerHTML = `<div class="status-header"><h1>Connections</h1></div>${body}<div class="scheduler-row u-between"><span class="u-muted">${schedText}</span><span class="u-muted">${esc(tz || "")}</span></div>`;
         });
-        bridge.watchSize();
-      })();
+      }
+
+      root.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".fix-source");
+        const src = btn && sourceMap.get(btn.dataset.id);
+        src && bridge.sendPrompt(btn, fixSourcePrompt(src));
+      });
+
+      bridge.init({
+        onToolResult(sc) {
+          data = sc;
+          render();
+        },
+      });
+      bridge.watchSize();
     </script>
   </body>
 </html>

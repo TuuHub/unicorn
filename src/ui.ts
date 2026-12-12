@@ -112,14 +112,14 @@ export interface PageOptions {
   preloadEnabled?: boolean;
 }
 
-const CSS = `
+const BASE_CSS = `
 /* unicorn's design system, "Pearl & Ink" (DESIGN.md in unicorn-internal). Cool pearl neutrals, ink for every
    primary control, and colour only where it means something: opal for "changed", flare for
    overdue or failed, lamp for due soon, moss for done. The horn gradient is the brand mark and
    nothing else. */
 :root{color-scheme:light;
 --bg:#f2f2f5;--surface:#ffffff;--surface-2:#f6f6f8;--surface-3:#ececf0;--default:#ebebef;--default-hover:#e1e1e7;
---fg:#17161c;--fg-2:#3c3b44;--muted:#6b6a75;--faint:#a3a2ad;--border:#e3e2e8;--separator:#e8e7ed;
+--fg:#17161c;--fg-2:#3c3b44;--muted:#65646f;--faint:#676670;--border:#e3e2e8;--separator:#e8e7ed;
 --accent:#17161c;--accent-fg:#ffffff;--accent-soft:#ebebef;--accent-text:#17161c;
 --opal:#14a3a8;--opal-soft:#dcf3f3;--opal-text:#0a7175;
 --success:#3aa76a;--success-soft:#e1f3e8;--success-text:#2a7048;
@@ -136,7 +136,7 @@ const CSS = `
 --btn-bg:var(--fg);--btn-ink:#fff;--btn-hover:#2e2d36;--outline-bg:var(--default);--outline-hover:var(--default-hover)}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;
 --bg:#08080b;--surface:#131318;--surface-2:#1a1a20;--surface-3:#202027;--default:#22222a;--default-hover:#2c2c35;
---fg:#f4f3f7;--fg-2:#d3d2db;--muted:#9a99a6;--faint:#6c6b78;--border:#24232b;--separator:#202027;
+--fg:#f4f3f7;--fg-2:#d3d2db;--muted:#9a99a6;--faint:#8e8d9b;--border:#24232b;--separator:#202027;
 --accent:#f4f3f7;--accent-fg:#131318;--accent-soft:#22222a;--accent-text:#f4f3f7;
 --opal:#46d1d3;--opal-soft:#10302f;--opal-text:#6fe0e1;
 --success-soft:#13291c;--success-text:#6fd39a;
@@ -150,26 +150,168 @@ html{-webkit-text-size-adjust:100%;background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans",Arial,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
 a{color:inherit;text-decoration:none;touch-action:manipulation}
 h1,h2,h3{text-wrap:balance}
+h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
+h3{margin:0;font-size:14px;font-weight:600}
 p,li{text-wrap:pretty}
 :focus-visible{outline:2px solid var(--fg);outline-offset:2px;border-radius:8px}
+main:focus{outline:none}
+.skip-link{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}
+.skip-link:focus{position:fixed;left:16px;top:16px;z-index:100;width:auto;height:auto;padding:8px 14px;border-radius:10px;background:var(--accent);color:var(--accent-fg);font-size:13.5px;font-weight:500;box-shadow:var(--shadow-lg)}
 .i{width:18px;height:18px;flex:none}
 code,pre,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
+code{font-size:12.5px;background:var(--default);border-radius:6px;padding:1px 6px}
 .tabular,.num{font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}
 .small{font-size:12.5px}
+.sub{margin:2px 0 0;color:var(--muted);font-size:14px;max-width:72ch}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* --- shell --------------------------------------------------------------------------- */
-.shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh;min-height:100dvh}
-.side{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:12px;padding:12px;box-shadow:inset -1px 0 0 rgb(0 0 0/.08);overflow-y:auto;scrollbar-width:none}
-@media (prefers-color-scheme:dark){.side{box-shadow:inset -1px 0 0 rgb(255 255 255/.06)}}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:12px}
 .brand-mark{display:grid;place-items:center;color:var(--fg);flex:none}
 .brand-mark .i{width:18px;height:18px}
 .brand-text{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .brand-name{font-weight:600;font-size:14px}
 .brand-sub{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* --- buttons ------------------------------------------------------------------------- */
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
+button:hover,.button:hover{background:color-mix(in oklab,var(--accent) 86%,var(--bg))}
+button:active,.button:active{transform:scale(.96)}
+button[aria-busy=true],button:disabled{opacity:.68;cursor:progress;transform:none}
+button .i,.button .i{width:16px;height:16px}
+button.secondary,.button.secondary,.button.ghost,button.ghost{background:var(--default);color:var(--fg)}
+button.secondary:hover,.button.secondary:hover,.button.ghost:hover,button.ghost:hover{background:var(--default-hover)}
+button.danger,.button.ghost.danger,.button.danger{background:var(--danger-soft);color:var(--danger-text)}
+button.danger:hover,.button.ghost.danger:hover{background:color-mix(in oklab,var(--danger) 20%,var(--surface))}
+button.sm,.button.sm{height:32px;padding:0 12px;font-size:13.5px}
+button.xs,.button.xs{height:28px;padding:0 10px;font-size:12.5px}
+button.lg,.button.lg{height:44px;padding:0 20px;font-size:15px}
+.icon-btn{width:32px;height:32px;padding:0;border-radius:999px;background:var(--default);color:var(--fg);display:inline-grid;place-items:center}
+.button.night{background:#fff;color:#030304}
+.button.night-outline{background:rgb(255 255 255/.08);color:#fff}
+.link{color:var(--fg);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
+.link:hover{text-decoration:underline;text-underline-offset:3px}
+.more{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;height:28px;padding:0 10px;border-radius:999px;transition:background-color .15s,color .15s}
+.more .i{width:14px;height:14px}
+.more:hover{color:var(--fg);background:var(--default)}
+
+/* --- shared surfaces, fields & callouts ---------------------------------------------- */
+.card{background:var(--surface);border-radius:16px;box-shadow:var(--shadow);margin-bottom:16px;min-width:0}
+.card-head{padding:16px 16px 0}
+.card-head.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding-top:12px}
+.card-title{display:flex;align-items:center;gap:10px;min-width:0}
+.card-title>.i{display:none}
+.card-sub{margin:2px 0 0;color:var(--muted);font-size:13px}
+.card-body{padding:12px 16px 16px}
+.card-body a:not(.button):not(.more):not(.plain):not(.badge):not([aria-current]):not(.icon-btn),.card-sub a,.notice a,.banner a,.steps a,.hint a{color:var(--fg);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
+.card-body a:not(.button):not(.more):not(.plain):not(.badge):not([aria-current]):not(.icon-btn):hover,.card-sub a:hover{text-decoration:underline;text-underline-offset:3px}
+.rows>*{border-top:1px solid var(--separator)}
+.rows>:first-child{border-top:0}
+.tile-mark{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:999px;background:var(--surface-2);color:var(--fg)}
+.tile-mark svg{width:16px;height:16px}
+.tile-mark.sm{width:24px;height:24px}
+.tile-mark.sm svg{width:13px;height:13px}
+.tile-mark.lg{width:44px;height:44px}
+.tile-mark.lg svg{width:22px;height:22px}
+.tile-mark.client{background:var(--surface);box-shadow:var(--shadow)}
+.tile-mark.mono{background:var(--default);color:var(--muted);font-size:12px;font-weight:600}
+.tile-mark.sm.mono{font-size:10.5px}
+.tile-mark.hued{background:color-mix(in oklab,var(--hue) 18%,var(--surface));color:color-mix(in oklab,var(--hue) 55%,var(--fg))}
+textarea{width:100%;min-height:150px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface);color:var(--fg);border:0;border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;resize:vertical;transition:box-shadow .15s}
+.card textarea,.card input[type=text],.card input[type=email],.card input[type=password],.card input[type=number],.card input[type=url],.card select{background:var(--surface-2);box-shadow:none}
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=search],input[type=url],select{width:100%;height:36px;font:inherit;font-size:14px;background:var(--surface);color:var(--fg);border:0;border-radius:12px;box-shadow:var(--shadow);padding:0 12px;transition:box-shadow .15s}
+textarea:focus,input:focus,select:focus{outline:none;box-shadow:0 0 0 2px var(--fg)}
+input[aria-invalid=true]{box-shadow:0 0 0 1.5px var(--danger)}
+/* iOS zooms into any field under 16px when it takes focus and doesn't zoom back. */
+@media (pointer:coarse){input,textarea,select{font-size:16px!important}}
+::placeholder{color:var(--muted)}
+label.field{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
+/* Static inline info callout (never vanishes or overlaps toasts). */
+.banner{display:flex;align-items:flex-start;gap:10px;margin:0 0 16px;padding:10px 14px;border-radius:12px;background:var(--default);color:var(--fg-2);font-size:13.5px;line-height:20px}
+/* Confirmations are a toast: they float in, say what happened, and leave on their own. Errors
+   stay in the page, where the problem is. */
+.notice{position:fixed;z-index:60;right:24px;bottom:24px;display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 32px));margin:0;padding:11px 16px 11px 12px;border-radius:14px;background:var(--surface);color:var(--fg);box-shadow:var(--shadow-lg);font-size:13.5px;font-weight:500;line-height:20px;pointer-events:none;animation:toast-in .26s var(--ease-out) both,toast-out .2s ease-out 4s forwards}
+.notice::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;background:var(--fg)}
+.notice::after{content:"";position:absolute;left:19px;top:50%;width:4px;height:8px;border:solid var(--surface);border-width:0 1.75px 1.75px 0;transform:translateY(-62%) rotate(45deg)}
+@keyframes toast-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes toast-out{to{opacity:0;transform:translateY(6px);visibility:hidden}}
+.notice.error{position:static;display:flex;max-width:none;margin:0 0 16px;padding:10px 14px;border-radius:12px;background:var(--danger-soft);color:var(--danger-text);box-shadow:none;pointer-events:auto;animation:none}
+.notice.error::before{width:7px;height:7px;background:var(--danger)}
+.notice.error::after{content:none}
+@media (max-width:640px){.notice{left:16px;right:16px;bottom:16px;max-width:none}}
+div.notice{display:block;font-weight:400}
+@media (prefers-reduced-motion:reduce){
+  *:not(.notice){transition:none!important;animation:none!important}
+  .notice{animation:fade-in .2s ease both,fade-out .2s ease 4s forwards}
+}
+@keyframes fade-in{from{opacity:0}}
+@keyframes fade-out{to{opacity:0;visibility:hidden}}
+`;
+
+const BARE_CSS = `
+.bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
+.bare>.brand{margin:0 0 24px -8px}
+.bare .sub{margin-bottom:24px}
+`;
+
+const DOOR_CSS = `
+/* The door (sign-in): one frame, one subject. A top bar (name, two links) and a status line
+   (is it up, which build) frame the page; between them the horn stands on the left and the
+   sign-in card on the right. src/horn.ts draws the horn in ASCII and the light its tip throws on
+   one fixed canvas behind everything, so the light passes behind the card, whose edge catches
+   it (--lit*). Neutral paper and ink; the only colour on the page is that light. */
+.door{position:relative;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
+--bg:#f6f6f6;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#666666;--faint:#666666;--border:rgb(0 0 0/.1);--separator:rgb(0 0 0/.07);
+--accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);--card-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0/.04),0 18px 44px -16px rgb(0 0 0/.14);
+--paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted);
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#131313;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#8e8e8e;--border:rgb(255 255 255/.11);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c;--card-shadow:0 0 0 1px var(--border),0 24px 60px -20px rgb(0 0 0/.7)}}
+.door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
+.door.is-live .door-field{opacity:1}
+.door-top{position:relative;z-index:1;grid-column:1/-1;grid-row:1;display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 28px}
+.door-name{display:inline-flex;align-items:center;gap:7px;color:var(--fg);font-size:15px;font-weight:600;letter-spacing:-.015em}
+.door-name .i{width:17px;height:17px}
+.door-links{display:flex;gap:2px;margin-right:-10px}
+.door-links a{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:500;transition:color .15s ease-out,background-color .15s ease-out}
+.door-links a:hover{color:var(--fg);background:var(--default)}
+.door-links .i{width:15px;height:15px}
+.door-art{position:relative;z-index:1;grid-column:1;grid-row:2;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.door-art:active{cursor:grabbing}
+.horn-fallback{position:absolute;inset:0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
+.door.is-live .horn-fallback{opacity:0}
+.horn-mark{width:min(46%,280px);height:auto;overflow:visible}
+.horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
+@keyframes horn-draw{to{stroke-dashoffset:0}}
+.door-form{position:relative;z-index:1;grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;padding:24px clamp(20px,4vw,64px);color:var(--fg)}
+.door-form>.inner{position:relative;width:100%;max-width:400px;padding:32px;border-radius:18px;background:var(--surface);box-shadow:var(--card-shadow)}
+.door-form>.inner::before{content:"";position:absolute;inset:-1px;padding:1.5px;border-radius:19px;pointer-events:none;background:radial-gradient(280px circle at var(--lit-x,0px) var(--lit-y,50%),var(--lit-c,#ff7a70),transparent 72%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:var(--lit,0);transition:opacity .3s ease-out}
+.door-form h1{margin-bottom:24px;font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
+.door-form .sub{margin:-16px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
+.door-form label.field{font-size:13px;font-weight:500;margin-bottom:7px}
+.door-form input[type=text],.door-form input[type=email],.door-form input[type=password],.door-form input[type=url]{height:40px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
+.door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
+.door-form input[aria-invalid=true]{box-shadow:0 0 0 1.5px var(--danger-text)}
+.door-form .hint{font-size:12.5px;line-height:18px;color:var(--muted)}
+.door-form code{background:var(--default);color:var(--fg-2)}
+.door-form button,.door-form .button{border-radius:10px}
+.door-form button.lg,.door-form .button.lg{height:40px;font-size:14px;font-weight:500}
+.door-foot{position:relative;z-index:1;grid-column:1/-1;grid-row:3;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-height:52px;padding:8px 28px 14px;font-size:12.5px;line-height:18px;color:var(--muted)}
+.door-status{display:inline-flex;align-items:center;gap:7px;color:var(--fg-2);font-weight:500}
+.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.16)}
+.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.16)}
+.door-meta:not(:empty)+.door-status:not([hidden])::before{content:"";display:inline-block;width:1px;height:11px;margin-right:7px;background:var(--border);vertical-align:-1px}
+.door-ver{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
+@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{margin-top:auto;padding:8px 20px max(18px,env(safe-area-inset-bottom))}}
+@media (max-width:420px){.door-links span{display:none}.door-links a{padding:0 8px}}
+`;
+
+const APP_CSS = `
+/* --- shell --------------------------------------------------------------------------- */
+.shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh;min-height:100dvh}
+.side{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:12px;padding:12px;box-shadow:inset -1px 0 0 rgb(0 0 0/.08);overflow-y:auto;scrollbar-width:none}
+@media (prefers-color-scheme:dark){.side{box-shadow:inset -1px 0 0 rgb(255 255 255/.06)}}
 .side-search{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}
 .side-search .i{width:16px;height:16px;color:var(--muted)}
 .side-search input[type=search]{flex:1;min-width:0;border:0;background:none;box-shadow:none;font:inherit;font-size:14px;color:var(--fg);outline:none;height:100%;padding:0}
@@ -194,8 +336,6 @@ code,pre,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas
 .main>.inner{max-width:880px;margin:0 auto}
 .main.wide>.inner{max-width:1320px}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;min-height:44px;margin:0 0 20px}
-h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}
-.sub{margin:2px 0 0;color:var(--muted);font-size:14px;max-width:72ch}
 .page-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .foot{margin-top:40px;color:var(--muted);font-size:12.5px}
 /* tablets: the sidebar folds to an icon rail, so every page and the sign-out stay one tap away */
@@ -231,97 +371,10 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01e
   .main{padding:16px 14px 40px}
 }
 
-/* --- bare and door ------------------------------------------------------------------- */
-.bare{width:min(460px,calc(100% - 32px));margin:0 auto;padding:56px 0 72px}
-.bare>.brand{margin:0 0 24px -8px}
-.bare .sub{margin-bottom:24px}
-/* The door (sign-in): one frame, one subject. A top bar (name, two links) and a status line
-   (is it up, which build) frame the page; between them the horn stands on the left and the
-   sign-in card on the right. src/horn.ts draws the horn in ASCII and the light its tip throws on
-   one fixed canvas behind everything, so the light passes behind the card, whose edge catches
-   it (--lit*). Neutral paper and ink; the only colour on the page is that light. */
-.door{position:relative;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;min-height:100vh;min-height:100dvh;background:var(--bg);
---bg:#f6f6f6;--surface:#fff;--default:rgb(0 0 0/.055);--default-hover:rgb(0 0 0/.09);--fg:#0a0a0a;--fg-2:#404040;--muted:#6e6e6e;--faint:#a1a1a1;--border:rgb(0 0 0/.1);--separator:rgb(0 0 0/.07);
---accent:#0a0a0a;--accent-fg:#fafafa;--danger-soft:rgb(228 0 20/.07);--danger-text:#c40012;--shadow:0 0 0 1px var(--border);--card-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0/.04),0 18px 44px -16px rgb(0 0 0/.14);
---paper:var(--bg);--ink:var(--fg);--ink-2:var(--muted);--ink-3:var(--faint);--rule:var(--separator);--rule-2:var(--separator);--card:var(--surface);--muted-text:var(--muted);
---mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){.door{--bg:#0a0a0a;--surface:#131313;--default:rgb(255 255 255/.07);--default-hover:rgb(255 255 255/.12);--fg:#fafafa;--fg-2:#d4d4d4;--muted:#a1a1a1;--faint:#5e5e5e;--border:rgb(255 255 255/.11);--separator:rgb(255 255 255/.08);--accent:#fafafa;--accent-fg:#171717;--danger-soft:rgb(255 101 104/.14);--danger-text:#ff8a8c;--card-shadow:0 0 0 1px var(--border),0 24px 60px -20px rgb(0 0 0/.7)}}
-.door-field{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease-out}
-.door.is-live .door-field{opacity:1}
-.door-top{position:relative;z-index:1;grid-column:1/-1;grid-row:1;display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 28px}
-.door-name{display:inline-flex;align-items:center;gap:7px;color:var(--fg);font-size:15px;font-weight:600;letter-spacing:-.015em}
-.door-name .i{width:17px;height:17px}
-.door-links{display:flex;gap:2px;margin-right:-10px}
-.door-links a{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:500;transition:color .15s ease-out,background-color .15s ease-out}
-.door-links a:hover{color:var(--fg);background:var(--default)}
-.door-links .i{width:15px;height:15px}
-.door-art{position:relative;z-index:1;grid-column:1;grid-row:2;min-height:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
-.door-art:active{cursor:grabbing}
-.horn-fallback{position:absolute;inset:0;display:grid;place-items:center;transition:opacity .9s ease-out;pointer-events:none}
-.door.is-live .horn-fallback{opacity:0}
-.horn-mark{width:min(46%,280px);height:auto;overflow:visible}
-.horn-mark .draw{stroke-dasharray:1;stroke-dashoffset:1;animation:horn-draw 2.4s cubic-bezier(.23,1,.32,1) .15s forwards}
-@keyframes horn-draw{to{stroke-dashoffset:0}}
-.door-form{position:relative;z-index:1;grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;padding:24px clamp(20px,4vw,64px);color:var(--fg)}
-.door-form>.inner{position:relative;width:100%;max-width:400px;padding:32px;border-radius:18px;background:var(--surface);box-shadow:var(--card-shadow)}
-.door-form>.inner::before{content:"";position:absolute;inset:-1px;padding:1.5px;border-radius:19px;pointer-events:none;background:radial-gradient(280px circle at var(--lit-x,0px) var(--lit-y,50%),var(--lit-c,#ff7a70),transparent 72%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:var(--lit,0);transition:opacity .3s ease-out}
-.door-form h1{margin-bottom:24px;font-size:26px;line-height:30px;font-weight:600;letter-spacing:-.03em}
-.door-form .sub{margin:-16px 0 28px;font-size:14px;line-height:21px;color:var(--muted)}
-.door-form label.field{font-size:13px;font-weight:500;margin-bottom:7px}
-.door-form input[type=text],.door-form input[type=email],.door-form input[type=password]{height:40px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--surface);box-shadow:0 0 0 1px var(--border)}
-.door-form input:focus{box-shadow:0 0 0 1.5px var(--fg),0 0 0 5px var(--default)}
-.door-form .hint{font-size:12.5px;line-height:18px;color:var(--muted)}
-.door-form code{background:var(--default);color:var(--fg-2)}
-.door-form button,.door-form .button{border-radius:10px}
-.door-form button.lg,.door-form .button.lg{height:40px;font-size:14px;font-weight:500}
-.door-foot{position:relative;z-index:1;grid-column:1/-1;grid-row:3;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-height:52px;padding:8px 28px 14px;font-size:12.5px;line-height:18px;color:var(--muted)}
-.door-status{display:inline-flex;align-items:center;gap:7px;color:var(--fg-2);font-weight:500}
-.door-status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
-.door-status[data-state=ready] .dot{background:#16a34a;box-shadow:0 0 0 3px rgb(22 163 74/.16)}
-.door-status[data-state=degraded] .dot{background:#d97706;box-shadow:0 0 0 3px rgb(217 119 6/.16)}
-.door-status:not([hidden])+.door-meta:not(:empty)::before{content:"";display:inline-block;width:1px;height:11px;margin-right:14px;background:var(--border);vertical-align:-1px}
-.door-ver{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
-@media (max-width:900px){.door{display:flex;flex-direction:column}.door-top{height:56px;padding:0 20px}.door-art{min-height:min(40vh,330px)}.door-form{padding:0 16px 28px}.door-form>.inner{padding:24px}.door-foot{margin-top:auto;padding:8px 20px max(18px,env(safe-area-inset-bottom))}}
-@media (max-width:420px){.door-links span{display:none}.door-links a{padding:0 8px}}
-
-/* --- buttons ------------------------------------------------------------------------- */
-button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;user-select:none;touch-action:manipulation;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
-button:hover,.button:hover{background:color-mix(in oklab,var(--accent) 86%,var(--bg))}
-button:active,.button:active{transform:scale(.96)}
-button .i,.button .i{width:16px;height:16px}
-button.secondary,.button.secondary,.button.ghost,button.ghost{background:var(--default);color:var(--fg)}
-button.secondary:hover,.button.secondary:hover,.button.ghost:hover,button.ghost:hover{background:var(--default-hover)}
-button.danger,.button.ghost.danger,.button.danger{background:var(--danger-soft);color:var(--danger-text)}
-button.danger:hover,.button.ghost.danger:hover{background:color-mix(in oklab,var(--danger) 20%,var(--surface))}
-button.sm,.button.sm{height:32px;padding:0 12px;font-size:13.5px}
-button.xs,.button.xs{height:28px;padding:0 10px;font-size:12.5px}
-button.lg,.button.lg{height:44px;padding:0 20px;font-size:15px}
-.icon-btn{width:32px;height:32px;padding:0;border-radius:999px;background:var(--default);color:var(--fg);display:inline-grid;place-items:center}
-.button.night{background:#fff;color:#030304}
-.button.night-outline{background:rgb(255 255 255/.08);color:#fff}
-.link{color:var(--fg);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
-.link:hover{text-decoration:underline;text-underline-offset:3px}
-.more{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;height:28px;padding:0 10px;border-radius:999px;transition:background-color .15s,color .15s}
-.more .i{width:14px;height:14px}
-.more:hover{color:var(--fg);background:var(--default)}
-
-/* --- surfaces -------------------------------------------------------------------------- */
-.card{background:var(--surface);border-radius:16px;box-shadow:var(--shadow);margin-bottom:16px;min-width:0}
-.card-head{padding:16px 16px 0}
-.card-head.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding-top:12px}
-.card-title{display:flex;align-items:center;gap:10px;min-width:0}
-.card-title>.i{display:none}
-h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
-h3{margin:0;font-size:14px;font-weight:600}
-.card-sub{margin:2px 0 0;color:var(--muted);font-size:13px}
-.card-body{padding:12px 16px 16px}
-.card-body a:not(.button):not(.more):not(.plain):not(.badge):not([aria-current]):not(.icon-btn),.card-sub a,.notice a,.steps a,.hint a{color:var(--fg);text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}
-.card-body a:not(.button):not(.more):not(.plain):not(.badge):not([aria-current]):not(.icon-btn):hover,.card-sub a:hover{text-decoration:underline;text-underline-offset:3px}
+/* --- layout grids --------------------------------------------------------------------- */
 .section-label{margin:28px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .section-label h2{font-size:16px;font-weight:600}
 .section-label .count{color:var(--muted);font-weight:500;margin-left:6px;font-size:13px}
-.rows>*{border-top:1px solid var(--separator)}
-.rows>:first-child{border-top:0}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px;align-items:stretch;margin-bottom:16px}
 .grid2>.card{margin-bottom:0}
 .split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px}
@@ -354,16 +407,6 @@ a.stat:hover{box-shadow:var(--shadow-lg)}
 .badge.course{background:var(--default);color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.01em}
 a.badge.course:hover{background:var(--default-hover)}
 .trend{display:inline-flex;align-items:center;gap:2px;height:20px;padding:0 6px;border-radius:999px;background:var(--default);color:var(--muted);font-size:12px;font-weight:500;letter-spacing:0}
-.tile-mark{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:999px;background:var(--surface-2);color:var(--fg)}
-.tile-mark svg{width:16px;height:16px}
-.tile-mark.sm{width:24px;height:24px}
-.tile-mark.sm svg{width:13px;height:13px}
-.tile-mark.lg{width:44px;height:44px}
-.tile-mark.lg svg{width:22px;height:22px}
-.tile-mark.client{background:var(--surface);box-shadow:var(--shadow)}
-.tile-mark.mono{background:var(--default);color:var(--muted);font-size:12px;font-weight:600}
-.tile-mark.sm.mono{font-size:10.5px}
-.tile-mark.hued{background:color-mix(in oklab,var(--hue) 18%,var(--surface));color:color-mix(in oklab,var(--hue) 55%,var(--fg))}
 .src-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--hue);flex:none}
 .who{display:inline-flex;align-items:center;gap:10px;min-width:0;vertical-align:middle}
 .who-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -408,8 +451,7 @@ details[open]>:not(summary){animation:reveal .2s var(--ease-out)}
 @keyframes reveal{from{opacity:0;transform:translateY(-4px)}}
 details summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* --- code, commands, fields ------------------------------------------------------------ */
-code{font-size:12.5px;background:var(--default);border-radius:6px;padding:1px 6px}
+/* --- code & commands ------------------------------------------------------------------- */
 pre{font-size:12.5px;line-height:1.6;background:var(--surface-2);border-radius:12px;padding:12px 14px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;margin:8px 0 0}
 pre.night{background:#18181b;color:#fafafa;white-space:pre}
 .cmd{display:flex;align-items:center;gap:8px;background:var(--surface-2);color:var(--fg);border-radius:12px;padding:4px 4px 4px 14px;margin:8px 0;min-width:0}
@@ -422,26 +464,6 @@ pre.night{background:#18181b;color:#fafafa;white-space:pre}
 .cmd.hero{background:#18181b;color:#fafafa;padding:6px 6px 6px 16px}
 .cmd.hero code{font-size:14px}
 .cmd.hero button{background:rgb(255 255 255/.1);color:#fff;box-shadow:none}
-textarea{width:100%;min-height:150px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface);color:var(--fg);border:0;border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;resize:vertical;transition:box-shadow .15s}
-.card textarea,.card input[type=text],.card input[type=email],.card input[type=password],.card input[type=number],.card select{background:var(--surface-2);box-shadow:none}
-input[type=text],input[type=email],input[type=password],input[type=number],input[type=search],select{width:100%;height:36px;font:inherit;font-size:14px;background:var(--surface);color:var(--fg);border:0;border-radius:12px;box-shadow:var(--shadow);padding:0 12px;transition:box-shadow .15s}
-textarea:focus,input:focus,select:focus{outline:none;box-shadow:0 0 0 2px var(--fg)}
-/* iOS zooms into any field under 16px when it takes focus and doesn't zoom back. */
-@media (pointer:coarse){input,textarea,select{font-size:16px!important}}
-::placeholder{color:var(--muted)}
-label.field{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
-/* Confirmations are a toast: they float in, say what happened, and leave on their own. Errors
-   stay in the page, where the problem is. */
-.notice{position:fixed;z-index:60;right:24px;bottom:24px;display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 32px));margin:0;padding:11px 16px 11px 12px;border-radius:14px;background:var(--surface);color:var(--fg);box-shadow:var(--shadow-lg);font-size:13.5px;font-weight:500;line-height:20px;pointer-events:none;animation:toast-in .26s var(--ease-out) both,toast-out .2s ease-out 4s forwards}
-.notice::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;background:var(--fg)}
-.notice::after{content:"";position:absolute;left:19px;top:50%;width:4px;height:8px;border:solid var(--surface);border-width:0 1.75px 1.75px 0;transform:translateY(-62%) rotate(45deg)}
-@keyframes toast-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
-@keyframes toast-out{to{opacity:0;transform:translateY(6px);visibility:hidden}}
-.notice.error{position:static;display:flex;max-width:none;margin:0 0 16px;padding:10px 14px;border-radius:12px;background:var(--danger-soft);color:var(--danger-text);box-shadow:none;pointer-events:auto;animation:none}
-.notice.error::before{width:7px;height:7px;background:var(--danger)}
-.notice.error::after{content:none}
-@media (max-width:640px){.notice{left:16px;right:16px;bottom:16px;max-width:none}}
-div.notice{display:block;font-weight:400}
 .progress{height:6px;background:var(--default);border-radius:999px;overflow:hidden}
 .progress>span{display:block;height:100%;background:var(--fg);border-radius:999px}
 
@@ -481,13 +503,61 @@ div.notice{display:block;font-weight:400}
 .steps li::before{content:counter(step);position:absolute;left:0;top:6px;width:22px;height:22px;border-radius:999px;background:var(--default);display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
 .steps li strong,.steps li em{color:var(--fg)}
 .pager{display:flex;justify-content:center;margin-top:14px}
-@media (prefers-reduced-motion:reduce){
-  *:not(.notice){transition:none!important;animation:none!important}
-  .notice{animation:fade-in .2s ease both,fade-out .2s ease 4s forwards}
-}
-@keyframes fade-in{from{opacity:0}}
-@keyframes fade-out{to{opacity:0;visibility:hidden}}
 `;
+
+// Shared double-submit & confirmation guard for auth, demo, OAuth consent, access setup, and
+// account forms. Preserves clicked submitter name/value via hidden input before disabling buttons
+// and restores buttons on bfcache `pageshow`.
+const FORM_GUARD_SCRIPT = `<script data-cfasync="false">(function () {
+  if (window.__unicornFormGuardBound) return;
+  window.__unicornFormGuardBound = true;
+  document.addEventListener("submit", function (event) {
+    var form = event.target && event.target.closest ? event.target.closest("form") : null;
+    if (!form || event.defaultPrevented) return;
+    if (form.hasAttribute("data-confirm")) {
+      if (!window.confirm(form.getAttribute("data-confirm") || "Are you sure?")) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (!form.hasAttribute("data-submit-guard")) return;
+    if (form.getAttribute("data-submitted") === "1") {
+      event.preventDefault();
+      return;
+    }
+    form.setAttribute("data-submitted", "1");
+    var submitter = event.submitter || form.querySelector('button[type="submit"], input[type="submit"]');
+    if (submitter && submitter.name) {
+      var hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.name = submitter.name;
+      hidden.value = submitter.value || "";
+      hidden.setAttribute("data-guard-submitter", "1");
+      form.appendChild(hidden);
+    }
+    var buttons = form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      if (btn.__origHtml === undefined) btn.__origHtml = btn.innerHTML;
+      btn.setAttribute("aria-busy", "true");
+      btn.disabled = true;
+    }
+    if (submitter && submitter.getAttribute && submitter.getAttribute("data-pending")) {
+      submitter.textContent = submitter.getAttribute("data-pending");
+    }
+  });
+  window.addEventListener("pageshow", function () {
+    document.querySelectorAll('form[data-submitted="1"]').forEach(function (form) {
+      form.removeAttribute("data-submitted");
+      form.querySelectorAll("input[data-guard-submitter]").forEach(function (n) { n.remove(); });
+      form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]').forEach(function (btn) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        if (btn.__origHtml !== undefined) btn.innerHTML = btn.__origHtml;
+      });
+    });
+  });
+})();</script>`;
 
 function renderNav(active: string): string {
   const link = (page: NavLink) => {
@@ -513,16 +583,19 @@ const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www
 // instance, self-hosted ones included, shares one copy.
 const BRAND_ASSETS = "https://unicorn.tuuhub.com/brand/unicorn";
 
-function head(title: string, includePanelCss = false): string {
+function head(title: string, layout: "app" | "bare" | "door", includePanelCss = false): string {
+  const themeLight = layout === "door" ? "#f6f6f6" : "#f2f2f5";
+  const themeDark = layout === "door" ? "#0a0a0a" : "#08080b";
+  const layoutCss = layout === "door" ? DOOR_CSS : layout === "bare" ? BARE_CSS : APP_CSS;
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#060607" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="${themeLight}" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="${themeDark}" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
   <link rel="icon" type="image/svg+xml" href="${FAVICON}">
   <link rel="apple-touch-icon" href="${BRAND_ASSETS}/apple-icon.png">
   <meta property="og:title" content="Unicorn">
@@ -531,7 +604,7 @@ function head(title: string, includePanelCss = false): string {
   <meta property="og:image:width" content="1800">
   <meta property="og:image:height" content="945">
   <meta name="twitter:card" content="summary_large_image">
-  <style>${CSS}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
+  <style>${BASE_CSS}${layoutCss}${includePanelCss ? PANEL_HEAD_CSS : ""}</style>
 </head>`;
 }
 
@@ -554,22 +627,25 @@ export function renderPage(options: PageOptions): string {
   </script>`;
   if (layout === "bare") {
     // The sprite carries the app marks (Claude, ChatGPT…) that the OAuth consent page shows.
-    return `${head(options.title)}
+    return `${head(options.title, "bare")}
 <body>
   ${MARKS_SPRITE}
-  <main class="bare">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <main class="bare" id="main" tabindex="-1">
     ${brand("/")}
     <h1>${options.heading}</h1>
-    <p class="sub">${options.subtitle ?? ""}</p>
+    ${options.subtitle ? `<p class="sub">${options.subtitle}</p>` : ""}
     ${options.body}
   </main>
+  ${FORM_GUARD_SCRIPT}
   ${authBroadcastScript}
 </body>
 </html>`;
   }
   if (layout === "door") {
-    return `${head(options.title)}
+    return `${head(options.title, "door")}
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <div class="door">
     <canvas class="door-field" aria-hidden="true"></canvas>
     <header class="door-top">
@@ -582,19 +658,20 @@ export function renderPage(options: PageOptions): string {
     <section class="door-art" data-horn aria-hidden="true">
       <div class="horn-fallback">${HORN_FALLBACK}</div>
     </section>
-    <main class="door-form"><div class="inner">
+    <main class="door-form" id="main" tabindex="-1"><div class="inner">
       <h1>${options.heading}</h1>
       ${options.subtitle ? `<p class="sub">${options.subtitle}</p>` : ""}
       ${options.body}
     </div></main>
     <footer class="door-foot">
-      <span class="door-status" data-door-status hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
       <span class="door-meta">${options.actions ?? ""}</span>
+      <span class="door-status" data-door-status aria-live="polite" hidden><span class="dot" aria-hidden="true"></span><span data-status-text></span></span>
       ${doorBuild()}
     </footer>
   </div>
   ${HORN_SCRIPT}
   ${DOOR_STATUS_SCRIPT}
+  ${FORM_GUARD_SCRIPT}
   ${authBroadcastScript}
 </body>
 </html>`;
@@ -603,7 +680,7 @@ export function renderPage(options: PageOptions): string {
   const shellScripts = enableShell
     ? `<script type="speculationrules">{"prefetch":[{"where":{"and":[{"or":[{"href_matches":"/panel"},{"href_matches":"/panel/*"}]},{"not":{"href_matches":"/panel/connect"}},{"not":{"href_matches":"/panel/plans"}},{"not":{"href_matches":"/panel/plans?*"}},{"not":{"href_matches":"/panel/export"}},{"not":{"href_matches":"/panel/due.ics"}},{"not":{"href_matches":"/panel/notifications"}},{"not":{"href_matches":"/panel/ed/*"}}]},"eagerness":"moderate"}]}</script>
       ${PANEL_SHELL_SCRIPT}`
-    : `<script>
+    : `<script data-cfasync="false">
         // A confirmation shows once: drop its flag from the address so a reload doesn't repeat it.
         (function () {
           var url = new URL(location.href), flags = ["saved", "synced", "schedulerStarted", "signedIn", "disconnected", "removed", "revoked", "marked", "moved", "unread", "error"];
@@ -617,8 +694,9 @@ export function renderPage(options: PageOptions): string {
   const preloadAttr = options.preloadEnabled ? ' data-preload="1"' : "";
   const activeAttr = ` data-active="${escapeHtml(options.active)}"`;
   const shellAttr = enableShell ? ' data-has-shell="1"' : "";
-  return `${head(options.title, true)}
+  return `${head(options.title, "app", true)}
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   ${MARKS_SPRITE}
   <div class="shell">
     <aside class="side">
@@ -632,7 +710,7 @@ export function renderPage(options: PageOptions): string {
         <form method="post" action="/logout"><button type="submit" title="Sign out">${icon("signout")}<span>Sign out</span></button></form>
       </div>
     </aside>
-    <main class="main${options.wide ? " wide" : ""}"${activeAttr}${scopeAttr}${preloadAttr}${shellAttr}><div class="inner">
+    <main class="main${options.wide ? " wide" : ""}" id="main" tabindex="-1"${activeAttr}${scopeAttr}${preloadAttr}${shellAttr}><div class="inner">
       <header class="page-head">
         <div><h1>${options.heading}</h1>${options.subtitle ? `<p class="sub">${options.subtitle ?? ""}</p>` : ""}</div>
         ${options.actions ? `<div class="page-actions">${options.actions}</div>` : ""}
@@ -642,6 +720,7 @@ export function renderPage(options: PageOptions): string {
       ${shellScripts}
     </div></main>
   </div>
+  ${FORM_GUARD_SCRIPT}
 </body>
 </html>`;
 }
@@ -684,11 +763,13 @@ export function htmlResponse(
       // enhancement (copy buttons, timezone auto-detect) is the only script on
       // any page, and CSS-var theming needs style-src unsafe-inline too.
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" +
+        `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: ${BRAND_ASSETS}/` +
         (allow.externalFormAction ? "" : "; form-action 'self'") +
         "; base-uri 'none'; frame-ancestors 'none'" +
         (allow.connectSelf ? "; connect-src 'self'" : "") +
         (allow.workerSelf ? "; worker-src 'self'" : ""),
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+      "x-frame-options": "DENY",
       // "same-origin", not "no-referrer": since Chrome 85 the Origin header on
       // same-origin form POSTs honors the referrer policy, and "no-referrer"
       // serializes it to "null" — which would make the /settings CSRF origin
@@ -703,8 +784,17 @@ export function htmlResponse(
   });
 }
 
+const SESSION_SCOPE_CACHE_LIMIT = 256;
+const sessionScopeCache = new Map<string, string>();
+
 export async function computeSessionScope(adminToken: string): Promise<string> {
   if (!adminToken) return "";
+  const hit = sessionScopeCache.get(adminToken);
+  if (hit !== undefined) {
+    sessionScopeCache.delete(adminToken);
+    sessionScopeCache.set(adminToken, hit);
+    return hit;
+  }
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(adminToken),
@@ -713,12 +803,18 @@ export async function computeSessionScope(adminToken: string): Promise<string> {
     ["sign"],
   );
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("unicorn-panel-session-scope:v1"));
-  return Array.from(new Uint8Array(sig).subarray(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const scope = Array.from(new Uint8Array(sig).subarray(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (sessionScopeCache.size >= SESSION_SCOPE_CACHE_LIMIT) {
+    const oldest = sessionScopeCache.keys().next().value;
+    if (oldest !== undefined) sessionScopeCache.delete(oldest);
+  }
+  sessionScopeCache.set(adminToken, scope);
+  return scope;
 }
 
 function stampSessionScope(html: string, scope: string): string {
   if (!scope || html.includes("data-session-scope=")) return html;
-  return html.replace(/<main class="main([^"]*)"/, `<main class="main$1" data-session-scope="${escapeHtml(scope)}"`);
+  return html.replace(/<main\b([^>]*\bclass="main[^"]*")/, `<main$1 data-session-scope="${escapeHtml(scope)}"`);
 }
 
 export interface PanelFragment {
@@ -739,13 +835,14 @@ export function extractPanelFragment(html: string, sessionScope = ""): PanelFrag
   const scopeMatch = attrs.match(/\bdata-session-scope="([^"]*)"/i);
   const rawInner = mainMatch?.[2] ?? html;
   const innerHtml = rawInner
-    .replace(/<script\s+type="speculationrules">[\s\S]*?<\/script>/gi, "")
-    .replace(/<script\s+data-shell>[\s\S]*?<\/script>/gi, "");
+    .replace(/<script\b[^>]*\btype="speculationrules"[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\bdata-shell\b[^>]*>[\s\S]*?<\/script>/gi, "");
   const title = (titleMatch?.[1] ?? "")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"');
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
   return {
     title,
     active: activeMatch?.[1] ?? "",

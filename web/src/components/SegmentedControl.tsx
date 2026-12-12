@@ -1,9 +1,7 @@
 "use client";
 
-import React, { useId } from "react";
+import React, { useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
-import { SPRING_SNAPPY } from "@/lib/motion";
 import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
@@ -36,8 +34,9 @@ const s = stylex.create({
     fontWeight: 500,
     cursor: "pointer",
     whiteSpace: "nowrap",
-    transitionProperty: "color",
-    transitionDuration: "120ms",
+    transitionProperty: "color, background-color, box-shadow",
+    transitionDuration: "140ms",
+    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
     zIndex: 1,
   },
   // fill: the control spans its container and the segments share the width evenly, so a
@@ -54,14 +53,8 @@ const s = stylex.create({
   },
   btnActive: {
     color: colors.fg,
-  },
-  thumb: {
-    position: "absolute",
-    inset: 0,
-    borderRadius: radii.sm,
     backgroundColor: colors.segActive,
     boxShadow: colors.shadowCard,
-    zIndex: -1,
   },
   count: {
     fontSize: text.caption,
@@ -81,7 +74,6 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
-  layoutKey,
   ariaLabel,
   fill = false,
 }: {
@@ -92,24 +84,40 @@ export function SegmentedControl<T extends string>({
   ariaLabel?: string;
   fill?: boolean;
 }) {
-  const autoId = useId();
-  const groupId = layoutKey ?? autoId;
+  const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = options.findIndex((o) => o.value === value);
+    if (idx < 0 || options.length < 2) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % options.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + options.length) % options.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = options.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      onChange(options[nextIdx].value);
+      btnRefs.current[nextIdx]?.focus();
+    }
+  };
+
   return (
-    <div {...stylex.props(s.group, fill && s.groupFill)} role="tablist" aria-label={ariaLabel}>
-      {options.map((opt) => {
+    <div {...stylex.props(s.group, fill && s.groupFill)} role="tablist" aria-label={ariaLabel} onKeyDown={handleKeyDown}>
+      {options.map((opt, idx) => {
         const active = opt.value === value;
         return (
           <button
             key={opt.value}
+            ref={(el) => {
+              btnRefs.current[idx] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(opt.value)}
             {...stylex.props(s.btn, fill && s.btnFill, active && s.btnActive)}
           >
-            {active ? (
-              <motion.span layoutId={`seg-${groupId}`} transition={SPRING_SNAPPY} {...stylex.props(s.thumb)} aria-hidden="true" />
-            ) : null}
             {opt.icon}
             <span>{opt.label}</span>
             {opt.count !== undefined ? <span {...stylex.props(s.count)}>{opt.count}</span> : null}

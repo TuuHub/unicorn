@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
-import { EASE_OUT } from "@/lib/motion";
 import { colors, radii, text } from "@/styles/tokens.stylex";
+
+const barGrow = stylex.keyframes({
+  from: { transform: "scaleY(0)" },
+  to: { transform: "scaleY(1)" },
+});
 
 const s = stylex.create({
   chart: {
@@ -58,6 +61,8 @@ const s = stylex.create({
     alignItems: "center",
     minWidth: 0,
     position: "relative",
+    borderRadius: radii.sm,
+    outlineOffset: 1,
   },
   stack: {
     flex: 1,
@@ -67,6 +72,10 @@ const s = stylex.create({
     justifyContent: "flex-end",
     marginBottom: 6,
     transformOrigin: "bottom",
+    animationName: barGrow,
+    animationDuration: "300ms",
+    animationTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+    animationFillMode: "both",
   },
   barOk: {
     width: "100%",
@@ -122,65 +131,86 @@ function niceStep(peak: number): number {
   return Math.max(1, (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power);
 }
 
-export function ActivityChart({
+export const ActivityChart = React.memo(function ActivityChart({
   days,
   compact = false,
 }: {
   days: Array<{ day: string; calls: number; errors: number }>;
   compact?: boolean;
 }) {
-  const [hovered, setHovered] = useState<number | null>(null);
-  const peak = Math.max(...days.map((d) => d.calls), 1);
-  const step = niceStep(peak);
-  const top = Math.max(step * 4, step * Math.ceil(peak / step));
-  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => top - i * step);
+  const [active, setActive] = useState<number | null>(null);
+
+  const computed = useMemo(() => {
+    let peak = 1;
+    let totalCalls = 0;
+    let totalErrors = 0;
+    const rows = days.map((d) => {
+      if (d.calls > peak) peak = d.calls;
+      totalCalls += d.calls;
+      totalErrors += d.errors;
+      return {
+        ...d,
+        ok: Math.max(0, d.calls - d.errors),
+        label: SHORT_FMT.format(new Date(`${d.day}T12:00:00Z`)),
+      };
+    });
+    const step = niceStep(peak);
+    const top = Math.max(step * 4, step * Math.ceil(peak / step));
+    const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => top - i * step);
+    const summary = `Agent calls last ${days.length} days: ${totalCalls} total${totalErrors ? `, ${totalErrors} failed` : ""}`;
+    return { rows, top, ticks, summary };
+  }, [days]);
 
   return (
-    <div {...stylex.props(s.chart, compact && s.compact)} role="img" aria-label="Agent calls last 7 days">
-      <div {...stylex.props(s.yAxis)}>
-        {ticks.map((t) => (
+    <div {...stylex.props(s.chart, compact && s.compact)} role="img" aria-label={computed.summary}>
+      <div {...stylex.props(s.yAxis)} aria-hidden="true">
+        {computed.ticks.map((t) => (
           <span key={t}>{t}</span>
         ))}
       </div>
       <div {...stylex.props(s.plot)}>
-        <div {...stylex.props(s.grid)}>
-          {ticks.map((t) => (
+        <div {...stylex.props(s.grid)} aria-hidden="true">
+          {computed.ticks.map((t) => (
             <div key={t} {...stylex.props(s.gridLine)} />
           ))}
         </div>
         <div {...stylex.props(s.bars)}>
-          {days.map((day, idx) => {
-            const isToday = idx === days.length - 1;
-            const ok = Math.max(0, day.calls - day.errors);
-            const label = SHORT_FMT.format(new Date(`${day.day}T12:00:00Z`));
+          {computed.rows.map((day, idx) => {
+            const isToday = idx === computed.rows.length - 1;
+            const isActive = active === idx;
             return (
               <div
                 key={day.day}
-                onMouseEnter={() => setHovered(idx)}
-                onMouseLeave={() => setHovered(null)}
+                tabIndex={0}
+                aria-label={`${day.label}: ${day.calls} call${day.calls === 1 ? "" : "s"}${day.errors ? `, ${day.errors} failed` : ""}`}
+                onMouseEnter={() => setActive(idx)}
+                onMouseLeave={() => setActive(null)}
+                onFocus={() => setActive(idx)}
+                onBlur={() => setActive(null)}
                 {...stylex.props(s.col)}
               >
-                {hovered === idx ? (
-                  <div {...stylex.props(s.tip)}>
+                {isActive ? (
+                  <div {...stylex.props(s.tip)} aria-hidden="true">
                     {day.calls} call{day.calls === 1 ? "" : "s"}
                     {day.errors ? ` · ${day.errors} err` : ""}
                   </div>
                 ) : null}
-                <motion.div
-                  initial={{ scaleY: 0 }}
-                  animate={{ scaleY: 1 }}
-                  transition={{ duration: 0.34, delay: idx * 0.03, ease: EASE_OUT }}
+                <div
                   {...stylex.props(s.stack)}
+                  style={{ animationDelay: `${idx * 25}ms` }}
+                  aria-hidden="true"
                 >
-                  {day.errors > 0 ? <span {...stylex.props(s.barErr)} style={{ height: `${(day.errors / top) * 100}%` }} /> : null}
-                  {ok > 0 ? (
+                  {day.errors > 0 ? <span {...stylex.props(s.barErr)} style={{ height: `${(day.errors / computed.top) * 100}%` }} /> : null}
+                  {day.ok > 0 ? (
                     <span
-                      {...stylex.props(s.barOk, (isToday || hovered === idx) && s.barOkActive)}
-                      style={{ height: `${(ok / top) * 100}%` }}
+                      {...stylex.props(s.barOk, (isToday || isActive) && s.barOkActive)}
+                      style={{ height: `${(day.ok / computed.top) * 100}%` }}
                     />
                   ) : null}
-                </motion.div>
-                <span {...stylex.props(s.label, isToday && s.labelToday)}>{label}</span>
+                </div>
+                <span {...stylex.props(s.label, isToday && s.labelToday)} aria-hidden="true">
+                  {day.label}
+                </span>
               </div>
             );
           })}
@@ -188,4 +218,4 @@ export function ActivityChart({
       </div>
     </div>
   );
-}
+});

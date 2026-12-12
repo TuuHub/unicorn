@@ -5,7 +5,7 @@ import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedGrade } from "@/types";
@@ -53,14 +53,16 @@ const s = stylex.create({
 });
 
 export default function GradesPage() {
-  const { data } = usePanel();
+  const { data } = usePanelData();
 
   const grouped = useMemo(() => {
     if (!data) return [];
     const map = new Map<string, SerializedGrade[]>();
     for (const g of data.grades) {
       const code = g.course ?? "Other";
-      map.set(code, [...(map.get(code) ?? []), g]);
+      const list = map.get(code);
+      if (list) list.push(g);
+      else map.set(code, [g]);
     }
     return [...map.entries()]
       .sort(([a], [b]) => a.localeCompare(b))

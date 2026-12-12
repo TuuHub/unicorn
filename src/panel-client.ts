@@ -40,7 +40,7 @@ function compactJs(code: string): string {
     .join("\n");
 }
 
-export const PANEL_SHELL_SCRIPT = `<script data-shell>${compactJs(`
+export const PANEL_SHELL_SCRIPT = `<script data-cfasync="false" data-shell>${compactJs(`
 (function () {
   if (window.__unicornShellBound) return;
   window.__unicornShellBound = true;
@@ -1448,14 +1448,31 @@ export const PANEL_SHELL_SCRIPT = `<script data-shell>${compactJs(`
       return;
     }
 
-    // Contextual copy button (better-ui icon swap)
+    // Contextual copy button (better-ui icon swap, double-click safe + fallback + live region)
     var copyBtn = event.target && event.target.closest ? event.target.closest("[data-copy]") : null;
-    if (copyBtn && navigator.clipboard && navigator.clipboard.writeText) {
+    if (copyBtn) {
       var val = copyBtn.getAttribute("data-copy") || "";
-      var lbl = copyBtn.querySelector("span");
-      var original = copyBtn.innerHTML;
-      navigator.clipboard.writeText(val).then(function () {
+      if (copyBtn.__origHtml === undefined) copyBtn.__origHtml = copyBtn.innerHTML;
+      clearTimeout(copyBtn.__copyTimer);
+      var copyPromise = (navigator.clipboard && navigator.clipboard.writeText)
+        ? navigator.clipboard.writeText(val)
+        : new Promise(function (resolve, reject) {
+            try {
+              var ta = document.createElement("textarea");
+              ta.value = val;
+              ta.setAttribute("readonly", "");
+              ta.style.position = "fixed";
+              ta.style.left = "-9999px";
+              document.body.appendChild(ta);
+              ta.select();
+              var ok = document.execCommand && document.execCommand("copy");
+              document.body.removeChild(ta);
+              if (ok) resolve(); else reject(new Error("copy_failed"));
+            } catch (err) { reject(err); }
+          });
+      copyPromise.then(function () {
         copyBtn.classList.add("is-copied");
+        var lbl = copyBtn.querySelector("span");
         if (lbl) {
           var svg = copyBtn.querySelector("svg");
           if (svg) svg.outerHTML = ICONS.check;
@@ -1463,9 +1480,22 @@ export const PANEL_SHELL_SCRIPT = `<script data-shell>${compactJs(`
         } else {
           copyBtn.innerHTML = ICONS.check;
         }
-        setTimeout(function () {
+        if (hasDom()) {
+          var live = document.getElementById("u-copy-live");
+          if (!live) {
+            live = document.createElement("span");
+            live.id = "u-copy-live";
+            live.className = "sr-only";
+            live.setAttribute("role", "status");
+            live.setAttribute("aria-live", "polite");
+            document.body.appendChild(live);
+          }
+          live.textContent = "";
+          setTimeout(function () { if (live) live.textContent = "Copied to clipboard."; }, 20);
+        }
+        copyBtn.__copyTimer = setTimeout(function () {
           copyBtn.classList.remove("is-copied");
-          copyBtn.innerHTML = original;
+          copyBtn.innerHTML = copyBtn.__origHtml;
         }, 1500);
       }).catch(function () {});
       return;

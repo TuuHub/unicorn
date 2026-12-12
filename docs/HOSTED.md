@@ -70,7 +70,7 @@ Put any reverse proxy with TLS in front of port 8787. For local development, run
 | `UNICORN_DEMO_MAX` | `500` | Maximum concurrent demo copies; oldest evicted when full. |
 | `UNICORN_DEMO_PER_IP` | `12` | Maximum new demo copies per IP per hour. |
 | `UNICORN_DEMO_MCP_PER_MIN` | `60` | Maximum `/mcp` tool calls per demo copy per minute. |
-| `MOODLE_BASE_URL`, `CANVAS_BASE_URL` | Monash Moodle | Defaults for every student; each can override them under Sources. |
+| `MOODLE_BASE_URL`, `CANVAS_BASE_URL` | unset | Optional server defaults. Students can set their own Moodle address under Sources. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | Enables Connect Gmail. Add `<UNICORN_PUBLIC_URL>/settings/oauth/callback` as a redirect URI. |
 
 ## What a student sees
@@ -79,7 +79,7 @@ Put any reverse proxy with TLS in front of port 8787. For local development, run
    unicorn is and how it works lives on [unicorn.tuuhub.com](https://unicorn.tuuhub.com), which the door links to.
 2. **Sign up**: email and password. Their database is created on the spot.
 3. **Sources**: paste an Ed token and a Canvas token. For Moodle, either paste the `MoodleSession`
-   cookie or run `npm run moodle:push -- --hosted https://unicorn.example.com --token <token>`
+   cookie or run `npm run moodle:push -- --hosted https://unicorn.example.com --token <token> <Moodle URL>`
    after `okta login`.
 4. **Connect**: paste `https://unicorn.example.com/mcp` into Claude, ChatGPT or Claude Code. A
    pop-up asks them to sign in and approve. That is the whole connection.

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
@@ -12,7 +12,7 @@ import { PageFrame } from "@/components/Shell";
 import { Suggestions } from "@/components/Suggestions";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { SerializedItem } from "@/types";
@@ -176,15 +176,40 @@ const QUIET_STATES = new Set(["new", "open", ""]);
 
 function DeadlinesContent() {
   const params = useSearchParams();
-  const { data, markDeadline } = usePanel();
+  const { data } = usePanelData();
+  const { markDeadline } = usePanelActions();
   const router = useRouter();
-  const [days, setDays] = useState<"14" | "30" | "60">(() => {
+  const [days, setDaysState] = useState<"14" | "30" | "60">(() => {
     const p = params.get("days");
     return p === "14" || p === "60" ? p : "30";
   });
-  const [course, setCourse] = useState<string>(() => params.get("course") ?? "");
+  const [course, setCourseState] = useState<string>(() => params.get("course") ?? "");
   const [showPastDone, setShowPastDone] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+
+  const syncUrl = useCallback((nextCourse: string, nextDays: "14" | "30" | "60") => {
+    const q = new URLSearchParams();
+    if (nextCourse) q.set("course", nextCourse);
+    if (nextDays !== "30") q.set("days", nextDays);
+    const qs = q.toString();
+    window.history.replaceState(null, "", qs ? `/panel/due/?${qs}` : "/panel/due/");
+  }, []);
+
+  const setDays = useCallback(
+    (next: "14" | "30" | "60") => {
+      setDaysState(next);
+      syncUrl(course, next);
+    },
+    [course, syncUrl],
+  );
+
+  const setCourse = useCallback(
+    (next: string) => {
+      setCourseState(next);
+      syncUrl(next, days);
+    },
+    [days, syncUrl],
+  );
 
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
   const zone = data?.meta.timezone ?? "Australia/Melbourne";
@@ -226,9 +251,16 @@ function DeadlinesContent() {
     };
   }, [filtered, nowMs]);
 
-  if (!data) return null;
+  const hidden = useMemo(
+    () => (data?.hiddenDeadlines ?? []).filter((item) => !course || item.course === course),
+    [course, data],
+  );
+  const deadlineSuggestions = useMemo(
+    () => (data?.suggestions ?? []).filter((x) => x.kind === "deadline.hide" || x.kind === "deadline.done"),
+    [data],
+  );
 
-  const hidden = (data.hiddenDeadlines ?? []).filter((item) => !course || item.course === course);
+  if (!data) return null;
 
   const icsHref = `/panel/due.ics${course ? `?course=${encodeURIComponent(course)}` : ""}`;
 
@@ -274,8 +306,9 @@ function DeadlinesContent() {
       );
     // Sources get deadlines wrong: a quiz done on paper never shows as handed in, an attendance
     // item carries a date it doesn't need. The student gets the last word, and can take it back.
+    const wrapProps = stylex.props(s.rowWrap);
     return (
-      <div key={key} data-task-card="" {...stylex.props(s.rowWrap)}>
+      <div key={key} data-task-card="" {...wrapProps} className={`${wrapProps.className ?? ""} unicorn-cv-row`}>
         {link}
         <Menu>
           <MenuTrigger aria-label={`Options for "${item.title}"`} title="Already done, or not a real deadline?" data-reveal="dim" {...stylex.props(s.rowMenu)}>
@@ -288,7 +321,7 @@ function DeadlinesContent() {
                 Not done after all
               </MenuItem>
             ) : item.markedBy === "rule" ? (
-              <MenuItem onClick={() => router.push("/panel/memory")}>
+              <MenuItem onClick={() => router.push("/panel/memory/")}>
                 <Undo2 size={14} />
                 Change this habit
               </MenuItem>
@@ -346,7 +379,7 @@ function DeadlinesContent() {
       </div>
 
       <Suggestions
-        items={(data.suggestions ?? []).filter((x) => x.kind === "deadline.hide" || x.kind === "deadline.done")}
+        items={deadlineSuggestions}
         title="A pattern in your marks"
         hint={null}
       />

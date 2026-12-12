@@ -205,11 +205,12 @@ async function configureSource(rl, source, options) {
 async function configureMoodle(rl, options) {
   step("Configuring Moodle");
   if (options.yes) {
-    stdout.write("  Run `npm run moodle:push` yourself once deployed (it opens a browser Okta login).\n");
+    stdout.write("  After signing in locally, run `npm run moodle:push -- <Moodle URL>` once deployed.\n");
     return;
   }
   if (await confirm(rl, "  Push a Moodle session from your local Okta login now?")) {
-    run("npm", ["run", "moodle:push"], { allowFailure: true });
+    const baseUrl = processEnv.MOODLE_BASE_URL?.trim() || (await rl.question("  Moodle address (https://…): ")).trim();
+    if (baseUrl) run("npm", ["run", "moodle:push", "--", baseUrl], { allowFailure: true });
   }
 }
 

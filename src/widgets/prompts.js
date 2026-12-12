@@ -9,10 +9,6 @@
 //   - context summaries: handed to bridge.updateModelContext() after a widget
 //     action (ack, checklist toggle) so the model's next turn already knows
 //     what happened without re-calling a door tool.
-//
-// Every function here is pure — no bridge, no DOM — so widgets and tests
-// import the exact same string. Dual-mode module: see markdown.js's header
-// for why this also runs as a plain inlined script.
 
 export function discussBriefPrompt(brief) {
   return `Discuss the brief "${brief.title}" (id ${brief.id}, kind ${brief.kind}).`;
@@ -58,20 +54,4 @@ export function checklistToggleSummary(plan, item, checkedNow, done, total) {
   const subject = plan.kind === "weekly" ? `plan ${plan.subject}` : `plan "${plan.subject}"`;
   const verb = checkedNow ? "checked" : "unchecked";
   return `User ${verb} "${item.text}" in ${subject} (${done}/${total} done).`;
-}
-
-if (typeof window !== "undefined") {
-  window.Unicorn = window.Unicorn || {};
-  window.Unicorn.prompts = {
-    discussBriefPrompt,
-    decomposeAssignmentPrompt,
-    askStaffOpinionPrompt,
-    whatMattersPrompt,
-    planAroundPrompt,
-    replanRestPrompt,
-    fixSourcePrompt,
-    ackBriefSummary,
-    ackAllBriefsSummary,
-    checklistToggleSummary,
-  };
 }

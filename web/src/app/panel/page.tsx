@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { motion } from "motion/react";
 import {
   ArrowDown,
   ArrowUp,
@@ -17,31 +17,32 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
-import { ActivityChart } from "@/components/ActivityChart";
-import { Onboarding } from "@/components/Onboarding";
 import { AskChip } from "@/components/AskChip";
-import { ClientBadge } from "@/components/BrandMark";
+import { ClientBadge } from "@/components/ClientLogo";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
-import { UnitsList } from "@/components/overview/UnitsList";
-import { PlanBoard } from "@/components/overview/PlanBoard";
-import { ClassesWidget } from "@/components/overview/ClassesWidget";
-import { FocusWidget } from "@/components/overview/FocusWidget";
-import { ClockWidget } from "@/components/overview/ClockWidget";
 import { termDates, termWeek } from "@/lib/term-week";
 import { FitSwitch, WidgetFit, type Fit } from "@/lib/widget-fit";
-import { CalendarWidget } from "@/components/overview/SmallWidgets";
-import { NotesWidget } from "@/components/overview/NotesWidget";
-import { WeekWidget } from "@/components/overview/TermWidget";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
 import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
-import { SPRING_GENTLE } from "@/lib/motion";
 import { usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import type { BoardSlot, SerializedItem, WidgetId, WidgetSize, WidgetState } from "@/types";
+
+// Code-split optional / heavy Overview widgets so only widgets present in boardLayout load!
+const Onboarding = dynamic(() => import("@/components/Onboarding").then((m) => m.Onboarding), { ssr: false });
+const ActivityChart = dynamic(() => import("@/components/ActivityChart").then((m) => m.ActivityChart));
+const UnitsList = dynamic(() => import("@/components/overview/UnitsList").then((m) => m.UnitsList));
+const PlanBoard = dynamic(() => import("@/components/overview/PlanBoard").then((m) => m.PlanBoard));
+const ClassesWidget = dynamic(() => import("@/components/overview/ClassesWidget").then((m) => m.ClassesWidget));
+const FocusWidget = dynamic(() => import("@/components/overview/FocusWidget").then((m) => m.FocusWidget));
+const ClockWidget = dynamic(() => import("@/components/overview/ClockWidget").then((m) => m.ClockWidget));
+const CalendarWidget = dynamic(() => import("@/components/overview/SmallWidgets").then((m) => m.CalendarWidget));
+const NotesWidget = dynamic(() => import("@/components/overview/NotesWidget").then((m) => m.NotesWidget));
+const WeekWidget = dynamic(() => import("@/components/overview/TermWidget").then((m) => m.WeekWidget));
 
 const TABLET = "@media (max-width: 1060px)";
 // Due soon list heights: six 38px rows or five 48px stacked ones, with the list padding.
@@ -686,7 +687,10 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    height: 24,
+    minHeight: 24,
+    maxWidth: "100%",
+    paddingTop: 2,
+    paddingBottom: 2,
     paddingLeft: 9,
     paddingRight: 7,
     borderRadius: radii.pill,
@@ -696,7 +700,7 @@ const s = stylex.create({
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     textDecoration: "none",
-    whiteSpace: "nowrap",
+    whiteSpace: { default: "nowrap", [MOBILE]: "normal" },
     transitionProperty: "background-color, color",
     transitionDuration: "120ms",
     outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
@@ -769,9 +773,7 @@ function BoardWidget({
   );
   const spanStyle = slot.size === "l" ? s.spanL : slot.size === "m" ? s.spanM : slot.size === "xs" ? s.spanXS : s.spanS;
   return (
-    <motion.section
-      layout
-      transition={SPRING_GENTLE}
+    <section
       data-widget={slot.id}
       data-size={slot.size}
       data-board-slot={editing ? slot.id : undefined}
@@ -803,7 +805,7 @@ function BoardWidget({
           children
         )}
       </WidgetFit>
-    </motion.section>
+    </section>
   );
 }
 
@@ -821,7 +823,8 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 }
 
 export default function OverviewPage() {
-  const { data, markBriefRead, saveBoardLayout, resetBoardLayout } = usePanel();
+  const { data } = usePanelData();
+  const { markBriefRead, saveBoardLayout, resetBoardLayout } = usePanelActions();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
@@ -840,46 +843,85 @@ export default function OverviewPage() {
     return ALL_WIDGET_IDS.filter((id) => !shown.has(id));
   }, [slots]);
 
-  if (!data) return null;
-
-  const nowMs = Date.parse(data.meta.now);
-  const zone = data.meta.timezone;
-  const todayKey = dayKey(data.meta.now, zone);
-  const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
-  const { overdue, ahead } = data.overview;
-  const allDue = [...overdue, ...ahead];
-  const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
-  const unreadBriefs = data.briefs.filter((b) => !b.readAt);
-  const widgets = data.overview.widgets ?? NO_WIDGETS;
-
-  // Build 7-day interactive calendar strip starting today
-  const sevenDays = Array.from({ length: 7 }, (_, i) => {
-    const iso = new Date(nowMs + i * 86_400_000).toISOString();
-    const key = dayKey(iso, zone);
-    const itemsOnDay = allDue.filter((it) => it.dueAt && dayKey(it.dueAt, zone) === key);
-    const hasOverdueHere = i === 0 && overdue.length > 0;
-    return {
-      key,
-      dow: formatIn(iso, zone, { weekday: "short" }).slice(0, 3),
-      dom: formatIn(iso, zone, { day: "numeric" }),
-      isToday: i === 0,
-      count: itemsOnDay.length,
-      hasOverdueHere,
+  // Escape cancels Customize editing; warn before unloading with unsaved layout edits.
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !dragId) {
+        e.preventDefault();
+        setEditing(false);
+        setDraft(null);
+      }
     };
-  });
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [editing, dragId]);
 
-  // The page's one-line answer to "anything I should worry about?": the day and the semester
-  // week, and a chip only when something is overdue. What is coming is the Due soon widget's job.
-  const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
-  const termNow = (() => {
+  const overviewComputed = useMemo(() => {
+    if (!data) return null;
+    const nowMs = Date.parse(data.meta.now);
+    const zone = data.meta.timezone;
+    const todayKey = dayKey(data.meta.now, zone);
+    const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
+    const { overdue, ahead } = data.overview;
+    const allDue = [...overdue, ...ahead];
+    const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
+    const unreadBriefs = data.briefs.filter((b) => !b.readAt);
+    const widgets = data.overview.widgets ?? NO_WIDGETS;
+    const profileCount = data.memory.stores.find((store) => store.target === "user")?.items.length ?? 0;
+
+    // Single pass bucket by day key for both the 7-day strip and the full-width week board.
+    const byDay = new Map<string, SerializedItem[]>();
+    const overdueOpen: SerializedItem[] = [];
+    for (const it of allDue) {
+      if (!it.dueAt) continue;
+      const dk = dayKey(it.dueAt, zone);
+      const list = byDay.get(dk);
+      if (list) list.push(it);
+      else byDay.set(dk, [it]);
+      if (Date.parse(it.dueAt) < nowMs && !it.handedIn && dk !== todayKey) {
+        overdueOpen.push(it);
+      }
+    }
+
+    const sevenDays = Array.from({ length: 7 }, (_, i) => {
+      const iso = new Date(nowMs + i * 86_400_000).toISOString();
+      const key = dayKey(iso, zone);
+      const dayItems = byDay.get(key) ?? [];
+      const weekItems = i === 0 && overdueOpen.length ? [...overdueOpen, ...dayItems] : dayItems;
+      return {
+        key,
+        dow: formatIn(iso, zone, { weekday: "short" }).slice(0, 3),
+        dom: formatIn(iso, zone, { day: "numeric" }),
+        isToday: i === 0,
+        count: dayItems.length,
+        hasOverdueHere: i === 0 && overdue.length > 0,
+        weekItems,
+      };
+    });
+
+    const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
     const dates = termDates(widgets.term);
     const at = dates ? termWeek(todayKey, dates) : null;
-    if (!at || at.phase !== "in") return null;
-    const slot = at.slot;
-    if (slot.kind === "teaching") return `Week ${slot.week}`;
-    if (slot.kind === "break") return "Mid-semester break";
-    return slot.kind === "swot" ? "SWOT vac" : "Exams";
-  })();
+    let termNow: string | null = null;
+    if (at && at.phase === "in") {
+      const slot = at.slot;
+      termNow = slot.kind === "teaching" ? `Week ${slot.week}` : slot.kind === "break" ? "Mid-semester break" : slot.kind === "swot" ? "SWOT vac" : "Exams";
+    }
+    return { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow };
+  }, [data]);
+
+  if (!data || !overviewComputed) return null;
+
+  const { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow } = overviewComputed;
   const subtitleSummary = (
     <div {...stylex.props(s.summary)}>
       <span {...stylex.props(s.summaryDay)}>
@@ -1268,11 +1310,7 @@ export default function OverviewPage() {
               <div {...stylex.props(w.body)}>
                 <div {...stylex.props(s.weekBoard)} role="list" aria-label="Next 7 days">
                   {sevenDays.map((d) => {
-                    const items = allDue.filter((it) => {
-                      if (!it.dueAt) return false;
-                      const dk = dayKey(it.dueAt, zone);
-                      return dk === d.key || (d.isToday && Date.parse(it.dueAt) < nowMs && !it.handedIn);
-                    });
+                    const items = d.weekItems;
                     return (
                       <div key={d.key} role="listitem" {...stylex.props(s.weekCol, d.isToday && s.weekColToday)}>
                         <div {...stylex.props(s.weekColHead)}>
@@ -1283,8 +1321,9 @@ export default function OverviewPage() {
                         {items.map((item) => {
                           const st = dueStatus(item.dueAt, item.handedIn, nowMs);
                           const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
-                          return (
-                            <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.weekItem)}>
+                          const isExternal = Boolean(item.external && /^https?:\/\//i.test(href));
+                          const inner = (
+                            <>
                               <span style={{ paddingTop: 2 }}>
                                 <StatusRing status={st} size={13} />
                               </span>
@@ -1295,6 +1334,15 @@ export default function OverviewPage() {
                                   {st === "overdue" ? ` · ${compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey)}` : ""}
                                 </span>
                               </span>
+                            </>
+                          );
+                          return isExternal ? (
+                            <a key={`${item.source}:${item.itemId}`} href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.weekItem)}>
+                              {inner}
+                            </a>
+                          ) : (
+                            <Link key={`${item.source}:${item.itemId}`} href={href} {...stylex.props(s.weekItem)}>
+                              {inner}
                             </Link>
                           );
                         })}
@@ -1530,7 +1578,7 @@ export default function OverviewPage() {
         )
       }
     >
-      {editing ? null : <Onboarding />}
+      {editing || profileCount > 0 ? null : <Onboarding />}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />

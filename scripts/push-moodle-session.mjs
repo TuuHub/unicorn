@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 // Pushes a fresh MoodleSession cookie, read from a local Okta login (`okta login <moodle url>`).
 //
 //   npm run moodle:push [-- <moodle base url>]
-//       Self-deployed Worker: stores it as the MOODLE_SESSION Worker Secret via wrangler.
+//       Self-deployed Worker: stores the chosen site and session together via wrangler.
 //
 //   npm run moodle:push -- --hosted https://unicorn.example.com --token uni_… [<moodle base url>]
 //       Hosted unicorn (ADR-0046): posts it to your account, encrypted at rest. The token is the
@@ -19,7 +19,11 @@ const option = (name) => {
 };
 const hosted = option("--hosted") ?? process.env.UNICORN_HOSTED_URL;
 const token = option("--token") ?? process.env.UNICORN_TOKEN;
-const baseUrl = args[0] ?? process.env.MOODLE_BASE_URL ?? "https://learning.monash.edu";
+const baseUrl = (args[0] ?? process.env.MOODLE_BASE_URL)?.trim();
+if (!baseUrl || !URL.canParse(baseUrl) || new URL(baseUrl).protocol !== "https:") {
+  process.stderr.write("Pass your HTTPS Moodle URL or set MOODLE_BASE_URL. Example: npm run moodle:push -- https://moodle.example.edu\n");
+  process.exit(1);
+}
 
 const cookies = spawnSync("okta", ["cookies", baseUrl, "--json"], { encoding: "utf8" });
 if (cookies.status !== 0) {
@@ -54,8 +58,8 @@ if (hosted) {
   process.exit(0);
 }
 
-const upload = spawnSync("npx", ["wrangler", "secret", "put", "MOODLE_SESSION"], {
-  input: session.value,
+const upload = spawnSync("npx", ["wrangler", "secret", "bulk"], {
+  input: JSON.stringify({ MOODLE_BASE_URL: baseUrl, MOODLE_SESSION: session.value }),
   stdio: ["pipe", "inherit", "inherit"],
 });
 process.exit(upload.status ?? 1);

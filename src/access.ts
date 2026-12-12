@@ -8,7 +8,8 @@
 // the `settings` table under "access_login"; none of them is a secret.
 
 export const ACCESS_LOGIN_PATH = "/login/access";
-const KEY = "access_login";
+export const ACCESS_SETTINGS_KEY = "access_login";
+const KEY = ACCESS_SETTINGS_KEY;
 
 export interface AccessConfig {
   /** e.g. "bunizao.cloudflareaccess.com" */

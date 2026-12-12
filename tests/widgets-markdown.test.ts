@@ -71,4 +71,40 @@ describe("renderMarkdown — the tiny safe subset", () => {
     const html = renderMarkdown("`**not bold**`");
     expect(html).toBe("<p><code>**not bold**</code></p>");
   });
+
+  it("rejects control-char and whitespace-obfuscated javascript: schemes", () => {
+    for (const payload of [
+      "[x](\u0001javascript:alert(1))",
+      "[x](java\u0000script:alert(1))",
+      "[x](java\u007fscript:alert(1))",
+      "[x](java\tscript:alert(1))",
+      "[x](java\nscript:alert(1))",
+    ]) {
+      const html = renderMarkdown(payload);
+      expect(html).not.toContain("<a ");
+      expect(html).not.toContain("href=");
+    }
+  });
+
+  it("preserves underscores and asterisks inside link URLs without emphasis corruption", () => {
+    const url = "https://example.edu/a__b__c/foo_bar_baz?q=*star*";
+    const html = renderMarkdown(`[read **notes**](${url}) and _italic_`);
+    expect(html).toBe(
+      `<p><a href="${url}" target="_blank" rel="noopener noreferrer">read <strong>notes</strong></a> and <em>italic</em></p>`,
+    );
+  });
+
+  it("uses collision-proof placeholders so NUL bytes in text cannot inject code tokens", () => {
+    const html = renderMarkdown("\u00000\u0000 \u00000\u0002 `real`");
+    expect(html.match(/<code>/g)).toHaveLength(1);
+    expect(html).toContain("<code>real</code>");
+  });
+
+  it("tags task items with exact source data-line and data-status, including blank and doing items", () => {
+    const md = "# Plan\n- [ ] \n- [/] In progress\n- [x] Done";
+    const html = renderMarkdown(md);
+    expect(html).toContain('data-line="1" data-status="todo"');
+    expect(html).toContain('data-line="2" data-status="doing"');
+    expect(html).toContain('data-line="3" data-status="done"');
+  });
 });

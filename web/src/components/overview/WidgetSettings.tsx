@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { floatMotion } from "@/styles/float";
 import { Popover } from "@base-ui/react/popover";
@@ -8,7 +8,7 @@ import { Switch } from "@base-ui/react/switch";
 import { Toggle } from "@base-ui/react/toggle";
 import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { Settings2 } from "lucide-react";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { glance as g } from "@/styles/glance";
 import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { WidgetId } from "@/types";
@@ -20,21 +20,25 @@ export type PrefValue = string | number | boolean;
  * devices. Changes show at once and save in the background.
  */
 export function usePrefs<T extends Record<string, PrefValue>>(id: WidgetId, defaults: T): [T, (patch: Partial<T>) => void] {
-  const { data, saveWidgets } = usePanel();
-  const saved = data?.overview.widgets?.prefs?.[id];
+  const saved = usePanelSelector((st) => st.data?.overview.widgets?.prefs?.[id]);
+  const { saveWidgets } = usePanelActions();
   const [local, setLocal] = useState<Partial<T> | null>(null);
   useEffect(() => setLocal(null), [saved]);
-  const current = { ...defaults, ...(saved as Partial<T> | undefined), ...(local ?? {}) } as T;
+  const current = useMemo(() => ({ ...defaults, ...(saved as Partial<T> | undefined), ...(local ?? {}) }) as T, [defaults, saved, local]);
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const defaultsRef = useRef(defaults);
+  defaultsRef.current = defaults;
   const set = useCallback(
     (patch: Partial<T>) => {
-      const next = { ...current, ...patch };
+      const next = { ...currentRef.current, ...patch };
+      currentRef.current = next;
       setLocal(next);
-      // Only what differs from the defaults is stored.
-      const stored = Object.fromEntries(Object.entries(next).filter(([k, v]) => defaults[k] !== v));
+      const defs = defaultsRef.current;
+      const stored = Object.fromEntries(Object.entries(next).filter(([k, v]) => defs[k] !== v));
       void saveWidgets({ prefsFor: id, prefs: JSON.stringify(stored) });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(current), id, saveWidgets],
+    [id, saveWidgets],
   );
   return [current, set];
 }

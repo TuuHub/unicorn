@@ -77,6 +77,7 @@ const SECRET_CHANNELS: SecretChannelId[] = ["ntfy", "telegram", "discord", "emai
 const VAPID_ROW = "webpush-vapid";
 
 export class NotificationStore {
+  private cachedChannelRows: Promise<Array<{ id: string; ciphertext: string; iv: string }>> | null = null;
   private cachedConfigs: Promise<{ configs: ChannelConfigs; invalid: SecretChannelId[] }> | null = null;
   private cachedSubscriptions: Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> | null = null;
   private keyPromise: Promise<CryptoKey> | null = null;
@@ -151,11 +152,28 @@ export class NotificationStore {
     }
   }
 
+  private loadChannelRows(): Promise<Array<{ id: string; ciphertext: string; iv: string }>> {
+    if (this.cachedChannelRows) {
+      return this.cachedChannelRows;
+    }
+    const pending = this.db
+      .prepare("SELECT id, ciphertext, iv FROM notification_channels")
+      .all<{ id: string; ciphertext: string; iv: string }>()
+      .then((rows) => rows.results);
+    pending.catch(() => {
+      if (this.cachedChannelRows === pending) {
+        this.cachedChannelRows = null;
+      }
+    });
+    this.cachedChannelRows = pending;
+    return pending;
+  }
+
   private async loadConfigs(): Promise<{ configs: ChannelConfigs; invalid: SecretChannelId[] }> {
-    const rows = await this.db.prepare("SELECT id, ciphertext, iv FROM notification_channels").all<{ id: string; ciphertext: string; iv: string }>();
+    const rows = await this.loadChannelRows();
     const configs: ChannelConfigs = {};
     const invalid: SecretChannelId[] = [];
-    const secretRows = rows.results.filter((row) => (SECRET_CHANNELS as string[]).includes(row.id));
+    const secretRows = rows.filter((row) => (SECRET_CHANNELS as string[]).includes(row.id));
     const key = secretRows.length > 0 ? await this.getKey() : undefined;
     const decrypted = await Promise.all(
       secretRows.map(async (row) => ({ id: row.id as SecretChannelId, fields: await decryptFields(row, this.adminToken, key) })),
@@ -173,11 +191,13 @@ export class NotificationStore {
   async saveChannel<K extends SecretChannelId>(id: K, config: NonNullable<ChannelConfigs[K]>): Promise<void> {
     await this.putEncrypted(id, config as unknown as Record<string, string>);
     this.cachedConfigs = null;
+    this.cachedChannelRows = null;
   }
 
   async deleteChannel(id: SecretChannelId): Promise<void> {
     await this.db.prepare("DELETE FROM notification_channels WHERE id = ?").bind(id).run();
     this.cachedConfigs = null;
+    this.cachedChannelRows = null;
     bumpDataEpoch(this.db);
   }
 
@@ -190,6 +210,7 @@ export class NotificationStore {
       )
       .bind(id, encrypted.ciphertext, encrypted.iv, this.now().toISOString())
       .run();
+    this.cachedChannelRows = null;
     bumpDataEpoch(this.db);
   }
 
@@ -212,20 +233,72 @@ export class NotificationStore {
   // --- web push -------------------------------------------------------------------------------
 
   // Generated on first use and kept: browsers bind a subscription to this public key, so
-  // changing it would silently orphan every subscription.
+  // changing it would silently orphan every subscription. Uses INSERT OR IGNORE + re-read so
+  // concurrent first-use callers always converge on the single winning key pair in SQLite/D1.
   async vapid(subject: string): Promise<VapidKeys> {
-    const existing = await this.loadVapid();
+    const existing = await this.peekVapid();
     if (existing) return existing;
     const keys = await generateVapidKeys(subject);
-    await this.putEncrypted(VAPID_ROW, keys as unknown as Record<string, string>);
+    const encrypted = await encryptFields(keys as unknown as Record<string, string>, this.adminToken, await this.getKey());
+    const result = await this.db
+      .prepare(`INSERT OR IGNORE INTO notification_channels (id, ciphertext, iv, updated_at) VALUES (?, ?, ?, ?)`)
+      .bind(VAPID_ROW, encrypted.ciphertext, encrypted.iv, this.now().toISOString())
+      .run();
+    this.cachedChannelRows = null;
+    if (!result.meta || result.meta.changes > 0) {
+      bumpDataEpoch(this.db);
+    }
+    const persisted = await this.readVapidRow();
+    if (persisted.status === "ok") {
+      return persisted.keys;
+    }
+    if (persisted.status === "invalid") {
+      // Only reachable if ADMIN_TOKEN rotated and left an undecryptable row behind.
+      // CAS-replace only that specific undecryptable ciphertext so concurrent replacements stay safe.
+      await this.db
+        .prepare(`UPDATE notification_channels SET ciphertext = ?, iv = ?, updated_at = ? WHERE id = ? AND ciphertext = ? AND iv = ?`)
+        .bind(encrypted.ciphertext, encrypted.iv, this.now().toISOString(), VAPID_ROW, persisted.ciphertext, persisted.iv)
+        .run();
+      this.cachedChannelRows = null;
+      bumpDataEpoch(this.db);
+      const retried = await this.readVapidRow();
+      if (retried.status === "ok") return retried.keys;
+    }
     return keys;
   }
 
-  async loadVapid(): Promise<VapidKeys | null> {
-    const row = await this.db.prepare("SELECT ciphertext, iv FROM notification_channels WHERE id = ?").bind(VAPID_ROW).first<{ ciphertext: string; iv: string }>();
+  private async readVapidRow(): Promise<
+    | { status: "none" }
+    | { status: "ok"; keys: VapidKeys }
+    | { status: "invalid"; ciphertext: string; iv: string }
+  > {
+    const row = await this.db
+      .prepare("SELECT ciphertext, iv FROM notification_channels WHERE id = ?")
+      .bind(VAPID_ROW)
+      .first<{ ciphertext: string; iv: string }>();
+    if (!row) return { status: "none" };
+    const fields = await decryptFields(row, this.adminToken, await this.getKey());
+    if (fields?.publicKey && fields.privateKey) {
+      return { status: "ok", keys: { publicKey: fields.publicKey, privateKey: fields.privateKey, subject: fields.subject ?? "mailto:unicorn@invalid" } };
+    }
+    return { status: "invalid", ciphertext: row.ciphertext, iv: row.iv };
+  }
+
+  /** Read-only VAPID lookup that reuses the cached `notification_channels` read and never writes. */
+  async peekVapid(): Promise<VapidKeys | null> {
+    const rows = await this.loadChannelRows();
+    const row = rows.find((entry) => entry.id === VAPID_ROW);
     if (!row) return null;
     const fields = await decryptFields(row, this.adminToken, await this.getKey());
     return fields?.publicKey && fields.privateKey ? { publicKey: fields.publicKey, privateKey: fields.privateKey, subject: fields.subject ?? "mailto:unicorn@invalid" } : null;
+  }
+
+  async readVapid(): Promise<VapidKeys | null> {
+    return this.peekVapid();
+  }
+
+  async loadVapid(): Promise<VapidKeys | null> {
+    return this.peekVapid();
   }
 
   async subscriptions(): Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> {

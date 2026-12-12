@@ -4,27 +4,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { ArrowUpRight, Check, CircleDashed, Ellipsis, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, Check, Ellipsis } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions } from "@/store/PanelProvider";
 import { dissolve, settle, wait } from "@/lib/dissolve";
 import { reducedMotion, usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
+import { StatusGlyph, tasksOf, type Task } from "@/lib/plan-tasks";
 import type { PlanTaskStatus, SerializedPlan } from "@/types";
 import { atLeast, useFit } from "@/lib/widget-fit";
 
-export interface Task {
-  id: string;
-  line: number;
-  text: string;
-  label: string;
-  course: string | null;
-  day: string | null;
-  status: PlanTaskStatus;
-}
+export { StatusGlyph, tasksOf, type Task };
 
 const COLUMNS: Array<{ status: PlanTaskStatus; title: string; hint: string }> = [
   { status: "todo", title: "Planned", hint: "Drag a task here to put it back." },
@@ -32,40 +25,8 @@ const COLUMNS: Array<{ status: PlanTaskStatus; title: string; hint: string }> = 
   { status: "done", title: "Completed", hint: "Finished tasks land here." },
 ];
 
-const COURSE_RE = /^\s*([A-Z]{3,4}\d{4})\b[\s:—-]*/;
-
-/** Flattens a plan into cards, remembering which day heading each task sat under. */
-export function tasksOf(plan: SerializedPlan): Task[] {
-  const tasks: Task[] = [];
-  let day: string | null = null;
-  for (const block of plan.blocks) {
-    if (block.type === "heading") day = block.text.replace(/[*_`]/g, "");
-    if (block.type !== "tasks") continue;
-    for (const item of block.items) {
-      const clean = item.text.replace(/[*_`]/g, "");
-      const match = clean.match(COURSE_RE);
-      tasks.push({
-        id: `${plan.key}:${item.line}`,
-        line: item.line,
-        text: item.text,
-        label: match ? clean.slice(match[0].length) : clean,
-        course: match ? match[1] : plan.course,
-        day,
-        status: item.status ?? (item.checked ? "done" : "todo"),
-      });
-    }
-  }
-  return tasks;
-}
-
 const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
 const DROP_ATTR = "data-drop-status";
-
-const popIn = stylex.keyframes({
-  "0%": { transform: "scale(0.6)" },
-  "60%": { transform: "scale(1.15)" },
-  "100%": { transform: "scale(1)" },
-});
 
 // The picked-up card grows a little and casts a shadow as it leaves the column.
 const liftIn = stylex.keyframes({
@@ -299,23 +260,6 @@ const s = stylex.create({
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
-  pop: {
-    animationName: popIn,
-    animationDuration: "260ms",
-    animationTimingFunction: EASE,
-  },
-  glyphDone: {
-    display: "grid",
-    placeItems: "center",
-    width: 15,
-    height: 15,
-    borderRadius: radii.pill,
-    backgroundColor: colors.success,
-    color: colors.surface,
-    flexShrink: 0,
-  },
-  glyphDoing: { color: colors.warning, flexShrink: 0 },
-  glyphTodo: { color: colors.faint, flexShrink: 0 },
   menuLabel: {
     paddingTop: 4,
     paddingBottom: 4,
@@ -353,18 +297,6 @@ const s = stylex.create({
     textWrap: "pretty",
   },
 });
-
-export function StatusGlyph({ status, pop = false }: { status: PlanTaskStatus; pop?: boolean }) {
-  if (status === "done") {
-    return (
-      <span {...stylex.props(s.glyphDone, pop && s.pop)}>
-        <Check size={9} strokeWidth={3.25} />
-      </span>
-    );
-  }
-  if (status === "doing") return <LoaderCircle size={15} strokeWidth={2} {...stylex.props(s.glyphDoing)} />;
-  return <CircleDashed size={15} strokeWidth={1.75} {...stylex.props(s.glyphTodo)} />;
-}
 
 /** What a card shows: its status, its words and where it came from. The board and the drag ghost share it. */
 function CardFace({ task, shown }: { task: Task; shown: PlanTaskStatus }) {
@@ -540,15 +472,22 @@ interface Lifted {
 }
 
 /** This week's plan as three columns: Planned, In progress, Completed. Drag a card, or tap it and pick a column. */
-export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | null; editing?: boolean }) {
-  const { setPlanTaskStatus } = usePanel();
+export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | null; editing?: boolean }) {
+  const { setPlanTaskStatus } = usePanelActions();
   const [lifted, setLifted] = useState<Lifted | null>(null);
   const [landed, setLanded] = useState<string | null>(null);
   const liftedRef = useRef<Lifted | null>(null);
   liftedRef.current = lifted;
   const ghost = useRef<HTMLDivElement | null>(null);
   const settling = useRef(false);
-  const tasks = useMemo(() => (plan ? tasksOf(plan) : []), [plan]);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const { tasks, byStatus } = useMemo(() => {
+    const list = plan ? tasksOf(plan) : [];
+    const grouped: Record<PlanTaskStatus, Task[]> = { todo: [], doing: [], done: [] };
+    for (const t of list) grouped[t.status].push(t);
+    return { tasks: list, byStatus: grouped };
+  }, [plan]);
 
   const move = useCallback(
     (task: Task, status: PlanTaskStatus, animate = true) => {
@@ -624,14 +563,28 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
     if (lifted && ghost.current && !ghost.current.style.transform) ghost.current.style.transform = "translate3d(0,0,0)";
   }, [lifted]);
 
-  const done = tasks.filter((t) => t.status === "done").length;
-  const doing = tasks.filter((t) => t.status === "doing").length;
+  const done = byStatus.done.length;
+  const doing = byStatus.doing.length;
   const fit = useFit();
   const tabbed = !atLeast(fit, "m");
   const [tab, setTab] = useState<PlanTaskStatus | null>(null);
   // In progress first when something is, else what is planned.
   const shownTab: PlanTaskStatus = tab ?? (doing ? "doing" : "todo");
   const host = typeof document === "undefined" ? null : (document.querySelector("[data-panel-root]") ?? document.body);
+
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = COLUMNS.findIndex((c) => c.status === shownTab);
+    let next = -1;
+    if (e.key === "ArrowRight") next = (idx + 1) % COLUMNS.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + COLUMNS.length) % COLUMNS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = COLUMNS.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      setTab(COLUMNS[next].status);
+      tabRefs.current[next]?.focus();
+    }
+  };
 
   return (
     <div {...stylex.props(widget.root, editing && widget.dim)}>
@@ -663,16 +616,20 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
       ) : (
         <div {...stylex.props(widget.root)}>
           {tabbed ? (
-            <div role="tablist" aria-label="Plan columns" {...stylex.props(s.tabs)}>
-              {COLUMNS.map((c) => {
-                const count = tasks.filter((t) => t.status === c.status).length;
+            <div role="tablist" aria-label="Plan columns" onKeyDown={onTabKeyDown} {...stylex.props(s.tabs)}>
+              {COLUMNS.map((c, idx) => {
+                const count = byStatus[c.status].length;
                 const on = shownTab === c.status;
                 return (
                   <button
                     key={c.status}
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="tab"
                     aria-selected={on}
+                    tabIndex={on ? 0 : -1}
                     {...{ [DROP_ATTR]: c.status }}
                     onClick={() => setTab(c.status)}
                     {...stylex.props(s.tab, on && s.tabOn, lifted?.over === c.status && !on && s.tabOver)}
@@ -687,7 +644,7 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
           ) : null}
           <div {...stylex.props(s.board, tabbed && s.boardOne)}>
             {COLUMNS.filter((c) => !tabbed || c.status === shownTab).map((c) => {
-              const list = tasks.filter((t) => t.status === c.status);
+              const list = byStatus[c.status];
               const over = lifted?.over === c.status;
               const slot =
                 lifted && over && lifted.task.status !== c.status
@@ -734,4 +691,4 @@ export function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | nu
         : null}
     </div>
   );
-}
+});

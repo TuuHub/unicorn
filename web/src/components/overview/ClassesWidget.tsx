@@ -8,7 +8,7 @@ import { dayKey, formatIn, relativeTime } from "@/lib/date";
 import { addDays, daysBetween, mondayOf } from "@/lib/term-week";
 import { useFit } from "@/lib/widget-fit";
 import { useNow } from "@/lib/use-now";
-import { usePanel } from "@/store/PanelProvider";
+import { usePanelActions } from "@/store/PanelProvider";
 import { glance as g, shortDay } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
@@ -433,7 +433,7 @@ function ClassName({ c }: { c: TimetableClass }) {
 }
 
 function ImportForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
-  const { saveTimetable, pushToast } = usePanel();
+  const { saveTimetable, pushToast } = usePanelActions();
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const [link, setLink] = useState("");
@@ -520,8 +520,8 @@ function ImportForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () =>
 }
 
 /** The day's classes from the imported timetable, with the one on now and the next one marked. */
-export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable | null; zone: string; title: string }) {
-  const { saveTimetable, pushToast } = usePanel();
+export const ClassesWidget = React.memo(function ClassesWidget({ timetable, zone, title }: { timetable: Timetable | null; zone: string; title: string }) {
+  const { saveTimetable, pushToast } = usePanelActions();
   const now = useNow(30_000);
   const nowMs = now.getTime();
   const today = dayKey(now.toISOString(), zone);
@@ -534,7 +534,12 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
     const map = new Map<string, TimetableClass[]>();
     for (const c of timetable?.classes ?? []) {
       const key = dayKey(c.start, zone);
-      map.set(key, [...(map.get(key) ?? []), c]);
+      const list = map.get(key);
+      if (list) list.push(c);
+      else map.set(key, [c]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
     }
     return map;
   }, [timetable, zone]);
@@ -571,8 +576,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
 
   const compact = fit === "xs";
   // A day of the week view: cards, the free time between them, and a now line on today.
-  const weekColumn = (d: string, unsorted: TimetableClass[]) => {
-    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const weekColumn = (d: string, items: TimetableClass[]) => {
     const out: React.ReactNode[] = [];
     const nowLine = (key: string, text: string) => (
       <div key={key} {...stylex.props(s.weekNow)} aria-current="time">
@@ -614,8 +618,7 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
 
   // One day as the student lives it: each class, the time between two classes (and the walk when
   // the room changes), and where "now" is, during a class or between two.
-  const dayList = (d: string, unsorted: TimetableClass[]) => {
-    const items = [...unsorted].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const dayList = (d: string, items: TimetableClass[]) => {
     const isToday = d === today;
     const rows: React.ReactNode[] = [];
     const nowRow = (key: string, text: string) => (
@@ -813,4 +816,4 @@ export function ClassesWidget({ timetable, zone, title }: { timetable: Timetable
       </div>
     </>
   );
-}
+});

@@ -142,7 +142,9 @@ export const glance = stylex.create({
   },
 });
 
+const SHORT_DAY_FMT = new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+
 /** "Mon 5 Oct" for a YYYY-MM-DD day. */
 export function shortDay(day: string): string {
-  return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`));
+  return SHORT_DAY_FMT.format(new Date(`${day}T12:00:00Z`));
 }
