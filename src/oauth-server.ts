@@ -20,6 +20,7 @@ import OAuthProvider, {
   type OAuthHelpers,
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
+import { type AutoConnectEnv, autoConnectOption, autoConnectPolicy } from "./auto-connect";
 import { clientTile, icon } from "./marks";
 import { escapeHtml, htmlResponse, renderPage } from "./ui";
 
@@ -56,7 +57,7 @@ function isLoopbackHostname(hostname: string): boolean {
 // Minimal env slice this module needs — deliberately not the full Worker Env (that lives in
 // runtime/cycle.ts, which this file must not import: it would couple the OAuth server to every
 // source plugin's bindings for no reason).
-export interface OAuthServerEnv {
+export interface OAuthServerEnv extends AutoConnectEnv {
   DB: D1Database;
   ADMIN_TOKEN: string;
   MCP_TOKEN: string;
@@ -82,6 +83,9 @@ export interface OAuthProviderExtras<Env> {
   // CIMD needs workerd's global_fetch_strictly_public SSRF guard (ADR-0043); Node has no equivalent,
   // so the hosted server turns it off and clients register through DCR instead.
   clientIdMetadataDocuments?: boolean;
+  // Off for the hosted server: auto-connect trusts one operator's Claude issuer and email, and the
+  // hosted server has many tenants and no CIMD (Claude registers only through CIMD for this grant).
+  autoConnect?: boolean;
   // Optional TTL in seconds for dynamically registered clients (e.g. demo copy lifetime, so
   // temporary connector registrations expire cleanly from KV instead of accumulating forever).
   clientRegistrationTTL?: number;
@@ -103,6 +107,9 @@ export const OAUTH_SCOPE_DESCRIPTION =
   "Read your unicorn memory and update its own state — never writes to Ed, Moodle, Canvas or Gmail.";
 
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
+// Claude trades a fresh assertion when this expires, and an operator removed from the Claude
+// organization keeps access until then, so keep it short.
+const AUTO_CONNECT_TOKEN_TTL_SECONDS = 60 * 60;
 // 30 days; the library rotates the refresh token on every use (not configurable off), so a
 // stolen refresh token is only usable until the legitimate client's next refresh.
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -185,6 +192,17 @@ export function createOAuthProvider<Env extends OAuthServerEnv>(
       return { props: { subject: DOOR_USER_ID, via: "mcp_token" as const }, audience: resource };
     },
   };
+  // Claude auto-connect (src/auto-connect.ts): accepted and advertised only once the operator set
+  // AUTO_CONNECT_ISSUER and AUTO_CONNECT_EMAIL, and only where CIMD is on.
+  const autoConnect = extras.autoConnect === false || options.clientIdMetadataDocumentEnabled === false
+    ? undefined
+    : autoConnectOption<Env, DoorProps>(autoConnectPolicy(env), () => ({
+        userId: DOOR_USER_ID,
+        scope: [OAUTH_SCOPE],
+        props: { subject: DOOR_USER_ID, via: "oauth", clientName: "Claude (auto-connect)" },
+        accessTokenTTL: AUTO_CONNECT_TOKEN_TTL_SECONDS,
+      }));
+  if (autoConnect) options.enterpriseManagedAuthorization = autoConnect;
   // Assigned after the literal so the callback's closure can call getOAuthApi(options, env) —
   // the same options object OAuthProvider itself will use — without a forward reference.
   options.clientRegistrationCallback = async (): Promise<ClientRegistrationCallbackResult | void> => {
