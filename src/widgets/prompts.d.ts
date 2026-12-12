@@ -10,6 +10,10 @@ import type { ChecklistItem } from "./checklist";
 // tests) pass a plan/item/brief slice instead of a whole door-contracts
 // payload.
 
+/** One line, no hidden characters, clipped. */
+export function oneLine(text: string | null | undefined, max?: number): string;
+/** Source text for a user-voiced prompt: one line, clipped, between ⟪ and ⟫. */
+export function sourceQuote(text: string | null | undefined, max?: number): string;
 export function discussBriefPrompt(brief: Pick<Brief, "title" | "id" | "kind">): string;
 export function decomposeAssignmentPrompt(
   course: Pick<CourseView, "code">,
