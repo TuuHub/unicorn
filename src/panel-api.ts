@@ -31,7 +31,7 @@ import { D1Notebook, type Note } from "./notebook";
 import { inferTermFromClasses, type TimetableState, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
 import { loadGrades, type GradeRow } from "./panel-grades";
-import { isHandedIn, itemHref, MEMORY_PURPOSE, memoryTitle, safeZone, SOURCE_NAMES } from "./panel-kit";
+import { isHandedIn, itemHref, MEMORY_PURPOSE, memoryTitle, panelPath, safeZone, SOURCE_NAMES } from "./panel-kit";
 import { PLAYBOOKS } from "./playbooks";
 import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
@@ -316,6 +316,8 @@ function serializeGrade(row: GradeRow, scale: PanelRuntime["gradeScale"]) {
     itemId: row.itemId,
     title: row.title,
     url: row.url,
+    // A demo item opens the panel's own item page; a real one opens Moodle.
+    href: panelPath(row.url),
     course: row.course,
     updatedAt: row.updatedAt,
     grade: row.grade,
@@ -968,6 +970,101 @@ export async function handlePanelEdApi(runtime: PanelRuntime, threadId: number):
   return Response.json(
     { ok: true, threadId, known, view: fetched.view, problem: fetched.problem },
     { headers: { "cache-control": "private, no-store" } },
+  );
+}
+
+/**
+ * One item as unicorn holds it: what it is, its deadline, hand-in state, mark and feedback, and
+ * what changed on it. The panel's item page shows it; the demo's Moodle items open there instead of
+ * a Moodle that visitors can't sign in to.
+ */
+export async function handlePanelItemApi(runtime: PanelRuntime, key: string): Promise<Response> {
+  const split = key.indexOf(":");
+  const source = split > 0 ? key.slice(0, split) : "";
+  const itemId = split > 0 ? key.slice(split + 1) : "";
+  const noStore = { headers: { "cache-control": "private, no-store" } };
+  if (!source || !itemId) return Response.json({ ok: false, error: "No such item." }, { status: 404, ...noStore });
+  const row = await runtime.db
+    .prepare("SELECT source, item_id, kind, title, url, timestamp, body, course, archived_at FROM items WHERE source = ? AND item_id = ?")
+    .bind(source, itemId)
+    .first<{ source: string; item_id: string; kind: string; title: string; url: string | null; timestamp: string; body: string | null; course: string | null; archived_at: string | null }>();
+  if (!row) return Response.json({ ok: false, error: "unicorn has nothing stored under that link." }, { status: 404, ...noStore });
+  const facetRows = await runtime.db
+    .prepare("SELECT type, data_json FROM facets WHERE source = ? AND item_id = ?")
+    .bind(source, itemId)
+    .all<{ type: string; data_json: string }>();
+  const facets: Record<string, Record<string, unknown>> = {};
+  for (const facet of facetRows.results) {
+    try {
+      facets[facet.type] = JSON.parse(facet.data_json) as Record<string, unknown>;
+    } catch {
+      // A facet that doesn't parse is left out.
+    }
+  }
+  // Moodle keeps an activity's mark as a separate gradebook item with the same module id.
+  const twinId = itemId.startsWith("assessment:") ? `grade:${itemId.slice(11)}` : itemId.startsWith("grade:") ? `assessment:${itemId.slice(6)}` : null;
+  const twin = twinId
+    ? await runtime.db
+        .prepare("SELECT i.item_id, i.kind, i.title, i.url, f.type, f.data_json FROM items i LEFT JOIN facets f ON f.source = i.source AND f.item_id = i.item_id WHERE i.source = ? AND i.item_id = ?")
+        .bind(source, twinId)
+        .all<{ item_id: string; kind: string; title: string; url: string | null; type: string | null; data_json: string | null }>()
+    : null;
+  const twinFacets: Record<string, Record<string, unknown>> = {};
+  for (const facet of twin?.results ?? []) {
+    if (!facet.type || !facet.data_json) continue;
+    try {
+      twinFacets[facet.type] = JSON.parse(facet.data_json) as Record<string, unknown>;
+    } catch {
+      // As above.
+    }
+  }
+  const grade = (facets.grade && facets.grade.grade ? facets.grade : null) ?? (twinFacets.grade && twinFacets.grade.grade ? twinFacets.grade : null);
+  const changes = await runtime.db
+    .prepare("SELECT seq, type, field, before_json, after_json, created_at FROM changes WHERE source = ? AND item_id IN (?, ?) ORDER BY seq DESC LIMIT 20")
+    .bind(source, itemId, twinId ?? itemId)
+    .all<{ seq: number; type: string; field: string | null; before_json: string | null; after_json: string | null; created_at: string }>();
+  const parse = (raw: string | null): unknown => {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+  };
+  const src = sourceMark(row.source);
+  const target = itemHref({ source: row.source, itemId: row.item_id, url: row.url });
+  const twinRow = twin?.results[0];
+  return Response.json(
+    {
+      ok: true,
+      demo: Boolean(runtime.demo),
+      item: {
+        source: row.source,
+        sourceName: SOURCE_NAMES[row.source] ?? src?.name ?? row.source,
+        itemId: row.item_id,
+        kind: row.kind,
+        title: row.title,
+        course: row.course,
+        timestamp: row.timestamp,
+        body: row.body,
+        archived: Boolean(row.archived_at),
+        // Only a link out to the campus system; a demo item has none.
+        externalUrl: target?.external ? target.href : null,
+        dueAt: typeof facets.deadline?.dueAt === "string" ? facets.deadline.dueAt : null,
+        submission: typeof facets.submission?.status === "string" ? facets.submission.status : null,
+        grade: grade
+          ? {
+              grade: String(grade.grade),
+              range: typeof grade.range === "string" ? grade.range : null,
+              percentage: typeof grade.percentage === "string" ? grade.percentage : null,
+              feedback: typeof grade.feedback === "string" ? grade.feedback : null,
+            }
+          : null,
+        related: twinRow ? { itemId: twinRow.item_id, kind: twinRow.kind, title: twinRow.title, href: itemHref({ source: row.source, itemId: twinRow.item_id, url: twinRow.url })?.href ?? null } : null,
+      },
+      changes: changes.results.map((change) => ({ seq: change.seq, type: change.type, field: change.field, before: parse(change.before_json), after: parse(change.after_json), createdAt: change.created_at })),
+    },
+    noStore,
   );
 }
 

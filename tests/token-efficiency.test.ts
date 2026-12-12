@@ -784,16 +784,20 @@ describe("token efficiency optimizations", () => {
       db,
     };
 
-    // 1. No prior catch-up brief: returns oldest 300 ASC (seq 1..300) with hasMore: true!
+    // 1. No prior catch-up brief: returns oldest events ASC starting at seq 1, bounded within
+    //    the payload byte budget with accurate nextCursor and hasMore: true.
     const noCursorRes = await callStateless(deps, "tools/call", { name: "run_playbook", arguments: { name: "catch-up" } });
+    const noCursorText = (noCursorRes.result.content as Array<{ text: string }>)[0]!.text;
     const noCursorData = (noCursorRes.result.structuredContent as {
       data: { events: Array<{ cursor: string }>; hasMore: boolean; nextCursor: string };
     }).data;
-    expect(noCursorData.events).toHaveLength(300);
+    expect(noCursorData.events.length).toBeGreaterThan(20);
+    expect(noCursorData.events.length).toBeLessThanOrEqual(300);
     expect(noCursorData.events[0]!.cursor).toBe("1");
-    expect(noCursorData.events[299]!.cursor).toBe("300");
+    expect(noCursorData.events[noCursorData.events.length - 1]!.cursor).toBe(String(noCursorData.events.length));
     expect(noCursorData.hasMore).toBe(true);
-    expect(noCursorData.nextCursor).toBe("300");
+    expect(noCursorData.nextCursor).toBe(String(noCursorData.events.length));
+    expect(noCursorText.length).toBeLessThan(30_000);
 
     // 2. Newer catch-up brief exists at cursor 310, but user passes an older explicit `since`:
     await briefs.insert({ id: "routine:catch-up:recent", kind: "catch-up", subject: "recent", title: "Catch up", body: "Done\n\ncursor: 310" });
@@ -804,7 +808,7 @@ describe("token efficiency optimizations", () => {
     });
     const sinceData = (sinceRes.result.structuredContent as { data: { events: Array<{ cursor: string }>; hasMore: boolean } }).data;
     expect(sinceData.events[0]!.cursor).toBe("1");
-    expect(sinceData.events).toHaveLength(300);
+    expect(sinceData.events.length).toBe(noCursorData.events.length);
     expect(sinceData.hasMore).toBe(true);
   });
 

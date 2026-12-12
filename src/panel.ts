@@ -36,6 +36,7 @@ import {
   copyRow,
   emptyAsk,
   isHandedIn,
+  itemHref,
   itemTitleLink,
   dayKey,
   empty,
@@ -75,7 +76,7 @@ import {
 import { handleNotificationsPost, renderNotificationsPage } from "./panel-notifications";
 import { renderMemoryPage, renderMemorySearchJson, saveMemoryEntry, undoMemoryChange } from "./panel-memory";
 import { handleImportApi, handleImportDecide, handleImportPost, handleInstructionsApi, handleInstructionsPost, handleStaffImport } from "./panel-import";
-import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelMemoryHistoryApi, handlePanelUnitApi, matchPanelUnitApiCode } from "./panel-api";
+import { handlePanelBootstrap, handlePanelConnectApi, handlePanelEdApi, handlePanelItemApi, handlePanelMemoryHistoryApi, handlePanelUnitApi, matchPanelUnitApiCode } from "./panel-api";
 import { type DeploymentInfo, renderDeployment, renderExport, renderPlaybooks, saveEmailSignIn } from "./panel-setup";
 import { BOARD_SCRIPT, BOARD_STYLE, type BoardSlot, handleBoardPost, loadBoard, renderBoard, type WidgetContent, type WidgetId, WIDGETS } from "./panel-board";
 import { PLAYBOOKS } from "./playbooks";
@@ -239,6 +240,9 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   const edApiMatch = path.match(/^\/panel\/api\/ed\/(\d{1,12})$/);
   if (edApiMatch) {
     return handlePanelEdApi(runtime, Number(edApiMatch[1]));
+  }
+  if (path === "/panel/api/item") {
+    return handlePanelItemApi(runtime, url.searchParams.get("key") ?? "");
   }
   if (path === "/panel/api/search") {
     return renderSearchJson(runtime, url);
@@ -1142,13 +1146,13 @@ async function renderPreloadBundle(runtime: PanelRuntime, url: URL, sessionScope
       .filter((item) => item.dueAt && !isHandedIn(item.state))
       .slice(0, 12)
       .map((item) => {
-        const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
+        const target = itemHref(item);
         return {
           title: item.title,
           course: item.course ?? "",
           due: relative(item.dueAt!, now),
-          href: thread ? `/panel/ed/${thread[1]}` : item.url ?? "/panel/due",
-          external: !thread && Boolean(item.url),
+          href: target?.href ?? "/panel/due",
+          external: target?.external ?? false,
         };
       }),
     briefs: unreadBriefs.slice(0, 6).map((b) => ({ title: b.title, kind: b.kind, href: "/panel/briefs" })),

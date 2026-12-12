@@ -278,7 +278,7 @@ export class DemoInstances {
         // Open handle to apply runtime PRAGMAs (WAL, max_page_count, trusted_schema) and warm LRU.
         this.tenants.database(account.id);
       } else {
-        await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, nowDate));
+        await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, nowDate, { origin: this.tenants.publicUrl }));
         this.tenants.checkpoint(account.id);
       }
     } catch (error) {

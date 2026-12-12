@@ -20,6 +20,13 @@ import { saveDeadlineMark } from "../deadline-marks";
 import { localDay, mondayOf } from "../panel-widgets";
 import { zonedToUtc } from "../timetable";
 import { detectDeadlineHabits, proposeCandidate } from "../memory-candidates";
+import { ASSESSMENTS, DEMO_STAFF, GRADES, THREADS as CORE_THREADS, UNITS, type Assessment, type By, type DemoPost, type Grade, type Thread, type Unit } from "./semester";
+import { MORE_THREADS } from "./semester-forum";
+import { generatedThreads } from "./forum-generator";
+
+// Every unit's Ed forum: the threads the briefs, plans and memory refer to, the everyday rest,
+// and the deterministic semester-scale generated threads.
+const THREADS: Thread[] = [...CORE_THREADS, ...MORE_THREADS, ...generatedThreads()];
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -45,126 +52,7 @@ export const DEMO_TABLES = [
 ];
 
 // Settings rows the demo owns besides its marker.
-const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks", "overview_widgets", "timetable"];
-
-interface Unit {
-  code: string;
-  name: string;
-  moodle: number;
-  ed: number;
-}
-
-const UNITS: Unit[] = [
-  { code: "FIT2004", name: "Algorithms and data structures", moodle: 31001, ed: 21001 },
-  { code: "FIT2086", name: "Modelling for data analysis", moodle: 31002, ed: 21002 },
-  { code: "FIT3171", name: "Databases", moodle: 31003, ed: 21003 },
-  { code: "MAT1830", name: "Discrete mathematics for computer science", moodle: 31004, ed: 21004 },
-];
-
-interface Assessment {
-  id: number;
-  unit: number;
-  name: string;
-  due: number; // days from now, as it stands today
-  appears: number; // days ago it first showed up
-  submittedAgo?: number; // days ago it was handed in
-  moved?: { ago: number; from: number }; // the deadline moved `ago` days ago, from `from`
-}
-
-const ASSESSMENTS: Assessment[] = [
-  { id: 501, unit: 0, name: "Assignment 1: Graph search", due: -38, appears: 70, submittedAgo: 39 },
-  { id: 502, unit: 0, name: "Assignment 2: Dynamic programming", due: 2, appears: 30, moved: { ago: 6, from: -1 } },
-  { id: 503, unit: 0, name: "Quiz 9", due: 5, appears: 9 },
-  { id: 504, unit: 0, name: "Quiz 8", due: -2, appears: 16, submittedAgo: 3 },
-  { id: 505, unit: 0, name: "Final exam", due: 26, appears: 50 },
-  { id: 511, unit: 1, name: "Assignment 2: Linear regression", due: -27, appears: 60, submittedAgo: 28 },
-  { id: 512, unit: 1, name: "Assignment 3 (Weight: 20%)", due: -6, appears: 35, submittedAgo: 7 },
-  { id: 513, unit: 1, name: "Final assessment (eExam)", due: 9, appears: 55 },
-  { id: 514, unit: 1, name: "Weekly quiz 10", due: 3, appears: 6 },
-  // Attendance check-ins the LMS dates like deadlines. The student hid the first three, so the
-  // panel suggests hiding the series (ADR-0058); the fourth is still on the list until they agree.
-  { id: 516, unit: 1, name: "Week 8 attendance check-in", due: -16, appears: 20 },
-  { id: 517, unit: 1, name: "Week 9 attendance check-in", due: -9, appears: 13 },
-  { id: 518, unit: 1, name: "Week 10 attendance check-in", due: -2, appears: 6 },
-  { id: 519, unit: 1, name: "Week 11 attendance check-in", due: 5, appears: 2 },
-  { id: 521, unit: 2, name: "Assignment 1: Relational model", due: -41, appears: 70, submittedAgo: 42 },
-  { id: 522, unit: 2, name: "Assignment 2: Creating, populating and querying", due: -9, appears: 40, submittedAgo: 10 },
-  { id: 523, unit: 2, name: "Assignment 3: Transactions", due: 16, appears: 12, moved: { ago: 3, from: 13 } },
-  { id: 524, unit: 2, name: "Lab 10 exercises", due: 1, appears: 7 },
-  { id: 531, unit: 3, name: "Problem set 8", due: -1, appears: 15 },
-  { id: 532, unit: 3, name: "Problem set 9", due: 6, appears: 8 },
-  { id: 533, unit: 3, name: "Final exam", due: 23, appears: 50 },
-];
-
-interface Grade {
-  cmid: number;
-  unit: number;
-  name: string;
-  releasedAgo: number;
-  grade: string;
-  range: string;
-  percentage: string;
-  feedback?: string;
-}
-
-const GRADES: Grade[] = [
-  { cmid: 501, unit: 0, name: "Assignment 1: Graph search", releasedAgo: 24, grade: "18.50 (D)", range: "0–25", percentage: "74.00 %", feedback: "Correct BFS; the proof of the invariant skips the disconnected case." },
-  { cmid: 506, unit: 0, name: "Quiz 7", releasedAgo: 12, grade: "9.00 (HD)", range: "0–10", percentage: "90.00 %" },
-  { cmid: 504, unit: 0, name: "Quiz 8", releasedAgo: 1, grade: "7.50 (D)", range: "0–10", percentage: "75.00 %" },
-  { cmid: 511, unit: 1, name: "Assignment 2: Linear regression", releasedAgo: 14, grade: "35.50 (HD)", range: "0–40", percentage: "88.75 %", feedback: "Strong diagnostics. Report the confidence interval, not only the estimate." },
-  { cmid: 515, unit: 1, name: "Weekly quizzes (best 8 of 10)", releasedAgo: 5, grade: "Pass", range: "Hurdle", percentage: "" },
-  { cmid: 521, unit: 2, name: "Assignment 1: Relational model", releasedAgo: 28, grade: "41.00 (HD)", range: "0–50", percentage: "82.00 %" },
-  { cmid: 522, unit: 2, name: "Assignment 2: Creating, populating and querying", releasedAgo: 0.3, grade: "33.00 (D)", range: "0–45", percentage: "73.33 %", feedback: "Queries correct; Q7 needs an outer join to keep units with no enrolments." },
-  { cmid: 534, unit: 3, name: "Problem set 6", releasedAgo: 16, grade: "8.00 (HD)", range: "0–10", percentage: "80.00 %" },
-  { cmid: 535, unit: 3, name: "Problem set 7", releasedAgo: 9, grade: "6.50 (C)", range: "0–10", percentage: "65.00 %", feedback: "Q3: the strong induction hypothesis was not stated." },
-];
-
-// Fictional teaching staff per unit (same order as UNITS).
-const DEMO_STAFF: Array<Record<"admin" | "tutor", string>> = [
-  { admin: "Dr Rhea Kaplan", tutor: "Tom Okafor" },
-  { admin: "Dr Imogen Hale", tutor: "Priya Raman" },
-  { admin: "Dr Marcus Chen", tutor: "Lena Novak" },
-  { admin: "Prof. Owen Gale", tutor: "Sami Haddad" },
-];
-
-interface Thread {
-  id: number;
-  unit: number;
-  title: string;
-  daysAgo: number;
-  role: "student" | "tutor" | "admin";
-  category: string;
-  body: string;
-  pinned?: boolean;
-  answeredAgo?: number; // days ago it got its accepted answer
-  editedAgo?: { days: number; body: string };
-  replies: number;
-}
-
-const THREADS: Thread[] = [
-  { id: 9001, unit: 0, title: "A2 clarification: memoisation table size", daysAgo: 1.2, role: "tutor", category: "Assignments", body: "The table may be O(nW). Anything larger loses marks for space, even if it passes the tests.", pinned: true, replies: 14 },
-  { id: 9002, unit: 0, title: "Is Dijkstra allowed for Q3?", daysAgo: 3, role: "student", category: "Assignments", body: "The spec says shortest path, but weights can be negative. Should we use Bellman-Ford?", answeredAgo: 2, replies: 6 },
-  { id: 9003, unit: 0, title: "A2 deadline extended to Saturday", daysAgo: 6, role: "admin", category: "Announcements", body: "Because of the Moodle outage on Monday, Assignment 2 is now due Saturday 23:55.", pinned: true, replies: 31 },
-  { id: 9004, unit: 0, title: "Week 10 lecture: network flow slides", daysAgo: 4, role: "tutor", category: "Lectures", body: "Slides and the Ford-Fulkerson worked example are on Moodle.", replies: 2 },
-  { id: 9005, unit: 0, title: "Quiz 9 covers weeks 8 and 9 only", daysAgo: 0.4, role: "tutor", category: "Quizzes", body: "Quiz 9 covers dynamic programming and network flow. No graph search.", replies: 4 },
-  { id: 9006, unit: 0, title: "Final exam: past papers released", daysAgo: 8, role: "admin", category: "Exams", body: "2024 and 2025 papers with worked solutions are in the Exams section.", pinned: true, replies: 12 },
-  { id: 9007, unit: 0, title: "Why is my DP solution O(n^2 W)?", daysAgo: 2.5, role: "student", category: "Assignments", body: "I loop over items twice. Is there a way to avoid that?", answeredAgo: 1.8, replies: 5 },
-  { id: 9011, unit: 1, title: "eExam: permitted materials", daysAgo: 2, role: "admin", category: "Exams", body: "One double-sided A4 sheet of notes. Calculators must be on the approved list.", pinned: true, editedAgo: { days: 0.6, body: "One double-sided A4 sheet of notes. Calculators must be on the approved list. The formula sheet from week 12 is provided in the exam." }, replies: 22 },
-  { id: 9012, unit: 1, title: "Week 11 tutorial solutions released", daysAgo: 4, role: "tutor", category: "Tutorials", body: "Solutions for the bootstrap questions are on Moodle.", replies: 3 },
-  { id: 9013, unit: 1, title: "A3 marks released with feedback", daysAgo: 0.8, role: "admin", category: "Announcements", body: "Assignment 3 marks are out. Feedback is in the rubric on Moodle. Regrade requests close in 7 days.", replies: 9 },
-  { id: 9014, unit: 1, title: "R: lm() returns NA coefficients", daysAgo: 5, role: "student", category: "Assignments", body: "Two of my predictors are collinear. Should I drop one?", answeredAgo: 4.5, replies: 7 },
-  { id: 9015, unit: 1, title: "Consultation before the eExam", daysAgo: 1.5, role: "tutor", category: "General", body: "Extra consultation on Monday 10am to noon, Menzies building room 340.", replies: 1 },
-  { id: 9021, unit: 2, title: "Lab 10: ORA-00942 on the shared schema", daysAgo: 0.2, role: "student", category: "Labs", body: "Getting 'table or view does not exist' when querying the shared schema.", replies: 2 },
-  { id: 9022, unit: 2, title: "A3 spec published", daysAgo: 12, role: "admin", category: "Assignments", body: "Assignment 3 on transactions is live. Due in week 12.", pinned: true, replies: 19 },
-  { id: 9023, unit: 2, title: "A3 due date moved to week 13", daysAgo: 3, role: "admin", category: "Announcements", body: "Several of you have the FIT2004 deadline in the same week, so A3 now closes on Friday of week 13.", pinned: true, replies: 27 },
-  { id: 9024, unit: 2, title: "Isolation levels: is SERIALIZABLE required for Q2?", daysAgo: 2, role: "student", category: "Assignments", body: "Q2 asks for no lost updates. Is READ COMMITTED with SELECT FOR UPDATE enough?", answeredAgo: 1, replies: 8 },
-  { id: 9025, unit: 2, title: "A2 marks are out", daysAgo: 0.3, role: "admin", category: "Announcements", body: "Assignment 2 marks and feedback are on Moodle.", replies: 5 },
-  { id: 9026, unit: 2, title: "Lab 9 solutions", daysAgo: 6, role: "tutor", category: "Labs", body: "Solutions for the PL/SQL trigger lab are up.", replies: 0 },
-  { id: 9031, unit: 3, title: "Problem set 8 Q4: induction base case", daysAgo: 2, role: "student", category: "Problem sets", body: "Do we need n = 0 and n = 1 as base cases?", answeredAgo: 1.5, replies: 5 },
-  { id: 9032, unit: 3, title: "Consultation hours this week", daysAgo: 5, role: "tutor", category: "General", body: "Extra consultations Thursday 2–4pm in the Woodside building.", replies: 1 },
-  { id: 9033, unit: 3, title: "Final exam format", daysAgo: 7, role: "admin", category: "Exams", body: "Two hours, closed book, in person. Six questions; answer all.", pinned: true, replies: 15 },
-  { id: 9034, unit: 3, title: "Recurrence relations: characteristic equation with repeated roots", daysAgo: 1, role: "student", category: "Lectures", body: "How do we handle a double root in the week 9 examples?", replies: 3 },
-];
+const DEMO_SETTINGS = ["demo_seeded_at", "deadline_marks", "overview_widgets", "timetable", "last_cycle"];
 
 export interface DemoSeedResult {
   items: number;
@@ -178,8 +66,34 @@ export interface DemoSeedResult {
 // and settings count them as connected.
 export const DEMO_SOURCES: readonly string[] = ["campus-moodle", "campus-ed"];
 
-export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<DemoSeedResult> {
+export interface DemoSeedOptions {
+  /**
+   * The demo's public origin. The made-up items link into the demo's own panel (an Ed thread to the
+   * thread reader, a Moodle item to the item page), since visitors can't sign in to the real
+   * systems; with an origin the links are absolute, so an AI client gets links that open.
+   */
+  origin?: string;
+}
+
+/** Where the demo's items link: pages of the demo panel, never the real Moodle or Ed. */
+export interface DemoLinks {
+  item: (source: string, itemId: string) => string;
+  thread: (id: number) => string;
+  unit: (code: string) => string;
+}
+
+export function demoLinks(origin = ""): DemoLinks {
+  const base = origin.replace(/\/+$/, "");
+  return {
+    item: (source, itemId) => `${base}/panel/item/?key=${encodeURIComponent(`${source}:${itemId}`)}`,
+    thread: (id) => `${base}/panel/ed/?id=${id}`,
+    unit: (code) => `${base}/panel/units/?code=${encodeURIComponent(code)}`,
+  };
+}
+
+export async function seedDemo(db: D1Database, now: Date = new Date(), options: DemoSeedOptions = {}): Promise<DemoSeedResult> {
   const NOW = now.getTime();
+  const links = demoLinks(options.origin);
   const ago = (days: number) => new Date(NOW - days * DAY);
   // A deadline `days` from today, at 23:55 Melbourne.
   const dueAt = (days: number) => {
@@ -205,20 +119,30 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   // --- items, through a series of syncs -----------------------------------------------------
   const syncs = [70, 60, 50, 42, 35, 30, 24, 16, 12, 9, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2, 0.05];
   const store = new D1ItemStore(db);
+  // Only push a thread when it first appears or its visible posts, answered state, or edited body
+  // change (the Kernel never archives items omitted from a batch), keeping 26-sync seeding fast.
+  const threadState = new Map<number, string>();
   for (const syncAgo of syncs) {
-    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit, termStart), edCourse(unit)])];
+    const batch: ItemInput[] = [...UNITS.flatMap((unit) => [moodleCourse(unit, termStart, links), ...(unit.ed === null ? [] : [edCourse(unit, unit.ed, links)])])];
     for (const a of ASSESSMENTS) {
       if (a.appears < syncAgo) continue;
       const due = a.moved && a.moved.ago < syncAgo ? a.moved.from : a.due;
       const submitted = a.submittedAgo !== undefined && a.submittedAgo >= syncAgo;
-      batch.push(assessment(a, dueAt(due), submitted ? "submitted" : "new"));
+      // Moodle reports a marked activity as graded, as the real plugin does once the mark is out.
+      const marked = GRADES.some((g) => g.cmid === a.id && g.releasedAgo >= syncAgo);
+      batch.push(assessment(a, dueAt(due), marked && submitted ? "graded" : submitted ? "submitted" : "new", links));
     }
     for (const g of GRADES) {
-      batch.push(grade(g, g.releasedAgo >= syncAgo, ago(Math.max(g.releasedAgo, 0)).toISOString()));
+      batch.push(grade(g, g.releasedAgo >= syncAgo, ago(Math.max(g.releasedAgo, 0)).toISOString(), links));
     }
+    const syncedAt = NOW - syncAgo * DAY;
     for (const t of THREADS) {
       if (t.daysAgo < syncAgo) continue;
-      batch.push(thread(t, NOW, syncAgo));
+      const created = NOW - t.daysAgo * DAY;
+      const sig = visibleThreadSignature(t, created, syncedAt, syncAgo);
+      if (threadState.get(t.id) === sig) continue;
+      threadState.set(t.id, sig);
+      batch.push(thread(t, NOW, syncAgo, links));
     }
     await new Kernel(store, () => ago(syncAgo)).ingest(batch);
   }
@@ -280,7 +204,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
     ["demo-forum-fit2004", "forum-brief", "FIT2004", "FIT2004 forum catch-up", "A tutor capped the A2 memo table at O(nW); anything larger loses space marks. Six students asked about negative weights in Q3: use Bellman-Ford, Dijkstra is not accepted. Quiz 9 is weeks 8–9 only.\n\ncursor: 1830", 1.1, null],
     ["demo-exam-mat1830", "exam-prep", "MAT1830", "MAT1830 exam prep: three weeks out", "Final exam: two hours, closed book, six questions, answer all.\n\n**Weak spots from your marks:** strong induction (PS7 Q3), recurrences with repeated roots (asked on Ed yesterday).\n\n**Plan:** one past paper each Sunday; problem set 9 Q1–3 this week; consultation Thursday 2–4pm.", 1.9, 1.5],
     ["demo-digest-1", "digest", "yesterday", "Morning digest", "**FIT3171 Assignment 3 moved** to Friday of week 13 (was week 12).\n\nFIT2086 released Assignment 3 marks. No new deadlines.", 1.2, 1.1],
-    ["demo-term", "term", "S2 2026", "Your units this term (4)", "Unicorn finished its first sync and found these units:\n- **FIT2004** — Algorithms and data structures (Moodle, Ed)\n- **FIT2086** — Modelling for data analysis (Moodle, Ed)\n- **FIT3171** — Databases (Moodle, Ed)\n- **MAT1830** — Discrete mathematics for computer science (Moodle, Ed)", 70, 69],
+    ["demo-term", "term", "S2 2026", `Your units this term (${UNITS.length})`, `Unicorn finished its first sync and found these units:\n${UNITS.map((unit) => `- **${unit.code}** — ${unit.name} (${unit.ed === null ? "Moodle" : "Moodle, Ed"})`).join("\n")}`, 70, 69],
     ["demo-memory-tidy", "memory", "consolidate", "Memory tidied", "Merged 3 duplicate notes about the FIT2004 A2 memo table, retired 2 follow-ups that were done, and confirmed the FIT2086 eExam note against the updated post. One question: is the MAT1830 study group still on Wednesdays?", 4, 3.8],
     ["demo-digest-2", "digest", "2 days ago", "Morning digest", "**MAT1830 Problem set 8** is overdue (was due last night). FIT2004 Quiz 8 marks are out: 7.5/10.", 2.2, 2.1],
   ];
@@ -417,7 +341,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
     },
     { ago: 2, target: "notes", actor: "Codex", via: "mcp_token", author: "agent", ops: [{ action: "add", content: "Asked for an extension on MAT1830 Problem set 8", expires: isoDate(ago(1)) }] },
     { ago: 1.3, target: "user", actor: "ChatGPT", via: "oauth", author: "agent", ops: [{ action: "add", content: "Likes plans as checklists by day, with the deadline in brackets" }] },
-    { ago: 0.9, target: "notes", actor: null, via: "panel", author: "user", ops: [{ action: "add", content: "Exam timetable is out on 18 Dec; check for clashes between FIT2004 and MAT1830" }] },
+    { ago: 1.2, target: "notes", actor: null, via: "panel", author: "user", ops: [{ action: "add", content: "Exam timetable is out on 18 Dec; check for clashes between FIT2004 and MAT1830" }] },
   ];
   for (const write of writes) {
     const clock = () => ago(write.ago);
@@ -439,7 +363,7 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   // TERM, as unicorn's kernel writes it.
   await new D1MemoryStore(db, () => ago(69)).save(
     "term",
-    [`- (auto, ${isoDate(ago(69))}) 4 units this term — S2 2026`, ...UNITS.map((unit) => `- ${unit.code} — ${unit.name} (Ed, Moodle)`)].join("\n"),
+    [`- (auto, ${isoDate(ago(69))}) ${UNITS.length} units this term — S2 2026`, ...UNITS.map((unit) => `- ${unit.code} — ${unit.name} (${unit.ed === null ? "Moodle" : "Ed, Moodle"})`)].join("\n"),
   );
   // Agents searched memory: the entries they keep using rank higher.
   const memory = new D1MemoryStore(db, () => ago(0.5));
@@ -456,6 +380,21 @@ export async function seedDemo(db: D1Database, now: Date = new Date()): Promise<
   await db
     .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('timetable', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
     .bind(JSON.stringify({ source: { kind: "demo" }, importedAt: seededAt, classes: demoClasses(termStart) }), seededAt)
+    .run();
+  // The last of the seed's syncs, as the hourly cycle records it, so status and the panel say when
+  // each source last synced instead of "waiting for its first sync".
+  const lastSync = ago(syncs[syncs.length - 1]!).toISOString();
+  const lastCycle = {
+    at: lastSync,
+    skipped: false,
+    sources: DEMO_SOURCES.map((plugin) => ({ plugin, lastSyncAt: lastSync, lastError: null, pulled: plugin === "campus-ed" ? THREADS.length : ASSESSMENTS.length + GRADES.length, created: 0, updated: 1, unchanged: 0, events: 1 })),
+    labeled: 0,
+    digest: { status: "skipped", reason: "empty" },
+    archived: 0,
+  };
+  await db
+    .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('last_cycle', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
+    .bind(JSON.stringify(lastCycle), lastSync)
     .run();
   await db
     .prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('demo_seeded_at', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
@@ -545,9 +484,9 @@ export async function reseedDemoIfStale(
  * result over in one batch. The Worker needs this: D1 allows 1000 queries per invocation and a
  * seed makes about 4000, while a Durable Object's own SQLite (src/demo/scratch-d1.ts) has no cap.
  */
-export async function seedDemoVia(target: D1Database, scratch: D1Database, now: Date = new Date()): Promise<DemoSeedResult> {
+export async function seedDemoVia(target: D1Database, scratch: D1Database, now: Date = new Date(), options: DemoSeedOptions = {}): Promise<DemoSeedResult> {
   await cloneSchema(target, scratch);
-  const result = await seedDemo(scratch, now);
+  const result = await seedDemo(scratch, now, options);
   await copyDemo(scratch, target);
   return result;
 }
@@ -567,7 +506,7 @@ export async function cloneSchema(target: D1Database, scratch: D1Database): Prom
   }
 }
 
-const COPY_CHUNK_CHARS = 60_000;
+const COPY_CHUNK_CHARS = 95_000;
 
 /** Replaces the demo tables (and the demo marker setting) in `target` with `scratch`'s rows, atomically. */
 export async function copyDemo(scratch: D1Database, target: D1Database): Promise<void> {
@@ -605,14 +544,14 @@ export async function copyDemo(scratch: D1Database, target: D1Database): Promise
   await target.batch(statements);
 }
 
-function moodleCourse(unit: Unit, startsAt: string): ItemInput {
+function moodleCourse(unit: Unit, startsAt: string, links: DemoLinks): ItemInput {
   return {
     id: `course:${unit.moodle}`,
     source: "campus-moodle",
     kind: "course",
     title: `${unit.code} ${unit.name} - S2 2026`,
     timestamp: startsAt,
-    url: `https://learning.monash.edu/course/view.php?id=${unit.moodle}`,
+    url: links.unit(unit.code),
     raw: { id: unit.moodle, shortname: `${unit.code}_S2_2026` },
     facets: [
       {
@@ -624,19 +563,19 @@ function moodleCourse(unit: Unit, startsAt: string): ItemInput {
   };
 }
 
-function edCourse(unit: Unit): ItemInput {
+function edCourse(unit: Unit, ed: number, links: DemoLinks): ItemInput {
   return {
-    id: `course:${unit.ed}`,
+    id: `course:${ed}`,
     source: "campus-ed",
     kind: "course",
     title: `${unit.code} ${unit.name}`,
     timestamp: "2026-07-20T00:00:00.000Z",
-    url: `https://edstem.org/au/courses/${unit.ed}/discussion/`,
-    raw: { id: unit.ed, code: unit.code },
+    url: links.unit(unit.code),
+    raw: { id: ed, code: unit.code },
     facets: [
       {
         type: "course-identity",
-        data: { platform: "ed", platformId: String(unit.ed), code: unit.code, status: "active", term: "S2 2026" },
+        data: { platform: "ed", platformId: String(ed), code: unit.code, status: "active", term: "S2 2026" },
         capabilities: [{ name: "has-course-status", primitive: "state", field: "status" }],
       },
     ],
@@ -647,7 +586,7 @@ function membership(course: string): Facet {
   return { type: "course-membership", data: { course }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] };
 }
 
-function assessment(a: Assessment, due: string, status: string): ItemInput {
+function assessment(a: Assessment, due: string, status: string, links: DemoLinks): ItemInput {
   const unit = UNITS[a.unit]!;
   return {
     id: `assessment:${a.id}`,
@@ -655,7 +594,7 @@ function assessment(a: Assessment, due: string, status: string): ItemInput {
     kind: "assessment",
     title: a.name,
     timestamp: due,
-    url: `https://learning.monash.edu/mod/assign/view.php?id=${a.id}`,
+    url: links.item("campus-moodle", `assessment:${a.id}`),
     raw: { id: a.id, course: unit.moodle },
     facets: [
       { type: "deadline", data: { dueAt: due }, capabilities: [{ name: "has-deadline", primitive: "temporal", field: "dueAt" }] },
@@ -665,7 +604,7 @@ function assessment(a: Assessment, due: string, status: string): ItemInput {
   };
 }
 
-function grade(g: Grade, released: boolean, releasedAt: string): ItemInput {
+function grade(g: Grade, released: boolean, releasedAt: string, links: DemoLinks): ItemInput {
   const unit = UNITS[g.unit]!;
   return {
     id: `grade:${g.cmid}`,
@@ -673,7 +612,7 @@ function grade(g: Grade, released: boolean, releasedAt: string): ItemInput {
     kind: "grade",
     title: g.name,
     timestamp: released ? releasedAt : "2026-07-27T00:00:00.000Z",
-    url: `https://learning.monash.edu/mod/assign/view.php?id=${g.cmid}`,
+    url: links.item("campus-moodle", `grade:${g.cmid}`),
     raw: { cmid: g.cmid, course: unit.moodle },
     facets: [
       membership(`course:${unit.moodle}`),
@@ -694,26 +633,99 @@ function grade(g: Grade, released: boolean, releasedAt: string): ItemInput {
   };
 }
 
-function thread(t: Thread, now: number, syncAgo: number): ItemInput {
+// A post in the stored conversation: what the demo's Ed reader shows (src/demo/ed-thread.ts).
+export type StoredDemoPost = {
+  author: string;
+  role: string | null;
+  at: string;
+  body: string;
+  endorsed: boolean;
+  votes: number;
+  replies: StoredDemoPost[];
+};
+
+function author(unit: number, by: By): { name: string; role: string | null } {
+  if (by === "anon") return { name: "Anonymous", role: null };
+  if (by === "admin" || by === "tutor" || by === "tutor2") return { name: DEMO_STAFF[unit]![by as "admin" | "tutor" | "tutor2"], role: by === "admin" ? "admin" : "tutor" };
+  return { name: by, role: "student" };
+}
+
+function visibleThreadSignature(t: Thread, created: number, at: number, syncAgo: number): string {
+  let count = 0;
+  let answered = false;
+  const isQuestion = (t.type ?? (t.role === "student" ? "question" : "announcement")) === "question";
+  const walk = (posts: DemoPost[] | undefined): void => {
+    if (!posts) return;
+    for (const post of posts) {
+      if (created + post.h * HOUR > at) continue;
+      count += 1;
+      if (isQuestion && !answered && post.kind === "answer" && (post.endorsed || post.by === "admin" || post.by === "tutor" || post.by === "tutor2")) {
+        answered = true;
+      }
+      walk(post.replies);
+    }
+  };
+  walk(t.posts);
+  const effectiveAnswered = isQuestion && (t.answeredAgo !== undefined ? t.answeredAgo >= syncAgo : answered);
+  const edited = Boolean(t.editedAgo && t.editedAgo.days >= syncAgo);
+  return `${count}:${effectiveAnswered ? 1 : 0}:${edited ? 1 : 0}`;
+}
+
+/** The thread's posts as they stood at `at` (ms): later posts don't exist yet. */
+function postsAt(t: Thread, created: number, at: number): { answers: StoredDemoPost[]; comments: StoredDemoPost[]; count: number; answeredAt: number | null } {
+  let count = 0;
+  let answeredAt: number | null = null;
+  const build = (posts: DemoPost[] | undefined): StoredDemoPost[] =>
+    (posts ?? []).flatMap((post) => {
+      const when = created + post.h * HOUR;
+      if (when > at) return [];
+      count += 1;
+      const who = author(t.unit, post.by);
+      if (post.kind === "answer" && (post.endorsed || (who.role && who.role !== "student")) && (answeredAt === null || when < answeredAt)) answeredAt = when;
+      return [{ author: who.name, role: who.role, at: new Date(when).toISOString(), body: post.text, endorsed: Boolean(post.endorsed), votes: post.votes ?? 0, replies: build(post.replies) }];
+    });
+  const all = (t.posts ?? []).filter((post) => created + post.h * HOUR <= at);
+  const answers = build(all.filter((post) => post.kind === "answer"));
+  const comments = build(all.filter((post) => post.kind === "comment"));
+  return { answers, comments, count, answeredAt };
+}
+
+function thread(t: Thread, now: number, syncAgo: number, links: DemoLinks): ItemInput {
   const unit = UNITS[t.unit]!;
-  const answered = t.answeredAgo !== undefined && t.answeredAgo >= syncAgo;
+  const ed = unit.ed!;
+  const created = now - t.daysAgo * DAY;
+  const syncedAt = now - syncAgo * DAY;
+  const { answers, comments, count, answeredAt } = postsAt(t, created, syncedAt);
+  const isQuestion = (t.type ?? (t.role === "student" ? "question" : "announcement")) === "question";
+  const answered = isQuestion && (t.answeredAgo !== undefined ? t.answeredAgo >= syncAgo : answeredAt !== null);
   const body = t.editedAgo && t.editedAgo.days >= syncAgo ? t.editedAgo.body : t.body;
-  // Replies grow as the thread ages.
-  const age = Math.max(0, t.daysAgo - syncAgo) / Math.max(t.daysAgo, 0.01);
-  const replies = Math.round(t.replies * Math.min(1, 0.3 + age));
+  const poster = author(t.unit, t.by ?? (t.role === "student" ? "anon" : t.role));
+  const votes = t.votes ?? 0;
+  const number = t.id - 8000;
   return {
     id: `thread:${t.id}`,
     source: "campus-ed",
     kind: "thread",
     title: t.title,
-    timestamp: new Date(now - t.daysAgo * DAY).toISOString(),
-    url: `https://edstem.org/au/courses/${unit.ed}/discussion/${t.id - 8000}`,
+    timestamp: new Date(created).toISOString(),
+    url: links.thread(t.id),
     body,
-    // Ed names the poster; staff names here are made up, so the onboarding staff offer has people.
-    raw: { id: t.id, course_id: unit.ed, reply_count: replies, author: { name: t.role === "student" ? "A student" : DEMO_STAFF[t.unit]![t.role], courseRole: t.role } },
+    raw: {
+      id: t.id,
+      number,
+      course_id: ed,
+      type: t.type ?? (isQuestion ? "question" : "announcement"),
+      category: t.category,
+      ...(t.subcategory ? { subcategory: t.subcategory } : {}),
+      reply_count: count,
+      // Staff and students here are made up; the onboarding staff offer reads the staff names.
+      author: { name: poster.name, courseRole: poster.role ?? "student" },
+      // Read by the demo's Ed reader in place of a live Ed call. Never present on a real item.
+      demo_thread: { answers, comments },
+    },
     facets: [
-      membership(`course:${unit.ed}`),
-      { type: "author", data: { actor: `ed-user:${t.id}`, authorRole: t.role }, capabilities: [{ name: "has-author", primitive: "actor", field: "actor" }] },
+      membership(`course:${ed}`),
+      { type: "author", data: { actor: `ed-user:${t.by ?? t.role}:${t.unit}`, authorRole: t.role }, capabilities: [{ name: "has-author", primitive: "actor", field: "actor" }] },
       {
         type: "discussion-state",
         data: { answerStatus: answered ? "answered" : "unanswered", lockStatus: "open", pinStatus: t.pinned ? "pinned" : "normal" },
@@ -725,14 +737,14 @@ function thread(t: Thread, now: number, syncAgo: number): ItemInput {
       },
       {
         type: "engagement",
-        data: { replies, votes: Math.round(replies / 2), stars: 0 },
+        data: { replies: count, votes, stars: Math.floor(votes / 4) },
         capabilities: [
           { name: "has-reply-count", primitive: "scalar", field: "replies" },
           { name: "has-vote-count", primitive: "scalar", field: "votes" },
           { name: "has-star-count", primitive: "scalar", field: "stars" },
         ],
       },
-      { type: "discussion-category", data: { category: t.category }, capabilities: [] },
+      { type: "discussion-category", data: { category: t.category, ...(t.subcategory ? { subcategory: t.subcategory } : {}) }, capabilities: [] },
     ],
   };
 }
@@ -762,6 +774,7 @@ const CLASSES: Array<{ unit: number; kind: string; day: number; from: [number, n
   { unit: 3, kind: "Tutorial", day: 3, from: [10, 0], minutes: 50, where: "Menzies Building E561" },
   { unit: 2, kind: "Tutorial", day: 3, from: [12, 0], minutes: 110, where: "Learning and Teaching Building 305" },
   { unit: 0, kind: "Lecture", day: 4, from: [9, 0], minutes: 50, where: "Learning and Teaching Building G81" },
+  { unit: 4, kind: "Tutorial", day: 4, from: [13, 0], minutes: 110, where: "Menzies Building E365" },
 ];
 
 /** Twelve teaching weeks of classes from week 1's Monday, with no classes in the week after week 6. */
