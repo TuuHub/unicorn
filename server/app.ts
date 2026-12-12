@@ -261,6 +261,7 @@ export function createHostedApp(deps: HostedDeps): { fetch(request: Request, ip?
   const provider = createOAuthProvider<HostEnv>(hostEnv, origin, doorHandler, pageHandler, {
     maxClients: demo ? demo.options.maxOAuthClients : MAX_OAUTH_CLIENTS,
     clientIdMetadataDocuments: false,
+    autoConnect: false,
     ...(demo ? { clientRegistrationTTL: Math.max(60, Math.ceil(demo.ttlMs / 1000)) } : {}),
     resolveBearer: async (token) => {
       const owner = control.resolvePersonalToken(token);
