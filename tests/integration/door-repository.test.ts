@@ -379,6 +379,7 @@ describe("door MCP server + D1DoorRepository (real schema)", () => {
   it("run_playbook('weekly-plan') computes the ISO week from the injected clock", async () => {
     const result = await client.callTool({ name: "run_playbook", arguments: { name: "weekly-plan" } });
     const { data } = structuredOf<{ data: { isoWeek: string } }>(result);
-    expect(data.isoWeek).toBe("2026-W11"); // NOW = 2026-03-15 (a Sunday, ISO week 11)
+    // NOW = 2026-03-15 10:00Z, Sunday 9 pm in Melbourne (ISO week 11): from Sunday noon the plan is for the week ahead.
+    expect(data.isoWeek).toBe("2026-W12");
   });
 });
