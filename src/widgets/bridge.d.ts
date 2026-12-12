@@ -27,3 +27,9 @@ export function detectCapabilities(
 export function isTrustedMessageSource(eventSource: unknown, parentWindow: unknown): boolean;
 
 export function isSafeLinkUrl(url: unknown): boolean;
+
+export declare const INITIALIZE_PARAMS: Readonly<{
+  protocolVersion: string;
+  appCapabilities: Record<string, unknown>;
+  appInfo: { name: string; version: string };
+}>;
