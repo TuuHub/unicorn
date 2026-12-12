@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { PromptButton } from "@/components/PromptMenu";
@@ -220,20 +221,23 @@ export function StaffOffer({ count, onStaged }: { count: number; onStaged: (pend
 }
 
 /** Step 1 and 2 in a card on the Memory page. */
-function PasteCard({ api, onPasted, onStaff, compact }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; onStaff: (pending: ImportEntryView[]) => void; compact: boolean }) {
-  const [open, setOpen] = useState(!compact);
-  useEffect(() => setOpen(!compact), [compact]);
+/** The one quiet line an established memory shows instead of the import steps. */
+function CompactImport({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div {...stylex.props(s.compact)}>
+      <span {...stylex.props(s.compactText)}>Another AI knows you better? Bring in what it remembers.</span>
+      <button type="button" onClick={onOpen} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+        Import from another AI
+      </button>
+    </div>
+  );
+}
 
-  if (!open) {
-    return (
-      <div {...stylex.props(s.compact)}>
-        <span {...stylex.props(s.compactText)}>Another AI knows you better? Bring in what it remembers.</span>
-        <button type="button" onClick={() => setOpen(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-          Import from another AI
-        </button>
-      </div>
-    );
-  }
+function PasteCard({ api, onPasted, onStaff, compact, startOpen = false }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; onStaff: (pending: ImportEntryView[]) => void; compact: boolean; startOpen?: boolean }) {
+  const [open, setOpen] = useState(!compact || startOpen);
+  useEffect(() => setOpen(!compact || startOpen), [compact, startOpen]);
+
+  if (!open) return <CompactImport onOpen={() => setOpen(true)} />;
 
   return (
     <section aria-label="Import from another AI" {...stylex.props(ui.card, s.card)}>
@@ -360,13 +364,7 @@ function ReviewRow({
             <div {...stylex.props(s.row)}>
               <label {...stylex.props(s.goes)}>
                 <span>Goes to</span>
-                <select value={target} onChange={(e) => onEdit({ ...edit, target: e.target.value as Target })} {...stylex.props(s.select)}>
-                  {TARGETS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                <Select<Target> size="sm" ariaLabel="Goes to" value={target} onChange={(next) => onEdit({ ...edit, target: next })} options={TARGETS.map((t) => ({ value: t.value, label: t.label }))} />
               </label>
               <button type="button" onClick={() => setEditing(false)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm, s.done)}>
                 Done
@@ -565,13 +563,22 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
 
 export function MemoryImport({ entryCount }: { entryCount: number }) {
   const { api, pending, setPending } = useImportApi();
-  if (!api) return null;
+  const [openEarly, setOpenEarly] = useState(false);
+  // The compact line needs nothing from the server, so it is drawn at once; otherwise it lands
+  // after the fetch and pushes every topic below it down.
+  if (!api) {
+    return entryCount >= 5 ? (
+      <div {...stylex.props(s.wrap)}>
+        <CompactImport onOpen={() => setOpenEarly(true)} />
+      </div>
+    ) : null;
+  }
   // An empty memory leads with the import; once memory has a few entries it is one quiet line.
   const compact = entryCount >= 5 || pending.length > 0;
   return (
     <div {...stylex.props(s.wrap)}>
       {pending.length ? <ReviewCard key={pending.map((p) => p.id).join(",")} pending={pending} onDone={setPending} /> : null}
-      <PasteCard api={api} compact={compact} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
+      <PasteCard api={api} compact={compact} startOpen={openEarly} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
     </div>
   );
 }
@@ -883,21 +890,6 @@ const s = stylex.create({
     gap: 6,
     fontSize: text.small,
     color: colors.fg2,
-  },
-  select: {
-    height: 26,
-    paddingLeft: 6,
-    paddingRight: 4,
-    borderWidth: 0,
-    borderRadius: radii.sm,
-    backgroundColor: {
-      default: colors.control,
-      ":hover": colors.controlHover,
-    },
-    color: colors.fg,
-    fontSize: text.small,
-    fontWeight: 500,
-    cursor: "pointer",
   },
   actions: {
     display: "flex",

@@ -141,3 +141,18 @@ html[data-dragging] * {
   background: currentColor;
 }
 .react-clock__hand { z-index: 1; }
+
+/* Reduced motion: things still change state, they just do not travel or scale on the way. A
+   near-zero duration (not none) keeps Base UI's transitionend so menus still finish opening and
+   closing. Framer Motion work is cut separately by Shell's <MotionConfig reducedMotion="user">. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

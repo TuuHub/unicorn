@@ -3,6 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
@@ -19,6 +20,7 @@ import {
 import { SourceDot } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsTabs } from "@/components/SettingsTabs";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, type TaskStatusKind } from "@/components/StatusIcon";
 import { relativeTime } from "@/lib/date";
@@ -345,19 +347,6 @@ const s = stylex.create({
     alignItems: "center",
     gap: 8,
     flexShrink: 0,
-  },
-  select: {
-    height: 30,
-    paddingLeft: 9,
-    paddingRight: 26,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    color: colors.fg,
-    fontSize: text.small,
-    outline: "none",
   },
   bandRow: {
     display: "flex",
@@ -818,7 +807,7 @@ function SettingsContent() {
                                 <span>{src.configured ? "Credentials & sign-in" : "Set up connection"}</span>
                               </button>
 
-                              {isOpen ? (
+                              <Collapse open={isOpen}>
                                 <div {...stylex.props(s.configBox)}>
                                   <p {...stylex.props(s.srcDesc)}>
                                     {src.instructions}{" "}
@@ -923,7 +912,7 @@ function SettingsContent() {
                                   </form>
                                   )}
                                 </div>
-                              ) : null}
+                              </Collapse>
                             </>
                           )}
                         </div>
@@ -1018,7 +1007,7 @@ function SettingsContent() {
                             <ChevronDown size={13} style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)", transition: "transform 140ms" }} />
                             <span>Edit manifest</span>
                           </button>
-                          {isOpen ? (
+                          <Collapse open={isOpen}>
                             <div {...stylex.props(s.configBox)}>
                               <textarea
                                 value={editManifests[pl.id] ?? pl.manifestJson}
@@ -1038,7 +1027,7 @@ function SettingsContent() {
                                 </button>
                               </div>
                             </div>
-                          ) : null}
+                          </Collapse>
                         </div>
                         <div {...stylex.props(s.srcFoot)}>
                           <span {...stylex.props(ui.muted, ui.small, ui.mono)}>{pl.id}</span>
@@ -1120,13 +1109,13 @@ function SettingsContent() {
                     </p>
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select value={timezone} onChange={(e) => setTimezone(e.target.value)} aria-label="Timezone" {...stylex.props(s.select)}>
-                      {[...new Set([...payload.commonTimezones, timezone, ...(detectedTz ? [detectedTz] : [])])].map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      variant="inline"
+                      ariaLabel="Timezone"
+                      value={timezone}
+                      onChange={setTimezone}
+                      options={[...new Set([...payload.commonTimezones, timezone, ...(detectedTz ? [detectedTz] : [])])].map((tz) => ({ value: tz, label: tz }))}
+                    />
                     <button
                       type="button"
                       disabled={busyKey === "tz"}
@@ -1160,13 +1149,13 @@ function SettingsContent() {
                     ) : null}
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select value={gradeScale} onChange={(e) => setGradeScale(e.target.value)} aria-label="Grade scale" {...stylex.props(s.select)}>
-                      {payload.gradeScales.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      variant="inline"
+                      ariaLabel="Grade scale"
+                      value={gradeScale}
+                      onChange={setGradeScale}
+                      options={payload.gradeScales.map((g) => ({ value: g.id, label: g.name }))}
+                    />
                     <button
                       type="button"
                       disabled={busyKey === "scale"}
@@ -1184,19 +1173,13 @@ function SettingsContent() {
                     <p {...stylex.props(s.hint)}>Where Catch me up, Plan my week and the other prompts in the panel open with one click. The menu beside each still offers the others and Copy.</p>
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select
+                    <Select
+                      variant="inline"
+                      ariaLabel="Open prompts in"
                       value={panelData?.meta.askClient ?? ""}
-                      onChange={(e) => void saveAskClient((e.target.value || null) as AskClient | null)}
-                      aria-label="Open prompts in"
-                      {...stylex.props(s.select)}
-                    >
-                      <option value="">Ask each time</option>
-                      {ASK_APPS.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => void saveAskClient((v || null) as AskClient | null)}
+                      options={[{ value: "", label: "Ask each time" }, ...ASK_APPS.map((app) => ({ value: app.id as string, label: app.label }))]}
+                    />
                   </div>
                 </div>
               </section>

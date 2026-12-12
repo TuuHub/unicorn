@@ -2,6 +2,7 @@
 
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
+import { floatMotion } from "@/styles/float";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 
@@ -20,15 +21,6 @@ const s = stylex.create({
     backgroundColor: colors.float,
     boxShadow: colors.shadowFloat,
     outline: "none",
-    transformOrigin: "var(--transform-origin)",
-    transitionProperty: "opacity, transform",
-    transitionDuration: "140ms",
-    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
-  },
-  // Base UI marks the first and last frames; scaling from 0.96 keeps the popup anchored to its trigger.
-  popupHidden: {
-    opacity: 0,
-    transform: "scale(0.96)",
   },
   item: {
     display: "flex",
@@ -93,7 +85,7 @@ export function MenuPopup({
       <BaseMenu.Positioner align={align} side={side} sideOffset={6} {...stylex.props(s.positioner)}>
         <BaseMenu.Popup
           className={(state) =>
-            stylex.props(s.popup, (state.transitionStatus === "starting" || state.transitionStatus === "ending") && s.popupHidden)
+            stylex.props(s.popup, ...floatMotion(state.transitionStatus))
               .className ?? ""
           }
         >

@@ -6,24 +6,24 @@ import { Moon } from "lucide-react";
 import { Select } from "@/components/Select";
 import { relativeTime } from "@/lib/date";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { DreamLevel, DreamRun, DreamsInfo } from "@/types";
 
 const s = stylex.create({
   stack: { display: "flex", flexDirection: "column", gap: 8 },
-  about: { margin: 0, fontSize: 14, color: colors.fg2 },
-  meta: { margin: 0, fontSize: 12, color: colors.muted },
+  about: { margin: 0, fontSize: text.body, color: colors.fg2 },
+  meta: { margin: 0, fontSize: text.caption, color: colors.muted },
   controls: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
   push: { marginLeft: "auto" },
-  error: { margin: 0, fontSize: 13, color: colors.dangerText },
-  done: { margin: 0, fontSize: 13, color: colors.fg2 },
+  error: { margin: 0, fontSize: text.small, color: colors.dangerText },
+  done: { margin: 0, fontSize: text.small, color: colors.fg2 },
   runs: { listStyle: "none", margin: 0, padding: 0 },
   run: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", paddingTop: 9, paddingBottom: 9 },
   runMain: { flex: "1 1 240px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 },
-  runTitle: { fontSize: 14, fontWeight: 500 },
-  runMeta: { fontSize: 12, color: colors.muted },
+  runTitle: { fontSize: text.body, fontWeight: 500 },
+  runMeta: { fontSize: text.caption, color: colors.muted },
   runFailed: { color: colors.dangerText },
-  heading: { margin: "14px 0 2px", fontSize: 13, fontWeight: 500 },
+  heading: { margin: "14px 0 2px", fontSize: text.small, fontWeight: 500 },
 });
 
 // The jobs in the student's words; the playbook ids stay out of the panel.

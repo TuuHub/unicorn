@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import { motion } from "motion/react";
 import { Bell, Send } from "lucide-react";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
@@ -13,6 +15,7 @@ import { ui } from "@/styles/primitives";
 import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { NotificationPrefs } from "@/types";
 
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
 const SPLIT = "@media (max-width: 960px)";
 
 const s = stylex.create({
@@ -300,7 +303,7 @@ export default function NotificationsPage() {
                     ) : null}
                   </div>
 
-                  {expanded ? (
+                  <Collapse open={expanded}>
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
@@ -336,7 +339,7 @@ export default function NotificationsPage() {
                         </button>
                       </div>
                     </form>
-                  ) : null}
+                  </Collapse>
                 </div>
               </section>
             );
@@ -404,33 +407,23 @@ export default function NotificationsPage() {
                     }
                   />
                   <span>Hold messages from</span>
-                  <select
+                  <Select
+                    variant="inline"
+                    ariaLabel="Quiet hours start"
                     disabled={!quietEnabled}
-                    value={prefs.quietStart ?? 23}
-                    onChange={(e) => setPrefs((p) => (p ? { ...p, quietStart: Number(e.target.value) } : p))}
-                    {...stylex.props(ui.input, ui.inputInset)}
-                    style={{ width: "auto", height: 30 }}
-                  >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {String(h).padStart(2, "0")}:00
-                      </option>
-                    ))}
-                  </select>
+                    value={String(prefs.quietStart ?? 23)}
+                    onChange={(v) => setPrefs((p) => (p ? { ...p, quietStart: Number(v) } : p))}
+                    options={HOURS}
+                  />
                   <span>to</span>
-                  <select
+                  <Select
+                    variant="inline"
+                    ariaLabel="Quiet hours end"
                     disabled={!quietEnabled}
-                    value={prefs.quietEnd ?? 8}
-                    onChange={(e) => setPrefs((p) => (p ? { ...p, quietEnd: Number(e.target.value) } : p))}
-                    {...stylex.props(ui.input, ui.inputInset)}
-                    style={{ width: "auto", height: 30 }}
-                  >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {String(h).padStart(2, "0")}:00
-                      </option>
-                    ))}
-                  </select>
+                    value={String(prefs.quietEnd ?? 8)}
+                    onChange={(v) => setPrefs((p) => (p ? { ...p, quietEnd: Number(v) } : p))}
+                    options={HOURS}
+                  />
                 </div>
               </div>
 
