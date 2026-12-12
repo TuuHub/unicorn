@@ -185,7 +185,7 @@ export class DemoInstances {
     const account = this.control.createDemoAccount(email);
     const started = Date.now();
     try {
-      await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, this.now()));
+      await this.tenants.withEnv(account.id, (env) => seedDemo(env.DB, this.now(), { origin: this.tenants.publicUrl }));
       this.tenants.checkpoint(account.id);
     } catch (error) {
       this.remove(account.id, "seed_failed");

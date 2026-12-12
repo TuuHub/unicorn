@@ -397,8 +397,11 @@ function applyBucketBounds(
   return { items, omittedCount: Math.max(0, totalInBucket - items.length) };
 }
 
-// Groups already-labelled item summaries into BucketGroup[]: assessment
-// buckets ordered by dueAt (nulls last), the general bucket always last.
+// Groups already-labelled item summaries into BucketGroup[]: open assessment
+// buckets first by dueAt (nulls last), then the general bucket, then the ones
+// already handed in, most recent first. In week 10 a unit has a dozen marked
+// quizzes behind it; they belong after what is still due, not before it.
+const HANDED_IN_STATES = new Set(["submitted", "graded", "marked", "complete", "completed", "done", "pending_review", "passed", "excused", "exempt", "turned_in", "handed_in"]);
 function groupBuckets(
   items: ItemSummary[],
   options?: BucketListOptions,
@@ -427,11 +430,14 @@ function groupBuckets(
       ...(bounded.omittedCount > 0 ? { omittedCount: bounded.omittedCount } : {}),
     });
   }
+  const rank = (group: BucketGroup) =>
+    group.bucket.endsWith("/general") ? 1 : group.state && HANDED_IN_STATES.has(group.state.toLowerCase()) ? 2 : 0;
   return groups.sort((a, b) => {
-    const aGeneral = a.bucket.endsWith("/general");
-    const bGeneral = b.bucket.endsWith("/general");
-    if (aGeneral !== bGeneral) {
-      return aGeneral ? 1 : -1;
+    if (rank(a) !== rank(b)) {
+      return rank(a) - rank(b);
+    }
+    if (rank(a) === 2 && a.dueAt && b.dueAt && a.dueAt !== b.dueAt) {
+      return b.dueAt.localeCompare(a.dueAt);
     }
     if (a.dueAt === b.dueAt) {
       return a.bucket.localeCompare(b.bucket);

@@ -117,7 +117,11 @@ export default function GradesPage() {
                 {list.map((row, idx) => (
                   <div key={row.itemId} {...stylex.props(s.row, idx === 0 && s.rowFirst, !row.grade && s.unmarked)}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      {row.url ? (
+                      {row.href ? (
+                        <Link href={row.href} {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
+                          {row.title}
+                        </Link>
+                      ) : row.url ? (
                         <a href={row.url} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
                           {row.title}
                         </a>

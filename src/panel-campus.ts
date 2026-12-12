@@ -13,7 +13,7 @@
 import type { ItemSummary, BucketGroup } from "./mcp/door-contracts";
 import { EVENT_LABELS, eventIcon, icon, sourceDot, sourceMark, sourceTile } from "./marks";
 import type { PanelRuntime } from "./panel";
-import { dayKey, empty, emptyAsk, formatIn, isHandedIn, itemLinkAttrs, itemTitleLink, PANEL_SCRIPT, PANEL_STYLE, relative, safeZone, shortAgo, SOURCE_NAMES } from "./panel-kit";
+import { dayKey, empty, emptyAsk, formatIn, isHandedIn, itemHref, itemLinkAttrs, itemTitleLink, PANEL_SCRIPT, PANEL_STYLE, relative, safeZone, shortAgo, SOURCE_NAMES } from "./panel-kit";
 import type { EdPost } from "./plugins/campus/ed-plugin";
 import { HttpStatusError } from "./plugins/http-error";
 import { computeCsrfToken } from "./settings";
@@ -1058,14 +1058,14 @@ export async function renderSearchJson(runtime: PanelRuntime, url: URL): Promise
       .join("");
     const html = `<section class="card"><div class="card-head row"><h2>${results.length} result${results.length === 1 ? "" : "s"}${course ? ` in ${escapeHtml(course)}` : ""}</h2></div><div class="card-body">${rows ? `<ul class="list results">${rows}</ul>` : empty("search", "No matches.")}</div></section>`;
     const items = results.slice(0, 8).map((item) => {
-      const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
+      const target = itemHref(item);
       return {
         title: item.title,
         course: item.course,
         kind: item.kind,
         source: SOURCE_NAMES[item.source] ?? item.source,
-        href: thread ? `/panel/ed/${thread[1]}` : item.url,
-        external: !thread && Boolean(item.url),
+        href: target?.href ?? null,
+        external: target?.external ?? false,
         due: item.dueAt ? relative(item.dueAt, at) : null,
       };
     });

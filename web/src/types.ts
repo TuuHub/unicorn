@@ -138,6 +138,8 @@ export interface SerializedGrade {
   itemId: string;
   title: string;
   url: string | null;
+  /** A panel page to open instead of the source (the demo's items); null opens url. */
+  href?: string | null;
   course: string | null;
   updatedAt: string;
   grade: string | null;

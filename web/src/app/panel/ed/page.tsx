@@ -125,7 +125,7 @@ function EdContent() {
   return (
     <PageFrame
       title={title}
-      subtitle={`${payload?.known?.course ? `${payload.known.course} · ` : ""}Ed Discussion, read live.`}
+      subtitle={`${payload?.known?.course ? `${payload.known.course} · ` : ""}${data?.meta.demo ? "Ed Discussion, demo copy." : "Ed Discussion, read live."}`}
       wide={false}
       actions={
         <>

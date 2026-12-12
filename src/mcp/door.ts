@@ -510,7 +510,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       // The student's own word in the panel (hidden, done, a habit they kept) applies here as it
       // does there, so an agent never lists a deadline the student has said is not one.
       const view = deps.db ? await studentDeadlines(deps.db, synced, currentNow).catch(() => null) : null;
-      const items = view ? view.shown : synced;
+      // includeOverdue asks for missed deadlines: a past item already handed in or marked isn't one.
+      const items = (view ? view.shown : synced).filter(
+        (item) => !includeOverdue || !item.dueAt || Date.parse(item.dueAt) >= currentNow.getTime() || !SUBMITTED_OR_COMPLETED_STATES.has((item.state ?? "").toLowerCase()),
+      );
       const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
       if (view?.hidden.length) {
@@ -2691,7 +2694,10 @@ async function playbookData(
           : await repo.changesSince({ cursor: "0", limit: 300, since: sinceIso! });
       const events = sinceIso ? page.events.filter((event) => event.at >= sinceIso) : page.events;
       const [overdue, upcoming] = await Promise.all([
-        repo.upcoming({ days: 1, includeOverdue: true, now }).then((items) => items.filter((item) => item.dueAt !== null && item.dueAt < now.toISOString())),
+        // Missed means past due and not handed in: a marked quiz from week 3 is not overdue.
+        repo
+          .upcoming({ days: 1, includeOverdue: true, now })
+          .then((items) => items.filter((item) => item.dueAt !== null && item.dueAt < now.toISOString() && !SUBMITTED_OR_COMPLETED_STATES.has((item.state ?? "").toLowerCase()))),
         repo.upcoming({ days: 10, includeOverdue: false, now }),
       ]);
       return record({ since: sinceIso ?? `cursor ${cursor}`, events, nextCursor: page.nextCursor, hasMore: page.hasMore, overdue, upcoming });

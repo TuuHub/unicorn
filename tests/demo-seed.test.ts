@@ -18,7 +18,7 @@ describe("demo seed", () => {
     const due = await db.prepare("SELECT count(*) AS n FROM items WHERE kind = 'assessment' AND timestamp > ?").bind(NOW.toISOString()).first<{ n: number }>();
     expect(due!.n).toBeGreaterThanOrEqual(8);
     const courses = await db.prepare("SELECT DISTINCT course FROM items WHERE course IS NOT NULL ORDER BY course").all<{ course: string }>();
-    expect(courses.results.map((row) => row.course)).toEqual(["FIT2004", "FIT2086", "FIT3171", "MAT1830"]);
+    expect(courses.results.map((row) => row.course)).toEqual(["ATS2023", "FIT2004", "FIT2086", "FIT3171", "MAT1830"]);
 
     const views = await readAllMemory(new D1MemoryStore(db, () => NOW));
     const notes = views.find((view) => view.target === "notes")!;
@@ -72,5 +72,64 @@ describe("demo seed", () => {
     expect(await target.prepare("SELECT key FROM settings WHERE key = 'sync_enabled'").first()).not.toBeNull();
     const views = await readAllMemory(new D1MemoryStore(target, () => NOW));
     expect(views.find((view) => view.target === "user")!.items.length).toBe(5);
+  });
+});
+
+describe("demo semester content", () => {
+  it("keeps every item inside the demo: links open the demo panel, never Moodle or Ed", async () => {
+    const db = await createTestDb();
+    await seedDemo(db, NOW, { origin: "https://try.example.test" });
+    const outside = await db.prepare("SELECT count(*) AS n FROM items WHERE url NOT LIKE 'https://try.example.test/panel/%'").first<{ n: number }>();
+    expect(outside!.n).toBe(0);
+    const relative = await createTestDb();
+    await seedDemo(relative, NOW);
+    const sample = await relative.prepare("SELECT url FROM items WHERE item_id = 'assessment:502'").first<{ url: string }>();
+    expect(sample!.url).toBe("/panel/item/?key=campus-moodle%3Aassessment%3A502");
+  });
+
+  it("gives each thread a unique id, a unit with Ed, and replies no later than now", async () => {
+    const { THREADS } = await import("../src/demo/semester");
+    const { MORE_THREADS } = await import("../src/demo/semester-forum");
+    const { UNITS } = await import("../src/demo/semester");
+    const all = [...THREADS, ...MORE_THREADS];
+    expect(new Set(all.map((t) => t.id)).size).toBe(all.length);
+    expect(all.length).toBeGreaterThan(150);
+    for (const t of all) expect(UNITS[t.unit]!.ed).not.toBeNull();
+  });
+
+  it("serves a thread's question, answers and comments to the demo's Ed reader", async () => {
+    const { demoEdThread } = await import("../src/demo/ed-thread");
+    const db = await createTestDb();
+    await seedDemo(db, NOW);
+    const view = await demoEdThread(db, 9002);
+    expect(view.title).toBe("Is Dijkstra allowed for Q3?");
+    expect(view.post.author).toBe("Sofia Petrova");
+    expect(view.answers.some((post) => post.endorsed && post.role === "tutor" && post.body.includes("Bellman-Ford"))).toBe(true);
+    expect(view.comments.length).toBeGreaterThan(0);
+    expect(view.url).toBe("");
+    // Replies posted after "now" are not there yet.
+    const fresh = await demoEdThread(db, 9122);
+    expect(fresh.answers.length + fresh.comments.length).toBe(0);
+    await expect(demoEdThread(db, 1)).rejects.toThrow();
+  });
+});
+
+describe("panel item page", () => {
+  it("shows a demo Moodle item with its deadline, mark, feedback and history", async () => {
+    const { handlePanelItemApi } = await import("../src/panel-api");
+    const db = await createTestDb();
+    await seedDemo(db, NOW);
+    const runtime = { db, demo: true } as unknown as Parameters<typeof handlePanelItemApi>[0];
+    const moved = (await (await handlePanelItemApi(runtime, "campus-moodle:assessment:502")).json()) as { demo: boolean; item: { dueAt: string; submission: string; externalUrl: string | null }; changes: Array<{ type: string }> };
+    expect(moved.demo).toBe(true);
+    expect(moved.item.dueAt).toBeTruthy();
+    expect(moved.item.externalUrl).toBeNull();
+    expect(moved.changes.some((change) => change.type === "deadline.changed")).toBe(true);
+    const marked = (await (await handlePanelItemApi(runtime, "campus-moodle:assessment:522")).json()) as { item: { submission: string; grade: { grade: string; feedback: string } | null; related: { href: string } | null } };
+    expect(marked.item.submission).toBe("graded");
+    expect(marked.item.grade?.grade).toBe("33.00 (D)");
+    expect(marked.item.grade?.feedback).toContain("outer join");
+    expect(marked.item.related?.href).toBe("/panel/item/?key=campus-moodle%3Agrade%3A522");
+    expect((await handlePanelItemApi(runtime, "campus-moodle:nope")).status).toBe(404);
   });
 });

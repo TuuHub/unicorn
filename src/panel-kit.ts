@@ -190,7 +190,23 @@ type Linkable = { source: string; itemId: string; url: string | null };
 export function itemHref(item: Linkable): { href: string; external: boolean } | null {
   const thread = item.source === "campus-ed" ? item.itemId.match(/^thread:(\d+)$/) : null;
   if (thread) return { href: `/panel/ed/${thread[1]}`, external: false };
+  const own = panelPath(item.url);
+  if (own) return { href: own, external: false };
   return item.url ? { href: item.url, external: true } : null;
+}
+
+/**
+ * The panel path an item's link points at, when it points into this panel rather than at a
+ * campus system: the demo's made-up Moodle items open the panel's own item page (src/demo/seed.ts).
+ */
+export function panelPath(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, "https://unicorn.invalid");
+    return parsed.pathname.startsWith("/panel/") ? `${parsed.pathname}${parsed.search}` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The attributes of a link to an item, or "" when it has nowhere to go. */

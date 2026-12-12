@@ -22,6 +22,8 @@ export interface TenantConfig {
   assets?: Fetcher;
   demo?: boolean;
   demoTtlMs?: number;
+  /** The server's public origin; the demo's items link into this panel (src/demo/seed.ts). */
+  publicUrl?: string;
   now?: () => Date;
 }
 
@@ -75,6 +77,11 @@ export class TenantManager {
       throw new Error("Invalid tenant id.");
     }
     return this.config.dataDir === ":memory:" ? ":memory:" : join(this.config.dataDir, "tenants", `${id}.sqlite`);
+  }
+
+  /** The server's public origin, for the demo seed's links. */
+  get publicUrl(): string | undefined {
+    return this.config.publicUrl;
   }
 
   tenantsDir(): string | null {
@@ -185,7 +192,7 @@ export class TenantManager {
       PLUGIN_SECRET_GOOGLE_CLIENT_ID: this.config.googleClientId,
       PLUGIN_SECRET_GOOGLE_CLIENT_SECRET: this.config.googleClientSecret,
       OAUTH_KV: this.kv,
-      SCHEDULER: schedulerShim(account.lastCycleAt, d1, demo) as unknown as DurableObjectNamespace,
+      SCHEDULER: schedulerShim(account.lastCycleAt, d1, demo, this.config.publicUrl) as unknown as DurableObjectNamespace,
       DOOR_USER_ID: account.id,
       HOSTED: "1",
       ...(this.config.assets ? { ASSETS: this.config.assets } : {}),
@@ -307,7 +314,7 @@ export class TenantManager {
 // and the door's status tool. On the hosted server one in-process loop (server/scheduler.ts) runs
 // every tenant's cycle, so the answer is always yes; start/stop are accepted and ignored.
 // In demo mode, `runDemoCycle` also posts to `/demo-seed?at=…` on "Sync now" once a copy is stale.
-function schedulerShim(lastCycleAt: string | null, db: D1Database, demo: boolean) {
+function schedulerShim(lastCycleAt: string | null, db: D1Database, demo: boolean, origin?: string) {
   const nextAlarm = lastCycleAt ? Date.parse(lastCycleAt) + 60 * 60 * 1000 : Date.now() + 60 * 1000;
   const stub = {
     fetch: async (input: Request | string) => {
@@ -316,7 +323,7 @@ function schedulerShim(lastCycleAt: string | null, db: D1Database, demo: boolean
       const path = url.pathname;
       if (demo && request.method === "POST" && path === "/demo-seed") {
         const at = url.searchParams.get("at");
-        const result = await seedDemo(db, at ? new Date(at) : new Date());
+        const result = await seedDemo(db, at ? new Date(at) : new Date(), { origin });
         return Response.json(result);
       }
       if (path === "/stop") return Response.json({ scheduled: true, note: "The hosted scheduler runs every account hourly." });
