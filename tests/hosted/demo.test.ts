@@ -152,6 +152,9 @@ describe("per-visitor demo mode", () => {
     expect(html).not.toContain('class="sub"');
     expect(html).not.toContain('class="trust"');
     expect(html).not.toMatch(/monash/i);
+    // The demo proxy adds Turnstile by matching these two tags exactly (see renderDemoDoor).
+    expect(html).toContain('<form class="auth-form" method="post" action="/login">');
+    expect(html).toContain('<button type="submit" class="lg auth-submit" autofocus>Open the demo');
 
     // /privacy renders clean demo privacy policy
     const privacy = await h.app.fetch(new Request(`${ORIGIN}/privacy`));
