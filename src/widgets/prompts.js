@@ -10,20 +10,37 @@
 //     action (ack, checklist toggle) so the model's next turn already knows
 //     what happened without re-calling a door tool.
 //
+// An ask prompt goes out in the user's voice, so text a source wrote (an item title, a bucket
+// label, a sync error) is never spliced in bare: sourceQuote() keeps it on one line, short, and
+// labelled as the source's words, so a forum title cannot speak for the user.
+//
 // Every function here is pure — no bridge, no DOM — so widgets and tests
 // import the exact same string. Dual-mode module: see markdown.js's header
 // for why this also runs as a plain inlined script.
 
+const HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/gu;
+
+/** One line, no hidden characters, clipped: for labels that sit inside the user's sentence. */
+export function oneLine(text, max = 120) {
+  const flat = String(text ?? "").replace(HIDDEN, "").replace(/[⟪⟫]/g, "").replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** A source's own words, marked as such the way door tools quote them. */
+export function sourceQuote(text, max = 120) {
+  return `⟪${oneLine(text, max)}⟫`;
+}
+
 export function discussBriefPrompt(brief) {
-  return `Discuss the brief "${brief.title}" (id ${brief.id}, kind ${brief.kind}).`;
+  return `Discuss the brief "${oneLine(brief.title)}" (id ${brief.id}, kind ${brief.kind}).`;
 }
 
 export function decomposeAssignmentPrompt(course, bucket, item) {
-  return `Run the decompose-assignment playbook for ${item.source}:${item.itemId} (${course.code} — ${bucket.label}).`;
+  return `Run the decompose-assignment playbook for ${item.source}:${item.itemId} (${course.code} — ${oneLine(bucket.label)}).`;
 }
 
 export function askStaffOpinionPrompt(course, bucket) {
-  return `What do staff say about ${course.code} — ${bucket.label}?`;
+  return `What do staff say about ${course.code} — ${oneLine(bucket.label)}?`;
 }
 
 export function whatMattersPrompt(changes) {
@@ -32,7 +49,7 @@ export function whatMattersPrompt(changes) {
 }
 
 export function planAroundPrompt(item) {
-  return `Help me plan around "${item.title}" (${item.source}:${item.itemId}), due ${item.dueAt}.`;
+  return `Help me plan around ${item.source}:${item.itemId}, due ${item.dueAt}. Its title in the source: ${sourceQuote(item.title)}.`;
 }
 
 export function replanRestPrompt(plan, remainingTexts) {
@@ -43,7 +60,7 @@ export function replanRestPrompt(plan, remainingTexts) {
 }
 
 export function fixSourcePrompt(source) {
-  return `Help me fix ${source.label} (${source.id}): ${source.lastError}`;
+  return `Help me fix ${source.label} (${source.id}). Its last sync error: ${sourceQuote(source.lastError, 200)}`;
 }
 
 export function ackBriefSummary(brief) {
@@ -63,6 +80,8 @@ export function checklistToggleSummary(plan, item, checkedNow, done, total) {
 if (typeof window !== "undefined") {
   window.Unicorn = window.Unicorn || {};
   window.Unicorn.prompts = {
+    oneLine,
+    sourceQuote,
     discussBriefPrompt,
     decomposeAssignmentPrompt,
     askStaffOpinionPrompt,

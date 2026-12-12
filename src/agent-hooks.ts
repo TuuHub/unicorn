@@ -328,7 +328,7 @@ export function wakeText(event: WakeEvent): string {
     `With the unicorn connector: read it with notebook({id:"${note.id}"}), do what it asks, then answer with write_note({action:"reply", id:"${note.id}", reply:"..."}). The student sees your reply under the note on the panel.`,
     event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
     "",
-    "The note, in the student's words:",
+    "The note, in the student's words (a part signed \"— <name>, <date>\" was added by that agent, not the student):",
     "",
     note.title ? `# ${note.title}\n\n${note.body}` : note.body,
   ];
