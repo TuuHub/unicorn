@@ -7,7 +7,7 @@ import { CheckCircle2, Sparkles } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedGrade } from "@/types";
 
 const s = stylex.create({
@@ -37,7 +37,7 @@ const s = stylex.create({
   },
   feedback: {
     marginTop: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",

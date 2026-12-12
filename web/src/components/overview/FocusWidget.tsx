@@ -7,7 +7,7 @@ import { Progress } from "@base-ui/react/progress";
 import { formatIn } from "@/lib/date";
 import { glance as g } from "@/styles/glance";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import { SettingChoice, SettingSep, SettingSwitch, WidgetSettings, usePrefs } from "./WidgetSettings";
@@ -45,20 +45,11 @@ const s = stylex.create({
     justifyContent: "space-between",
     gap: 12,
   },
-  count: {
-    fontSize: 34,
-    lineHeight: "38px",
-    letterSpacing: "-0.03em",
-  },
-  countM: {
-    fontSize: 44,
-    lineHeight: "48px",
-    letterSpacing: "-0.045em",
-  },
-  countL: {
-    fontSize: 56,
-    lineHeight: "60px",
-    letterSpacing: "-0.05em",
+  // Same rule as every widget's hero figure: page size in a narrow frame, display from Wide up.
+  countWide: {
+    fontSize: text.display,
+    lineHeight: leading.display,
+    letterSpacing: tracking.display,
   },
   // The daily goal as one mark per block, filled as blocks finish.
   dots: {
@@ -128,7 +119,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     cursor: "pointer",
@@ -342,7 +333,7 @@ export function FocusWidget({ zone, title }: { zone: string; title: string }) {
               {label}
             </p>
             <div {...stylex.props(s.top)}>
-              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, s.count, fit === "m" && s.countM, fit === "l" && s.countL)}>
+              <span role="timer" aria-label={`${clock(left)} left`} {...stylex.props(g.big, (fit === "m" || fit === "l") && s.countWide)}>
                 {clock(left)}
               </span>
               <div {...stylex.props(s.actions)}>

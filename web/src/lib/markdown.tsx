@@ -2,16 +2,16 @@
 
 import React, { useMemo } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colors, fonts } from "@/styles/tokens.stylex";
+import { colors, fonts, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   prose: {
-    fontSize: 14,
+    fontSize: text.body,
     lineHeight: 1.65,
     color: colors.fg,
   },
   h: {
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 600,
     marginTop: 14,
     marginBottom: 6,
@@ -35,7 +35,7 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     backgroundColor: colors.control,
     borderRadius: 6,
     paddingTop: 1,

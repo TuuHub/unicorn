@@ -3,6 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import {
   AlertCircle,
   Check,
@@ -17,13 +18,14 @@ import {
 import { SourceDot } from "@/components/BrandMark";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsTabs } from "@/components/SettingsTabs";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, type TaskStatusKind } from "@/components/StatusIcon";
 import { relativeTime } from "@/lib/date";
 import { fetchCachedJson, getCachedQuery, invalidateQuery } from "@/lib/query-cache";
 import { usePanelActions, usePanelSelector, usePanelTheme } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import type { AskClient, SettingsApiPayload, SettingsPluginItem, SettingsSourceItem } from "@/types";
 import { ASK_APPS } from "@/lib/ask-apps";
 
@@ -44,7 +46,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
     color: colors.fg2,
-    fontSize: 13,
+    fontSize: text.small,
   },
   warnIcon: {
     color: colors.warning,
@@ -98,17 +100,17 @@ const s = stylex.create({
   },
   srcName: {
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 600,
     color: colors.fg,
-    lineHeight: "18px",
+    lineHeight: leading.body,
   },
   srcState: {
     display: "flex",
     alignItems: "center",
     gap: 6,
     marginTop: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -123,8 +125,8 @@ const s = stylex.create({
   },
   srcDesc: {
     margin: 0,
-    fontSize: 13,
-    lineHeight: "18px",
+    fontSize: text.small,
+    lineHeight: leading.small,
     color: colors.muted,
   },
   srcError: {
@@ -135,8 +137,8 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.dangerSoft,
     color: colors.dangerText,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
   },
   srcResultOk: {
     paddingTop: 8,
@@ -146,7 +148,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.successSoft,
     color: colors.successText,
-    fontSize: 12,
+    fontSize: text.caption,
     display: "flex",
     alignItems: "center",
     gap: 6,
@@ -176,7 +178,7 @@ const s = stylex.create({
       default: colors.fg2,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },
@@ -195,14 +197,14 @@ const s = stylex.create({
     gap: 4,
   },
   label: {
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.fg2,
   },
   hint: {
     margin: 0,
-    fontSize: 12,
-    lineHeight: "16px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   rowEnd: {
@@ -343,7 +345,7 @@ const s = stylex.create({
     flex: 1,
   },
   prefLabel: {
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
     color: colors.fg,
   },
@@ -353,20 +355,6 @@ const s = stylex.create({
     gap: 8,
     flexShrink: 0,
   },
-  select: {
-    height: 30,
-    paddingLeft: 9,
-    paddingRight: 26,
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    color: colors.fg,
-    fontSize: 13,
-    outline: { default: "none", ":focus-visible": `2px solid ${colors.fg}` },
-    outlineOffset: 1,
-  },
   bandRow: {
     display: "flex",
     flexWrap: "wrap",
@@ -375,7 +363,7 @@ const s = stylex.create({
   },
   manifestArea: {
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     minHeight: 112,
   },
   linkInline: {
@@ -740,7 +728,7 @@ function SettingsContent() {
                           <SourceDot hue={src.hue} size={8} />
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 14, fontWeight: 500 }}>{src.label}</div>
+                          <div style={{ fontSize: text.body, fontWeight: 500 }}>{src.label}</div>
                           <div {...stylex.props(ui.muted, ui.small)}>{src.description}</div>
                         </div>
                         {src.shown ? (
@@ -769,7 +757,7 @@ function SettingsContent() {
                       <div {...stylex.props(s.catalogRow)} style={{ flexDirection: "column", alignItems: "stretch" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 500 }}>Custom source manifest</div>
+                            <div style={{ fontSize: text.small, fontWeight: 500 }}>Custom source manifest</div>
                             <div {...stylex.props(ui.muted, ui.small)}>Add an RSS feed, HTTPS JSON endpoint, or MCP tool manifest.</div>
                           </div>
                         </div>
@@ -880,7 +868,7 @@ function SettingsContent() {
                                 <span>{src.configured ? "Credentials & sign-in" : "Set up connection"}</span>
                               </button>
 
-                              {isOpen ? (
+                              <Collapse open={isOpen}>
                                 <div {...stylex.props(s.configBox)}>
                                   <p {...stylex.props(s.srcDesc)}>
                                     {src.instructions}{" "}
@@ -990,7 +978,7 @@ function SettingsContent() {
                                   </form>
                                   )}
                                 </div>
-                              ) : null}
+                              </Collapse>
                             </>
                           )}
                         </div>
@@ -1086,7 +1074,7 @@ function SettingsContent() {
                             <ChevronDown size={13} style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)", transition: "transform 140ms" }} />
                             <span>Edit manifest</span>
                           </button>
-                          {isOpen ? (
+                          <Collapse open={isOpen}>
                             <div {...stylex.props(s.configBox)}>
                               <textarea
                                 aria-label={`Manifest JSON for ${pl.name}`}
@@ -1108,7 +1096,7 @@ function SettingsContent() {
                                 </button>
                               </div>
                             </div>
-                          ) : null}
+                          </Collapse>
                         </div>
                         <div {...stylex.props(s.srcFoot)}>
                           <span {...stylex.props(ui.muted, ui.small, ui.mono)}>{pl.id}</span>
@@ -1190,13 +1178,13 @@ function SettingsContent() {
                     </p>
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select value={timezone} onChange={(e) => setTimezone(e.target.value)} aria-label="Timezone" {...stylex.props(s.select)}>
-                      {[...new Set([...payload.commonTimezones, timezone, ...(detectedTz ? [detectedTz] : [])])].map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      variant="inline"
+                      ariaLabel="Timezone"
+                      value={timezone}
+                      onChange={setTimezone}
+                      options={[...new Set([...payload.commonTimezones, timezone, ...(detectedTz ? [detectedTz] : [])])].map((tz) => ({ value: tz, label: tz }))}
+                    />
                     <button
                       type="button"
                       disabled={busyKey === "tz"}
@@ -1230,13 +1218,13 @@ function SettingsContent() {
                     ) : null}
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select value={gradeScale} onChange={(e) => setGradeScale(e.target.value)} aria-label="Grade scale" {...stylex.props(s.select)}>
-                      {payload.gradeScales.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      variant="inline"
+                      ariaLabel="Grade scale"
+                      value={gradeScale}
+                      onChange={setGradeScale}
+                      options={payload.gradeScales.map((g) => ({ value: g.id, label: g.name }))}
+                    />
                     <button
                       type="button"
                       disabled={busyKey === "scale"}
@@ -1254,19 +1242,13 @@ function SettingsContent() {
                     <p {...stylex.props(s.hint)}>Where Catch me up, Plan my week and the other prompts in the panel open with one click. The menu beside each still offers the others and Copy.</p>
                   </div>
                   <div {...stylex.props(s.prefControl)}>
-                    <select
+                    <Select
+                      variant="inline"
+                      ariaLabel="Open prompts in"
                       value={askClient ?? ""}
-                      onChange={(e) => void saveAskClient((e.target.value || null) as AskClient | null)}
-                      aria-label="Open prompts in"
-                      {...stylex.props(s.select)}
-                    >
-                      <option value="">Ask each time</option>
-                      {ASK_APPS.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => void saveAskClient((v || null) as AskClient | null)}
+                      options={[{ value: "", label: "Ask each time" }, ...ASK_APPS.map((app) => ({ value: app.id as string, label: app.label }))]}
+                    />
                   </div>
                 </div>
               </section>

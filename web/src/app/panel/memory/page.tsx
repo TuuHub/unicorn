@@ -9,12 +9,13 @@ import { AskChip } from "@/components/AskChip";
 import { ClientBadge } from "@/components/ClientLogo";
 import { PageFrame } from "@/components/Shell";
 import { Suggestions } from "@/components/Suggestions";
+import { Collapse } from "@/components/Collapse";
 import { MemoryImport } from "@/components/MemoryImport";
 import { dayMonth, shortAgo } from "@/lib/date";
 import { fetchCachedJson, invalidateQuery } from "@/lib/query-cache";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { InstructionsView, MemoryChangeView, MemoryItemView, MemoryStoreView } from "@/types";
 
 const SPLIT_BREAK = "@media (max-width: 1080px)";
@@ -37,7 +38,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 14,
+    fontSize: text.body,
     outline: "none",
   },
   // The counts give way to the search field on a phone.
@@ -110,8 +111,8 @@ const s = stylex.create({
   },
   entryStale: {},
   entryText: {
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.fg,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
@@ -126,13 +127,13 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 22,
     paddingBottom: 8,
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
   },
   sectionNote: {
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 400,
     letterSpacing: "normal",
     color: colors.muted,
@@ -166,7 +167,7 @@ const s = stylex.create({
   },
   topicBtnOpen: {},
   topicName: {
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -174,7 +175,7 @@ const s = stylex.create({
   },
   topicSummary: {
     display: { default: "block", "@media (max-width: 640px)": "none" },
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.fg2,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -187,7 +188,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 10,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -227,12 +228,12 @@ const s = stylex.create({
   },
   instrHint: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
   },
   instrBox: {
-    fontSize: 14,
+    fontSize: text.body,
     lineHeight: 1.55,
   },
   instrBar: {
@@ -245,7 +246,7 @@ const s = stylex.create({
     margin: 0,
     paddingTop: 4,
     paddingBottom: 6,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.faint,
   },
   topicEmpty: {
@@ -255,7 +256,7 @@ const s = stylex.create({
     flexWrap: "wrap",
     paddingTop: 8,
     paddingBottom: 10,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
   },
   meta: {
@@ -265,7 +266,7 @@ const s = stylex.create({
     columnGap: 6,
     rowGap: 2,
     marginTop: 3,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
     color: colors.muted,
   },
@@ -297,7 +298,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.surface2,
     color: colors.muted,
-    fontSize: 11,
+    fontSize: text.caption,
   },
   staleActions: { display: "inline-flex", gap: 4, flexShrink: 0, marginTop: -3 },
   staleNote: {
@@ -307,8 +308,8 @@ const s = stylex.create({
     marginTop: -4,
     paddingBottom: 10,
     paddingRight: 8,
-    fontSize: 12,
-    lineHeight: "17px",
+    fontSize: text.caption,
+    lineHeight: leading.caption,
     color: colors.muted,
   },
   staleIcon: { flexShrink: 0, marginTop: 1.5, color: colors.warning },
@@ -323,7 +324,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: colors.warningSoft, ":hover": colors.control },
     color: colors.warningText,
-    fontSize: 12,
+    fontSize: text.caption,
     whiteSpace: "nowrap",
     cursor: "pointer",
   },
@@ -354,8 +355,8 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: colors.fg,
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     outline: "none",
     resize: "none",
     fieldSizing: "content",
@@ -364,7 +365,7 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 13,
+    fontSize: text.small,
   },
   fieldInput: {
     height: 26,
@@ -374,7 +375,7 @@ const s = stylex.create({
     borderRadius: radii.xs,
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     fontVariantNumeric: "tabular-nums",
   },
   pastList: {
@@ -387,7 +388,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: colors.separator,
@@ -420,12 +421,12 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg,
-    fontSize: 13,
+    fontSize: text.small,
     cursor: "pointer",
   },
   importanceCheck: { display: "inline-grid", placeItems: "center", width: 14, flexShrink: 0 },
   importanceOpt: { display: "flex", flexDirection: "column", gap: 1, lineHeight: "17px", paddingTop: 2, paddingBottom: 2 },
-  importanceHint: { fontSize: 12, color: colors.muted },
+  importanceHint: { fontSize: text.caption, color: colors.muted },
   linked: {
     backgroundColor: colors.surface2,
   },
@@ -439,7 +440,7 @@ const s = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 11,
+    fontSize: text.caption,
     cursor: "pointer",
     textDecorationLine: { default: "none", ":hover": "underline" },
     textUnderlineOffset: 3,
@@ -455,7 +456,7 @@ const s = stylex.create({
   },
   saveHint: {
     marginLeft: 6,
-    fontSize: 11,
+    fontSize: text.caption,
     opacity: 0.6,
   },
   addRow: {
@@ -495,7 +496,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 9,
-    fontSize: 13,
+    fontSize: text.small,
   },
   diffList: {
     listStyle: "none",
@@ -504,7 +505,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 3,
-    fontSize: 13,
+    fontSize: text.small,
   },
   diffDel: {
     color: colors.muted,
@@ -789,11 +790,9 @@ function TopicShell({
         </span>
         <ChevronDown size={15} aria-hidden {...stylex.props(s.topicChevron, open && s.topicChevronOpen)} />
       </button>
-      {open ? (
-        <div id={panelId} {...stylex.props(s.topicBody)}>
-          {children}
-        </div>
-      ) : null}
+      <Collapse open={open} id={panelId}>
+        <div {...stylex.props(s.topicBody)}>{children}</div>
+      </Collapse>
     </div>
   );
 }
@@ -872,8 +871,12 @@ const MemoryTopics = React.memo(function MemoryTopics({
   useEffect(() => {
     if (!editingId) return;
     const t = topicOf(editingId);
+    const opening = Boolean(t && !open[t]);
     if (t) setOpen((m) => (m[t] ? m : { ...m, [t]: true }));
-    requestAnimationFrame(() => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    // A topic that opens now grows by height (Collapse); scroll once it has its full size.
+    const scroll = () => document.getElementById(editingId)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (opening) setTimeout(scroll, 220);
+    else requestAnimationFrame(scroll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId]);
 
@@ -1388,11 +1391,14 @@ export default function MemoryPage() {
       const changes = data?.memory.changes ?? [];
       const hit = changes.find((ch) => changeTouches(ch, key, id));
       if (!hit) return;
+      const folded = !showAllChanges && changes.indexOf(hit) >= 6;
       setShowAllChanges(true);
-      requestAnimationFrame(() => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+      const scroll = () => document.getElementById(`mem-change-${hit.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (folded) setTimeout(scroll, 220);
+      else requestAnimationFrame(scroll);
       setLink(key, "entry", [id]);
     },
-    [data?.memory.changes, setLink],
+    [data?.memory.changes, showAllChanges, setLink],
   );
 
   // Precompute change counts per entry once when changes/stores update (replaces O(E*C) filter per hover).
@@ -1461,7 +1467,9 @@ export default function MemoryPage() {
   // Count what the topics below show. TERM lines are the unit headings, not entries.
   const entryCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.length, 0);
   const atStartCount = memory.stores.filter((st) => st.target !== "term").reduce((n, st) => n + st.items.filter((i) => i.inSnapshot !== false).length, 0);
-  const shownChanges = showAllChanges ? memory.changes : memory.changes.slice(0, 6);
+  const renderChange = (ch: (typeof memory.changes)[number], idx: number) => (
+    <ChangeRow key={ch.id} ch={ch} first={idx === 0} nowMs={nowMs} undoing={undoingId === ch.id} onUndo={handleUndo} />
+  );
 
   return (
     <PageFrame
@@ -1547,7 +1555,7 @@ export default function MemoryPage() {
                       <span {...stylex.props(s.scoreBar)}>
                         <span style={{ display: "block", height: "100%", width: `${pct}%`, backgroundColor: "currentColor", borderRadius: 3 }} />
                       </span>
-                      <strong style={{ fontSize: 13, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
+                      <strong style={{ fontSize: text.small, minWidth: 32, textAlign: "right" }}>{pct}%</strong>
                     </div>
                   </div>
                 );
@@ -1574,9 +1582,13 @@ export default function MemoryPage() {
                   When an agent adds, edits or removes an entry, it shows up here.
                 </p>
               ) : (
-                shownChanges.map((ch, idx) => (
-                  <ChangeRow key={ch.id} ch={ch} first={idx === 0} nowMs={nowMs} undoing={undoingId === ch.id} onUndo={handleUndo} />
-                ))
+                <>
+                  {memory.changes.slice(0, 6).map((ch, idx) => renderChange(ch, idx))}
+                  {/* Older changes open in place by height, so the list grows instead of jumping. */}
+                  <Collapse open={showAllChanges && memory.changes.length > 6}>
+                    <div>{memory.changes.slice(6).map((ch, idx) => renderChange(ch, idx + 6))}</div>
+                  </Collapse>
+                </>
               )}
               {memory.changes.length > 6 ? (
                 <button type="button" onClick={() => setShowAllChanges((v) => !v)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)} style={{ marginTop: 8 }}>

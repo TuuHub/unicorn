@@ -26,6 +26,7 @@ import type { PanelRuntime } from "./panel";
 import { type BoardSlot, DEFAULT_BOARD, parseBoard, WIDGETS } from "./panel-board";
 import { EMPTY_WIDGETS, inferTermStart, localDay as widgetLocalDay, parseWidgetState, termView } from "./panel-widgets";
 import { AgentHooks, type HookSummary } from "./agent-hooks";
+import { dreamsView } from "./dreams";
 import { D1Notebook, type Note } from "./notebook";
 import { inferTermFromClasses, type TimetableState, timetableView } from "./timetable";
 import { type ChangeRow, isoWeek, PLANS_JOIN_SQL, type PlanRow, recentChanges, unitName } from "./panel-campus";
@@ -51,6 +52,8 @@ const PLAYBOOK_COPY: Record<string, { ask: string; does: string }> = {
   onboard: { ask: "Get to know me.", does: "Reads your units, asks a few questions, and writes your profile and first notes to memory." },
   triage: { ask: "Sort my unsorted items.", does: "Files items that have no assignment group yet, leaving ambiguous ones for you." },
   "weekly-plan": { ask: "Plan my week.", does: "A 7-day checklist from due dates across every unit, saved as this week's plan." },
+  "zoom-out": { ask: "Zoom out on my term.", does: "Steps back to the whole term: where each unit stands, the heavy weeks ahead, whether your goals still fit, and patterns in how you work, proposed for you to keep." },
+  dream: { ask: "Tidy up and get things ready.", does: "Runs the housekeeping a dream would do now: tidies memory, catches up, and prepares briefs and plans, then leaves one note saying what changed." },
 };
 
 export interface StructuredMemoryItem {
@@ -969,9 +972,10 @@ export async function handlePanelEdApi(runtime: PanelRuntime, threadId: number):
 }
 
 export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Promise<Response> {
-  const [csrf, hooks] = await Promise.all([
+  const [csrf, hooks, dreams] = await Promise.all([
     computeCsrfToken(runtime.adminToken),
     new AgentHooks(runtime.db, runtime.adminToken).list().catch((): HookSummary[] => []),
+    runtime.demo ? null : dreamsView(runtime.db, runtime.now ? runtime.now() : new Date(), runtime.timezone).catch(() => null),
   ]);
   return Response.json(
     {
@@ -985,6 +989,7 @@ export async function handlePanelConnectApi(runtime: PanelRuntime, url: URL): Pr
       demoExpiresAt: runtime.demoExpiresAt ?? null,
       origin: url.origin,
       hooks,
+      dreams,
       grants: runtime.grants.map((g) => ({
         id: g.id,
         clientId: g.clientId,

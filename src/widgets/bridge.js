@@ -15,6 +15,16 @@ export function isTrustedMessageSource(eventSource, parentWindow) {
   return eventSource === parentWindow;
 }
 
+// The ui/initialize params. The spec names the view's identity appInfo, not
+// clientInfo (the core MCP initialize field). Hosts check the request against
+// the spec's schema: Claude rejected clientInfo, and every widget showed as
+// "There was a problem displaying content".
+export const INITIALIZE_PARAMS = Object.freeze({
+  protocolVersion: "2026-01-26",
+  appCapabilities: {},
+  appInfo: { name: "unicorn-widget", version: "0.1.0" },
+});
+
 const SAFE_SCHEMES = new Set(["http", "https", "mailto"]);
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
 const WS_RE = /[\t\n\r\f\v ]+/g;
@@ -125,7 +135,12 @@ if (typeof window !== "undefined") {
       if (!isTrustedMessageSource(ev.source, par)) return;
       const d = ev.data;
       if (d?.jsonrpc !== "2.0") return;
-      if (d.id !== undefined && pending.has(d.id)) {
+      // Host requests use a separate id space and can overlap our pending calls.
+      if (d.id !== undefined && (d.method === "ping" || d.method === "ui/resource-teardown")) {
+        post({ jsonrpc: "2.0", id: d.id, result: {} });
+        return;
+      }
+      if (d.id !== undefined && d.method === undefined && pending.has(d.id)) {
         const p = pending.get(d.id);
         pending.delete(d.id);
         clearTimeout(p.t);
@@ -169,11 +184,7 @@ if (typeof window !== "undefined") {
         onResult?.(f.structuredContent ?? null);
         return;
       }
-      const r = await req("ui/initialize", {
-        protocolVersion: "2026-01-26",
-        appCapabilities: {},
-        clientInfo: { name: "unicorn-widget", version: "0.1.0" },
-      });
+      const r = await req("ui/initialize", INITIALIZE_PARAMS);
       bridge.capabilities = detectCapabilities(r?.hostCapabilities, null);
       notify(`${N}initialized`, {});
       pushCtx(r?.hostContext);

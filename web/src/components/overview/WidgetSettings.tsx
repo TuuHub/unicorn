@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { floatMotion } from "@/styles/float";
 import { Popover } from "@base-ui/react/popover";
 import { Switch } from "@base-ui/react/switch";
 import { Toggle } from "@base-ui/react/toggle";
@@ -9,7 +10,7 @@ import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { Settings2 } from "lucide-react";
 import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { glance as g } from "@/styles/glance";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { WidgetId } from "@/types";
 
 export type PrefValue = string | number | boolean;
@@ -61,21 +62,13 @@ const s = stylex.create({
     boxShadow: colors.shadowFloat,
     fontFamily: fonts.sans,
     outline: "none",
-    transformOrigin: "var(--transform-origin)",
-    transitionProperty: "opacity, transform",
-    transitionDuration: "140ms",
-    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
-  },
-  popupHidden: {
-    opacity: 0,
-    transform: "scale(0.96)",
   },
   title: {
     margin: 0,
     paddingLeft: 6,
     paddingRight: 6,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -87,7 +80,7 @@ const s = stylex.create({
     minHeight: 36,
     paddingLeft: 6,
     paddingRight: 4,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg,
   },
   rowLabel: {
@@ -96,7 +89,7 @@ const s = stylex.create({
     minWidth: 0,
   },
   rowHint: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   seg: {
@@ -117,7 +110,7 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: { default: colors.muted, ":hover": colors.fg },
     fontFamily: fonts.sans,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -184,7 +177,7 @@ export function WidgetSettings({ title, children }: { title: string; children: R
         <Popover.Positioner side="bottom" align="end" sideOffset={6} {...stylex.props(s.positioner)}>
           <Popover.Popup
             className={(state) =>
-              stylex.props(s.popup, (state.transitionStatus === "starting" || state.transitionStatus === "ending") && s.popupHidden).className ?? ""
+              stylex.props(s.popup, ...floatMotion(state.transitionStatus)).className ?? ""
             }
           >
             <Popover.Title {...stylex.props(s.title)}>{title}</Popover.Title>

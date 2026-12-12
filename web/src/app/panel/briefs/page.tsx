@@ -10,7 +10,7 @@ import { formatIn, relativeTime } from "@/lib/date";
 import { MarkdownText } from "@/lib/markdown";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import type { SerializedBrief } from "@/types";
 
 type Mode = "formatted" | "plain";
@@ -39,7 +39,7 @@ const s = stylex.create({
     paddingLeft: 10,
     paddingRight: 4,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   textBtn: {
@@ -50,7 +50,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 12,
+    fontSize: text.caption,
     cursor: "pointer",
   },
   item: {
@@ -83,10 +83,10 @@ const s = stylex.create({
     alignSelf: "center",
   },
   dotRead: { backgroundColor: "transparent" },
-  itemTitle: { fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  itemTitle: { fontSize: text.small, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   itemTitleRead: { fontWeight: 400, color: colors.fg2 },
-  itemTime: { fontSize: 12, color: colors.muted, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
-  itemKind: { gridColumn: "2 / 4", fontSize: 12, color: colors.muted, marginTop: 1 },
+  itemTime: { fontSize: text.caption, color: colors.muted, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
+  itemKind: { gridColumn: "2 / 4", fontSize: text.caption, color: colors.muted, marginTop: 1 },
   reader: { minWidth: 0 },
   readerHead: {
     display: "flex",
@@ -102,8 +102,8 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
   },
-  readerTitle: { margin: 0, fontSize: 17, lineHeight: "24px", fontWeight: 600, letterSpacing: "-0.012em", color: colors.fg, textWrap: "balance" },
-  readerMeta: { marginTop: 3, marginBottom: 0, fontSize: 13, color: colors.muted },
+  readerTitle: { margin: 0, fontSize: text.heading, lineHeight: leading.heading, fontWeight: 600, letterSpacing: tracking.title, color: colors.fg, textWrap: "balance" },
+  readerMeta: { marginTop: 3, marginBottom: 0, fontSize: text.small, color: colors.muted },
   readerTools: { display: "flex", alignItems: "center", gap: 6, flexShrink: 0 },
   // Reading measure: a brief is prose, so it gets a line length made for reading.
   readerBody: {
@@ -112,8 +112,8 @@ const s = stylex.create({
     paddingBottom: 24,
     paddingLeft: { default: 24, [SPLIT]: 4 },
     paddingRight: { default: 24, [SPLIT]: 4 },
-    fontSize: 14,
-    lineHeight: "23px",
+    fontSize: text.body,
+    lineHeight: leading.prose,
     color: colors.fg,
   },
   plain: {

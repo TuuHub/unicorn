@@ -12,7 +12,7 @@ import { describeChange } from "@/lib/changes";
 import { dayKey, formatIn, internalHref } from "@/lib/date";
 import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import type { SerializedChange } from "@/types";
 
 const s = stylex.create({
@@ -45,7 +45,7 @@ const s = stylex.create({
     marginTop: 24,
     marginBottom: 2,
     paddingBottom: 6,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -85,7 +85,7 @@ const s = stylex.create({
   what: {
     width: 132,
     flexShrink: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -94,13 +94,13 @@ const s = stylex.create({
     display: { default: "block", "@media (max-width: 640px)": "none" },
   },
   earlier: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     whiteSpace: "nowrap",
     flexShrink: 0,
   },
   course: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: {
       default: colors.muted,
       ":hover": colors.fg,
@@ -109,7 +109,7 @@ const s = stylex.create({
     flexShrink: 0,
   },
   time: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",

@@ -8,7 +8,7 @@ import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
 import { usePanelActions, usePanelData, usePanelSync } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 
 const SPLIT = "@media (max-width: 960px)";
 
@@ -57,7 +57,7 @@ const s = stylex.create({
   },
   code: {
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -169,12 +169,12 @@ export default function DeploymentPage() {
               return (
                 <div key={b.name} {...stylex.props(s.row, idx === 0 && s.rowFirst)}>
                   <div>
-                    <div {...stylex.props(ui.mono)} style={{ fontSize: 13, fontWeight: 500 }}>
+                    <div {...stylex.props(ui.mono)} style={{ fontSize: text.small, fontWeight: 500 }}>
                       {b.name}
                     </div>
                     <div {...stylex.props(ui.muted, ui.small)}>{b.purpose}</div>
                   </div>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: text.small }}>
                     <span
                       {...stylex.props(s.dot)}
                       style={{ backgroundColor: present ? "#3aa76a" : b.required ? "#e5484d" : "#a3a2ad" }}
@@ -196,7 +196,7 @@ export default function DeploymentPage() {
               {endpoints.map((ep, idx) => (
                 <div key={ep.label} {...stylex.props(s.row, idx === 0 && s.rowFirst)}>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontWeight: 500, fontSize: 14 }}>{ep.label}</div>
+                    <div style={{ fontWeight: 500, fontSize: text.body }}>{ep.label}</div>
                     <div {...stylex.props(s.code)}>{ep.url}</div>
                   </div>
                   <button type="button" onClick={() => copy(ep.url)} aria-label={`Copy ${ep.label}`} {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}>

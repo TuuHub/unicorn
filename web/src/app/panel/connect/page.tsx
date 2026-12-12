@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/ClientLogo";
+import { Dreams } from "@/components/connect/Dreams";
 import { WakeHooks } from "@/components/connect/WakeHooks";
 import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { useCachedJson } from "@/lib/query-cache";
@@ -11,7 +12,7 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { ConnectPayload } from "@/types";
 
 const s = stylex.create({
@@ -32,7 +33,7 @@ const s = stylex.create({
     flex: 1,
     minWidth: 0,
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     overflowX: "auto",
     whiteSpace: "nowrap",
     scrollbarWidth: "none",
@@ -44,7 +45,7 @@ const s = stylex.create({
     borderRadius: radii.md,
     backgroundColor: colors.surface2,
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.6,
     overflowX: "auto",
     whiteSpace: "pre-wrap",
@@ -56,7 +57,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 6,
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.fg2,
   },
 });
@@ -237,7 +238,7 @@ export default function ConnectPage() {
           )}
           {needsToken && tokenSteps && info?.bearerToken ? (
             <div style={{ marginTop: 14 }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>Access token</div>
+              <div style={{ fontSize: text.small, fontWeight: 500 }}>Access token</div>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 0" }}>
                 Already in the command above. Anyone with it can read your units, so keep it private.
               </p>
@@ -271,7 +272,7 @@ export default function ConnectPage() {
           )}
           {info && info.grants.length > 0 ? (
             <>
-              <h3 style={{ margin: "18px 0 2px", fontSize: 13, fontWeight: 500 }}>Signed in with OAuth</h3>
+              <h3 style={{ margin: "18px 0 2px", fontSize: text.small, fontWeight: 500 }}>Signed in with OAuth</h3>
               {info.grants.map((g, idx) => (
                 <div
                   key={g.id}
@@ -304,6 +305,18 @@ export default function ConnectPage() {
           ) : null}
         </div>
       </section>
+
+      {info && !info.demo && info.dreams ? (
+        <section id="dreams" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
+          <div {...stylex.props(ui.cardHead)}>
+            <h2 {...stylex.props(ui.cardTitle)}>5. Let it dream (optional)</h2>
+            <p {...stylex.props(ui.cardSub)}>While you&apos;re away, your agent tidies its memory and gets briefs ready.</p>
+          </div>
+          <div {...stylex.props(ui.cardBody)}>
+            <Dreams csrf={info.csrf} initial={info.dreams} hasHook={(info.hooks ?? []).some((h) => h.enabled && !h.invalid)} nowMs={nowMs} />
+          </div>
+        </section>
+      ) : null}
     </PageFrame>
   );
 }

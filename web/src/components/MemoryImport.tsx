@@ -2,13 +2,14 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import { Check, ChevronDown, Copy, Pencil } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
 import { PromptButton } from "@/components/PromptMenu";
 import { fetchCachedJson, getCachedQuery, invalidateQuery } from "@/lib/query-cache";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import type { ImportApiView, ImportEntryView, ImportPasteResult } from "@/types";
 
 // Memory onboarding (ADR-0062). A new student's memory is empty, but the AI they already use
@@ -222,20 +223,23 @@ export function StaffOffer({ count, onStaged }: { count: number; onStaged: (pend
 }
 
 /** Step 1 and 2 in a card on the Memory page. */
-function PasteCard({ api, onPasted, onStaff, compact }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; onStaff: (pending: ImportEntryView[]) => void; compact: boolean }) {
-  const [open, setOpen] = useState(!compact);
-  useEffect(() => setOpen(!compact), [compact]);
+/** The one quiet line an established memory shows instead of the import steps. */
+function CompactImport({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div {...stylex.props(s.compact)}>
+      <span {...stylex.props(s.compactText)}>Another AI knows you better? Bring in what it remembers.</span>
+      <button type="button" onClick={onOpen} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+        Import from another AI
+      </button>
+    </div>
+  );
+}
 
-  if (!open) {
-    return (
-      <div {...stylex.props(s.compact)}>
-        <span {...stylex.props(s.compactText)}>Another AI knows you better? Bring in what it remembers.</span>
-        <button type="button" onClick={() => setOpen(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
-          Import from another AI
-        </button>
-      </div>
-    );
-  }
+function PasteCard({ api, onPasted, onStaff, compact, startOpen = false }: { api: ImportApiView; onPasted: (result: ImportPasteResult) => void; onStaff: (pending: ImportEntryView[]) => void; compact: boolean; startOpen?: boolean }) {
+  const [open, setOpen] = useState(!compact || startOpen);
+  useEffect(() => setOpen(!compact || startOpen), [compact, startOpen]);
+
+  if (!open) return <CompactImport onOpen={() => setOpen(true)} />;
 
   return (
     <section aria-label="Import from another AI" {...stylex.props(ui.card, s.card)}>
@@ -362,13 +366,7 @@ function ReviewRow({
             <div {...stylex.props(s.row)}>
               <label {...stylex.props(s.goes)}>
                 <span>Goes to</span>
-                <select value={target} onChange={(e) => onEdit({ ...edit, target: e.target.value as Target })} {...stylex.props(s.select)}>
-                  {TARGETS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                <Select<Target> size="sm" ariaLabel="Goes to" value={target} onChange={(next) => onEdit({ ...edit, target: next })} options={TARGETS.map((t) => ({ value: t.value, label: t.label }))} />
               </label>
               <button type="button" onClick={() => setEditing(false)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm, s.done)}>
                 Done
@@ -587,13 +585,22 @@ export function ReviewCard({ pending, onDone }: { pending: ImportEntryView[]; on
 
 export function MemoryImport({ entryCount }: { entryCount: number }) {
   const { api, pending, setPending } = useImportApi();
-  if (!api) return null;
+  const [openEarly, setOpenEarly] = useState(false);
+  // The compact line needs nothing from the server, so it is drawn at once; otherwise it lands
+  // after the fetch and pushes every topic below it down.
+  if (!api) {
+    return entryCount >= 5 ? (
+      <div {...stylex.props(s.wrap)}>
+        <CompactImport onOpen={() => setOpenEarly(true)} />
+      </div>
+    ) : null;
+  }
   // An empty memory leads with the import; once memory has a few entries it is one quiet line.
   const compact = entryCount >= 5 || pending.length > 0;
   return (
     <div {...stylex.props(s.wrap)}>
-      {pending.length ? <ReviewCard pending={pending} onDone={setPending} /> : null}
-      <PasteCard api={api} compact={compact} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
+      {pending.length ? <ReviewCard key={pending.map((p) => p.id).join(",")} pending={pending} onDone={setPending} /> : null}
+      <PasteCard api={api} compact={compact} startOpen={openEarly} onPasted={(r) => setPending(r.pending)} onStaff={setPending} />
     </div>
   );
 }
@@ -623,7 +630,7 @@ const s = stylex.create({
     borderBottomColor: colors.separator,
   },
   compactText: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
   },
   steps: {
@@ -646,7 +653,7 @@ const s = stylex.create({
     borderRadius: "50%",
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     fontVariantNumeric: "tabular-nums",
   },
@@ -670,14 +677,14 @@ const s = stylex.create({
   },
   stepTitle: {
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
-    lineHeight: "22px",
+    lineHeight: leading.body,
     color: colors.fg,
   },
   stepText: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
     textWrap: "pretty",
@@ -697,7 +704,7 @@ const s = stylex.create({
     backgroundColor: colors.surface2,
     color: colors.fg2,
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.55,
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
@@ -705,11 +712,11 @@ const s = stylex.create({
   paste: {
     minHeight: 132,
     fontFamily: fonts.mono,
-    fontSize: 12,
+    fontSize: text.caption,
   },
   error: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.dangerText,
   },
   repair: {
@@ -724,7 +731,7 @@ const s = stylex.create({
   },
   reportLine: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg,
   },
@@ -736,7 +743,7 @@ const s = stylex.create({
   },
   details: {
     marginTop: 4,
-    fontSize: 13,
+    fontSize: text.small,
   },
   summary: {
     cursor: "pointer",
@@ -749,7 +756,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     lineHeight: 1.5,
   },
   strike: {
@@ -802,21 +809,21 @@ const s = stylex.create({
     fontFamily: fonts.sans,
   },
   groupName: {
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   groupSummary: {
-    fontSize: 14,
+    fontSize: text.body,
     color: colors.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   groupCount: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -862,8 +869,8 @@ const s = stylex.create({
     gap: 4,
   },
   itemText: {
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.fg,
     cursor: "pointer",
     overflowWrap: "anywhere",
@@ -885,14 +892,14 @@ const s = stylex.create({
   },
   editBox: {
     minHeight: 64,
-    fontSize: 14,
+    fontSize: text.body,
   },
   done: {
     marginLeft: "auto",
   },
   issue: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.45,
     color: colors.warningText,
   },
@@ -903,23 +910,8 @@ const s = stylex.create({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
-  },
-  select: {
-    height: 26,
-    paddingLeft: 6,
-    paddingRight: 4,
-    borderWidth: 0,
-    borderRadius: radii.sm,
-    backgroundColor: {
-      default: colors.control,
-      ":hover": colors.controlHover,
-    },
-    color: colors.fg,
-    fontSize: 13,
-    fontWeight: 500,
-    cursor: "pointer",
   },
   actions: {
     display: "flex",

@@ -4,7 +4,7 @@ import React from "react";
 import * as stylex from "@stylexjs/stylex";
 import { AlertCircle, Check } from "lucide-react";
 import { usePanelToasts } from "@/store/PanelProvider";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   host: {
@@ -32,9 +32,9 @@ const s = stylex.create({
     backgroundColor: colors.float,
     color: colors.fg,
     boxShadow: colors.shadowFloat,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
-    lineHeight: "19px",
+    lineHeight: leading.small,
     animationName: "unicorn-toast-in",
     animationDuration: "180ms",
     animationTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
@@ -74,7 +74,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },

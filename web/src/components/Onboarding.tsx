@@ -7,7 +7,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { PasteStep, PromptStep, StaffOffer, useImportApi } from "@/components/MemoryImport";
 import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text, leading, tracking } from "@/styles/tokens.stylex";
 
 // The first thing a student sees once unicorn is set up and memory is still empty (ADR-0062):
 // three steps that fill memory from the AI they already use. It leaves when their profile has
@@ -100,13 +100,13 @@ const s = stylex.create({
   },
   title: {
     margin: 0,
-    fontSize: 15,
+    fontSize: text.title,
     fontWeight: 600,
-    letterSpacing: "-0.02em",
+    letterSpacing: tracking.title,
     color: colors.fg,
   },
   sub: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
   },
   later: {
@@ -133,7 +133,7 @@ const s = stylex.create({
     borderRadius: "50%",
     backgroundColor: colors.control,
     color: colors.fg,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
   },
   stepBody: {
@@ -144,14 +144,14 @@ const s = stylex.create({
   },
   stepTitle: {
     margin: 0,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
-    lineHeight: "22px",
+    lineHeight: leading.body,
     color: colors.fg,
   },
   stepText: {
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     lineHeight: 1.5,
     color: colors.fg2,
   },
@@ -166,7 +166,7 @@ const s = stylex.create({
     alignItems: "center",
     gap: 6,
     margin: 0,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
   },
 });

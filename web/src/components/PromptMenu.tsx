@@ -8,7 +8,7 @@ import { ClientLogo } from "@/components/ClientLogo";
 import { ASK_APPS, askApp, copyText, openInApp, openedNote } from "@/lib/ask-apps";
 import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { AskClient } from "@/types";
 
 // One way to hand a prompt to the student's chat app, everywhere in the panel. The button opens
@@ -38,7 +38,7 @@ const s = stylex.create({
     backgroundColor: { default: colors.control, ":hover": colors.controlHover },
     color: colors.fg2,
     fontFamily: fonts.sans,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     transitionProperty: "background-color, color",
@@ -100,7 +100,7 @@ const s = stylex.create({
     paddingRight: 10,
     borderRadius: radii.sm,
     fontFamily: fonts.sans,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg,
     cursor: "default",
     userSelect: "none",
@@ -113,7 +113,7 @@ const s = stylex.create({
     flex: 1,
   },
   hint: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   separator: {
@@ -126,7 +126,7 @@ const s = stylex.create({
     paddingTop: 4,
     paddingBottom: 2,
     paddingLeft: 8,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
 });

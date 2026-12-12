@@ -7,13 +7,14 @@ import * as stylex from "@stylexjs/stylex";
 import { Calendar, Check, ChevronRight, Download, EyeOff, Ellipsis, Undo2 } from "lucide-react";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { Suggestions } from "@/components/Suggestions";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { formatIn, internalHref, relativeTime } from "@/lib/date";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { SerializedItem } from "@/types";
 
 const s = stylex.create({
@@ -33,7 +34,7 @@ const s = stylex.create({
     gap: 8,
     paddingBottom: 6,
     marginBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     borderBottomWidth: 1,
@@ -73,7 +74,7 @@ const s = stylex.create({
     cursor: "pointer",
   },
   marked: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     flexShrink: 0,
   },
@@ -107,19 +108,19 @@ const s = stylex.create({
     color: colors.muted,
   },
   course: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     flexShrink: 0,
     width: 64,
   },
   state: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     flexShrink: 0,
   },
   rel: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg2,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -131,7 +132,7 @@ const s = stylex.create({
     color: colors.dangerText,
   },
   when: {
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
@@ -157,7 +158,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
   },
@@ -409,7 +410,9 @@ function DeadlinesContent() {
             <span>Submitted earlier</span>
             <span {...stylex.props(s.count)}>{pastDone.length}</span>
           </button>
-          {showPastDone ? <div>{pastDone.map(renderRow)}</div> : null}
+          <Collapse open={showPastDone}>
+            <div>{pastDone.map(renderRow)}</div>
+          </Collapse>
         </section>
       ) : null}
 
@@ -422,7 +425,7 @@ function DeadlinesContent() {
             <span>Hidden</span>
             <span {...stylex.props(s.count)}>{hidden.length}</span>
           </button>
-          {showHidden ? (
+          <Collapse open={showHidden}>
             <div>
               <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 4px" }}>
                 Left out of this list, your agent’s answers and reminders.
@@ -447,7 +450,7 @@ function DeadlinesContent() {
                 </div>
               ))}
             </div>
-          ) : null}
+          </Collapse>
         </section>
       ) : null}
     </PageFrame>

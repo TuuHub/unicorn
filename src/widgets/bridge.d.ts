@@ -50,3 +50,9 @@ export function applyHostContext(
     };
   } | null,
 ): void;
+
+export declare const INITIALIZE_PARAMS: Readonly<{
+  protocolVersion: string;
+  appCapabilities: Record<string, unknown>;
+  appInfo: { name: string; version: string };
+}>;

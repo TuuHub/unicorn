@@ -4,7 +4,7 @@ import React, { useId, useMemo } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Clock, KeyRound } from "lucide-react";
 import { CLIENT_LOGOS } from "@/lib/client-logos";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 import { UnicornHorn } from "./BrandMark";
 
 const s = stylex.create({
@@ -20,12 +20,12 @@ const s = stylex.create({
   tileSm: { width: 22, height: 22, borderRadius: 6 },
   tileMd: { width: 28, height: 28, borderRadius: 7 },
   monogram: {
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 600,
     lineHeight: 1,
     color: colors.muted,
   },
-  monogramMd: { fontSize: 13 },
+  monogramMd: { fontSize: text.small },
 });
 
 /**

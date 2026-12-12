@@ -1,5 +1,5 @@
 import * as stylex from "@stylexjs/stylex";
-import { colors, radii } from "./tokens.stylex";
+import { colors, radii, text, leading } from "./tokens.stylex";
 
 /** The header strip every Overview widget shares, so a widget that lives in its own file still lines up. */
 export const widget = stylex.create({
@@ -46,14 +46,14 @@ export const widget = stylex.create({
   },
   title: {
     margin: 0,
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     fontWeight: 500,
     letterSpacing: "-0.011em",
     color: colors.fg,
   },
   meta: {
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.muted,
     whiteSpace: "nowrap",
     overflow: "hidden",

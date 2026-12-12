@@ -2,15 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { Select } from "@/components/Select";
 import { Bell, Send } from "lucide-react";
+import { Collapse } from "@/components/Collapse";
 import { PageFrame } from "@/components/Shell";
 import { SettingsTabs } from "@/components/SettingsTabs";
 import { relativeTime } from "@/lib/date";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 import type { NotificationPrefs } from "@/types";
 
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
 const SPLIT = "@media (max-width: 960px)";
 
 const s = stylex.create({
@@ -102,7 +105,7 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
     color: colors.fg2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     transitionProperty: "background-color, border-color, color",
@@ -118,7 +121,7 @@ const s = stylex.create({
     flexDirection: "column",
     gap: 5,
     marginTop: 10,
-    fontSize: 13,
+    fontSize: text.small,
     fontWeight: 500,
   },
   statusDot: {
@@ -259,7 +262,7 @@ export default function NotificationsPage() {
                     <h2 {...stylex.props(ui.cardTitle)}>{ch.name}</h2>
                     <p {...stylex.props(ui.cardSub)}>{ch.blurb}</p>
                   </div>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, whiteSpace: "nowrap" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: text.small, whiteSpace: "nowrap" }}>
                     <span
                       {...stylex.props(s.statusDot)}
                       style={{
@@ -311,7 +314,7 @@ export default function NotificationsPage() {
                     ) : null}
                   </div>
 
-                  {expanded ? (
+                  <Collapse open={expanded}>
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
@@ -347,7 +350,7 @@ export default function NotificationsPage() {
                         </button>
                       </div>
                     </form>
-                  ) : null}
+                  </Collapse>
                 </div>
               </section>
             );
@@ -375,7 +378,7 @@ export default function NotificationsPage() {
               ).map(([key, title, desc], idx) => (
                 <div key={key} onClick={() => setPrefs((p) => (p ? { ...p, [key]: !p[key] } : p))} {...stylex.props(s.toggleRow, idx === 0 && s.toggleRowFirst)}>
                   <div>
-                    <div style={{ fontWeight: 500, fontSize: 14 }}>{title}</div>
+                    <div style={{ fontWeight: 500, fontSize: text.body }}>{title}</div>
                     <div {...stylex.props(ui.muted, ui.small)}>{desc}</div>
                   </div>
                   <div onClick={(e) => e.stopPropagation()}>
@@ -385,7 +388,7 @@ export default function NotificationsPage() {
               ))}
 
               <div style={{ marginTop: 14 }}>
-                <div style={{ fontSize: 13, fontWeight: 500 }}>Remind me before an unsubmitted deadline</div>
+                <div style={{ fontSize: text.small, fontWeight: 500 }}>Remind me before an unsubmitted deadline</div>
                 <div {...stylex.props(s.chips)}>
                   {REMIND_OPTIONS.map((opt) => {
                     const active = prefs.remindHours.includes(opt.hours);
@@ -405,8 +408,8 @@ export default function NotificationsPage() {
               </div>
 
               <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>Quiet hours ({data.meta.timezone})</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 13 }}>
+                <div style={{ fontSize: text.small, fontWeight: 500, marginBottom: 8 }}>Quiet hours ({data.meta.timezone})</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: text.small }}>
                   <PearlSwitch
                     checked={quietEnabled}
                     label="Quiet hours"
@@ -415,35 +418,23 @@ export default function NotificationsPage() {
                     }
                   />
                   <span>Hold messages from</span>
-                  <select
-                    aria-label="Quiet hours start"
+                  <Select
+                    variant="inline"
+                    ariaLabel="Quiet hours start"
                     disabled={!quietEnabled}
-                    value={prefs.quietStart ?? 23}
-                    onChange={(e) => setPrefs((p) => (p ? { ...p, quietStart: Number(e.target.value) } : p))}
-                    {...stylex.props(ui.input, ui.inputInset)}
-                    style={{ width: "auto", height: 30 }}
-                  >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {String(h).padStart(2, "0")}:00
-                      </option>
-                    ))}
-                  </select>
+                    value={String(prefs.quietStart ?? 23)}
+                    onChange={(v) => setPrefs((p) => (p ? { ...p, quietStart: Number(v) } : p))}
+                    options={HOURS}
+                  />
                   <span>to</span>
-                  <select
-                    aria-label="Quiet hours end"
+                  <Select
+                    variant="inline"
+                    ariaLabel="Quiet hours end"
                     disabled={!quietEnabled}
-                    value={prefs.quietEnd ?? 8}
-                    onChange={(e) => setPrefs((p) => (p ? { ...p, quietEnd: Number(e.target.value) } : p))}
-                    {...stylex.props(ui.input, ui.inputInset)}
-                    style={{ width: "auto", height: 30 }}
-                  >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {String(h).padStart(2, "0")}:00
-                      </option>
-                    ))}
-                  </select>
+                    value={String(prefs.quietEnd ?? 8)}
+                    onChange={(v) => setPrefs((p) => (p ? { ...p, quietEnd: Number(v) } : p))}
+                    options={HOURS}
+                  />
                 </div>
               </div>
 
@@ -480,7 +471,7 @@ export default function NotificationsPage() {
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 500, fontSize: 14 }}>{msg.title}</div>
+                      <div style={{ fontWeight: 500, fontSize: text.body }}>{msg.title}</div>
                       <div {...stylex.props(ui.muted, ui.small)}>
                         {msg.channel} · {relativeTime(msg.sent_at ?? msg.created_at, nowMs)}
                       </div>

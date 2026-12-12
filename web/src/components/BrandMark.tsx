@@ -2,7 +2,7 @@
 
 import React from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colors } from "@/styles/tokens.stylex";
+import { colors, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   dot: {
@@ -20,7 +20,7 @@ const s = stylex.create({
   },
   wordmark: {
     fontWeight: 600,
-    fontSize: 14,
+    fontSize: text.body,
     lineHeight: 1,
     letterSpacing: "-0.025em",
     color: colors.fg,

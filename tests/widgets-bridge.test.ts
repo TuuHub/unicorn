@@ -5,7 +5,7 @@
 // straight to window.open()/ui/open-link without checking it, unlike
 // markdown.js's link renderer which already allowlists schemes.
 import { describe, expect, it } from "vitest";
-import { applyHostContext, isSafeLinkUrl, isTrustedMessageSource } from "../src/widgets/bridge.js";
+import { applyHostContext, INITIALIZE_PARAMS, isSafeLinkUrl, isTrustedMessageSource } from "../src/widgets/bridge.js";
 
 describe("isTrustedMessageSource — postMessage origin handling", () => {
   const parent = { name: "real-host-frame" };
@@ -178,5 +178,16 @@ describe("sendMessage & sendPrompt — MCP Apps ui/message schema & error handli
     expect(msgReq?.params).toEqual({ role: "user", content: [{ type: "text", text: "Tell me more" }] });
     expect(btn.textContent).toBe("Failed — retry");
     expect(btn.disabled).toBe(false);
+  });
+});
+
+describe("INITIALIZE_PARAMS — ui/initialize request", () => {
+  // Claude checks this request against the MCP Apps schema, which requires appInfo.
+  // With clientInfo instead, every widget showed "There was a problem displaying content".
+  it("names the view with appInfo, as the MCP Apps spec requires", () => {
+    expect(INITIALIZE_PARAMS.appInfo).toEqual({ name: "unicorn-widget", version: expect.any(String) });
+    expect(INITIALIZE_PARAMS).not.toHaveProperty("clientInfo");
+    expect(INITIALIZE_PARAMS.appCapabilities).toEqual({});
+    expect(INITIALIZE_PARAMS.protocolVersion).toBe("2026-01-26");
   });
 });

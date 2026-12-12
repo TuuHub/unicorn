@@ -13,7 +13,7 @@ import { dissolve, settle, wait } from "@/lib/dissolve";
 import { InlineMarkdown, MarkdownText } from "@/lib/markdown";
 import { usePanelActions, usePanelData, usePanelOverlays } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
-import { colors, fonts, radii } from "@/styles/tokens.stylex";
+import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import type { PlanTaskStatus, SerializedPlan } from "@/types";
 
 type View = "list" | "week";
@@ -47,7 +47,7 @@ const s = stylex.create({
     borderColor: colors.border,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: colors.fg2,
-    fontSize: 13,
+    fontSize: text.small,
     cursor: "pointer",
     whiteSpace: "nowrap",
     transitionProperty: "background-color, border-color",
@@ -60,7 +60,7 @@ const s = stylex.create({
   },
   pillCount: {
     fontFamily: fonts.mono,
-    fontSize: 11,
+    fontSize: text.caption,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
   },
@@ -112,7 +112,7 @@ const s = stylex.create({
   groupHeading: {
     marginTop: 20,
     marginBottom: 2,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
   },
@@ -158,8 +158,8 @@ const s = stylex.create({
   taskText: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    lineHeight: "20px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.fg,
     overflowWrap: "anywhere",
   },
@@ -178,14 +178,14 @@ const s = stylex.create({
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
     color: { default: colors.muted, ":hover": colors.fg },
-    fontSize: 12,
+    fontSize: text.caption,
     cursor: "pointer",
   },
   doingTag: {
     marginLeft: 8,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.warningText,
-    lineHeight: "20px",
+    lineHeight: leading.caption,
   },
   weekScroll: {
     overflowX: "auto",
@@ -217,12 +217,12 @@ const s = stylex.create({
     gap: 6,
     paddingLeft: 4,
     paddingBottom: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   dayNum: {
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: text.small,
     color: colors.fg,
     fontVariantNumeric: "tabular-nums",
   },
@@ -247,14 +247,14 @@ const s = stylex.create({
     paddingRight: 8,
     borderRadius: radii.sm,
     backgroundColor: { default: "transparent", ":hover": colors.control },
-    fontSize: 13,
-    lineHeight: "17px",
+    fontSize: text.small,
+    lineHeight: leading.small,
   },
   cellMeta: {
     display: "block",
     marginTop: 2,
     fontFamily: fonts.mono,
-    fontSize: 11,
+    fontSize: text.caption,
     color: colors.muted,
   },
   anytime: {
@@ -269,12 +269,12 @@ const s = stylex.create({
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: colors.separator,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.muted,
   },
   emptyDay: {
     paddingLeft: 4,
-    fontSize: 12,
+    fontSize: text.caption,
     color: colors.faint,
   },
 });
@@ -412,7 +412,7 @@ function WeekCell({ plan, task, landed, onLanded }: { plan: SerializedPlan; task
       >
         <StatusGlyph status={shown} pop={finishing} />
       </button>
-      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)} style={{ fontSize: 13, lineHeight: "17px" }}>
+      <span {...stylex.props(s.taskText, shown === "done" && s.taskTextDone)} style={{ fontSize: text.small, lineHeight: leading.small }}>
         {task.label}
         {task.course ? <span {...stylex.props(s.cellMeta)}>{task.course}</span> : null}
       </span>

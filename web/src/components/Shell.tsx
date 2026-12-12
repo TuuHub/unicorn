@@ -29,7 +29,7 @@ import { shortAgo } from "@/lib/date";
 import { prefetchJson } from "@/lib/query-cache";
 import { usePanelActions, usePanelData, usePanelSelector, usePanelSync, usePanelTheme } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 import { BrandBadge, Wordmark } from "./BrandMark";
 import { Menu, MenuItem, MenuNote, MenuPopup, MenuSeparator, MenuTrigger } from "./Menu";
@@ -161,10 +161,16 @@ const s = stylex.create({
   },
   // Lift the horn so its foot sits on the wordmark's baseline (measured on the rendered sidebar:
   // the foot ends 0.4px past the baseline, the overshoot a round foot needs). Centred when the wordmark is hidden.
+  // The horn's 24-unit box leaves ~4.5px of air right of its foot; the negative margin takes that back so the
+  // foot sits about half a cap height from the U instead of 12px away.
   brandMark: {
     transform: {
       default: "translateY(-2.7px)",
       [MOBILE]: "none",
+    },
+    marginRight: {
+      default: -6,
+      [MOBILE]: 0,
     },
   },
   brandText: {
@@ -180,22 +186,25 @@ const s = stylex.create({
   brandHead: {
     display: "flex",
     alignItems: "center",
-    gap: 2,
+    gap: 0,
     flexShrink: 0,
   },
+  // Sits 7px after the wordmark's n. Lifted half a pixel so the pill is centred on the wordmark's cap
+  // height rather than hanging below it from the baseline the two words share.
   brandTag: {
     flexShrink: 0,
+    transform: "translateY(-0.5px)",
     borderWidth: 0,
     cursor: "pointer",
     fontFamily: "inherit",
-    fontSize: 11,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     backgroundColor: colors.control,
     paddingLeft: 6,
     paddingRight: 6,
     height: 17,
-    lineHeight: "17px",
+    lineHeight: leading.caption,
     borderRadius: radii.pill,
   },
   cmdTrigger: {
@@ -217,7 +226,7 @@ const s = stylex.create({
       ":hover": colors.controlHover,
     },
     color: colors.muted,
-    fontSize: 14,
+    fontSize: text.body,
     cursor: "pointer",
     textAlign: "left",
     transitionProperty: "background-color, color",
@@ -305,7 +314,7 @@ const s = stylex.create({
     marginBottom: 4,
     marginLeft: 10,
     marginRight: 10,
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 400,
     color: colors.faint,
   },
@@ -329,7 +338,7 @@ const s = stylex.create({
       default: "transparent",
       ":hover": colors.surface2,
     },
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 400,
     letterSpacing: "-0.006em",
     whiteSpace: "nowrap",
@@ -357,7 +366,7 @@ const s = stylex.create({
   },
   navCount: {
     marginLeft: "auto",
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     color: colors.muted,
     fontVariantNumeric: "tabular-nums",
@@ -408,7 +417,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 13,
+    fontSize: text.small,
     cursor: "pointer",
     textAlign: "left",
     transitionProperty: "background-color, color",
@@ -491,22 +500,16 @@ const s = stylex.create({
   },
   topTitle: {
     margin: 0,
-    fontSize: {
-      default: 28,
-      [MOBILE]: 24,
-    },
-    lineHeight: {
-      default: "34px",
-      [MOBILE]: "30px",
-    },
+    fontSize: text.page,
+    lineHeight: leading.page,
     fontWeight: 600,
-    letterSpacing: "-0.04em",
+    letterSpacing: tracking.page,
     color: colors.fg,
   },
   topSub: {
     margin: 0,
-    fontSize: 14,
-    lineHeight: "21px",
+    fontSize: text.body,
+    lineHeight: leading.body,
     color: colors.muted,
   },
   topActions: {
@@ -579,7 +582,7 @@ const s = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: 10,
-    fontSize: 14,
+    fontSize: text.body,
     fontWeight: 500,
   },
 });
@@ -598,7 +601,7 @@ interface NavDef {
 const SyncStatus = React.memo(function SyncStatus({ onNavigate }: { onNavigate?: () => void }) {
   const meta = usePanelSelector((st) => st.data?.meta ?? null);
   const { syncing } = usePanelSync();
-  if (!meta) return null;
+  if (!meta) return <span aria-hidden {...stylex.props(s.footLink)} style={{ visibility: "hidden" }} />;
   if (meta.demo) {
     const exp = meta.demoExpiresAt;
     const nowMs = Date.parse(meta.now);
@@ -653,7 +656,7 @@ const SyncStatus = React.memo(function SyncStatus({ onNavigate }: { onNavigate?:
     >
       <span aria-hidden="true" {...stylex.props(s.syncDot, tone)} />
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: 12, opacity: 0.8 }}>Hourly off</span> : null}
+      {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: text.caption, opacity: 0.8 }}>Hourly off</span> : null}
     </Link>
   );
 });

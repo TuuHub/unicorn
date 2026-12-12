@@ -2,7 +2,7 @@
 
 import React, { useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colors, radii } from "@/styles/tokens.stylex";
+import { colors, radii, text } from "@/styles/tokens.stylex";
 
 const s = stylex.create({
   group: {
@@ -30,7 +30,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
-    fontSize: 12,
+    fontSize: text.caption,
     fontWeight: 500,
     cursor: "pointer",
     whiteSpace: "nowrap",
@@ -57,7 +57,7 @@ const s = stylex.create({
     boxShadow: colors.shadowCard,
   },
   count: {
-    fontSize: 11,
+    fontSize: text.caption,
     opacity: 0.65,
     fontVariantNumeric: "tabular-nums",
   },
