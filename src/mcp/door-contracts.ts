@@ -73,6 +73,7 @@ export interface ChangesPage {
   nextCursor: string; // equals the input cursor when nothing is new
   hasMore: boolean;
   counts: Partial<Record<ChangeType, number>>; // over `events` only
+  older?: number; // latest mode (no cursor): matching changes left out because they are older than `events`
 }
 
 // --- course(code) / life() -----------------------------------------------------

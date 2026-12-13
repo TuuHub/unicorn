@@ -90,7 +90,7 @@ When NOTES passes about 40 entries, or the user asks to tidy up, run the \`conso
 
 | The user asks | Call |
 | --- | --- |
-| What's new / what did I miss | \`get_briefs\`, then \`changes_since\` (page with \`nextCursor\`) |
+| What's new / what did I miss | \`get_briefs\`, then one \`changes_since\` with no cursor (newest first; narrow with \`course\` or \`types\`, never page to reach today) |
 | What's due / this week | \`upcoming({days})\`, \`includeOverdue:true\` if they may have missed things |
 | Everything about one unit | \`course({code})\` — grouped by assignment bucket |
 | Find a specific post, spec or email | \`search_items({query, course?})\` |

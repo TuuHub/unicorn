@@ -738,8 +738,11 @@ export class D1DoorRepository implements DoorRepository {
   constructor(private readonly db: D1Database) {}
 
   async changesSince(input: ChangesSinceInput): Promise<ChangesPage> {
+    // No cursor means "the latest": the newest `limit` changes (in the `since` window when given),
+    // never a page of the oldest ones. Paging forward from the start of a busy week took an agent
+    // several calls to reach today, and each call drew its own card.
     const noCursor = input.cursor === undefined;
-    const limit = noCursor ? 20 : input.limit;
+    const limit = input.limit;
 
     const conditions: string[] = [];
     const values: unknown[] = [];
@@ -811,13 +814,27 @@ export class D1DoorRepository implements DoorRepository {
 
     const events = pageRows.map(parseChangeEvent);
     const nextCursor = events.length > 0 ? events[events.length - 1]!.cursor : input.cursor ?? "0";
+    let older = 0;
+    if (noCursor && hasMore) {
+      const total = await this.db
+        .prepare(`SELECT count(*) AS n FROM changes c LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id ${where}`)
+        .bind(...values)
+        .first<{ n: number }>();
+      older = Math.max(0, Number(total?.n ?? 0) - events.length);
+    }
 
     const counts: Record<string, number> = {};
     for (const event of events) {
       counts[event.type] = (counts[event.type] ?? 0) + 1;
     }
 
-    return { events, nextCursor, hasMore: noCursor ? false : hasMore, counts: counts as ChangesPage["counts"] };
+    return {
+      events,
+      nextCursor,
+      hasMore: noCursor ? false : hasMore,
+      counts: counts as ChangesPage["counts"],
+      ...(older > 0 ? { older } : {}),
+    };
   }
 
   async course(codeQuery: string, options?: BucketListOptions): Promise<CourseView> {
