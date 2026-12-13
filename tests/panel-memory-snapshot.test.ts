@@ -11,7 +11,7 @@ function note(n: number, words: number): MemoryItem {
     store: "notes",
     content: `Note ${n}: ${"revision detail ".repeat(words)}`.trim(),
     course: null,
-    importance: n === 0 ? 5 : 3,
+    pinned: n === 0,
     expiresAt: null,
     evidence: null,
     stale: null,

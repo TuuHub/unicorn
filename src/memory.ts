@@ -1,7 +1,7 @@
 // Memory v5 (ADR-0057, amended): atomic, bi-temporal, evidence-grounded entries with multilingual lexical search.
 //
 // Every fact unicorn's agents keep about the user is one row in `memory_items`, with a stable id
-// ("m_3f9a1c2b"), store (user / notes / term / corrections), unit code, importance (1-5), optional
+// ("m_3f9a1c2b"), store (user / notes / term / corrections), unit code, a pinned flag only the user sets, optional
 // expiry, optional bilingual tags, N:M synced-item evidence references, and bi-temporal validity
 // (`valid_from`, `valid_to`, `superseded_by`).
 //
@@ -11,7 +11,7 @@
 //     every write appends `memory_history`.
 //   - Relevance-first bilingual retrieval: word-bounded English (stopword-filtered + light stem) +
 //     CJK bigram/trigram tokenization with query-side smoothed IDF, relevance-dominant weighting
-//     (0.72 relevance + 0.14 recency + 0.14 importance) and strict lexical gating when a query is
+//     (0.72 relevance + 0.14 recency + 0.14 use, where a pinned entry counts as fully used) and strict lexical gating when a query is
 //     given. The calling agent can pass several phrasings at once (`queries`): it is a far better
 //     translator than any table unicorn could ship, and unicorn runs no model (ADR-0034).
 //   - Evidence-driven staleness checks `content_verified_at` (never wiped by metadata-only edits)
@@ -42,7 +42,8 @@ export interface MemoryItem {
   store: MemoryStoreName;
   content: string;
   course: string | null;
-  importance: number;
+  /** Set by the user in the panel (or by unicorn for moved rules); agents cannot pin (ADR-0057 amendment). */
+  pinned: boolean;
   expiresAt: string | null;
   /** Primary "source:item_id" of the synced item this entry rests on (mirrors evidences[0]). */
   evidence: string | null;
@@ -70,7 +71,7 @@ export interface MemoryDraft {
   id?: string;
   content: string;
   course?: string | null;
-  importance?: number;
+  pinned?: boolean;
   expiresAt?: string | null;
   evidence?: string | null;
   evidences?: string[] | null;
@@ -132,7 +133,8 @@ export interface ScoredMemory {
   score: number;
   relevance: number;
   recency: number;
-  importance: number;
+  /** How often agents used it (log-scaled to 1 at 8 uses); 1 when the user pinned it. */
+  use: number;
 }
 
 export interface MemoryHealth {
@@ -155,7 +157,9 @@ export const RECENCY_HALF_LIFE_DAYS = 14;
 // Relevance-dominant search weights (sum to 1.0 so score stays in [0, 1]).
 export const SEARCH_WEIGHT_RELEVANCE = 0.72;
 export const SEARCH_WEIGHT_RECENCY = 0.14;
-export const SEARCH_WEIGHT_IMPORTANCE = 0.14;
+export const SEARCH_WEIGHT_USE = 0.14;
+// Uses at which the use signal saturates: a note surfaced eight times is as established as it gets.
+const USE_SATURATION = 8;
 
 // Rough token estimate without a tokenizer dependency. Latin text averages ~4 chars
 // per token, but CJK and other wide scripts run closer to ~1.5 chars per token.
@@ -328,7 +332,7 @@ interface ItemRow {
   store: MemoryStoreName;
   content: string;
   course: string | null;
-  importance: number;
+  pinned: number;
   expires_at: string | null;
   evidence: string | null;
   evidences_json: string | null;
@@ -351,7 +355,7 @@ interface ItemRow {
 // The newest real change to any linked evidence item since the entry's content was last verified.
 // Ignores `item.archived` when a later `item.restored` exists (flapping retention/source pulls).
 const STALE_TYPES = "'deadline.changed', 'grade.changed', 'content.changed', 'state.changed', 'item.archived'";
-const SELECT = `SELECT m.id, m.store, m.content, m.course, m.importance, m.expires_at, m.evidence, m.tags_json,
+const SELECT = `SELECT m.id, m.store, m.content, m.course, m.pinned, m.expires_at, m.evidence, m.tags_json,
   m.position, m.author, m.actor, m.created_at, m.updated_at, m.content_verified_at,
   m.valid_from, m.valid_to, m.superseded_by, m.last_used_at, m.use_count, m.deleted_at,
   (SELECT json_group_array(me.source || ':' || me.item_id) FROM memory_evidence me WHERE me.memory_id = m.id) AS evidences_json,
@@ -390,7 +394,7 @@ function toItem(row: ItemRow): MemoryItem {
     store: row.store,
     content: row.content,
     course: row.course,
-    importance: Number(row.importance),
+    pinned: Number(row.pinned) === 1,
     expiresAt: row.expires_at,
     evidence: row.evidence ?? evidences[0] ?? null,
     evidences,
@@ -414,7 +418,7 @@ function snapshotOf(item: MemoryItem): Partial<MemoryItem> {
   return {
     content: item.content,
     course: item.course,
-    importance: item.importance,
+    pinned: item.pinned,
     expiresAt: item.expiresAt,
     evidence: item.evidence,
     ...(item.evidences && item.evidences.length > 1 ? { evidences: item.evidences } : {}),
@@ -458,12 +462,16 @@ export function newMemoryId(): string {
   return `m_${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function clampImportance(value: number | undefined, fallback: number): number {
-  if (value === undefined || !Number.isFinite(value)) return fallback;
-  return Math.min(5, Math.max(1, Math.round(value)));
+/**
+ * How established an entry is, from what happened to it rather than a score an agent picked:
+ * agent-rated importance drifted upward and did not agree across sessions or models, so it was
+ * dropped (ADR-0057 amendment). A pin is the user's own word and counts in full.
+ */
+export function useOf(item: Pick<MemoryItem, "pinned" | "useCount">): number {
+  if (item.pinned) return 1;
+  return Math.min(1, Math.log2(1 + Math.max(0, item.useCount)) / Math.log2(1 + USE_SATURATION));
 }
 
-const DEFAULT_IMPORTANCE: Record<MemoryStoreName, number> = { user: 4, notes: 3, term: 3, corrections: 5 };
 const DEFAULT_AUTHOR: Record<MemoryStoreName, MemoryAuthor> = { user: "agent", notes: "agent", term: "unicorn", corrections: "user" };
 
 export class D1MemoryStore implements MemoryItemStore {
@@ -591,7 +599,7 @@ export class D1MemoryStore implements MemoryItemStore {
       if (!content) continue;
       const existing = draft.id ? byId.get(draft.id) : undefined;
       const course = draft.course === undefined ? existing?.course ?? detectCourse(content) : draft.course ? draft.course.toUpperCase() : null;
-      const importance = clampImportance(draft.importance, existing?.importance ?? DEFAULT_IMPORTANCE[store]);
+      const pinned = draft.pinned ?? existing?.pinned ?? false;
       const expiresAt = draft.expiresAt === undefined ? existing?.expiresAt ?? null : draft.expiresAt;
       const evidences = normalizeEvidences(draft, existing);
       const evidence = evidences[0] ?? null;
@@ -614,7 +622,7 @@ export class D1MemoryStore implements MemoryItemStore {
           (existing.stale !== null && draft.confirm === true);
         const metaChanged =
           existing.course !== course ||
-          existing.importance !== importance ||
+          existing.pinned !== pinned ||
           existing.expiresAt !== expiresAt ||
           tagsChanged;
 
@@ -622,7 +630,7 @@ export class D1MemoryStore implements MemoryItemStore {
           ...existing,
           content,
           course,
-          importance,
+          pinned,
           expiresAt,
           evidence,
           evidences,
@@ -639,9 +647,9 @@ export class D1MemoryStore implements MemoryItemStore {
           statements.push(
             this.db
               .prepare(
-                "UPDATE memory_items SET content = ?, course = ?, importance = ?, expires_at = ?, evidence = ?, tags_json = ?, position = ?, updated_at = ?, content_verified_at = ? WHERE id = ?",
+                "UPDATE memory_items SET content = ?, course = ?, pinned = ?, expires_at = ?, evidence = ?, tags_json = ?, position = ?, updated_at = ?, content_verified_at = ? WHERE id = ?",
               )
-              .bind(content, course, importance, expiresAt, evidence, tagsJson, index, at, nextVerifiedAt, existing.id),
+              .bind(content, course, pinned ? 1 : 0, expiresAt, evidence, tagsJson, index, at, nextVerifiedAt, existing.id),
           );
           if (evidencesChanged) syncEvidenceStmts(existing.id, evidences);
           changes.push({ op: "edit", id: existing.id, before: existing, after });
@@ -661,7 +669,7 @@ export class D1MemoryStore implements MemoryItemStore {
           ...restored,
           content,
           course,
-          importance,
+          pinned,
           expiresAt,
           evidence,
           evidences,
@@ -677,9 +685,9 @@ export class D1MemoryStore implements MemoryItemStore {
         statements.push(
           this.db
             .prepare(
-              "UPDATE memory_items SET content = ?, course = ?, importance = ?, expires_at = ?, evidence = ?, tags_json = ?, position = ?, updated_at = ?, content_verified_at = ?, valid_to = NULL, superseded_by = NULL, deleted_at = NULL WHERE id = ?",
+              "UPDATE memory_items SET content = ?, course = ?, pinned = ?, expires_at = ?, evidence = ?, tags_json = ?, position = ?, updated_at = ?, content_verified_at = ?, valid_to = NULL, superseded_by = NULL, deleted_at = NULL WHERE id = ?",
             )
-            .bind(content, course, importance, expiresAt, evidence, tagsJson, index, at, at, restored.id),
+            .bind(content, course, pinned ? 1 : 0, expiresAt, evidence, tagsJson, index, at, at, restored.id),
         );
         syncEvidenceStmts(restored.id, evidences);
         changes.push({ op: "restore", id: restored.id, before: null, after });
@@ -692,7 +700,7 @@ export class D1MemoryStore implements MemoryItemStore {
         store,
         content,
         course,
-        importance,
+        pinned,
         expiresAt,
         evidence,
         evidences,
@@ -716,10 +724,10 @@ export class D1MemoryStore implements MemoryItemStore {
       statements.push(
         this.db
           .prepare(
-            `INSERT INTO memory_items (id, store, content, course, importance, expires_at, evidence, tags_json, position, author, actor, created_at, updated_at, content_verified_at, valid_from)
+            `INSERT INTO memory_items (id, store, content, course, pinned, expires_at, evidence, tags_json, position, author, actor, created_at, updated_at, content_verified_at, valid_from)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(item.id, store, content, course, importance, expiresAt, evidence, tagsJson, index, item.author, item.actor, at, at, at, at),
+          .bind(item.id, store, content, course, pinned ? 1 : 0, expiresAt, evidence, tagsJson, index, item.author, item.actor, at, at, at, at),
       );
       if (evidences.length > 0) syncEvidenceStmts(item.id, evidences);
       changes.push({ op: "add", id: item.id, before: null, after: item });
@@ -854,7 +862,7 @@ export class D1MemoryStore implements MemoryItemStore {
       if (item.evidence || (item.evidences?.length ?? 0) > 0) withEvidenceCount += 1;
       if ((item.tags?.length ?? 0) > 0) withTagsCount += 1;
       const last = Date.parse(item.lastUsedAt && item.lastUsedAt > item.updatedAt ? item.lastUsedAt : item.updatedAt);
-      if (item.store === "notes" && item.useCount === 0 && item.importance <= 2 && last < thirtyDaysAgo) {
+      if (item.store === "notes" && item.useCount === 0 && !item.pinned && last < thirtyDaysAgo) {
         unusedOldCount += 1;
       }
     }
@@ -1000,7 +1008,7 @@ export function searchPool(
   options: { course?: string | null; courseFilter?: boolean; queries?: string[] } = {},
 ): ScoredMemory[] {
   const given = [...new Set([query, ...(options.queries ?? [])].map((text) => text.trim()).filter(Boolean))].slice(0, 5);
-  // No words at all means "list by course / recency / importance", which the empty query does.
+  // No words at all means "list by course / recency / use", which the empty query does.
   const phrasings = given.length > 0 ? given : [""];
   const best = new Map<string, ScoredMemory>();
   for (const phrasing of phrasings) {
@@ -1137,13 +1145,13 @@ export function scoreLexicalPool(
     }
 
     const recency = recencyOf(item, now);
-    const importance = item.importance / 5;
-    const score = SEARCH_WEIGHT_RELEVANCE * relevance + SEARCH_WEIGHT_RECENCY * recency + SEARCH_WEIGHT_IMPORTANCE * importance;
+    const use = useOf(item);
+    const score = SEARCH_WEIGHT_RELEVANCE * relevance + SEARCH_WEIGHT_RECENCY * recency + SEARCH_WEIGHT_USE * use;
     scored.push({
       item,
       relevance: round(relevance),
       recency: round(recency),
-      importance: round(importance),
+      use: round(use),
       score: round(score),
     });
   }
@@ -1158,6 +1166,23 @@ export function scoreLexicalPool(
  * cross-script concept bridging so EN/ZH/JA/KO duplicates are caught without collapsing
  * distinct same-course notes.
  */
+// Just over the write-time "similar entries" threshold (0.42 in agent-memory.ts).
+const CROSS_SCRIPT_SAME_UNIT_SIMILARITY = 0.45;
+// conceptSpecificity at or above which one shared concept identifies a thing (consultation 1.4,
+// revision 1.3; exam 1.0).
+const SPECIFIC_CONCEPT = 1.2;
+
+function unitCodesIn(text: string): Set<string> {
+  return new Set([...text.toUpperCase().matchAll(/\b[A-Z]{2,4}\d{3,4}[A-Z]?\b/g)].map((match) => match[0]));
+}
+
+/** Latin words that can tie two languages together: not stopwords, not unit codes, 2+ letters or a number. */
+function latinWordsIn(text: string): string[] {
+  return [...text.toLowerCase().matchAll(/[a-z0-9][a-z0-9-]*/g)]
+    .map((match) => match[0])
+    .filter((word) => !BARE_UNIT_CODE.test(word) && !EN_STOPWORDS.has(word) && (word.length >= 2 || /\d/.test(word)));
+}
+
 export function contentSimilarity(a: string, b: string, df?: Map<string, number>, corpusSize = 50): number {
   const tokA = new Set(tokenizeMemory(a).filter((t) => !BARE_UNIT_CODE.test(t)));
   const tokB = new Set(tokenizeMemory(b).filter((t) => !BARE_UNIT_CODE.test(t)));
@@ -1188,6 +1213,7 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
     const cB = new Set(extractConcepts(b));
     let shared = 0;
     let sharedW = 0;
+    let sharedSpecific = 0;
     let normA = 0;
     let normB = 0;
     for (const c of cA) {
@@ -1196,6 +1222,7 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
       if (cB.has(c)) {
         shared += 1;
         sharedW += w * w;
+        if (w >= SPECIFIC_CONCEPT) sharedSpecific += 1;
       }
     }
     for (const c of cB) {
@@ -1205,6 +1232,18 @@ export function contentSimilarity(a: string, b: string, df?: Map<string, number>
     if (shared >= 2 && normA > 0 && normB > 0) {
       const conceptCos = (sharedW / (Math.sqrt(normA) * Math.sqrt(normB))) * 0.85;
       return Math.max(lexCos, conceptCos);
+    }
+    // One shared thing is enough when both name the same unit: "FIT2004 答疑改到周五" and "FIT2004
+    // consultation is Thursday 11am" are one fact in two languages, and the write-path A/B saw
+    // agents add the Chinese one beside the English one 3 times in 3. A shared thing is an
+    // academic concept or a Latin word both carry (a name like Priya, a room number). The
+    // result only asks the agent whether the new entry updates the old one, so a near miss is cheap,
+    // but a broad concept ("assignment", "exam") alone ties too much together to count.
+    const unitsA = unitCodesIn(a);
+    if (unitsA.size > 0 && [...unitCodesIn(b)].some((code) => unitsA.has(code))) {
+      const latinB = new Set(latinWordsIn(b));
+      const sharedLatin = latinWordsIn(a).filter((word) => latinB.has(word)).length;
+      if (sharedSpecific + sharedLatin >= 1) return Math.max(lexCos, CROSS_SCRIPT_SAME_UNIT_SIMILARITY);
     }
   }
 
@@ -1260,7 +1299,7 @@ export function clusterSimilarItems(items: MemoryItem[], threshold = 0.5): Memor
  * Pairs new note entries with live rows for a whole-store rewrite (TERM, `remember`). Same text
  * keeps its id. A changed entry keeps its id only when it still reads like the same fact (most of
  * its words survive); anything else is a new entry, and the row it did not pair with is deleted.
- * Pairing by position alone would hand a new rule the id, unit, importance and evidence of
+ * Pairing by position alone would hand a new rule the id, unit, pin and evidence of
  * whatever rule `remember` just trimmed to make room.
  */
 export function matchDrafts(current: MemoryItem[], entries: string[]): MemoryDraft[] {

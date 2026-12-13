@@ -124,16 +124,19 @@ export interface DemoDoorOptions {
   status?: number;
 }
 
+// The public demo's reverse proxy finds this form by its exact opening tag and submit button to
+// add a Turnstile check, and refuses any POST without one. Keep both tags byte for byte (no
+// data-submit-guard, no data-pending): when they changed, every sign-in came back to this page.
 export function renderDemoDoor(options: DemoDoorOptions): Response {
   const errAttrs = options.error ? ' aria-invalid="true" aria-describedby="auth-error"' : "";
   const body = `
     ${options.popup ? `<p class="banner" role="status">An app wants to connect to your demo copy.</p>` : ""}
     ${options.error ? `<p id="auth-error" class="notice error" role="alert">${escapeHtml(options.error)}</p>` : ""}
-    <form class="auth-form" method="post" action="/login" data-submit-guard>
+    <form class="auth-form" method="post" action="/login">
       <input type="hidden" name="next" value="${escapeHtml(options.next)}">
       <label class="field" for="token">Token</label>
       <input id="token" name="token" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" required${errAttrs} value="${escapeHtml(options.token)}">
-      <button type="submit" class="lg auth-submit" data-pending="Opening demo…" autofocus>Open the demo${icon("arrow")}</button>
+      <button type="submit" class="lg auth-submit" autofocus>Open the demo${icon("arrow")}</button>
     </form>
     <ul class="demo-points" aria-label="Demo details">
       <li>${icon("server")}<span>Isolated demo copy with sample data</span></li>

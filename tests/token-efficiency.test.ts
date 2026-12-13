@@ -968,14 +968,19 @@ describe("token efficiency optimizations", () => {
     expect(page2Data.events.map((e) => e.itemId)).toEqual(["new-2"]);
     expect(page2Data.hasMore).toBe(false);
 
-    // Calling changes_since with since alone (no cursor) scans ASC with accurate hasMore rather than 20-row DESC cap
+    // since alone (no cursor) returns the newest in the window and counts the older ones it left out,
+    // so one call answers "what's new" without paging from the start of the window.
     const sinceOnly = await callStateless(deps, "tools/call", {
       name: "changes_since",
       arguments: { since: "2026-09-10", limit: 1 },
     });
-    const sinceOnlyData = sinceOnly.result.structuredContent as { events: Array<{ itemId: string }>; hasMore: boolean };
-    expect(sinceOnlyData.events.map((e) => e.itemId)).toEqual(["new-1"]);
-    expect(sinceOnlyData.hasMore).toBe(true);
+    const sinceOnlyData = sinceOnly.result.structuredContent as { events: Array<{ itemId: string }>; hasMore: boolean; older?: number };
+    const sinceOnlyText = (sinceOnly.result.content as Array<{ text: string }>)[0]!.text;
+    expect(sinceOnlyData.events.map((e) => e.itemId)).toEqual(["new-2"]);
+    expect(sinceOnlyData.hasMore).toBe(false);
+    expect(sinceOnlyData.older).toBe(1);
+    expect(sinceOnlyText).toContain("1 older change since 2026-09-10T00:00:00.000Z left out");
+    expect(sinceOnlyText).not.toContain("changes_since({cursor");
 
     // Invalid calendar date / garbage since is rejected on both changes_since and run_playbook(catch-up)
     const badSince = await callStateless(deps, "tools/call", {

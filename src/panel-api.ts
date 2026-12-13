@@ -63,7 +63,7 @@ export interface StructuredMemoryItem {
   date: string | null;
   old: boolean;
   course: string | null;
-  importance: number;
+  pinned: boolean;
   expiresAt: string | null;
   useCount: number;
   author: MemoryItem["author"];
@@ -101,7 +101,7 @@ export interface StructuredMemoryChange {
   removed: string[];
   /** Entries this change touched, so the page links a change to its entry without matching text. */
   ids: string[];
-  /** Changes that left the words alone: "importance 3 to 5", "confirmed as still true". */
+  /** Changes that left the words alone: "pinned", "confirmed as still true". */
   meta: Array<{ id: string; entry: string; what: string }>;
   reason: string | null;
   canUndo: boolean;
@@ -140,7 +140,7 @@ export function buildStructuredMemory(views: MemoryView[], changes: ActivityEntr
           date: prefix ? entryDate(item.content) : null,
           old: oldSet.has(item.content),
           course: item.course ?? null,
-          importance: item.importance,
+          pinned: item.pinned,
           expiresAt: item.expiresAt ?? null,
           useCount: item.useCount,
           author: item.author,

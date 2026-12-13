@@ -206,7 +206,9 @@
 
           const more = data.hasMore
             ? `<div class="u-between has-more-note"><span class="u-muted">More changes available after cursor ${esc(data.nextCursor)}.</span>${bridge.capabilities.message ? '<button type="button" class="u-quiet" id="load-more" data-focus-key="load-more">Show more changes</button>' : ""}</div>`
-            : "";
+            : data.older > 0
+              ? `<div class="has-more-note"><span class="u-muted">The newest ${data.events.length} shown. ${Number(data.older)} older ${data.older === 1 ? "change" : "changes"} left out.</span></div>`
+              : "";
 
           root.innerHTML = `<div class="changes-header"><div class="u-between"><h1>What changed</h1>${bridge.capabilities.message ? '<button type="button" class="u-quiet" id="ask-matters" data-focus-key="ask-matters">What matters here?</button>' : ""}</div><div class="counts-row u-wrap" role="group" aria-label="Filter changes by type">${chips.join("")}</div></div>${groupsHtml}${more}`;
         });

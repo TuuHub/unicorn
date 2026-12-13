@@ -38,7 +38,7 @@ export function maintenanceReasons(health: MemoryHealth): string[] {
     reasons.push(`NOTES has reached ${health.byStore.notes} entries (threshold ${CONSOLIDATE_NOTES_THRESHOLD})`);
   }
   if (health.unusedOldCount >= 5) {
-    reasons.push(`${health.unusedOldCount} low-importance notes have not been used in over 30 days`);
+    reasons.push(`${health.unusedOldCount} unpinned notes have not been used in over 30 days`);
   }
   return reasons;
 }

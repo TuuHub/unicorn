@@ -211,7 +211,7 @@ async function benchSnapshot() {
     const v3NotesBlock = v3FullSnapshot.split("\n\n").find((b) => b.startsWith("NOTES"))!;
 
     const shownIdsV3 = new Set(v3Ranked.shown.map((i) => i.id));
-    const criticalIds = liveNotes.filter((i) => i.importance === 5).map((i) => i.id);
+    const criticalIds = liveNotes.filter((i) => i.pinned).map((i) => i.id);
     const v3CritSurvived = criticalIds.filter((id) => shownIdsV3.has(id)).length;
     const dssSurvivedV3 = shownIdsV3.has(world.keyToId.get("n_dss_reminder")!);
     const v2MigratedFocusV3 = shownIdsV3.has(world.keyToId.get("n_v2_migrated_fit3171")!);
@@ -270,7 +270,7 @@ async function benchDedup() {
     const oldStore = new D1MemoryStore(db, () => existingDate);
     const { items: [existingItem] } = await oldStore.commit(
       "notes",
-      [{ content: pair.existing.content, course: pair.existing.course, importance: pair.existing.importance }],
+      [{ content: pair.existing.content, course: pair.existing.course }],
       { writer: { author: "agent" } },
     );
 
@@ -280,12 +280,12 @@ async function benchDedup() {
       await freshStore.commit(
         "notes",
         [
-          ...existingAll.map((i) => ({ id: i.id, content: i.content, course: i.course, importance: i.importance })),
-          { content: "FIT2004 Week 10 graph lecture covers Bellman-Ford", importance: 5 },
-          { content: "FIT2004 consultation hours moved to Thursday 11am", importance: 5 },
-          { content: "FIT2004 practice exam released Monday morning", importance: 5 },
-          { content: "FIT2004 code runner requires Python 3.11", importance: 5 },
-          { content: "FIT2004 mock interview sign-up closes Friday", importance: 5 },
+          ...existingAll.map((i) => ({ id: i.id, content: i.content, course: i.course, pinned: i.pinned })),
+          { content: "FIT2004 Week 10 graph lecture covers Bellman-Ford", pinned: true },
+          { content: "FIT2004 consultation hours moved to Thursday 11am", pinned: true },
+          { content: "FIT2004 practice exam released Monday morning", pinned: true },
+          { content: "FIT2004 code runner requires Python 3.11", pinned: true },
+          { content: "FIT2004 mock interview sign-up closes Friday", pinned: true },
         ],
         { writer: { author: "agent" } },
       );
@@ -372,9 +372,9 @@ async function benchStaleness() {
 
   // Test metadata-only edit wiping staleness
   const staleId = world.keyToId.get("n_fit3171_a3_stale")!;
-  await writeMemory(world.memory, "notes", [{ action: "patch", id: staleId, importance: 4 }], { now: MEMORY_EVAL_NOW });
+  await writeMemory(world.memory, "notes", [{ action: "patch", id: staleId, pinned: true }], { now: MEMORY_EVAL_NOW, trusted: true });
   const afterMetaPatch = await world.memory.item(staleId);
-  const metadataEditWipedStale = afterMetaPatch?.stale === null; // BUG: changing importance silently cleared MAY BE STALE!
+  const metadataEditWipedStale = afterMetaPatch?.stale === null; // BUG: changing the pin silently cleared MAY BE STALE!
 
   // Test unvalidated evidence reference
   let invalidEvidenceAccepted = false;
@@ -431,7 +431,7 @@ async function benchTouchFeedbackLoop() {
   const topUsed = [...finalNotes]
     .sort((a, b) => b.useCount - a.useCount)
     .slice(0, 6)
-    .map((i) => ({ key: world.idToKey.get(i.id), importance: i.importance, useCount: i.useCount, recency: Number(recencyOf(i, clock).toFixed(3)) }));
+    .map((i) => ({ key: world.idToKey.get(i.id), pinned: i.pinned, useCount: i.useCount, recency: Number(recencyOf(i, clock).toFixed(3)) }));
 
   // Check if trivial note `n_fresh_3171_5` ("tutor likes blue pens", imp=1) or distractors got reinforced
   const bluePens = finalNotes.find((i) => i.id === world.keyToId.get("n_fresh_3171_5"))!;
@@ -499,7 +499,7 @@ async function benchScalingAndTokens() {
     const tAdd = performance.now();
     const addRes = await door1.client.callTool({
       name: "memory",
-      arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 A3 uses Rust instead of Python this semester", importance: 4 }] },
+      arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 A3 uses Rust instead of Python this semester" }] },
     });
     const addMs = performance.now() - tAdd;
     const addQueries = counter.stats();
@@ -648,7 +648,7 @@ async function main() {
     `- True stale (grade.changed): **${staleness.trueStaleGradeDetected ? "PASS" : "FAIL"}**`,
     `- Unchanged evidence stays clean: **${staleness.unchangedCorrectlyClean ? "PASS" : "FAIL"}**`,
     `- Archive+Restore flap (1h apart) false-positive stale: **${staleness.flapArchiveRestoreFalsePositive ? "BUG CONFIRMED (falsely marked STALE)" : "CLEAN"}**`,
-    `- Metadata-only patch (importance) wipes MAY BE STALE: **${staleness.metadataOnlyPatchSilentlyClearedStale ? "BUG CONFIRMED (silently cleared STALE)" : "CLEAN"}**`,
+    `- Metadata-only patch (pin) wipes MAY BE STALE: **${staleness.metadataOnlyPatchSilentlyClearedStale ? "BUG CONFIRMED (silently cleared STALE)" : "CLEAN"}**`,
     `- Non-existent evidence ref accepted: **${staleness.nonExistentEvidenceSilentlyAccepted ? "BUG CONFIRMED (accepted silently)" : "REJECTED"}**`,
     `- \`memoryNudge()\` surfaces STALE / expired / >40 consolidate: **${staleness.nudgeMentionsStaleOrExpiredOrConsolidate ? "YES" : "NO (missing)"}**`,
     "",

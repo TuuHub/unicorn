@@ -197,7 +197,7 @@ describe("door memory tools and instructions", () => {
     expect(lines.at(-1)!.startsWith("Next:")).toBe(true);
     expect(lines.at(-2)!.startsWith("Memory:")).toBe(true);
 
-    const failed = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "remove", old_text: "does not exist" }] } });
+    const failed = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "remove", id: "m_ffffffff" }] } });
     expect(failed.isError).toBe(true);
 
     const entries = await activity.list();
@@ -235,6 +235,35 @@ describe("door memory tools and instructions", () => {
     expect(memTool.description).toContain("who they study with");
     expect(memTool.description).toContain("without being asked");
     expect(remTool.description).toContain("Use this, not memory()");
+    // Agents fill only what unicorn can check or the user can see: no importance, tags or supersede.
+    const op = (memTool.inputSchema.properties as Record<string, { items?: { properties?: Record<string, { enum?: string[] }> } }>).operations!.items!;
+    expect(Object.keys(op.properties!).sort()).toEqual(["action", "content", "course", "drop_ids", "evidence", "expires", "id", "old_text"]);
+    expect(op.properties!.action!.enum).toEqual(["add", "patch", "remove", "confirm", "merge"]);
+    if (process.env.PRINT_SCHEMA) console.log("memory tool chars", JSON.stringify(memTool).length);
+  });
+
+  it("lists an entry in another language about the same unit and thing as similar, with how to fold it in", async () => {
+    const db = await createTestDb();
+    const client = await connect(db);
+    await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 consultation is Thursday 11am in Building 75" }, { action: "add", content: "MAT1830 consultation is Monday 3pm" }] } });
+    const zh = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 答疑时间改到周五下午两点" }] } });
+    const text = (zh.content as Array<{ text: string }>)[0]!.text;
+    expect(text).toMatch(/resembles \[m_[0-9a-f]{8}\] FIT2004 consultation is Thursday/);
+    expect(text).not.toMatch(/resembles .*MAT1830/);
+    expect(text).toMatch(/drop_ids:\["m_[0-9a-f]{8}"\], content:"FIT2004 答疑时间改到周五下午两点"/);
+  });
+
+  it("still takes the shapes agents send that the tool no longer documents", async () => {
+    const db = await createTestDb();
+    const client = await connect(db);
+    // Seen from Haiku in the write-path A/B: remember's `text` and a `kind` on an add.
+    const added = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", kind: "course", text: "FIT2004 consultation is Thursday 11am", importance: 5, tags: ["答疑"] }] } });
+    expect(added.isError).toBeFalsy();
+    const id = (added.structuredContent as { touched: string[] }).touched[0]!;
+    const superseded = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ op: "supersede", id, content: "FIT2004 consultation is Friday 2pm" }] } });
+    expect(superseded.isError).toBeFalsy();
+    const items = await new D1MemoryStore(db).items("notes");
+    expect(items).toEqual([expect.objectContaining({ id, content: "FIT2004 consultation is Friday 2pm", pinned: false, tags: [] })]);
   });
 
   it("tells agents what the user undid, refuses to re-add it, and flags the stale snapshot", async () => {

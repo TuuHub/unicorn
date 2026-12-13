@@ -20,15 +20,15 @@ function text(result: unknown): string {
 describe("operations by id", () => {
   const spec = MEMORY_TARGETS.notes;
   const drafts = [
-    { id: "m_00000001", content: "FIT2004 exam is closed book", course: "FIT2004", importance: 5 },
-    { id: "m_00000002", content: "Studies with Alex on Tuesdays", course: null, importance: 3 },
+    { id: "m_00000001", content: "FIT2004 exam is closed book", course: "FIT2004", pinned: true },
+    { id: "m_00000002", content: "Studies with Alex on Tuesdays", course: null, pinned: false },
   ];
 
   it("patches text or only metadata, removes and confirms by id", () => {
     let next = applyDraftOperations(spec, drafts, [{ action: "patch", id: "m_00000002", content: "Studies with Alex on Wednesdays" }], "2026-11-06");
     expect(next[1]).toMatchObject({ id: "m_00000002", content: "Studies with Alex on Wednesdays" });
-    next = applyDraftOperations(spec, next, [{ action: "patch", id: "m_00000001", importance: 4, expires: "2026-11-20" }], "2026-11-06");
-    expect(next[0]).toMatchObject({ content: "FIT2004 exam is closed book", importance: 4, expiresAt: "2026-11-20" });
+    next = applyDraftOperations(spec, next, [{ action: "patch", id: "m_00000001", expires: "2026-11-20" }], "2026-11-06");
+    expect(next[0]).toMatchObject({ content: "FIT2004 exam is closed book", pinned: true, expiresAt: "2026-11-20" });
     next = applyDraftOperations(spec, next, [{ action: "confirm", id: "m_00000001" }, { action: "remove", id: "m_00000002" }], "2026-11-06");
     expect(next).toEqual([expect.objectContaining({ id: "m_00000001", confirm: true })]);
   });
@@ -38,6 +38,14 @@ describe("operations by id", () => {
     expect(() => applyDraftOperations(spec, drafts, [{ action: "add", content: "Brand new fact", course: "Databases" }], "x")).toThrow(/unit code/);
     expect(() => applyDraftOperations(spec, drafts, [{ action: "add", content: "Brand new fact", expires: "next week" }], "x")).toThrow(/YYYY-MM-DD/);
     expect(() => applyDraftOperations(spec, drafts, [{ action: "add", content: "Brand new fact", evidence: "not an item" }], "x")).toThrow(/item reference/);
+  });
+
+  it("lets only the user pin: an agent's pin is refused, the panel's is kept", () => {
+    expect(() => applyDraftOperations(spec, drafts, [{ action: "patch", id: "m_00000002", pinned: true }], "x")).toThrow(/Only the user can pin/);
+    const next = applyDraftOperations(spec, drafts, [{ action: "patch", id: "m_00000002", pinned: true }], "x", { trusted: true });
+    expect(next[1]).toMatchObject({ id: "m_00000002", pinned: true });
+    const merged = applyDraftOperations(spec, drafts, [{ action: "merge", id: "m_00000002", drop_ids: ["m_00000001"] }], "x");
+    expect(merged).toEqual([expect.objectContaining({ id: "m_00000002", pinned: true })]);
   });
 
   it("names the existing id when an add duplicates it", () => {
@@ -51,7 +59,7 @@ describe("the snapshot", () => {
     store: "notes",
     content,
     course: null,
-    importance: 3,
+    pinned: false,
     expiresAt: null,
     evidence: null,
     stale: null,
@@ -67,10 +75,10 @@ describe("the snapshot", () => {
 
   it("ranks notes about units due soon first, fits a budget, and holds back expired follow-ups", () => {
     const items = [
-      note("m_00000001", "Likes long walks", { importance: 1 }),
+      note("m_00000001", "Likes long walks"),
       note("m_00000002", "MAT1830 tutor marks on effort", { course: "MAT1830" }),
       note("m_00000003", "Ask about FIT3171 extension", { expiresAt: "2026-11-01" }),
-      note("m_00000004", "FIT2004 exam closed book", { course: "FIT2004", importance: 5 }),
+      note("m_00000004", "FIT2004 exam closed book", { course: "FIT2004", pinned: true }),
     ];
     const ranked = rankNotes(items, NOW, 32, { focus: ["MAT1830"] });
     expect(ranked.shown.map((item) => item.id)).toEqual(["m_00000002", "m_00000004"]);
@@ -133,11 +141,11 @@ describe("door, against D1", () => {
 
     const first = await client.callTool({
       name: "memory",
-      arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 final exam is closed book, 2 hours", importance: 5, evidence: "[campus-moodle:assessment:9]" }] },
+      arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 final exam is closed book, 2 hours", evidence: "[campus-moodle:assessment:9]" }] },
     });
     expect(first.isError).toBeFalsy();
     const id = (first.structuredContent as { touched: string[] }).touched[0]!;
-    expect(text(first)).toMatch(new RegExp(`\\[${id}\\] FIT2004 final exam is closed book, 2 hours \\(FIT2004 · importance 5 · from \\[campus-moodle:assessment:9\\]\\)`));
+    expect(text(first)).toMatch(new RegExp(`\\[${id}\\] FIT2004 final exam is closed book, 2 hours \\(FIT2004 · from \\[campus-moodle:assessment:9\\]\\)`));
 
     const second = await client.callTool({ name: "memory", arguments: { target: "notes", operations: [{ action: "add", content: "FIT2004 final exam is closed book" }] } });
     expect(second.isError).toBe(true);
@@ -148,7 +156,7 @@ describe("door, against D1", () => {
     expect(text(patched)).toContain(`[${id}] FIT2004 final exam is closed book, 3 hours`);
 
     const found = await client.callTool({ name: "memory_search", arguments: { query: "closed book", limit: 5 } });
-    expect(text(found)).toMatch(new RegExp(`\\[${id}\\].*score 1\\.00 = 0\\.72\\*1\\.00 \\+ 0\\.14\\*1\\.00 \\+ 0\\.14\\*1\\.00`));
+    expect(text(found)).toMatch(new RegExp(`\\[${id}\\].*score 0\\.86 = 0\\.72\\*1\\.00 \\+ 0\\.14\\*1\\.00 \\+ 0\\.14\\*0\\.00`));
     const row = await db.prepare("SELECT use_count FROM memory_items WHERE id = ?").bind(id).first<{ use_count: number }>();
     expect(row?.use_count).toBe(1);
   });
@@ -235,7 +243,7 @@ describe("whole-store rewrites keep ids honest (v5 fixes)", () => {
     expect(moved.length).toBeGreaterThan(0);
     const notes = await store.items("notes");
     const rescued = notes.find((item) => item.content.includes("FIT2004 rule number 0"))!;
-    expect(rescued.importance).toBe(5);
+    expect(rescued.pinned).toBe(true);
     expect(rescued.content).toMatch(/^Standing rule \(said 2026-11-01, moved from CORRECTIONS/);
   });
 

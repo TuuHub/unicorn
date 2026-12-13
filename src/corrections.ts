@@ -57,8 +57,8 @@ export async function recordCorrection(
 }
 
 // A full inbox must never reject user input, and must never silently forget a rule the user
-// stated either: these are the highest-importance facts unicorn keeps. The oldest rules that no
-// longer fit move to NOTES at importance 5, which every snapshot pins near the top and
+// stated either: these are the facts unicorn holds most firmly. The oldest rules that no
+// longer fit move to NOTES pinned, which every snapshot keeps near the top and
 // memory_search still finds; CORRECTIONS keeps its own share of the context budget.
 async function saveWithTrim(store: MemoryStore, lines: string[], now: Date, expectedUpdatedAt?: string): Promise<string[]> {
   const pending = [...lines];
@@ -102,7 +102,7 @@ async function moveToNotes(store: MemoryStore, rules: string[], now: Date): Prom
     const content = `Standing rule${said ? ` (said ${said}` : " ("}${said ? ", " : ""}moved from CORRECTIONS when it filled up): ${body}`;
     // One at a time: a rule already in NOTES (a retried call) is a duplicate, not a failure.
     try {
-      await writeMemory(store, "notes", [{ action: "add", content, importance: 5 }], {
+      await writeMemory(store, "notes", [{ action: "add", content, pinned: true }], {
         now,
         writer: { author: "user", via: "remember", reason: "CORRECTIONS was full" },
         // The user's own rule, screened when it was first remembered.
