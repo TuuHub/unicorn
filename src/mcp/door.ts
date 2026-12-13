@@ -398,10 +398,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "changes_since",
     annotations: READ_ONLY,
     description:
-      "Page changes since a cursor (new items, deadline/state/grade/content changes, staff notices). Omit cursor for the latest 20; pass nextCursor to page forward. Use course/life/upcoming for current state.",
+      "Latest changes (new items, deadline/state/grade/content changes, staff notices). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
     inputShape: {
       cursor: z.string().trim().regex(/^\d+$/).optional().describe("nextCursor from a previous call."),
-      limit: z.number().int().positive().max(500).optional().default(100),
+      limit: z.number().int().positive().max(500).optional().describe("Without cursor: how many of the newest (default 30). With cursor: page size (default 100)."),
       course: z.string().trim().min(1).optional().describe('Unit code, e.g. "FIT3175".'),
       types: z.array(z.string().trim().min(1)).optional().describe('Change types, e.g. ["deadline.changed","notice.posted"].'),
       since: z
@@ -413,15 +413,15 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         )
         .refine((v) => parseSinceIso(v) !== null, "since must be a valid calendar date and ISO 8601 timestamp.")
         .optional()
-        .describe('ISO date/timestamp lower bound (e.g. "2026-10-28" or "2026-10-28T00:00:00.000Z") to preserve a catch-up window while paging.'),
+        .describe('ISO date/timestamp lower bound (e.g. "2026-10-28" or "2026-10-28T00:00:00.000Z"): only changes from then on.'),
       fullDiff: z.boolean().optional().describe("true to render full unclipped before/after text on content.changed events."),
     },
     _meta: widgetToolMeta("changesFeed"),
     async execute({ cursor, limit, course, types, since, fullDiff }, { deps }) {
       const sinceIso = since ? parseSinceIso(since)! : undefined;
-      const effectiveCursor = cursor === undefined && sinceIso ? "0" : cursor;
+      const pageSize = limit ?? (cursor === undefined ? LATEST_CHANGES : 100);
       const [page, tz] = await Promise.all([
-        deps.repo.changesSince({ cursor: effectiveCursor, limit, course, types, ...(sinceIso ? { since: sinceIso } : {}) }),
+        deps.repo.changesSince({ cursor, limit: pageSize, course, types, ...(sinceIso ? { since: sinceIso } : {}) }),
         timezoneOf(deps),
       ]);
       return toolResult(page, renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) }));
@@ -2359,6 +2359,9 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   return line;
 }
 
+// changes_since without a cursor: enough for one answer and one card, small enough to read.
+const LATEST_CHANGES = 30;
+
 function renderChangesPage(
   page: ChangesPage,
   tz: string,
@@ -2372,6 +2375,11 @@ function renderChangesPage(
     for (const event of page.events) {
       lines.push(changeLine(event, tz, Boolean(options.fullDiff)));
     }
+  }
+  if (page.older) {
+    lines.push(
+      `${page.older} older change${page.older === 1 ? "" : "s"}${options.since ? ` since ${options.since}` : ""} left out. These are the newest; don't page for more. To see a unit or a kind of change, call again with course or types.`,
+    );
   }
   const next: string[] = [];
   if (page.hasMore) {

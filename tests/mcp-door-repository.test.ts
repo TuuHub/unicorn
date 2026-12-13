@@ -31,17 +31,21 @@ function fakeDb(routes: Array<{ match: string; rows?: unknown[]; row?: unknown }
 }
 
 describe("D1DoorRepository.changesSince", () => {
-  it("with no cursor, returns the latest 20 ascending with no gaps or dups, and forces hasMore false", async () => {
+  it("with no cursor, returns the latest `limit` ascending with no gaps or dups, and forces hasMore false", async () => {
     // 25 rows exist; the query asks for limit+1=21, newest first (DESC).
     const rows = Array.from({ length: 21 }, (_, i) => changeRow(25 - i));
-    const { db } = fakeDb([{ match: "FROM changes c", rows }]);
+    const { db } = fakeDb([
+      { match: "SELECT count(*) AS n FROM changes c", row: { n: 25 } },
+      { match: "FROM changes c", rows },
+    ]);
     const repo = new D1DoorRepository(db);
 
-    const page = await repo.changesSince({ limit: 100 });
+    const page = await repo.changesSince({ limit: 20 });
 
     expect(page.events.map((event) => event.cursor)).toEqual(Array.from({ length: 20 }, (_, i) => String(6 + i)));
     expect(page.hasMore).toBe(false);
     expect(page.nextCursor).toBe("25");
+    expect(page.older).toBe(5);
   });
 
   it("pages forward from a cursor with no overlap and no gap into the next call", async () => {
