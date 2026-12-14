@@ -17,6 +17,9 @@ export interface NotificationPrefs {
   notice: boolean; // teaching staff post
   syncProblem: boolean; // a source stops syncing (sign-in expired, token revoked)
   agentNote: boolean; // an agent replies to a message, adds a note, or adds to one of the student's (ADR-0063)
+  // The forum judge (ADR-0067) read a staff post as changing what the student must do. Off by
+  // default: a model's reading, not a rule, until its recall on new posts has been re-scored.
+  staffChange: boolean;
   remindHours: RemindHour[]; // reminders before an unsubmitted deadline
   // Quiet hours in the user's timezone; messages wait in the outbox until they end. null = off.
   quietStart: number | null;
@@ -32,6 +35,7 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   notice: true,
   syncProblem: true,
   agentNote: true,
+  staffChange: false,
   remindHours: [48, 24],
   quietStart: 23,
   quietEnd: 8,
@@ -57,6 +61,7 @@ export function parsePrefs(value: unknown): NotificationPrefs {
     notice: bool("notice"),
     syncProblem: bool("syncProblem"),
     agentNote: bool("agentNote"),
+    staffChange: bool("staffChange"),
     remindHours: remind,
     // Quiet hours are a pair or nothing.
     quietStart: quietStart !== null && quietEnd !== null && quietStart !== quietEnd ? quietStart : null,

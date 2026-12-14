@@ -1,7 +1,8 @@
 // What to say (ADR-0055). Pure: the changes since the last cycle, the upcoming deadlines and the
 // user's preferences in; one message's lines out, plus the keys that stop a reminder from being
-// repeated. Deterministic rules only, no model (ADR-0034): a moved deadline is always worth a
-// line, a forum reply from a student never is.
+// repeated. Deterministic rules (ADR-0034): a moved deadline is always worth a line, a forum reply
+// from a student never is. The one exception is opt-in: `staffChange` passes on what the forum
+// judge read (ADR-0067), and its line says so.
 
 import type { RemindHour, NotificationPrefs } from "./store";
 
@@ -33,7 +34,16 @@ export interface SyncInput {
   previousError: string | null;
 }
 
-export type LineKind = "sync" | "reminder" | "moved" | "new" | "grade" | "notice";
+export type LineKind = "sync" | "reminder" | "moved" | "changed" | "new" | "grade" | "notice";
+
+/** A staff post the forum judge read as changing a requirement (annotations, ADR-0067). */
+export interface JudgedChangeInput {
+  source: string;
+  itemId: string;
+  title: string;
+  course: string | null;
+  observedAt: string; // the newest post the judge read; a later staff reply judged again is news again
+}
 
 export interface NotificationLine {
   kind: LineKind;
@@ -49,6 +59,7 @@ export interface ComposeInput {
   // Sources whose whole catalogue arrived this cycle (a first sync): their item.added rows are an
   // import, not news.
   importedSources: Set<string>;
+  judgedChanges?: JudgedChangeInput[];
   now: Date;
   timeZone: string;
 }
@@ -58,7 +69,7 @@ export interface ComposeResult {
   marks: string[];
 }
 
-const ORDER: LineKind[] = ["sync", "reminder", "moved", "new", "grade", "notice"];
+const ORDER: LineKind[] = ["sync", "reminder", "moved", "changed", "new", "grade", "notice"];
 
 const SOURCE_NAMES: Record<string, string> = {
   "campus-moodle": "Moodle",
@@ -119,6 +130,15 @@ export function composeNotification(input: ComposeInput): ComposeResult {
     }
   }
 
+  if (prefs.staffChange) {
+    for (const judged of input.judgedChanges ?? []) {
+      const key = judgedChangeKey(judged);
+      if (input.marks.has(key)) continue;
+      marks.push(key);
+      lines.push({ kind: "changed", text: `Requirement changed, by Gemini's reading: ${label(judged)}. Check the staff post.` });
+    }
+  }
+
   // Reminders: for each unsubmitted deadline, the tightest threshold it has crossed, once. A
   // deadline that moves gets a new key (dueAt is part of it), so its reminders start over.
   const thresholds = [...prefs.remindHours].sort((a, b) => b - a);
@@ -138,6 +158,10 @@ export function composeNotification(input: ComposeInput): ComposeResult {
 
   lines.sort((left, right) => ORDER.indexOf(left.kind) - ORDER.indexOf(right.kind));
   return { lines, marks };
+}
+
+export function judgedChangeKey(judged: Pick<JudgedChangeInput, "source" | "itemId" | "observedAt">): string {
+  return `changed:${judged.source}:${judged.itemId}:${judged.observedAt}`;
 }
 
 export function reminderKey(deadline: Pick<DeadlineInput, "source" | "itemId" | "dueAt">, hours: RemindHour): string {

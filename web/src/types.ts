@@ -312,6 +312,7 @@ export interface NotificationPrefs {
   notice: boolean;
   syncProblem: boolean;
   agentNote: boolean;
+  staffChange: boolean;
   remindHours: number[];
   quietStart: number | null;
   quietEnd: number | null;
