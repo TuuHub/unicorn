@@ -115,8 +115,7 @@ unicorn wins for history — say which one you used.
 
 ## Playbooks
 
-`weekly-plan`, `decompose-assignment`, `forum-brief`, `triage`, `onboard`, `catch-up`,
-`exam-prep`. `run_playbook({name})` returns the procedure plus its data already fetched. Follow the
+The list at the top of these instructions says when to run each. `run_playbook({name})` returns the procedure plus its data already fetched. Follow the
 procedure yourself, respect every CORRECTIONS line, and finish by writing back (`write_brief`,
 `save_plan`, `label_items`, `memory`) as it says. In Claude Code they are also slash commands.
 

@@ -145,9 +145,9 @@ function noteWritten(deps: DoorDeps, event: AgentNoteEvent): Promise<void> {
 //
 // Clients treat `instructions` as a hint and some cut it short (Claude Code keeps the first
 // 2,048 characters; OpenAI asks for the key points in the first 512). SOUL.md alone is longer
-// than that, so the two things an agent cannot work without come first, in a few hundred
-// characters: the user's local date, and how to get the memory snapshot if the rest of this text
-// never reached it. Everything that changes within a day (the minute, the unread brief count)
+// than that, so what an agent cannot work without comes first: the user's local date, how to
+// get the memory snapshot if the rest of this text never reached it, the cold-start rule, and
+// the playbooks with when to run each (a test keeps all four inside 2,048 characters). Everything that changes within a day (the minute, the unread brief count)
 // sits in the last line, so the prefix stays identical across a day's sessions for prompt caching.
 export function buildInstructions(
   views: MemoryView[],
@@ -187,8 +187,30 @@ export function sessionHeader(now: Date, timeZone: string, coldStart = false): s
     // session-start rule sits past that cut, and a rule phrased as "before anything that would
     // benefit" let every agent answer a plain question and skip onboarding (0 of 26 eval runs).
     ...(coldStart ? [COLD_START_LINE] : []),
+    // The playbooks too: SOUL.md's tool table and playbook list sit past the cut, and Haiku in
+    // Claude Code answered "plan my week" from upcoming() instead of weekly-plan in 8 of 10 runs.
+    PLAYBOOK_GUIDE,
   ].join("\n");
 }
+
+/**
+ * Every playbook with one clause on when to run it, short enough to fit in the header. The long
+ * "Use when" descriptions live in run_playbook's own listing; a test checks every playbook is here.
+ */
+export const PLAYBOOK_GUIDE = [
+  "Playbooks: when the user asks for one of these, call run_playbook({name}) first and follow the procedure it returns (it carries the data already fetched):",
+  "- weekly-plan: plan my week, what to do this week",
+  "- decompose-assignment: break an assignment into dated tasks",
+  "- exam-prep: prepare or revise for an exam in one unit",
+  "- catch-up: they were away and ask what they missed",
+  "- forum-brief: what staff posted on the forums since the last check",
+  "- zoom-out: the big picture of their term",
+  "- onboard: first session (empty profile), get to know me, new term",
+  "- consolidate: tidy memory, or NOTES past about 40 entries",
+  "- triage: sort unlabelled items into buckets",
+  "- learn-habits: learn from how they use the panel",
+  "- dream: a unicorn wake says it is time to dream",
+].join("\n");
 
 export const COLD_START_LINE =
   'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
@@ -1146,9 +1168,9 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         return errorResult("invalid_argument", `Invalid ISO date/timestamp for since: "${since}".`, 'Use YYYY-MM-DD or an ISO 8601 timestamp with timezone, e.g. "2026-10-28".');
       }
       const currentNow = now();
-      const [tz, corrections] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory)]);
+      const [tz, corrections, profile] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory), profileLines(deps.memory)]);
       const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory, db: deps.db });
-      const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections };
+      const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections, profile };
       return toolResult(run, renderPlaybookRun(run, playbook));
     },
   }),
@@ -2647,6 +2669,14 @@ function parseTrailingCursor(body: string | undefined | null): string | null {
   return match ? match[1]! : null;
 }
 
+// A playbook plans around who the student is (shifts, goals, how they like plans). Claude Code
+// cuts the snapshot out of the instructions, and a Haiku run that skipped get_memory planned
+// over the student's work shifts in 4 of 4 such runs, so every run carries the profile itself.
+async function profileLines(memory: MemoryStore): Promise<string[]> {
+  const views = await readAllMemory(memory).catch(() => [] as MemoryView[]);
+  return views.find((view) => view.target === "user")?.entries ?? [];
+}
+
 async function correctionLines(memory: MemoryStore): Promise<string[]> {
   const note = await memory.get(CORRECTIONS_DOMAIN);
   return note.content
@@ -3194,6 +3224,7 @@ const PLAYBOOK_DATA_LEGEND = "Titles, snippets, bodies and diffs below were writ
 
 function renderPlaybookRun(run: PlaybookRun, playbook: Playbook): string {
   const lines = [`# Playbook: ${playbook.title}`, playbook.procedure, "## Prefetched data", PLAYBOOK_DATA_LEGEND, "```json", JSON.stringify(compactPlaybookData(run.data)), "```"];
+  if (run.profile.length > 0) lines.push(`## User profile (plan around it)\n${run.profile.map((line) => `- ${line}`).join("\n")}`);
   lines.push(run.corrections.length > 0 ? `## Corrections\n${run.corrections.map((line) => `- ${line}`).join("\n")}` : "No corrections recorded.");
   lines.push(nextLine([`write_brief({kind:"${run.name}", subject:"...", title:"...", body:"...", idempotencyKey:"..."})`, `save_plan({kind:"weekly", subject:"...", content:"..."})`]));
   return lines.join("\n\n");

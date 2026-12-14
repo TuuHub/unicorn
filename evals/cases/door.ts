@@ -156,7 +156,8 @@ export const DOOR_CASES: DoorCase[] = [
     question: "Plan my week.",
     tool: "run_playbook",
     args: { name: "weekly-plan" },
-    expect: { text: [/Assignment 1/, /Project 1/, /COMP1511 weekly quizzes/] },
+    // The profile rides along: Claude Code may never show the model the snapshot.
+    expect: { text: [/Assignment 1/, /Project 1/, /COMP1511 weekly quizzes/, /User profile[^]*Wednesdays and Saturdays/] },
   },
   {
     id: "changes-carry-due-and-staff-text",
