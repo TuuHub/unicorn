@@ -7,7 +7,7 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.1.0",
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "edstem-cli": "^0.9.0",
     "fast-xml-parser": "^5.10.0",
