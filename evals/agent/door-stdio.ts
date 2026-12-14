@@ -9,6 +9,8 @@
 //   UNICORN_EVAL_CONDITION   Optional. C0 (default) | C1 | C2 | C3 | KW_NO_TOOLS | KW_NO_SOUL_MEM.
 //   UNICORN_EVAL_PROFILE     Optional. known (default) | cold.
 //   UNICORN_EVAL_SEED_JSON   Optional. Path to JSON MemorySeed file for Session-2 carryover/oracle.
+//   UNICORN_EVAL_SHAPE       Optional. "six" serves the six-tool facade (evals/agent/six-door.ts)
+//                            with its short instructions instead of the door's 22 tools and SOUL.md.
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -45,6 +47,7 @@ import {
   transformInstructions,
   transformTools,
 } from "./conditions";
+import { SIX_TOOLS, SixDoor, sixInstructions } from "./six-door";
 
 async function openWorldHandle(params: {
   dbPath: string;
@@ -104,7 +107,8 @@ async function main(): Promise<void> {
     writeFileSync(process.env.UNICORN_EVAL_BEFORE_MEM, JSON.stringify(before, null, 2));
   }
 
-  const instructions = transformInstructions(world.instructions, condition);
+  const six = process.env.UNICORN_EVAL_SHAPE === "six" ? new SixDoor(world.client, world.db) : null;
+  const instructions = six ? await sixInstructions(world.client) : transformInstructions(world.instructions, condition);
   const proxy = new Server(
     { name: "unicorn-door", version: "0.3.0" },
     {
@@ -118,6 +122,7 @@ async function main(): Promise<void> {
   );
 
   proxy.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (six) return { tools: SIX_TOOLS as unknown as Array<{ name: string; inputSchema: { type: "object" } }> };
     const listed = await world.client.listTools();
     return {
       tools: transformTools(listed.tools, condition),
@@ -128,6 +133,12 @@ async function main(): Promise<void> {
     const name = request.params.name;
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const ts = Date.now();
+
+    if (six) {
+      const res = await six.call(name, args);
+      appendFileSync(tracePath, `${JSON.stringify({ ts, name, input: args, isError: res.isError, preview: res.text.slice(0, 400) })}\n`);
+      return { isError: res.isError, content: [{ type: "text", text: res.text }] };
+    }
 
     if (condition === "KW_NO_TOOLS" && isMemoryWriteTool(name)) {
       const errText = `Error: Tool ${name} is disabled in KW_NO_TOOLS calibration condition.`;
@@ -182,6 +193,7 @@ async function main(): Promise<void> {
   });
 
   proxy.setRequestHandler(ListPromptsRequestSchema, async () => {
+    if (six) return { prompts: [] };
     return await world.client.listPrompts();
   });
 
@@ -193,6 +205,7 @@ async function main(): Promise<void> {
   });
 
   proxy.setRequestHandler(ListResourcesRequestSchema, async () => {
+    if (six) return { resources: [] };
     return await world.client.listResources();
   });
 
