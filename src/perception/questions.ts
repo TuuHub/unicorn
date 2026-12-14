@@ -47,11 +47,15 @@ export function assessmentQuestion(course: string, assessments: string[]): { que
 export const REQUIREMENT_CHANGE: Question = {
   id: "requirement_change",
   kind: "choice",
-  instructions: "Does a member of teaching staff, in the post or in a staff reply, change what students must do?",
+  instructions:
+    "Does a member of teaching staff, in the post or in a staff reply, change what students must do? If the thread has both a change and a clarification, choose changed.",
   options: {
-    changed: "Staff state a new or changed deadline, requirement, scope, allowed tool or material, or marking rule that a student must act on.",
-    clarification: "Staff explain, repeat or confirm an existing requirement without changing it, or answer a question about it.",
-    neither: "No staff statement about requirements: a student question, a rumour, discussion, a resource, or social.",
+    changed:
+      "Staff state a new or changed deadline, requirement, scope, allowed tool or material, time or venue of an assessed activity, submission format, or marking rule that students must act on. Examples: an assignment released with its due date, an extension, exam scope, a test moved to another room or week, a hurdle removed, a new rule for classes.",
+    clarification:
+      "Staff explain, repeat, remind or confirm an existing requirement without changing it, or answer a question about it. Examples: what files to submit, whether the exam is a hurdle, an FAQ, a reminder to check a submission.",
+    neither:
+      "No staff statement about requirements: a student question no staff member answered, marks released, consultation hours, wishes, social, resources, or a staff answer about content such as how to solve a problem.",
   },
 };
 
