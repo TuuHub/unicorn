@@ -485,6 +485,8 @@ export interface SettingsApiPayload {
   sources: SettingsSourceItem[];
   plugins: SettingsPluginItem[];
   grants: Array<{ id: string; clientId: string; clientName: string | null; scope: string[]; createdAt: number | null }>;
+  /** The forum judge's key: whether one is set and its last 4 characters, never the key. Null where it can't be set. */
+  judgeKey?: { available: boolean; set: boolean; from: "env" | "panel" | null; last4: string | null; updatedAt: string | null } | null;
 }
 
 export interface UnitDetailPayload {

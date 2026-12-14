@@ -9,8 +9,10 @@ import { D1SourceCredentialStore, resolveEdCredentials } from "../sources";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import { DEFAULT_LIMIT, judgeFor, perceive, perceivedLinks, perceptionMode, type PerceiveOutcome, type StaffReplies } from "./perceive";
 import type { EdPost } from "../plugins/campus/ed-plugin";
+import { withJudgeKey } from "./judge-key";
 
-export async function runPerception(env: Env, now: () => Date = () => new Date()): Promise<PerceiveOutcome | null> {
+export async function runPerception(rawEnv: Env, now: () => Date = () => new Date()): Promise<PerceiveOutcome | null> {
+  const env = await withJudgeKey(rawEnv);
   const mode = perceptionMode(env);
   const judge = judgeFor(env);
   if (mode === "off" || !judge) return null;
