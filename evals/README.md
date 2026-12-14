@@ -76,7 +76,7 @@ The report also lists scenarios that fail in every arm. Such a scenario usually 
 
 ### Cost
 
-`claude -p` reports its cost, and the Gemini arm is priced from a table. With 10 trials, one round on `claude-code:haiku` costs about $X.XX including the judge; `claude-code:sonnet` about $X.XX and `gemini:gemini-3.5-flash` about $X.XX. The judge runs only on runs whose checks passed and has prompt caching off, since each verdict is one call with nothing to reuse.
+`claude -p` reports its cost, and the Gemini arm is priced from a table. Measured on 2026-12-14 (19 scenarios, 10 trials): a round of `claude-code:haiku` costs about $1.70 ($0.40 agent, $1.30 judge), `claude-code:sonnet` about $7 and `gemini:gemini-3.5-flash` about $7.60, of which $1.30 is the judge each time. The judge runs only on runs whose checks passed and has prompt caching off, since each verdict is one call with nothing to reuse.
 
 ### The API runner
 
