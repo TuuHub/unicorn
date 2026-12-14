@@ -8,6 +8,9 @@ import { cancelMoodleSignIn, checkMoodleSignIn, startMoodleSignIn, type MoodleSi
 import { moodleUsesOkta, oktaStatus, renewMoodleSession, type OktaStatus } from "./moodle-okta";
 import { relative } from "./panel-kit";
 import { D1ManifestStore, type StoredPluginManifest } from "./plugins/declarative/store";
+import { GeminiDecisionJudge } from "./perception/gemini-decision";
+import { JudgeUnavailableError } from "./perception/judge";
+import { JudgeKeyStore, type JudgeKeyStatus } from "./perception/judge-key";
 import { escapeHtml, htmlResponse, renderPage } from "./ui";
 import {
   buildSourceStatuses,
@@ -213,6 +216,7 @@ export async function handleSettings(request: Request, runtime: SettingsRuntime)
   if (path === "/settings/grade-scale") return handleGradeScalePost(form, runtime, url, jsonMode);
   if (path === "/settings/ask-client") return handleAskClientPost(form, runtime, url, jsonMode);
   if (path === "/settings/gmail-scope") return handleGmailScopePost(form, runtime, url, jsonMode);
+  if (path === "/settings/judge-key") return handleJudgeKeyPost(form, runtime);
   if (path === "/settings/sync-now") return handleSyncNowPost(request, runtime, url);
   if (path === "/settings/start-scheduler") return handleStartSchedulerPost(request, runtime, url);
   if (path === "/settings/sources/moodle/sign-in") return handleMoodleSignInPost(form, runtime, url);
@@ -370,6 +374,64 @@ async function handleAskClientPost(form: FormData, runtime: SettingsRuntime, url
 }
 
 export const ASK_CLIENT_NAMES: Record<AskClient, string> = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini" };
+
+// --- the forum judge's key (ADR-0067) ---------------------------------------------------------
+
+/** The panel's view of the judge key: whether one is set, where from, and its last 4 characters. */
+async function judgeKeyStatus(runtime: SettingsRuntime): Promise<(JudgeKeyStatus & { available: boolean }) | null> {
+  const env = runtime.sourceEnv as { HOSTED?: string; GEMINI_API_KEY?: string };
+  // Hosted tenants get no key until ADR-0056 decides who pays; the demo never calls out.
+  if (env.HOSTED || isDemoSourceEnv(runtime.sourceEnv) || !runtime.db) return null;
+  const status = await new JudgeKeyStore(runtime.db, runtime.adminToken).status(env.GEMINI_API_KEY).catch((): JudgeKeyStatus => ({ set: false, from: null, last4: null, updatedAt: null }));
+  return { ...status, available: true };
+}
+
+/**
+ * Save, remove or test the judge key. The key arrives only from this form, is never echoed back,
+ * and is never logged; a test makes one Decision call and reports pass or the kind of failure.
+ */
+async function handleJudgeKeyPost(form: FormData, runtime: SettingsRuntime): Promise<Response> {
+  const noStore = { headers: { "cache-control": "no-store" } };
+  const env = runtime.sourceEnv as { HOSTED?: string; GEMINI_API_KEY?: string };
+  if (env.HOSTED || isDemoSourceEnv(runtime.sourceEnv) || !runtime.db) {
+    return Response.json({ ok: false, error: "This unicorn can't hold a judge key." }, { status: 403, ...noStore });
+  }
+  const store = new JudgeKeyStore(runtime.db, runtime.adminToken, runtime.now);
+  const action = String(form.get("action") ?? "save");
+  if (action === "remove") {
+    await store.remove();
+    return Response.json({ ok: true, message: "Key removed. New forum posts are no longer judged.", payload: await buildSettingsApiPayload(runtime) }, noStore);
+  }
+  if (action === "test") {
+    const key = env.GEMINI_API_KEY || (await store.get());
+    if (!key) return Response.json({ ok: false, error: "No key is saved." }, noStore);
+    const result = await testJudgeKey(key, runtime.fetch ?? fetch);
+    return Response.json(result.ok ? { ok: true, message: "The key works." } : { ok: false, error: result.error }, noStore);
+  }
+  const key = String(form.get("key") ?? "").trim();
+  if (!/^[A-Za-z0-9_\-]{20,200}$/.test(key)) {
+    return Response.json({ ok: false, error: "That doesn't look like a Gemini API key." }, { status: 400, ...noStore });
+  }
+  const result = await testJudgeKey(key, runtime.fetch ?? fetch);
+  if (!result.ok) return Response.json({ ok: false, error: `Not saved: ${result.error}` }, { status: 400, ...noStore });
+  await store.save(key);
+  return Response.json({ ok: true, message: "Key saved. New forum posts are judged from the next hourly sync.", payload: await buildSettingsApiPayload(runtime) }, noStore);
+}
+
+async function testJudgeKey(key: string, fetcher: typeof fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+  const question = { id: "test", kind: "yesno" as const, instructions: "Is this text a greeting?" };
+  try {
+    await new GeminiDecisionJudge(key, fetcher, 10_000).judge("Hello.", [question]);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof JudgeUnavailableError) {
+      return { ok: false, error: error.status === 429 ? "Google says the key is over its quota." : "Google refused the key." };
+    }
+    // An invalid key comes back as a plain 400 from Google, not a 401.
+    if (error instanceof Error && /http 40[0-3]\b/.test(error.message)) return { ok: false, error: "Google refused the key." };
+    return { ok: false, error: "Couldn't reach Gemini with that key. Try again in a minute." };
+  }
+}
 
 async function handleGmailScopePost(form: FormData, runtime: SettingsRuntime, url: URL, jsonMode = false): Promise<Response> {
   const current = await runtime.repository.get();
@@ -2012,6 +2074,7 @@ export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
     })),
     sources,
     plugins,
+    judgeKey: await judgeKeyStatus(runtime),
     grants: (runtime.oauth?.grants ?? []).map((g) => ({
       id: g.id,
       clientId: g.clientId,

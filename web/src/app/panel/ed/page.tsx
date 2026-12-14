@@ -1,5 +1,7 @@
 "use client";
 
+import { judgedSentence } from "@/components/units/JudgedTag";
+import type { Judged } from "@/types";
 import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -131,6 +133,8 @@ interface EdApiPayload {
   ok: boolean;
   threadId: number;
   known: { title: string; url: string | null; course: string | null } | null;
+  /** The forum judge's reading of this thread, when it has one. */
+  judged?: Judged | null;
   view: { title: string; url: string; category?: string; post: EdPost; answers: EdPost[]; comments: EdPost[] } | null;
   problem: string | null;
 }
@@ -325,6 +329,13 @@ function EdContent() {
         </section>
       ) : payload.view ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {judgedSentence(payload.judged) ? (
+            <section {...stylex.props(ui.card)} aria-label="How this thread was judged">
+              <p {...stylex.props(ui.cardBody, ui.muted, ui.small)} style={{ margin: 0 }}>
+                {judgedSentence(payload.judged)}
+              </p>
+            </section>
+          ) : null}
           <section {...stylex.props(ui.card)}>
             <div {...stylex.props(ui.cardBody)}>
               <PostView post={payload.view.post} nowMs={nowMs} />

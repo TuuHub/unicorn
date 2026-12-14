@@ -26,6 +26,7 @@ import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
 import { perceivedLinks, perceptionMode } from "../perception/perceive";
 import { runPerception } from "../perception/run";
+import { withJudgeKey } from "../perception/judge-key";
 
 // Durable Object storage key: set while the perception alarm is pending; holds the next cycle time.
 const PERCEIVE_NEXT = "perceive_next_cycle_at";
@@ -171,7 +172,7 @@ export class Scheduler {
       const message = error instanceof Error ? error.message : "unknown";
       console.error(JSON.stringify({ event: "scheduler_cycle_failed", code: "cycle_failed", message }));
     } finally {
-      if (perceptionMode(this.env) !== "off" && this.env.UNICORN_DEMO !== "1") {
+      if (this.env.UNICORN_DEMO !== "1" && perceptionMode(await withJudgeKey(this.env).catch(() => this.env)) !== "off") {
         await this.state.storage.put(PERCEIVE_NEXT, nextCycle);
         await this.state.storage.setAlarm(Date.now() + 60_000);
       } else {
@@ -239,7 +240,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
       .then((row) => row !== null)
       .catch(() => true));
 
-  const mode = perceptionMode(env);
+  const mode = perceptionMode(await withJudgeKey(env).catch(() => env));
   const label = async (): Promise<{ labeled: number }> => {
     const perceived = mode === "on" ? await perceivedLinks(env.DB).catch(() => undefined) : undefined;
     return labelStructure(env.DB, { perceivedLinks: perceived }).catch((error): { labeled: number } => {

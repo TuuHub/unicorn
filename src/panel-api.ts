@@ -16,7 +16,8 @@ import type { ActivityEntry, ActivityStats } from "./activity";
 import { entryDate, MEMORY_ACTIVITY_NAMES, metaLines, MEMORY_TARGETS, type MemoryTarget, type MemoryView, rankNotes, readAllMemory, staleEntries } from "./agent-memory";
 import type { Brief } from "./briefs";
 import { bandFor, GRADE_SCALES, percentOf } from "./grade-scale";
-import type { ItemSummary } from "./mcp/door-contracts";
+import type { ItemSummary, Judged } from "./mcp/door-contracts";
+import { attachJudgments } from "./mcp/door-repository";
 import { isExpired, localDay, type MemoryHistoryEntry, type MemoryItem, type MemoryItemStore } from "./memory";
 import { type Ask, type AskContext, askLibrary, decomposePrompt, playbookAsks } from "./asks";
 import { clientMark, sourceMark } from "./marks";
@@ -275,6 +276,8 @@ function serializeItem(item: ItemSummary) {
     staff: Boolean(item.staff),
     snippet: item.snippet ?? null,
     timestamp: item.timestamp,
+    // A model's reading of a thread or announcement (ADR-0067); the panel labels it as one.
+    judged: item.judged ?? null,
   };
 }
 
@@ -922,6 +925,7 @@ export async function handlePanelUnitApi(runtime: PanelRuntime, code: string, re
     targets,
     buckets,
     unlabeled: view.unlabeled.map(serializeItem),
+    judgedChanges: (view.judgedChanges ?? []).map(serializeItem),
     upcoming: upcoming.map(serializeItem),
     changes: changes.map(serializeChange),
   };
@@ -967,8 +971,12 @@ export async function handlePanelEdApi(runtime: PanelRuntime, threadId: number):
           problem: "Ed isn't connected. Add an Ed token in Sources to read threads here.",
         }),
   ]);
+  // The forum judge's reading (ADR-0067), so the page that a "changes requirements" tag opens
+  // says what was judged and that it can be wrong.
+  const target: { source: string; itemId: string; kind: string; judged?: Judged } = { source: "campus-ed", itemId: `thread:${threadId}`, kind: "thread" };
+  await attachJudgments(runtime.db, [target]).catch(() => undefined);
   return Response.json(
-    { ok: true, threadId, known, view: fetched.view, problem: fetched.problem },
+    { ok: true, threadId, known, judged: target.judged ?? null, view: fetched.view, problem: fetched.problem },
     { headers: { "cache-control": "private, no-store" } },
   );
 }

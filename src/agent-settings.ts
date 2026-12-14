@@ -106,7 +106,12 @@ export class SettingsRegistry {
       }
       const readOnly = readOnlyKeys(section, patch);
       if (readOnly.length) {
-        problems.push(...readOnly.map((key) => `${id}.${key} is read-only here.${section.id === "sources" ? " Sign-ins are made on the panel, never through an agent." : ""}`));
+        problems.push(
+          ...readOnly.map(
+            (key) =>
+              `${id}.${key} is read-only here.${section.id === "sources" ? " Sign-ins are made on the panel, never through an agent." : section.id === "judge" ? " The student sets or removes the key on the panel's Settings page; it never passes through an agent." : ""}`,
+          ),
+        );
         continue;
       }
       const parsed = section.patch.safeParse(patch);
@@ -247,6 +252,8 @@ export interface BuiltinSectionDeps {
     summaries(): Promise<Array<{ id: string; configured: boolean }>>;
   };
   now?: () => Date;
+  /** The forum judge (ADR-0067): whether a key is in use and the mode. The key itself never comes here. */
+  judge?: () => Promise<{ keySet: boolean; mode: string }>;
   /** For checking a timetable link before it is saved. */
   fetch?: typeof fetch;
 }
@@ -265,6 +272,7 @@ export function builtinSections(deps: BuiltinSectionDeps): SettingsSection[] {
     notificationsSection(deps),
     overviewSection(deps),
     dreamsSection(deps),
+    ...(deps.judge ? [judgeSection(deps.judge)] : []),
     ...panelSections({ db: deps.db, settings: deps.settings, now: deps.now ?? (() => new Date()), fetch: deps.fetch ?? ((input, init) => fetch(input, init)) }),
   ];
 }
@@ -312,6 +320,30 @@ function generalSection(deps: BuiltinSectionDeps): SettingsSection {
         syncEnabled: next.syncEnabled as boolean,
         retentionDays: next.retentionDays as number,
       });
+    },
+  };
+}
+
+/**
+ * Read-only: an agent may learn whether the forum judge is on, never set or see its key (ADR-0022).
+ * The key is set and removed on the panel only.
+ */
+function judgeSection(judge: () => Promise<{ keySet: boolean; mode: string }>): SettingsSection {
+  return {
+    id: "judge",
+    title: "Forum judge: whether new forum posts are read by Gemini (key set on the panel only)",
+    fields: [
+      { key: "judgeKeySet", type: "boolean", about: "A Gemini key is in use. Set or removed only on the panel's Settings page, never through an agent.", readOnly: true },
+      { key: "mode", type: "on | shadow | off", about: "on: judgments are stored and confident assessment links file threads.", readOnly: true },
+    ],
+    read: async () => {
+      const state = await judge();
+      return { judgeKeySet: state.keySet, mode: state.mode };
+    },
+    patch: z.strictObject({}),
+    merge: (current) => ({ next: current, warnings: [] }),
+    async write() {
+      // Nothing an agent can change here.
     },
   };
 }
@@ -566,7 +598,7 @@ function overviewSection(deps: BuiltinSectionDeps): SettingsSection {
 // --- text an agent reads ---------------------------------------------------------------------
 
 const PANEL_ONLY =
-  "Only on the panel, never through an agent: source sign-ins and tokens, notification channel secrets, the sign-in page's options, and connected apps.";
+  "Only on the panel, never through an agent: source sign-ins and tokens, the forum judge's key, notification channel secrets, the sign-in page's options, and connected apps.";
 
 export function renderSettings(registry: SettingsRegistry, values: Record<string, Values>, panelUrl: string | null): string {
   const blocks = Object.entries(values).map(([id, sectionValues]) => {

@@ -17,6 +17,7 @@ import type {
   CourseMatch,
   CourseView,
   ItemSummary,
+  Judged,
   LabeledBy,
   LifeView,
   Plan,
@@ -755,10 +756,95 @@ function matchesOfferingRow(row: OfferingIdentityRow, filter: ParsedCourseFilter
   return qualTokens.length > 0 && qualTokens.every((token) => haystackTokens.has(token));
 }
 
+
+// --- judgments (ADR-0067) ----------------------------------------------------
+
+const JUDGED_KINDS = new Set(["thread", "announcement"]);
+const NOT_AN_ASSESSMENT = new Set(["none", "blocked", "n/a"]);
+/** Below this a judged assessment link is shown as uncertain (ADR-0067, the 0.7 gate). */
+export const JUDGED_LINK_THRESHOLD = 0.7;
+/** The course view lists judged changes at or above this probability. */
+export const JUDGED_CHANGE_THRESHOLD = 0.5;
+const JUDGED_CHANGE_DAYS = 30;
+
+interface AnnotationRow {
+  source: string;
+  item_id: string;
+  question: string;
+  answer: string;
+  probability: number | null;
+  judge: string;
+  model: string;
+}
+
+function judgedFrom(rows: AnnotationRow[]): Judged | undefined {
+  const judged: Judged = {};
+  for (const row of rows) {
+    const probability = Number(row.probability ?? 0);
+    const judge = row.judge === "student" ? "student" : row.model;
+    if (row.question === "assessment" && !NOT_AN_ASSESSMENT.has(row.answer)) {
+      judged.assessment = { title: row.answer, probability, uncertain: judge !== "student" && probability < JUDGED_LINK_THRESHOLD, judge };
+    } else if (row.question === "requirement_change" && (row.answer === "changed" || row.answer === "clarification")) {
+      judged.change = { answer: row.answer, probability, judge };
+    }
+  }
+  return judged.assessment || judged.change ? judged : undefined;
+}
+
+/** A database that has not applied migration 0026 yet has no judgments; any other error surfaces. */
+function isMissingAnnotations(error: unknown): boolean {
+  return error instanceof Error && /no such table: annotations/i.test(error.message);
+}
+
+/** Sets `judged` on each thread or announcement that has an annotation. One query per 40 items. */
+export async function attachJudgments(db: D1Database, targets: Array<{ source: string; itemId: string; kind: string; judged?: Judged }>): Promise<void> {
+  const wanted = targets.filter((target) => JUDGED_KINDS.has(target.kind));
+  if (wanted.length === 0) return;
+  const keys = [...new Map(wanted.map((target) => [itemKey(target.source, target.itemId), target])).values()];
+  const byKey = new Map<string, AnnotationRow[]>();
+  try {
+    for (let offset = 0; offset < keys.length; offset += 40) {
+      const chunk = keys.slice(offset, offset + 40);
+      const rows = await db
+        .prepare(
+          `SELECT source, item_id, question, answer, probability, judge, model FROM annotations
+           WHERE question IN ('assessment', 'requirement_change')
+             AND (${chunk.map(() => "(source = ? AND item_id = ?)").join(" OR ")})`,
+        )
+        .bind(...chunk.flatMap((key) => [key.source, key.itemId]))
+        .all<AnnotationRow>();
+      for (const row of rows.results) {
+        const key = itemKey(row.source, row.item_id);
+        byKey.set(key, [...(byKey.get(key) ?? []), row]);
+      }
+    }
+  } catch (error) {
+    if (isMissingAnnotations(error)) return;
+    throw error;
+  }
+  for (const target of wanted) {
+    const judged = judgedFrom(byKey.get(itemKey(target.source, target.itemId)) ?? []);
+    if (judged) target.judged = judged;
+  }
+}
+
+function allItems(view: { buckets: BucketGroup[]; unlabeled: ItemSummary[]; judgedChanges?: ItemSummary[] }): ItemSummary[] {
+  return [...view.buckets.flatMap((group) => group.items), ...view.unlabeled, ...(view.judgedChanges ?? [])];
+}
+
 export class D1DoorRepository implements DoorRepository {
-  constructor(private readonly db: D1Database) {}
+  constructor(
+    private readonly db: D1Database,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
   async changesSince(input: ChangesSinceInput): Promise<ChangesPage> {
+    const page = await this.changesSinceRaw(input);
+    await attachJudgments(this.db, page.events);
+    return page;
+  }
+
+  private async changesSinceRaw(input: ChangesSinceInput): Promise<ChangesPage> {
     // No cursor means "the latest": the newest `limit` changes (in the `since` window when given),
     // never a page of the oldest ones. Paging forward from the start of a busy week took an agent
     // several calls to reach today, and each call drew its own card.
@@ -859,6 +945,41 @@ export class D1DoorRepository implements DoorRepository {
   }
 
   async course(codeQuery: string, options?: BucketListOptions): Promise<CourseView> {
+    const view = await this.courseRaw(codeQuery, options);
+    if (view.code && !view.ambiguous) {
+      const changes = await this.judgedChanges(view.code);
+      if (changes.length) view.judgedChanges = changes;
+    }
+    await attachJudgments(this.db, allItems(view));
+    return view;
+  }
+
+  /**
+   * Threads and announcements of a unit judged to change a requirement, by when the change was
+   * posted: the newest post the judge read (a staff reply, often), not when the thread opened.
+   */
+  private async judgedChanges(code: string): Promise<ItemSummary[]> {
+    const since = new Date(this.now().getTime() - JUDGED_CHANGE_DAYS * 86_400_000).toISOString();
+    try {
+      const rows = await this.db
+        .prepare(
+          `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+           FROM items i JOIN annotations a ON a.source = i.source AND a.item_id = i.item_id
+           WHERE a.question = 'requirement_change' AND a.answer = 'changed' AND a.probability >= ?
+             AND i.archived_at IS NULL AND i.course = ? AND i.kind IN ('thread', 'announcement') AND a.observed_at >= ?
+           ORDER BY a.observed_at DESC
+           LIMIT 5`,
+        )
+        .bind(JUDGED_CHANGE_THRESHOLD, code, since)
+        .all<ItemSummaryRow>();
+      return rows.results.map(parseItemSummary);
+    } catch (error) {
+      if (isMissingAnnotations(error)) return [];
+      throw error;
+    }
+  }
+
+  private async courseRaw(codeQuery: string, options?: BucketListOptions): Promise<CourseView> {
     const queryCode = normalizeCourseCode(codeQuery) ?? codeQuery.trim().toUpperCase();
     const cache = canCacheAcrossRequests(this.db) ? getTenantCache(this.db) : null;
     let identityResults: CourseIdentityRow[];
@@ -1011,6 +1132,12 @@ export class D1DoorRepository implements DoorRepository {
   }
 
   async life(options?: BucketListOptions): Promise<LifeView> {
+    const view = await this.lifeRaw(options);
+    await attachJudgments(this.db, allItems(view));
+    return view;
+  }
+
+  private async lifeRaw(options?: BucketListOptions): Promise<LifeView> {
     const { detail, limit: bucketLimit } = resolveBucketLimits(options);
     const bucketFilter = detail === "summary" ? `is_priority = 1 OR bucket_rn <= ${bucketLimit}` : `bucket_rn <= ${bucketLimit}`;
     const [bucketRows, unlabeledRows] = await Promise.all([
@@ -1087,6 +1214,12 @@ export class D1DoorRepository implements DoorRepository {
   }
 
   async searchItems(input: SearchItemsInput): Promise<ItemSummary[]> {
+    const items = await this.searchItemsRaw(input);
+    await attachJudgments(this.db, items);
+    return items;
+  }
+
+  private async searchItemsRaw(input: SearchItemsInput): Promise<ItemSummary[]> {
     const conditions = ["i.archived_at IS NULL"];
     const values: unknown[] = [];
     if (input.kind) {
@@ -1275,6 +1408,12 @@ export class D1DoorRepository implements DoorRepository {
   }
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
+    const items = await this.upcomingRaw(input);
+    await attachJudgments(this.db, items);
+    return items;
+  }
+
+  private async upcomingRaw(input: UpcomingInput): Promise<ItemSummary[]> {
     const normalizedCourse = input.course
       ? (normalizeCourseCode(input.course) ?? input.course.trim().toUpperCase())
       : null;

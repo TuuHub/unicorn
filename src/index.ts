@@ -1,4 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { withJudgeKey } from "./perception/judge-key";
+import { perceptionMode } from "./perception/perceive";
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { D1BriefStore } from "./briefs";
 import { canCacheAcrossRequests, getBootstrapEpoch, getCachedPanelPage, getDataEpoch, getTenantCache, setCachedPanelPage } from "./db-cache";
@@ -128,6 +130,10 @@ function agentSettings(env: Env, origin: string): DoorDeps["agentSettings"] {
     settings,
     isValidTimeZone,
     notifications: new NotificationStore(env.DB, env.ADMIN_TOKEN),
+    judge: async () => {
+      const withKey = await withJudgeKey(env).catch(() => env);
+      return { keySet: Boolean(withKey.GEMINI_API_KEY), mode: perceptionMode(withKey) };
+    },
     sourceStates: async () => {
       const [plugins, gmailConnected, status] = await Promise.all([
         buildSourcePlugins(env, new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN)),

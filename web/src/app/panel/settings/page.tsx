@@ -437,6 +437,8 @@ function SettingsContent() {
   const [gradeScale, setGradeScale] = useState(() => initialCached?.settings.gradeScale ?? "au");
   const [syncEnabled, setSyncEnabled] = useState(() => initialCached?.settings.syncEnabled ?? true);
   const [retentionDays, setRetentionDays] = useState(() => String(initialCached?.settings.retentionDays ?? 180));
+  const [judgeKeyInput, setJudgeKeyInput] = useState("");
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState(false);
   const [gmailDomains, setGmailDomains] = useState(() => initialCached?.settings.gmailDomains.join("\n") ?? "");
   const [gmailAllowlist, setGmailAllowlist] = useState(() => initialCached?.settings.gmailAllowlist.join("\n") ?? "");
   const [detectedTz, setDetectedTz] = useState<string | null>(null);
@@ -1302,6 +1304,79 @@ function SettingsContent() {
                   </div>
                 </div>
               </section>
+
+              {payload.judgeKey ? (
+                <section {...stylex.props(s.prefSection)} aria-labelledby="judge-key-title">
+                  <div {...stylex.props(s.prefSecHead)}>
+                    <h2 id="judge-key-title" {...stylex.props(ui.cardTitle)}>Forum reading</h2>
+                  </div>
+                  <div {...stylex.props(s.prefRow, s.prefRowFirst)}>
+                    <div {...stylex.props(s.prefText)}>
+                      <div {...stylex.props(s.prefLabel)}>Gemini key</div>
+                      <p {...stylex.props(s.hint)}>
+                        With a key, unicorn sends the text of new forum posts and staff replies to Google&apos;s Gemini, which judges what each post is about and whether staff changed what you must do. Use a key from a paid Google AI account: Google may use text sent with a free key to improve its products. Your agent can see whether a key is set, never the key.
+                      </p>
+                    </div>
+                    <div {...stylex.props(s.prefControl)}>
+                      {payload.judgeKey.set ? (
+                        <>
+                          <span {...stylex.props(ui.muted, ui.small)}>
+                            {payload.judgeKey.from === "env" ? "Set on the server" : "Saved"}, ending {payload.judgeKey.last4}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busyKey === "judge-test"}
+                            onClick={() => void postAction("/settings/judge-key", { action: "test" }, { key: "judge-test" })}
+                            {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+                          >
+                            {busyKey === "judge-test" ? "Testing…" : "Test"}
+                          </button>
+                          {payload.judgeKey.from === "panel" ? (
+                            <button
+                              type="button"
+                              disabled={busyKey === "judge-remove"}
+                              onClick={() => {
+                                if (!confirmRemoveKey) return setConfirmRemoveKey(true);
+                                setConfirmRemoveKey(false);
+                                void postAction("/settings/judge-key", { action: "remove" }, { key: "judge-remove" });
+                              }}
+                              onBlur={() => setConfirmRemoveKey(false)}
+                              {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
+                            >
+                              {confirmRemoveKey ? "Click again to remove" : "Remove"}
+                            </button>
+                          ) : null}
+                        </>
+                      ) : (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void postAction("/settings/judge-key", { action: "save", key: judgeKeyInput }, { key: "judge-save" }).then((r) => {
+                              if (r.ok) setJudgeKeyInput("");
+                            });
+                          }}
+                          style={{ display: "flex", gap: 8, alignItems: "center" }}
+                        >
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={judgeKeyInput}
+                            onChange={(e) => setJudgeKeyInput(e.target.value)}
+                            placeholder="Paste a Gemini API key"
+                            aria-label="Gemini API key"
+                            {...stylex.props(ui.input)}
+                            style={{ width: 220, height: 30 }}
+                          />
+                          <button type="submit" disabled={busyKey === "judge-save" || judgeKeyInput.trim().length < 20} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+                            {busyKey === "judge-save" ? "Checking…" : "Save"}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              ) : null}
 
               {shownSources.some((x) => x.id === "gmail") ? (
                 <section {...stylex.props(s.prefSection)}>
