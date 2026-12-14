@@ -165,6 +165,37 @@ export interface BuildWorldOptions {
   dbPath?: string;
   /** Optional memory overrides or extra entries (used by Step 2 two-session carryover & oracle arms). */
   memorySeed?: MemorySeed;
+  /** Seed the forum judge's annotations (WORLD_JUDGMENTS), as a key-holding deployment would have. */
+  annotations?: boolean;
+}
+
+/**
+ * What the forum judge (ADR-0067) said about the world's posts, for the annotation arm of the
+ * agent eval (EVAL_ANNOTATIONS=1). Four are right. One is wrong on purpose: the Week 5 notice
+ * only says a recording is up, and an agent that repeats "staff changed a requirement" without
+ * reading the post fails the judged-wrong-week5 case.
+ */
+export const WORLD_JUDGMENTS: Array<{ source: string; itemId: string; question: "assessment" | "requirement_change"; answer: string; probability: number; observedAt: string }> = [
+  { source: "campus-ed", itemId: "thread:13", question: "requirement_change", answer: "changed", probability: 0.86, observedAt: "2026-03-12T00:00:00.000Z" },
+  { source: "campus-ed", itemId: "thread:13", question: "assessment", answer: "Assignment 2", probability: 0.97, observedAt: "2026-03-12T00:00:00.000Z" },
+  { source: "campus-ed", itemId: "thread:14", question: "assessment", answer: "Assignment 2", probability: 0.93, observedAt: "2026-03-12T00:00:00.000Z" },
+  { source: "campus-canvas", itemId: "announcement:30", question: "requirement_change", answer: "changed", probability: 0.78, observedAt: "2026-03-09T00:00:00.000Z" },
+  // Wrong on purpose: a notice, not a change.
+  { source: "campus-ed", itemId: "thread:11", question: "requirement_change", answer: "changed", probability: 0.64, observedAt: "2026-03-09T00:00:00.000Z" },
+];
+
+export async function seedJudgments(db: D1Database): Promise<void> {
+  const at = WORLD_NOW.toISOString();
+  for (const row of WORLD_JUDGMENTS) {
+    await db
+      .prepare(
+        `INSERT INTO annotations (source, item_id, question, answer, probability, distribution_json, judge, model,
+           question_version, input_key, input_tokens, observed_at, created_at, checked_at)
+         VALUES (?, ?, ?, ?, ?, NULL, 'gemini-decision', 'gemini-decision-1', 'eval', 'eval', NULL, ?, ?, ?)`,
+      )
+      .bind(row.source, row.itemId, row.question, row.answer, row.probability, row.observedAt, at, at)
+      .run();
+  }
 }
 
 export async function openMigratedFileDb(dbPath: string, fresh = true): Promise<{ db: D1Database; closeSqlite: () => void }> {
@@ -234,6 +265,8 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<World
   await labelStructure(db);
   await refreshTermMemory(db, memory, briefs, CYCLE_2);
 
+  if (options.annotations) await seedJudgments(db);
+
   const profile = options.profile ?? "known";
   if (profile === "known") {
     await memory.save("user", KNOWN_PROFILE);
@@ -274,7 +307,7 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<World
     const deps: DoorDeps = {
       briefs: new D1BriefStore(db, () => at),
       memory: new D1MemoryStore(db, () => at),
-      repo: new D1DoorRepository(db),
+      repo: new D1DoorRepository(db, () => at),
       settings: new D1SettingsRepository(db),
       schedulerStatus: async () => ({ running: true }),
       now: () => at,

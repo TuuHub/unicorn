@@ -22,7 +22,7 @@
 // passed, a judge on `claude -p` (EVAL_JUDGE, default sonnet) that reads worldFacts() for the
 // scenario's student. EVAL_JUDGE_ALL=1 judges failed runs too, for their reasons.
 //
-// Other env: EVAL_TRIALS (10), EVAL_CONC (6), EVAL_ONLY (ids or categories), EVAL_OUT
+// Other env: EVAL_ANNOTATIONS (1 seeds the forum judge's annotations), EVAL_TRIALS (10), EVAL_CONC (6), EVAL_ONLY (ids or categories), EVAL_OUT
 // (evals/results/<time>), EVAL_BASELINE (an earlier report.json to compare with),
 // EVAL_GEMINI_PRICE ("<input $/MTok>,<output $/MTok>" for a model the table below lacks).
 // Rows go to $EVAL_OUT/rows.jsonl as they finish; rerunning with the same EVAL_OUT skips the runs
@@ -49,6 +49,8 @@ const TRIALS = Math.max(1, Number(process.env.EVAL_TRIALS ?? 10));
 const CONC = Math.max(1, Number(process.env.EVAL_CONC ?? 6));
 const JUDGE = MODELS[process.env.EVAL_JUDGE ?? "sonnet"] ?? process.env.EVAL_JUDGE!;
 const JUDGE_ALL = process.env.EVAL_JUDGE_ALL === "1";
+// EVAL_ANNOTATIONS=1 seeds the forum judge's annotations (WORLD_JUDGMENTS) into every world.
+const ANNOTATIONS = process.env.EVAL_ANNOTATIONS === "1";
 const OUT = process.env.EVAL_OUT ?? path.join("evals", "results", new Date().toISOString().replace(/[:.]/g, "-"));
 const MAX_STEPS = 16;
 const CROWDED_SERVERS = ["moodle", "edstem", "ontrack"] as const;
@@ -152,7 +154,7 @@ async function runClaude(arm: Arm, scenario: AgentScenario, bundle: string): Pro
   const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-eval-"));
   const dbPath = path.join(dir, "world.sqlite");
   const tracePath = path.join(dir, "trace.jsonl");
-  const world = await buildWorld({ profile: scenario.profile ?? "known", dbPath });
+  const world = await buildWorld({ profile: scenario.profile ?? "known", dbPath, annotations: ANNOTATIONS });
   const instructions = world.instructions;
   await world.close();
   const env = { UNICORN_EVAL_DB: dbPath, UNICORN_EVAL_TRACE: tracePath, UNICORN_EVAL_PREBUILT: "1", UNICORN_EVAL_PROFILE: scenario.profile ?? "known" };
@@ -258,7 +260,7 @@ function geminiCost(model: string, usage: Required<NonNullable<GeminiResponse["u
 }
 
 async function runGemini(arm: Arm, scenario: AgentScenario): Promise<AgentRun> {
-  const world: World = await buildWorld({ profile: scenario.profile ?? "known" });
+  const world: World = await buildWorld({ profile: scenario.profile ?? "known", annotations: ANNOTATIONS });
   const listed = await world.client.listTools();
   const tools = [{
     functionDeclarations: listed.tools.map((tool) => ({ name: tool.name, description: tool.description ?? "", parametersJsonSchema: tool.inputSchema })),

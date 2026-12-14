@@ -48,6 +48,8 @@ An arm is a client and a model, written `<client>:<model>`. The clients are not 
 
 The `hard` category (`EVAL_ONLY=hard`) holds questions that need more than one result or a step of reasoning over them: two units at once, two sources about one item, a count or an average, a follow-up that depends on the first answer.
 
+The `judged` category (`EVAL_ONLY=judged`) asks about staff changes, which the forum judge's annotations (ADR-0067) answer. Run it twice, with `EVAL_ANNOTATIONS=1` and without, and compare: the annotations must make it pass more often and drop nothing else. `EVAL_ANNOTATIONS=1` seeds `WORLD_JUDGMENTS` (evals/support/world.ts), one of which is wrong on purpose: `judged-wrong-week5` passes only when the agent goes by the post, not the judgment. If it fails with annotations, change the wording of the door's `judged` clause, not the case.
+
 `haiku`, `sonnet` and `opus` stand for the current Claude models. `claude -p` runs on the local Claude sign-in, so no API key is needed; the Gemini arm needs `GEMINI_API_KEY`.
 
 ### Run it
@@ -65,6 +67,7 @@ EVAL_ONLY=safety,cold-start EVAL_TRIALS=3 npm run eval:agent    # categories or 
 | `EVAL_JUDGE` | `sonnet` | reads the rubrics, on `claude -p` |
 | `EVAL_JUDGE_ALL` | off | `1` also judges runs whose checks failed, for their reasons |
 | `EVAL_ONLY` | all | comma-separated ids or categories |
+| `EVAL_ANNOTATIONS` | off | `1` seeds the forum judge's annotations into every world |
 | `EVAL_CONC` | `6` | runs in parallel |
 | `EVAL_OUT` | `evals/results/<time>` | `rows.jsonl`, `report.json`, `report.md` |
 | `EVAL_BASELINE` | none | an earlier `report.json`; cells now clearly below it get ⬇ |

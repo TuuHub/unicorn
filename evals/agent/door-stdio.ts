@@ -61,7 +61,7 @@ async function openWorldHandle(params: {
   const deps: DoorDeps = {
     briefs,
     memory,
-    repo: new D1DoorRepository(db),
+    repo: new D1DoorRepository(db, () => WORLD_NOW),
     settings: new D1SettingsRepository(db),
     schedulerStatus: async () => ({ running: true }),
     now: () => WORLD_NOW,

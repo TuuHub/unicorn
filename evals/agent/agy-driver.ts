@@ -150,6 +150,7 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
       profile: options.profile ?? "known",
       dbPath,
       memorySeed: options.memorySeed,
+      annotations: process.env.EVAL_ANNOTATIONS === "1",
     });
     let rawInstructions: string;
     try {
