@@ -276,6 +276,18 @@ function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: 
   return [header, ...lines].join("\n");
 }
 
+// The student's standing rules about the units a result lists, next to the items they govern.
+// CORRECTIONS live in the snapshot, which Claude Code cuts off with the rest of the instructions
+// after 2,048 characters: there, agents listed the COMP1511 quiz the student had ruled out in about
+// a third of the eval runs, because nothing they read said otherwise.
+export function renderStandingRules(items: MemoryItem[], courses: string[], now: Date): string | null {
+  if (courses.length === 0) return null;
+  const targets = courses.map((c) => c.toUpperCase());
+  const rules = items.filter((item) => item.store === "corrections" && !isExpired(item, now) && targets.some((code) => matchesCourse(item, code)));
+  if (rules.length === 0) return null;
+  return ["## The student's standing rules (apply them to the list above)", ...rules.map((item) => `- ${item.content.replace(/^-\s*/, "").replace(/\n/g, " ")}`)].join("\n");
+}
+
 // course() lists a unit's notes whole up to this many; a unit rarely has more.
 const COURSE_MEMORY_LIMIT = 25;
 const UNIT_CODE = /^[A-Za-z]{2,5}\d{3,5}[A-Za-z]?$/;
@@ -430,14 +442,19 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       fullDiff: z.boolean().optional().describe("true to render full unclipped before/after text on content.changed events."),
     },
     _meta: widgetToolMeta("changesFeed"),
-    async execute({ cursor, limit, course, types, since, fullDiff }, { deps }) {
+    async execute({ cursor, limit, course, types, since, fullDiff }, { deps, now, getMemoryViews }) {
       const sinceIso = since ? parseSinceIso(since)! : undefined;
       const pageSize = limit ?? (cursor === undefined ? LATEST_CHANGES : 100);
-      const [page, tz] = await Promise.all([
+      const [page, tz, memoryViews] = await Promise.all([
         deps.repo.changesSince({ cursor, limit: pageSize, course, types, ...(sinceIso ? { since: sinceIso } : {}) }),
         timezoneOf(deps),
+        getMemoryViews(),
       ]);
-      return toolResult(page, renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) }));
+      let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
+      const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
+      const rules = renderStandingRules(memoryViews.flatMap((v) => v.items), courses, now());
+      if (rules) text = insertBeforeNext(text, `\n${rules}`);
+      return toolResult(page, text);
     },
   }),
   defineBuiltinTool({
@@ -465,6 +482,8 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       // what the user told us about it.
       const unit = !view.ambiguous ? (view.code ?? (UNIT_CODE.test(code.trim()) ? code.trim().toUpperCase() : null)) : null;
       if (unit) {
+        const rules = renderStandingRules(memoryViews.flatMap((v) => v.items), [unit], now());
+        if (rules) text = insertBeforeNext(text, `\n${rules}`);
         const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
@@ -538,7 +557,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         text = insertBeforeNext(text, `\n${view.hidden.length} more left out: marked "not a real deadline" ${how}. Do not remind about them; the user can bring them back on the panel's Deadlines page.`);
       }
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
-      const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), courses, currentNow, { onlyFlagged: true, limit: 3 });
+      const memoryItems = memoryViews.flatMap((v) => v.items);
+      const rules = renderStandingRules(memoryItems, courses, currentNow);
+      if (rules) text = insertBeforeNext(text, `\n${rules}`);
+      const memBlock = renderCompactCourseMemory(memoryItems, courses, currentNow, { onlyFlagged: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       return toolResult(list, text);
     },
@@ -2354,7 +2376,7 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   // Without these an agent read "Project 2 — 2026-03-12" as a Project 2 with no deadline (the date is
   // when unicorn saw it) and a staff notice as its title alone.
   if (event.dueAt && event.type !== "deadline.changed") {
-    bits.push(`due ${withLocal(event.dueAt, tz)}`);
+    bits.push(`due ${withLocal(event.dueAt, tz)}${event.state ? ` (now ${event.state})` : ""}`);
   }
   if (event.field) {
     bits.push(`field: ${event.field}`);

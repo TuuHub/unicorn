@@ -165,7 +165,7 @@ export const DOOR_CASES: DoorCase[] = [
     args: { cursor: "$cycle1Cursor" },
     expect: {
       // A new assessment says when it is due, and a staff notice what it says, not only its title.
-      text: [/Project 2 — COMP1511 — [^\n]*due 2026-03-27/, /says: Question 3 only needs the recurrence/],
+      text: [/Project 2 — COMP1511 — [^\n]*due 2026-03-27/, /says: Question 3 only needs the recurrence/, /standing rules[^]*COMP1511 weekly quizzes/],
       notText: [/says: Study group/],
     },
   },

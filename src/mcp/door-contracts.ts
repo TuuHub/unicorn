@@ -67,6 +67,7 @@ export interface ChangeEvent {
   before: JsonValue | null; // full values, never clipped
   after: JsonValue | null;
   dueAt?: string | null; // the item's current deadline, so a new assessment says when it is due
+  state?: string | null; // with dueAt: the item's current submission state, so a handed-in one does not read as due
   snippet?: string | null; // notice.posted only: the opening of what staff posted
   postedAt?: string | null; // posts and emails: when they were written, which `at` (when unicorn saw them) is not
 }

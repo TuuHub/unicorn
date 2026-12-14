@@ -590,6 +590,7 @@ interface ChangeRow {
   course: string | null;
   bucket: string | null;
   due_at?: string | null;
+  state?: string | null;
   snippet?: string | null;
   posted_at?: string | null;
 }
@@ -613,7 +614,7 @@ function parseChangeEvent(row: ChangeRow): ChangeEvent {
     field: row.field,
     before: row.before_json ? JSON.parse(row.before_json) : null,
     after: row.after_json ? JSON.parse(row.after_json) : null,
-    ...(row.due_at ? { dueAt: row.due_at } : {}),
+    ...(row.due_at ? { dueAt: row.due_at, ...(row.state ? { state: row.state } : {}) } : {}),
     ...(row.type === "notice.posted" && row.snippet ? { snippet: row.snippet } : {}),
     ...(row.posted_at && POSTED_KINDS.has(row.kind) && row.posted_at.slice(0, 10) !== row.created_at.slice(0, 10) ? { postedAt: row.posted_at } : {}),
   };
@@ -816,7 +817,7 @@ export class D1DoorRepository implements DoorRepository {
     const rows = await this.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.topic, c.created_at,
-           i.course, i.bucket, i.due_at, i.snippet, i.timestamp AS posted_at
+           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          ${where}
