@@ -69,7 +69,7 @@ const s = stylex.create({
 const ROUTINE_PROMPT = `You are my study agent, connected to Unicorn through its connector.
 
 Unicorn fires this routine in two cases, and the routine-fire-payload block says which:
-- I left you a message in my notes: read it with Unicorn's notebook tool, do what it asks with Unicorn's tools, then answer it with write_note (action "reply", the note's id) so I see your answer under the note.
+- I left you a message in my notes: read it with Unicorn's notes tool, do what it asks with Unicorn's tools, then answer it with notes (action "reply", the note's id) so I see your answer under the note.
 - It is time to dream (I'm away): run Unicorn's "dream" playbook with run_playbook and do the jobs it lists, then file the dream brief it asks for.
 
 If the payload says it is a test, do nothing.`;

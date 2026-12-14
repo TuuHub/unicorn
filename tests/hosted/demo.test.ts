@@ -433,7 +433,7 @@ describe("per-visitor demo mode", () => {
     // 4. Call tools/list and add a memory entry through OAuth access token
     const toolsRes = await h.app.fetch(mcpCall(tokens.access_token, "tools/list", {}));
     expect(toolsRes.status).toBe(200);
-    expect(await toolsRes.text()).toContain("get_memory");
+    expect(await toolsRes.text()).toContain("\"name\":\"memory\"");
 
     const addRes = await h.app.fetch(
       mcpCall(tokens.access_token, "tools/call", {

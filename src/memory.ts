@@ -202,7 +202,7 @@ export class MemoryCapExceededError extends Error {
 
 export class MemoryConflictError extends Error {
   constructor(readonly currentUpdatedAt: string) {
-    super(`Memory changed since it was read (now ${currentUpdatedAt}). Re-read with get_memory, merge, and retry.`);
+    super(`Memory changed since it was read (now ${currentUpdatedAt}). Re-read with memory({}), merge, and retry.`);
     this.name = "MemoryConflictError";
   }
 }

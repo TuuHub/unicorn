@@ -227,8 +227,8 @@ describe("memory v4: resolved PR #14 regression gates (all 13 fixed)", () => {
       const head = door.instructions.slice(0, 512);
       expect(head).toMatch(/^Today is \w{3} \d{4}-\d{2}-\d{2} \(/);
       expect(door.instructions.split("\n\n").at(-1)).toMatch(/^Session started \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
-      expect(head).toContain("get_memory({snapshot:true})");
-      const snapshot = await door.client.callTool({ name: "get_memory", arguments: { snapshot: true } });
+      expect(head).toContain("memory({snapshot:true})");
+      const snapshot = await door.client.callTool({ name: "memory", arguments: { snapshot: true } });
       const text = (snapshot.content as Array<{ text: string }>)[0]!.text;
       expect(text).toContain("# Memory snapshot");
       expect(text).toMatch(/^Now: \w{3} \d{4}-\d{2}-\d{2} \d{2}:\d{2} /);

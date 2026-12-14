@@ -4,7 +4,7 @@ description: Use when NOTES has grown past about 40 entries, when the user asks 
 ---
 Goal: leave memory smaller and truer than you found it, without losing anything the user would miss.
 
-Door tools required: `memory`, `memory_search`, `course`, `write_brief`.
+Door tools required: `memory`, `search`, `course`, `briefs({action:"write"})`.
 
 1. The prefetched data holds a `summary`, live `entries`, this term's units (`term`), entries whose
    evidence changed (`stale`), follow-ups past their date (`expired`), look-alike groups
@@ -24,6 +24,6 @@ Door tools required: `memory`, `memory_search`, `course`, `write_brief`.
    about the user (then move them to `user`). Never touch a pin: only the user pins and unpins.
 7. Make all edits for one store in one `memory` call (up to 100 operations) with `reason:
    "consolidate"`, so the user can undo the whole tidy-up in the panel at once.
-8. File a short brief: `write_brief({kind:"memory", subject:<today>, title:"Memory tidied",
+8. File a short brief: `briefs({action:"write", kind:"memory", subject:<today>, title:"Memory tidied",
    body:<counts: merged, updated, retired, confirmed; and any question for the user>,
    idempotencyKey:"consolidate-<today>"})`.

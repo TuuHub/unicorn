@@ -47,6 +47,21 @@ export const RESERVED_DOOR_TOOL_NAMES = new Set([
   "label_items",
   "status",
   "run_playbook",
+  // The ten listed tools (#64) and the older names they delegate to.
+  "search",
+  "memory",
+  "plan",
+  "briefs",
+  "notes",
+  "settings",
+  "get_memory",
+  "memory_search",
+  "memory_write",
+  "import_memory",
+  "notebook",
+  "write_note",
+  "get_settings",
+  "update_settings",
 ]);
 
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{2,39}$/;

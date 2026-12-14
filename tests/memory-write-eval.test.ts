@@ -104,8 +104,7 @@ describe("memory-write eval suite structure & conditions", () => {
       expect(shouldStripNudge("KW_NO_SOUL_MEM")).toBe(true);
 
       const tools = (await world.client.listTools()).tools;
-      expect(transformTools(tools, "C0").some((t) => t.name === "remember")).toBe(true);
-      expect(transformTools(tools, "KW_NO_TOOLS").some((t) => t.name === "remember")).toBe(false);
+      expect(transformTools(tools, "C0").some((t) => t.name === "memory")).toBe(true);
       expect(transformTools(tools, "KW_NO_TOOLS").some((t) => t.name === "memory")).toBe(false);
     } finally {
       await world.close();

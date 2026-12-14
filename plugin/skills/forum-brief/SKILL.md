@@ -4,20 +4,20 @@ description: Use when the user wants a summary of staff forum activity since the
 ---
 Goal: report what teaching staff posted, and what changed on forum threads, since the last forum brief.
 
-Door tools required: `get_briefs`, `changes_since`, `write_brief`, and `course` when a specific course is
+Door tools required: `briefs`, `changes_since`, `briefs({action:"write"})`, and `course` when a specific course is
 named. Source MCPs (Ed, canvas-mcp), if mounted, are optional enrichment for reading a thread in full —
 use them if available, but this procedure must complete on door tools alone.
 
 Finding the cursor and gathering changes:
 1. If `run_playbook` already provided prefetched `scope`, `cursor`, `events`, `nextCursor`, and `hasMore`,
-   use them directly instead of calling `get_briefs` or repeating the first `changes_since` call. Only page
+   use them directly instead of calling `briefs` or repeating the first `changes_since` call. Only page
    further with `changes_since({ cursor: nextCursor, limit: 200, types: ["notice.posted", "content.changed"] })`
    (plus `course: scope` when `scope !== "all"`) while `hasMore` is true, up to 4 more calls.
 2. When running standalone without prefetched data:
    - Normalize `scope` by uppercasing and removing spaces in a bare unit code (e.g. `"FIT2004"` for
      `"FIT 2004"`), while preserving any offering qualifier distinctly (e.g. `"FIT2004_S2_2026"` for
      `"FIT2004 S2 2026"`), or `"all"` when no course was given. Call
-     `get_briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })` to get the most
+     `briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })` to get the most
      recent brief for that scope (never an unfiltered slice across all scopes). Parse its trailing
      `cursor: <n>` line, or start from `"0"` if none exists.
    - Call `changes_since({ cursor, limit: 200, types: ["notice.posted", "content.changed"] })` (plus
@@ -42,7 +42,7 @@ Writing the brief:
    first.
 8. End the body with the machine line `cursor: <n>`, where `<n>` is the highest cursor value seen across
    steps 1-3 (or the starting cursor if nothing was seen).
-9. Call `write_brief({ kind: "forum-brief", subject: scope, title: "Forum brief — <scope, or "all courses"
+9. Call `briefs({action:"write", kind: "forum-brief", subject: scope, title: "Forum brief — <scope, or "all courses"
    when scope is "all">", body: "<the body from steps 6-8>", idempotencyKey: "<scope>:<the new cursor>" })`,
    always using the exact canonical `scope` (keeping offering qualifiers distinct, e.g. `"FIT2004"`,
    `"FIT2004_S2_2026"`, or `"all"`). The cursor inside the idempotency key means a retried call over the

@@ -1,11 +1,11 @@
 ---
 name: unicorn-triage
-description: Use when the user wants unlabelled course or life items sorted into buckets, or to run the unicorn triage routine. Labels items via the door's label_items tool without guessing at ambiguous ones.
+description: Use when the user wants unlabelled course or life items sorted into buckets, or to run the unicorn triage routine. Labels items via the door's course({labels}) tool without guessing at ambiguous ones.
 ---
 Goal: give every unlabelled item a bucket, and a topic when it is obvious, without ever guessing at a
 course.
 
-Door tools required: `life`, `course`, `label_items`, `write_brief`. Source MCPs, if mounted, are
+Door tools required: `life`, `course`, `course({labels})`, `briefs({action:"write"})`. Source MCPs, if mounted, are
 optional enrichment for reading a thread or email in full when the title alone does not say enough — use
 them if available, but this procedure must complete on door tools alone.
 
@@ -13,10 +13,10 @@ The five buckets, exactly these: `course/<CODE>/<assignment-slug>`, `course/<COD
 `life/events`, `life/admin`, `life/other`.
 
 1. If `run_playbook` already provided prefetched `items` (unlabelled candidates) and `courses`, use them
-   directly instead of re-calling `life()` or every `course({ code })`. Only call `course({ code })` if a
+   directly instead of re-calling `course({code:"life"})` or every `course({ code })`. Only call `course({ code })` if a
    candidate clearly belongs to an assignment and you need to confirm that course's existing assignment
    slug.
-2. When running standalone without prefetched data: call `life()` for non-course unlabelled candidates,
+2. When running standalone without prefetched data: call `course({code:"life"})` for non-course unlabelled candidates,
    and `course({ code })` for each known course to collect its `unlabeled` list.
 3. Never touch an item whose `labeledBy` is already `"client"` — that was a deliberate human or agent
    decision; leave it alone even if you would have chosen differently. Only items with `unlabeled: true`
@@ -37,7 +37,7 @@ The five buckets, exactly these: `course/<CODE>/<assignment-slug>`, `course/<COD
      honest "other".
    - Add a `topic` only when it is unambiguous from the title or snippet alone (for example "exam",
      "extension", "club", "career"). Leave it out rather than force one.
-5. Call `label_items({ items: [{ source, itemId, bucket, topic? }, ...] })` once, in a single batch, for
+5. Call `course({labels})({ items: [{ source, itemId, bucket, topic? }, ...] })` once, in a single batch, for
    everything you decided in step 4. Do not call it once per item.
 6. If a candidate remains genuinely ambiguous even after reading its snippet (and, if a source MCP is
    mounted, the full item there), leave it unlabelled rather than force a guess — omit it from step 5's
@@ -45,8 +45,8 @@ The five buckets, exactly these: `course/<CODE>/<assignment-slug>`, `course/<COD
 7. Write a brief only if something needs the user's attention: an unrecognised course code appeared
    repeatedly, or several items landed in `life/other` that look like they should belong to a course you
    know but you could not confirm which. If everything labelled cleanly with nothing left over, do not
-   call `write_brief` at all.
-8. When you do write one: `write_brief({ kind: "triage", subject: "<today's ISO date>", title: "Triage —
+   call `briefs({action:"write"})` at all.
+8. When you do write one: `briefs({action:"write", kind: "triage", subject: "<today's ISO date>", title: "Triage —
    items needing a look", body: "<what you were not sure about, and why>", idempotencyKey: "<today's ISO
    date>" })`.
 

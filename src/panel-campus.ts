@@ -1119,7 +1119,7 @@ export async function renderSearch(runtime: PanelRuntime, url: URL): Promise<str
     title: q ? `Unicorn — ${q}` : "Unicorn — search",
     active: "/panel/search",
     heading: "Search",
-    subtitle: "The same full-text index your agents query with search_items.",
+    subtitle: "The same full-text index your agents query with search.",
     body,
     wide: false,
     preloadEnabled: !runtime.hosted,
