@@ -65,13 +65,28 @@ To self-deploy, ask your coding agent (Claude Code, Codex, or anything with a te
 Read https://unicorn.tuuhub.com/docs/unicorn/agent-setup.md and set up unicorn for me.
 ```
 
-Or by hand:
+Or by hand, from a clone (`npm run setup`) or from npm with no clone:
 
 ```bash
-npm run setup
+npm install -g @tuuhub/unicorn
+unicorn setup
 ```
 
 Setup deploys the Worker to your Cloudflare account, then walks you through each source. Then [connect a client](https://unicorn.tuuhub.com/docs/unicorn/connect): add the Worker's `/mcp` address as a custom connector in Claude or ChatGPT, or as a remote MCP server in Claude Code.
+
+## The `unicorn` CLI
+
+The same npm package installs `unicorn`, one command for Moodle, Ed Discussion and OnTrack. It signs in on your machine and calls each site directly, and reuses what moodle-cli, edstem-cli and ontrack already saved.
+
+```bash
+unicorn auth moodle --url https://moodle.example.edu
+unicorn                    # your units and what is due in the next two weeks
+unicorn due --days 7
+unicorn FIT2004            # one unit across Moodle, Ed and OnTrack
+unicorn changes --since 2026-12-01   # from your Worker
+```
+
+Every Moodle, Ed and OnTrack action is also there under `unicorn moodle|ed|ontrack`. Anything that writes asks first and takes `--dry-run`. [CLI docs](https://unicorn.tuuhub.com/docs/unicorn/cli)
 
 ## Learn more
 

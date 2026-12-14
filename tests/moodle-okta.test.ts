@@ -74,6 +74,22 @@ describe("renewMoodleSession", () => {
     expect(signIn).toHaveBeenCalledOnce();
     expect(await oktaStatus({}, current())).toMatchObject({ state: "waiting", failures: 1 });
   });
+
+  it("treats a fetch network TypeError as transient, not a bad secret", async () => {
+    signIn.mockRejectedValue(new TypeError("fetch failed"));
+    const { credentials, current } = store({ ...LOGIN });
+
+    await expect(renewMoodleSession({ baseUrl: BASE, env: {}, credentials, now: () => 0 })).rejects.toMatchObject({ code: "okta_network" });
+    expect(await oktaStatus({}, current())).toMatchObject({ state: "waiting", failures: 1 });
+  });
+
+  it("blocks a TOTP secret that is not base32", async () => {
+    signIn.mockRejectedValue(new TypeError("TOTP secret is not valid base32"));
+    const { credentials, current } = store({ ...LOGIN });
+
+    await expect(renewMoodleSession({ baseUrl: BASE, env: {}, credentials })).rejects.toMatchObject({ code: "okta_invalid_secret" });
+    expect(await oktaStatus({}, current())).toMatchObject({ state: "blocked" });
+  });
 });
 
 describe("moodleUsesOkta", () => {
