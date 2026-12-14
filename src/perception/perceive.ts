@@ -29,11 +29,11 @@ export const DISAGREE_THRESHOLD = 0.9;
 const KIND_LIST = "'thread', 'announcement'";
 const CONCURRENCY = 4;
 
-/** No key means off, whatever the mode says; a key with no mode means shadow. */
+/** No key means off, whatever the mode says; a key with no mode means on. Shadow stores answers and files nothing. */
 export function perceptionMode(env: PerceptionEnv): PerceptionMode {
   if (!env.GEMINI_API_KEY) return "off";
   const mode = (env.PERCEPTION_MODE ?? "").trim().toLowerCase();
-  return mode === "off" || mode === "on" ? mode : "shadow";
+  return mode === "off" || mode === "shadow" ? mode : "on";
 }
 
 export function judgeFor(env: PerceptionEnv): Judge | null {
