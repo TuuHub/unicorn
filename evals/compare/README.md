@@ -28,6 +28,7 @@ cached in `judgments.json`, so building the fixtures needs no key.
 | D | unicorn with the same profile and correction B starts with |
 | E | D plus the three source servers (join family and OnTrack scenarios only) |
 | F | B plus a `changes` tool: raw snapshots of each source through its own core, daily at 09:00 and on every call, diffed by stable id and content hash, and a short skill text. No unicorn |
+| G | unicorn reduced to its senses (`now`, `changes`, `dossier`, `file`) on the same fixture databases as C, plus the client's own notes as in B and a short goal-oriented skill text |
 
 Same model, same client loop and the same base prompt in every arm. unicorn has no OnTrack
 plugin, so scenarios that need OnTrack are tagged and every family score is also given without them.
