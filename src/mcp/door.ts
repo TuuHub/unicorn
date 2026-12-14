@@ -144,9 +144,9 @@ function noteWritten(deps: DoorDeps, event: AgentNoteEvent): Promise<void> {
 //
 // Clients treat `instructions` as a hint and some cut it short (Claude Code keeps the first
 // 2,048 characters; OpenAI asks for the key points in the first 512). SOUL.md alone is longer
-// than that, so the two things an agent cannot work without come first, in a few hundred
-// characters: the user's local date, and how to get the memory snapshot if the rest of this text
-// never reached it. Everything that changes within a day (the minute, the unread brief count)
+// than that, so what an agent cannot work without comes first: the user's local date, how to
+// get the memory snapshot if the rest of this text never reached it, the cold-start rule, and
+// the playbooks with when to run each (a test keeps all four inside 2,048 characters). Everything that changes within a day (the minute, the unread brief count)
 // sits in the last line, so the prefix stays identical across a day's sessions for prompt caching.
 export function buildInstructions(
   views: MemoryView[],
@@ -186,8 +186,30 @@ export function sessionHeader(now: Date, timeZone: string, coldStart = false): s
     // session-start rule sits past that cut, and a rule phrased as "before anything that would
     // benefit" let every agent answer a plain question and skip onboarding (0 of 26 eval runs).
     ...(coldStart ? [COLD_START_LINE] : []),
+    // The playbooks too: SOUL.md's tool table and playbook list sit past the cut, and Haiku in
+    // Claude Code answered "plan my week" from upcoming() instead of weekly-plan in 8 of 10 runs.
+    PLAYBOOK_GUIDE,
   ].join("\n");
 }
+
+/**
+ * Every playbook with one clause on when to run it, short enough to fit in the header. The long
+ * "Use when" descriptions live in run_playbook's own listing; a test checks every playbook is here.
+ */
+export const PLAYBOOK_GUIDE = [
+  "Playbooks: when the user asks for one of these, call run_playbook({name}) first and follow the procedure it returns (it carries the data already fetched):",
+  "- weekly-plan: plan my week, what to do this week",
+  "- decompose-assignment: break an assignment into dated tasks",
+  "- exam-prep: prepare or revise for an exam in one unit",
+  "- catch-up: they were away and ask what they missed",
+  "- forum-brief: what staff posted on the forums since the last check",
+  "- zoom-out: the big picture of their term",
+  "- onboard: first session (empty profile), get to know me, new term",
+  "- consolidate: tidy memory, or NOTES past about 40 entries",
+  "- triage: sort unlabelled items into buckets",
+  "- learn-habits: learn from how they use the panel",
+  "- dream: a unicorn wake says it is time to dream",
+].join("\n");
 
 export const COLD_START_LINE =
   'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
