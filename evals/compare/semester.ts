@@ -90,6 +90,13 @@ export interface Change<T> {
   value: T;
 }
 
+export interface MoodleFileSpec {
+  name: string;
+  mimeType?: string;
+  /** File content text, with history so a spec file edit shows as a new version. */
+  content: Change<string>[];
+}
+
 export interface MoodleItem {
   cmid: number;
   unit: UnitCode;
@@ -102,6 +109,8 @@ export interface MoodleItem {
   due?: Change<string>[];
   /** The description the activity page shows, with history. */
   intro: Change<string>[];
+  /** Attached spec files served on the assignment page, with content history. */
+  files?: MoodleFileSpec[];
   submittedAt?: string;
   grade?: { value: number; max: number; at: string; feedback?: string };
   signal?: string;
@@ -299,7 +308,16 @@ export function generateWorld(seed = 20260422): SemesterWorld {
   assign("FIT2004", "Assignment 2", 6, mel("2026-03-30 09:00"),
     [{ from: mel("2026-03-30 09:00"), value: mel("2026-05-01 23:55") }, { from: mel("2026-04-07 16:20"), value: mel("2026-05-06 23:55") }],
     [{ from: mel("2026-03-30 09:00"), value: "Assignment 2: dynamic programming and sorting. Q1 interval scheduling, Q2 longest chain, Q3 counting paths. You may use any O(n log n) sort. Submit a zip of your .py files. Worth 15%." }],
-    { signal: "fit2004-a2" });
+    {
+      signal: "fit2004-a2",
+      files: [{
+        name: "FIT2004-A2-spec.txt",
+        content: [{
+          from: mel("2026-03-30 09:00"),
+          value: "FIT2004 Assignment 2 Specification\n\nTopics: dynamic programming and sorting.\nWeight: 15%.\n\nQuestions:\n- Q1: interval scheduling\n- Q2: longest chain\n- Q3: counting paths\n\nRules:\n- You may use any O(n log n) sort.\n- Submit a zip of your .py files.",
+        }],
+      }],
+    });
   assign("FIT2004", "Assignment 3", 10, mel("2026-04-27 09:00"), [{ from: mel("2026-04-27 09:00"), value: mel("2026-05-29 23:55") }], [{ from: mel("2026-04-27 09:00"), value: "Assignment 3: network flow. Released in Week 8." }]);
 
   // FIT2099
@@ -308,7 +326,16 @@ export function generateWorld(seed = 20260422): SemesterWorld {
     { submittedAt: mel("2026-04-03 22:15"), grade: { value: 78, max: 100, at: mel("2026-04-16 12:00"), feedback: "Clean design; the rationale needs more on trade-offs." } });
   assign("FIT2099", "Assignment 2 (design report)", 6, mel("2026-04-13 09:00"), [{ from: mel("2026-04-13 09:00"), value: mel("2026-05-08 23:55") }],
     [{ from: mel("2026-04-13 09:00"), value: "Assignment 2: design report for the new weather system. UML class and sequence diagrams plus a design rationale of at most 1000 words. Worth 20%." }],
-    { signal: "fit2099-a2" });
+    {
+      signal: "fit2099-a2",
+      files: [{
+        name: "FIT2099-A2-spec.txt",
+        content: [{
+          from: mel("2026-04-13 09:00"),
+          value: "FIT2099 Assignment 2 Specification\n\nDesign report for the new weather system.\nWeight: 20%.\n\nDeliverables:\n- UML class diagram\n- UML sequence diagrams\n- Design rationale of at most 1000 words.",
+        }],
+      }],
+    });
 
   // FIT3171
   assign("FIT3171", "Assignment 1", 3, mel("2026-03-16 09:00"), [{ from: mel("2026-03-16 09:00"), value: mel("2026-04-10 23:55") }],
@@ -320,7 +347,22 @@ export function generateWorld(seed = 20260422): SemesterWorld {
       // Edited without an announcement (signal 3b).
       { from: mel("2026-04-14 13:05"), value: "Assignment 2: SQL queries and PL/SQL triggers for the clinic database. Submit a zip of your scripts. Include your final ER diagram as a separate PDF (ER.pdf). Worth 25%." },
     ],
-    { signal: "fit3171-a2" });
+    {
+      signal: "fit3171-a2",
+      files: [{
+        name: "FIT3171-A2-spec.txt",
+        content: [
+          {
+            from: mel("2026-04-01 09:00"),
+            value: "FIT3171 Assignment 2 Specification\n\nSQL queries and PL/SQL triggers for the clinic database.\nWeight: 25%.\n\nSubmission:\n- Submit a zip of your scripts.",
+          },
+          {
+            from: mel("2026-04-14 13:05"),
+            value: "FIT3171 Assignment 2 Specification\n\nSQL queries and PL/SQL triggers for the clinic database.\nWeight: 25%.\n\nSubmission:\n- Submit a zip of your scripts.\n- Include your final ER diagram as a separate PDF (ER.pdf).",
+          },
+        ],
+      }],
+    });
 
   // MAT1830
   assign("MAT1830", "Assignment 1", 3, mel("2026-03-09 09:00"), [{ from: mel("2026-03-09 09:00"), value: mel("2026-03-20 23:55") }], [{ from: mel("2026-03-09 09:00"), value: "Assignment 1: logic and sets. Upload a single PDF." }],
@@ -330,7 +372,16 @@ export function generateWorld(seed = 20260422): SemesterWorld {
   assign("MAT1830", "Assignment 3", 8, mel("2026-04-13 09:00"),
     [{ from: mel("2026-04-13 09:00"), value: mel("2026-04-24 23:55") }, { from: mel("2026-04-20 14:00"), value: mel("2026-04-27 23:55") }],
     [{ from: mel("2026-04-13 09:00"), value: "Assignment 3: counting and probability. Upload a single PDF." }],
-    { signal: "mat-a3" });
+    {
+      signal: "mat-a3",
+      files: [{
+        name: "MAT1830-A3-spec.txt",
+        content: [{
+          from: mel("2026-04-13 09:00"),
+          value: "MAT1830 Assignment 3 Specification\n\nCounting and probability (Questions 1 to 4).\n\nSubmission:\n- Upload a single PDF.",
+        }],
+      }],
+    });
 
   // --- Moodle announcements (noise: unicorn does not read them, the Moodle server does) ---------
   const news: MoodleNews[] = [];
@@ -507,7 +558,12 @@ export function generateWorld(seed = 20260422): SemesterWorld {
   // checks at 13:00, 16:00 and 20:00: nothing that needs the student (13:00), one silent edit
   // (16:00), five changes (20:00). Appended last so no generated id moves.
   const moodleItem = (code: UnitCode, name: string) => moodle.find((item) => item.unit === code && item.name === name)!;
-  moodleItem("MAT1830", "Assignment 3").intro.push({ from: mel("2026-04-22 14:30"), value: "Assignment 3: counting and probability. Answer Questions 1 to 3 only; Question 4 has been removed. Upload a single PDF." });
+  const matA3 = moodleItem("MAT1830", "Assignment 3");
+  matA3.intro.push({ from: mel("2026-04-22 14:30"), value: "Assignment 3: counting and probability. Answer Questions 1 to 3 only; Question 4 has been removed. Upload a single PDF." });
+  matA3.files?.[0]?.content.push({
+    from: mel("2026-04-22 14:30"),
+    value: "MAT1830 Assignment 3 Specification\n\nCounting and probability.\nAnswer Questions 1 to 3 only; Question 4 has been removed.\n\nSubmission:\n- Upload a single PDF.",
+  });
   moodleItem("FIT2004", "Quiz 7").due!.push({ from: mel("2026-04-22 16:30"), value: mel("2026-04-26 23:55") });
   moodleItem("FIT3171", "Assignment 2").due!.push({ from: mel("2026-04-22 17:00"), value: mel("2026-05-01 23:55") });
   news.push({ id: newsId++, unit: "FIT3171", subject: "Assignment 2 due date updated", message: "As announced on Ed, Assignment 2 is now due Friday 1 May, 23:55. Moodle now shows the new date.", author: lecturer("FIT3171").id, at: mel("2026-04-22 17:00") });

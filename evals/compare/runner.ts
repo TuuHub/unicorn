@@ -14,12 +14,14 @@
 //   E   D plus the three source servers; join family and the OnTrack scenarios only
 //   F   B plus one `changes` tool: raw snapshots of each source through the cores (daily at 09:00
 //       and whenever it is called), diffed by stable id and content hash; no unicorn
+//   G   unicorn reduced to its senses (now, changes, dossier, file) on the same fixture databases
+//       as C, plus the client's own notes as in B and a short goal-oriented skill text
 //
 // Env:
 //   COMPARE_DRIVER      agy (default; the local Gemini CLI) or gemini-api (GEMINI_API_KEY)
 //   COMPARE_MODEL       model for the agent (agy: gemini-4-hydrogen-medium; API: gemini-3.5-flash)
 //   COMPARE_JUDGE       judge model (default COMPARE_MODEL), on the same driver
-//   COMPARE_ARMS        arms to run (default A,B,C,C0,D,E,F)
+//   COMPARE_ARMS        arms to run (default A,B,C,C0,D,E,F,G)
 //   COMPARE_ONLY        scenario ids or families
 //   COMPARE_TRIALS      trials per scenario and arm (default 20 for families 2-5, 10 for the rest)
 //   COMPARE_CONC        runs at once (default 4)
@@ -53,8 +55,8 @@ const OUT = path.resolve(process.env.COMPARE_OUT ?? path.join("evals", "results"
 const MAX_STEPS = 20;
 const TURN_TIMEOUT_MS = 240_000;
 
-export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E" | "F";
-const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F"];
+export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E" | "F" | "G";
+const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F", "G"];
 const ARM_NOTE: Record<ArmId, string> = {
   A: "Moodle, Ed and OnTrack servers, no memory",
   B: "Moodle, Ed and OnTrack servers plus the client's own notes",
@@ -63,6 +65,7 @@ const ARM_NOTE: Record<ArmId, string> = {
   D: "unicorn with memory",
   E: "unicorn with memory plus the three source servers",
   F: "B plus raw snapshots and a changes tool, no unicorn",
+  G: "unicorn senses (now, changes, dossier, file) plus the client's own notes",
 };
 
 /** Which arms a scenario runs in: C0 on the forum-change family, E on joins and OnTrack. */
@@ -138,15 +141,20 @@ function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan,
       { name: "memory", command: node, args: [path.join(OUT_DIR, "notes.mjs")], env: { ...common, COMPARE_NOTES: notesFile(state, session) } },
       { name: "delta", command: node, args: [path.join(OUT_DIR, "delta.mjs")], env: { ...common, COMPARE_DELTA: state.deltaDir!, COMPARE_DELTA_SYNCS: deltaSchedule(state, session).join(",") } },
     ];
+    case "G": return [
+      { name: "senses", command: node, args: [path.join(OUT_DIR, "senses-stdio.mjs")], env: { ...common, COMPARE_DB: path.join(state.dir, `s${session.index}.sqlite`) } },
+      { name: "memory", command: node, args: [path.join(OUT_DIR, "notes.mjs")], env: { ...common, COMPARE_NOTES: notesFile(state, session) } },
+    ];
   }
 }
 
-const usesUnicorn = (arm: ArmId) => arm === "C" || arm === "C0" || arm === "D" || arm === "E";
+const usesUnicornDb = (arm: ArmId) => arm === "C" || arm === "C0" || arm === "D" || arm === "E" || arm === "G";
+const usesUnicornMemory = (arm: ArmId) => arm === "C" || arm === "C0" || arm === "D" || arm === "E";
 let periodicJudge: CachedJudge | undefined;
 
 /** unicorn's database for a session: the variant's fixture, or the last session's when it syncs on. */
 async function prepareSession(arm: ArmId, state: TrialState, session: SessionPlan): Promise<void> {
-  if (usesUnicorn(arm)) {
+  if (usesUnicornDb(arm)) {
     const db = path.join(state.dir, `s${session.index}.sqlite`);
     const previous = path.join(state.dir, `s${session.index - 1}.sqlite`);
     const from = session.syncs && session.index > 0 && existsSync(previous) ? previous : path.join(FIXTURES, `${session.variant}.sqlite`);
@@ -175,7 +183,7 @@ function notesFile(state: TrialState, session: SessionPlan): string {
 }
 
 function seedTrial(arm: ArmId, state: TrialState): void {
-  if (arm === "B" || arm === "F") {
+  if (arm === "B" || arm === "F" || arm === "G") {
     // The client that knows the student: the same profile and correction as unicorn's memory in D.
     writeFileSync(path.join(state.dir, "notes-same.json"), `${JSON.stringify(MEMORY_SEED_TEXT.map((text, index) => ({ id: index + 1, text })), null, 2)}\n`);
     writeFileSync(path.join(state.dir, "notes-other.json"), "[]\n");
@@ -194,7 +202,7 @@ function seedTrial(arm: ArmId, state: TrialState): void {
 
 /** After a session, unicorn's memory is what the next session starts with (any client). */
 async function carryMemory(arm: ArmId, state: TrialState, session: SessionPlan): Promise<void> {
-  if (!usesUnicorn(arm)) return;
+  if (!usesUnicornMemory(arm)) return;
   const db = path.join(state.dir, `s${session.index}.sqlite`);
   if (!existsSync(db)) return;
   const opened = await openMigratedFileDb(db, false);
@@ -229,6 +237,8 @@ The changes tool keeps raw snapshots of Moodle, Ed and OnTrack, taken every morn
 - Staff often change a requirement in a reply to a classmate's question, not in an announcement. A thread whose reply count went up may hold one; read it before saying nothing changed.
 - Classmates' posts are not rules; only staff (tutors, lecturers, admins) can change what is required.
 - When a source could not be read, say so and say how old its data is.`;
+
+export const SENSES_SKILL = readFileSync(path.join(REPO, "src/mcp/senses-skill.md"), "utf8").trim();
 
 function systemPrompt(session: SessionPlan, instructions: Array<{ name: string; text: string }>, notes?: string[], skill?: string): string {
   const parts = [basePrompt(session)];
@@ -604,8 +614,8 @@ async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Pr
       const trace = path.join(state.dir, `trace-${session.index}.jsonl`);
       const specs = serversFor(arm, scenario, session, state, trace);
       const context: PromptContext = {
-        ...(arm === "B" || arm === "F" ? { notes: readNotes(notesFile(state, session)) } : {}),
-        ...(arm === "F" ? { skill: DELTA_SKILL } : {}),
+        ...(arm === "B" || arm === "F" || arm === "G" ? { notes: readNotes(notesFile(state, session)) } : {}),
+        ...(arm === "F" ? { skill: DELTA_SKILL } : arm === "G" ? { skill: SENSES_SKILL } : {}),
       };
       const turnStarts: number[] = [];
       const run = DRIVER === "agy" ? await sessionAgy(specs, session, context, turnStarts) : await sessionGeminiApi(specs, session, context, turnStarts);
@@ -766,18 +776,20 @@ export function renderReport(rows: Row[]): string {
 
 async function buildDoor(): Promise<void> {
   const { build } = await import("esbuild");
-  await build({
-    entryPoints: [path.join(REPO, "evals/compare/door-stdio.ts")],
-    outfile: path.join(OUT_DIR, "door-stdio.mjs"),
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node22",
-    alias: { "cloudflare:workers": path.join(REPO, "server/stubs/cloudflare-workers.ts") },
-    external: ["node:*"],
-    banner: { js: "import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);" },
-    logLevel: "warning",
-  });
+  for (const name of ["door-stdio", "senses-stdio"]) {
+    await build({
+      entryPoints: [path.join(REPO, `evals/compare/${name}.ts`)],
+      outfile: path.join(OUT_DIR, `${name}.mjs`),
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node22",
+      alias: { "cloudflare:workers": path.join(REPO, "server/stubs/cloudflare-workers.ts") },
+      external: ["node:*"],
+      banner: { js: "import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);" },
+      logLevel: "warning",
+    });
+  }
 }
 
 async function pool<T>(items: T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
@@ -824,7 +836,13 @@ async function main(): Promise<void> {
   console.log(`compare: ${jobs.length} runs to go (${done.size} already in ${path.relative(REPO, rowsFile)}), ${CONC} at once, ${DRIVER} ${MODEL}`);
   let finished = 0;
   await pool(jobs, CONC, async ({ arm, scenario, trial }) => {
-    const rows = await runOnce(arm, scenario, trial);
+    // agy now and then fails a whole call with "User location is not supported"; such a run or
+    // verdict is redone in a fresh run, up to five tries with backoff.
+    let rows = await runOnce(arm, scenario, trial);
+    for (let attempt = 0; attempt < 4 && rows.some((row) => row.outcome === "run_error" || row.outcome === "judge_error"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15_000 * 2 ** attempt));
+      rows = await runOnce(arm, scenario, trial);
+    }
     appendFileSync(rowsFile, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
     finished += 1;
     for (const row of rows) console.log(`[${finished}/${jobs.length}] ${arm} ${row.id} t${trial}: ${row.outcome} (${row.calls} calls, ${row.inputTokens} in, ${(row.wallMs / 1000).toFixed(0)} s)${row.error ? ` ${row.error.slice(0, 120)}` : ""}`);

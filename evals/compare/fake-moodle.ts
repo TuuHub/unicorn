@@ -31,6 +31,54 @@ const seconds = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
 const shortname = (unit: Unit) => `${unit.code}_S1_2026`;
 const fullname = (unit: Unit) => `${unit.code} ${unit.name} - S1 2026`;
 const url = (item: MoodleItem) => `${MOODLE_BASE}/mod/${item.modname}/view.php?id=${item.cmid}`;
+const attachmentUrl = (cmid: number, name: string) => `${MOODLE_BASE}/pluginfile.php/${cmid}/mod_assign/introattachment/0/${encodeURIComponent(name)}`;
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function assignmentFilesAt(item: MoodleItem, at: string): Array<{ name: string; mimeType: string; url: string; content: string }> {
+  if (!item.files?.length) return [];
+  const out: Array<{ name: string; mimeType: string; url: string; content: string }> = [];
+  for (const file of item.files) {
+    const content = valueAt(file.content, at);
+    if (content === undefined) continue;
+    out.push({
+      name: file.name,
+      mimeType: file.mimeType ?? "text/plain",
+      url: attachmentUrl(item.cmid, file.name),
+      content,
+    });
+  }
+  return out;
+}
+
+function findAttachment(world: SemesterWorld, pathname: string, at: string): { name: string; mimeType: string; content: string } | null {
+  const match = /^\/pluginfile\.php\/(\d+)\/mod_assign\/introattachment\/0\/(.+)$/.exec(pathname);
+  if (!match) return null;
+  const cmid = Number(match[1]);
+  let filename: string;
+  try {
+    filename = decodeURIComponent(match[2]!);
+  } catch {
+    filename = match[2]!;
+  }
+  const item = world.moodle.find((entry) => entry.cmid === cmid && entry.modname === "assign" && entry.visibleFrom <= at);
+  if (!item) return null;
+  const found = assignmentFilesAt(item, at).find((file) => file.name === filename);
+  return found ? { name: found.name, mimeType: found.mimeType, content: found.content } : null;
+}
+
+function attachmentResponse(file: { name: string; mimeType: string; content: string }): Response {
+  const safeName = file.name.replace(/["\\\r\n]/g, "_");
+  return new Response(file.content, {
+    status: 200,
+    headers: {
+      "content-type": `${file.mimeType}; charset=utf-8`,
+      "content-disposition": `attachment; filename="${safeName}"`,
+    },
+  });
+}
 
 export function pretty(iso: string): string {
   return new Intl.DateTimeFormat("en-AU", { timeZone: ZONE, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
@@ -231,7 +279,7 @@ export function fakeMoodlePort(world: SemesterWorld, options: FakeMoodleOptions,
           graded_by: graded ? world.units.find((entry) => entry.code === item.unit)!.staff[1]?.name ?? "" : "",
           feedback_comments: graded?.feedback ?? "",
           criteria: [],
-          file_entries: [],
+          file_entries: assignmentFilesAt(item, at).map((file) => ({ name: file.name, url: file.url, requires_authentication: true })),
         };
       }
       if (item.modname === "quiz") {
@@ -323,8 +371,15 @@ export function fakeMoodlePort(world: SemesterWorld, options: FakeMoodleOptions,
       const { query, ...rest } = input;
       return deps.searchForumContent(port, query, { ...rest, baseUrl: MOODLE_BASE });
     },
-    async requestAbsolute(): Promise<Response> {
+    async requestAbsolute(rawUrl: string): Promise<Response> {
       check();
+      try {
+        const target = new URL(rawUrl);
+        const file = findAttachment(world, target.pathname, options.at());
+        if (file) return attachmentResponse(file);
+      } catch {
+        // Invalid URL falls through to 404.
+      }
       return new Response("", { status: 404 });
     },
   };
@@ -360,6 +415,27 @@ export function fakeMoodleFetch(world: SemesterWorld, options: FakeMoodleOptions
       });
       return new Response(JSON.stringify(answers), { status: 200, headers: { "content-type": "application/json" } });
     }
+    if (target.pathname === "/mod/assign/view.php") {
+      const at = options.at();
+      const cmid = Number(target.searchParams.get("id"));
+      const item = world.moodle.find((entry) => entry.cmid === cmid && entry.modname === "assign" && entry.visibleFrom <= at);
+      if (!item) return new Response("", { status: 404 });
+      const intro = valueAt(item.intro, at) ?? "";
+      const files = assignmentFilesAt(item, at);
+      const links = files
+        .map((file) => `<div><a href="${escapeHtml(file.url)}">${escapeHtml(file.name)}</a></div>`)
+        .join("");
+      const html = [
+        "<html><body><div role=\"main\">",
+        `<h1>${escapeHtml(item.name)}</h1>`,
+        `<div id="intro"><div class="no-overflow"><p>${escapeHtml(intro)}</p></div></div>`,
+        files.length ? `<div class="fileuploadattachments">${links}</div>` : "",
+        "</div></body></html>",
+      ].join("");
+      return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    const attachment = findAttachment(world, target.pathname, options.at());
+    if (attachment) return attachmentResponse(attachment);
     return new Response("", { status: 404 });
   };
 }

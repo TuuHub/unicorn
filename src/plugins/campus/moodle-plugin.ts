@@ -1,5 +1,6 @@
 import { createMoodleClientCore, hasGrade, type CourseGrades, type GradeItem } from "moodle-cli/core";
 import { normalizeCourseCode, parseTerm, termOrder } from "../../kernel/courses";
+import type { PulledFile } from "../../kernel/item-files";
 import type { Facet, ItemInput } from "../../kernel/types";
 import { parseSesskey } from "../../moodle-probe";
 import { HttpStatusError } from "../http-error";
@@ -19,6 +20,8 @@ const TIMELINE_METHOD = "core_calendar_get_action_events_by_timesort";
 const ASSESSMENT_MODULES = new Set(["assign", "choice", "lesson", "quiz", "workshop"]);
 const REQUEST_TIMEOUT_MS = 30_000;
 const GRADEBOOK_CONCURRENCY = 2;
+const ASSIGNMENT_CONCURRENCY = 4;
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 
 // Overdue work Moodle still lists as needing action stays in view for this long.
 const OVERDUE_WINDOW_DAYS = 28;
@@ -47,6 +50,7 @@ export class MoodlePlugin implements Plugin {
   private cookieName: string;
   private readonly renew: MoodlePluginOptions["renew"];
   private completeKinds: string[] = [];
+  private pulledFiles: PulledFile[] = [];
   private readonly fetcher: typeof fetch;
   private readonly now: () => Date;
   private readonly readGrades: ReadGrades;
@@ -71,8 +75,14 @@ export class MoodlePlugin implements Plugin {
     return this.completeKinds;
   }
 
+  /** Assignment spec files read during the last pull, for content-hash versioning. */
+  files(): PulledFile[] {
+    return this.pulledFiles;
+  }
+
   async pull(): Promise<ItemInput[]> {
     this.completeKinds = [];
+    this.pulledFiles = [];
     let dashboard = await this.dashboard();
     // A 3xx is Moodle sending a signed-out visitor to its login page.
     if (dashboard.status >= 300 && dashboard.status < 400 && this.renew) {
@@ -146,10 +156,11 @@ export class MoodlePlugin implements Plugin {
     // Moodle drops an event from the timeline once it needs no action (handed in, closed).
     // A full page may have cut some off, so only a short one says the rest are done.
     this.completeKinds = [...(events.length < TIMELINE_LIMIT ? ["course", "assessment"] : ["course"]), ...(grades ? ["grade"] : [])];
-    const assessments = events
-      .map(asRecord)
-      .filter(isAssessmentEvent)
-      .map((event) => this.mapAssessment(event, marks))
+    const assessmentEvents = events.map(asRecord).filter(isAssessmentEvent);
+    const assignmentDetails = await this.readAssignmentDetails(assessmentEvents, headers);
+    this.pulledFiles = assignmentDetails.files;
+    const assessments = assessmentEvents
+      .map((event) => this.mapAssessment(event, marks, assignmentDetails.descriptions.get(asNumber(event.id))))
       .filter((item): item is ItemInput => item !== null);
     const starts = new Map(courseRecords.map((course) => [asNumber(course.id), asNumber(course.startdate)]));
     const gradeItems = (grades ?? []).flatMap((report) => {
@@ -245,7 +256,82 @@ export class MoodlePlugin implements Plugin {
     };
   }
 
-  private mapAssessment(event: Record<string, unknown>, marks: Map<number, GradeItem>): ItemInput | null {
+  // Reads each active assignment page for its description (#intro) and attached spec files.
+  // Best-effort: a missing page or attachment never fails the pull.
+  private async readAssignmentDetails(
+    events: Record<string, unknown>[],
+    headers: Record<string, string>,
+  ): Promise<{ descriptions: Map<number, string>; files: PulledFile[] }> {
+    const descriptions = new Map<number, string>();
+    const files: PulledFile[] = [];
+    const targets: Array<{ eventId: number; cmid: number }> = [];
+    for (const event of events) {
+      const eventId = asNumber(event.id);
+      const due = asNumber(event.timesort) || asNumber(event.timestart);
+      if (eventId <= 0 || due <= 0 || asString(event.modulename) !== "assign") continue;
+      const cmid = moduleId(asString(event.url));
+      if (cmid) targets.push({ eventId, cmid });
+    }
+    if (targets.length === 0) return { descriptions, files };
+
+    const baseOrigin = new URL(this.baseUrl).origin;
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(ASSIGNMENT_CONCURRENCY, targets.length) }, async () => {
+        while (next < targets.length) {
+          const { eventId, cmid } = targets[next++]!;
+          try {
+            const pageUrl = `${this.baseUrl}/mod/assign/view.php?id=${cmid}`;
+            const response = await this.fetcher(pageUrl, {
+              headers,
+              redirect: "manual",
+              signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            });
+            if (!response || !response.ok) continue;
+            const html = await response.text();
+            if (looksLikeLoginHtml(html)) continue;
+            const intro = extractIntroText(html);
+            if (intro) descriptions.set(eventId, intro);
+
+            const links = extractIntroAttachmentLinks(html, this.baseUrl, baseOrigin);
+            for (const link of links) {
+              try {
+                const fileRes = await this.fetcher(link.url, {
+                  headers,
+                  redirect: "manual",
+                  signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                });
+                if (!fileRes || !fileRes.ok) continue;
+                const mimeType = (fileRes.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()) || "application/octet-stream";
+                const disposition = fileRes.headers.get("content-disposition") ?? "";
+                if (mimeType.includes("text/html") && !/\battachment\b/i.test(disposition)) continue;
+                const bytes = new Uint8Array(await fileRes.arrayBuffer());
+                if (bytes.byteLength > MAX_ATTACHMENT_BYTES) continue;
+                const contentText = isTextAttachment(mimeType, link.name) ? new TextDecoder("utf-8").decode(bytes) : null;
+                files.push({
+                  fileId: `moodle-file:${cmid}/${link.name}`,
+                  source: this.id,
+                  itemId: `assessment:${eventId}`,
+                  name: link.name,
+                  url: link.url,
+                  mimeType,
+                  contentText,
+                  bytes,
+                });
+              } catch {
+                // Skip one unreadable attachment; the rest of the assignment still syncs.
+              }
+            }
+          } catch {
+            // Skip one unreadable assignment page; the timeline event still syncs.
+          }
+        }
+      }),
+    );
+    return { descriptions, files };
+  }
+
+  private mapAssessment(event: Record<string, unknown>, marks: Map<number, GradeItem>, description?: string): ItemInput | null {
     const id = asNumber(event.id);
     const due = asNumber(event.timesort) || asNumber(event.timestart);
     if (id <= 0 || due <= 0) {
@@ -292,6 +378,7 @@ export class MoodlePlugin implements Plugin {
       title: asString(event.name) || asString(event.activityname) || `Moodle event ${id}`,
       timestamp: dueAt,
       ...(asString(event.url) ? { url: asString(event.url) } : {}),
+      ...(description ? { body: description } : {}),
       raw: toJson(event),
       facets,
     };
@@ -361,4 +448,103 @@ function firstNumber(...values: unknown[]): number | null {
     }
   }
   return null;
+}
+
+const TEXT_EXTENSIONS = /\.(?:txt|md|markdown|csv|tsv|json|xml|html|htm|sql|py|java|js|ts|c|cc|cpp|h|hpp|sh|yaml|yml|toml|ini|tex|r)$/i;
+
+function isTextAttachment(mimeType: string, filename: string): boolean {
+  if (mimeType.startsWith("text/")) return true;
+  if (mimeType === "application/json" || mimeType === "application/xml" || mimeType === "application/javascript") return true;
+  return TEXT_EXTENSIONS.test(filename);
+}
+
+function looksLikeLoginHtml(html: string): boolean {
+  return /<form\b[^>]*action=["'][^"']*\/login\//i.test(html);
+}
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (match, entity: string) => {
+    const lower = entity.toLowerCase();
+    if (lower === "amp") return "&";
+    if (lower === "lt") return "<";
+    if (lower === "gt") return ">";
+    if (lower === "quot") return '"';
+    if (lower === "apos") return "'";
+    if (lower === "nbsp") return " ";
+    if (lower.startsWith("#x")) return String.fromCodePoint(Number.parseInt(lower.slice(2), 16));
+    if (lower.startsWith("#")) return String.fromCodePoint(Number.parseInt(lower.slice(1), 10));
+    return match;
+  });
+}
+
+function htmlToPlainText(html: string): string {
+  const withBreaks = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, "");
+  return decodeHtmlEntities(withBreaks)
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter((line, index, lines) => line.length > 0 || (index > 0 && lines[index - 1]!.length > 0))
+    .join("\n")
+    .trim();
+}
+
+/** Extracts plain text from `<div id="intro">...</div>`, handling nested divs. */
+export function extractIntroText(html: string): string {
+  const startMatch = /<div\b[^>]*\bid=["']intro["'][^>]*>/i.exec(html);
+  if (!startMatch) return "";
+  const contentStart = startMatch.index + startMatch[0].length;
+  const tagPattern = /<\/?div\b[^>]*>/gi;
+  tagPattern.lastIndex = contentStart;
+  let depth = 1;
+  let contentEnd = html.length;
+  for (let match = tagPattern.exec(html); match; match = tagPattern.exec(html)) {
+    if (match[0].startsWith("</")) {
+      depth -= 1;
+      if (depth === 0) {
+        contentEnd = match.index;
+        break;
+      }
+    } else if (!match[0].endsWith("/>")) {
+      depth += 1;
+    }
+  }
+  return htmlToPlainText(html.slice(contentStart, contentEnd));
+}
+
+/** Extracts unique same-origin Moodle assignment intro attachment links from assignment HTML. */
+export function extractIntroAttachmentLinks(
+  html: string,
+  baseUrl: string,
+  baseOrigin: string = new URL(baseUrl).origin,
+): Array<{ name: string; url: string }> {
+  const out: Array<{ name: string; url: string }> = [];
+  const seen = new Set<string>();
+  const linkPattern = /<a\b[^>]*href=["']([^"']*\/mod_assign\/introattachment\/[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (let match = linkPattern.exec(html); match; match = linkPattern.exec(html)) {
+    const rawHref = decodeHtmlEntities(match[1]!.trim());
+    let resolved: URL;
+    try {
+      resolved = new URL(rawHref, baseUrl);
+    } catch {
+      continue;
+    }
+    if (resolved.origin !== baseOrigin) continue;
+    const url = resolved.toString();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const label = htmlToPlainText(match[2]!).replace(/\s+/g, " ").trim();
+    let urlName = "";
+    try {
+      urlName = decodeURIComponent(resolved.pathname.split("/").at(-1) ?? "");
+    } catch {
+      urlName = resolved.pathname.split("/").at(-1) ?? "";
+    }
+    const name = label || urlName || "attachment";
+    out.push({ name, url });
+  }
+  return out;
 }
