@@ -42,7 +42,11 @@ An arm is a client and a model, written `<client>:<model>`. The clients are not 
 | --- | --- |
 | `claude-code` | Claude Code headless (`claude -p`) with the door over MCP stdio. Claude Code keeps the first 2,048 characters of the door's instructions, as a real Claude Code user gets. |
 | `claude-full` | The same, with the door's whole instructions (SOUL.md and the memory snapshot) also in the system prompt, as a client that reads them all gets. |
+| `claude-deferred` | `claude-code` with Claude Code's ToolSearch on, as every real session has it. Claude Code 2.1.346 then defers every MCP tool, whatever the count, so the model starts with only ToolSearch and must look unicorn's tools up by name. `claude-code` turns ToolSearch off, so its agent sees all 22 tools from the start, which no real user gets. |
+| `claude-crowded` | `claude-deferred` plus the Moodle, Ed and OnTrack servers a student's client also holds (`agent/crowded-stub.mjs`): their real tool lists, 46 tools, from `agent/crowded-servers.json`. Every call to them answers with that server's signed-out error, so the data is only in unicorn; the report counts the runs that strayed to them, and the judge is told those servers are signed out. |
 | `gemini` | A plain tool loop on the Gemini API over the same door, with the whole instructions as the system instruction. The non-Claude control. |
+
+The `hard` category (`EVAL_ONLY=hard`) holds questions that need more than one result or a step of reasoning over them: two units at once, two sources about one item, a count or an average, a follow-up that depends on the first answer.
 
 `haiku`, `sonnet` and `opus` stand for the current Claude models. `claude -p` runs on the local Claude sign-in, so no API key is needed; the Gemini arm needs `GEMINI_API_KEY`.
 

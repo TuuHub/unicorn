@@ -17,6 +17,8 @@ export interface Row {
   judgeReason: string | null;
   tools: string[];
   toolErrors: number;
+  /** ToolSearch calls (deferred and crowded arms only). */
+  toolSearches?: number;
   cost: number;
   judgeCost: number;
   durationMs: number;
@@ -45,6 +47,9 @@ export interface ArmSummary {
   agentPerRound: number;
   judgePerRound: number;
   meanCalls: number;
+  /** Runs that called another server's tool ("<server>:<tool>"), crowded arms only. */
+  strayRuns: number;
+  meanToolSearches: number;
   harnessErrors: number;
 }
 
@@ -117,6 +122,8 @@ export function summarise(rows: Row[], arms: string[], scenarios: string[]): Sum
       agentPerRound: trials > 0 ? agentCost / trials : 0,
       judgePerRound: trials > 0 ? judgeCost / trials : 0,
       meanCalls: mine.length ? mine.reduce((sum, row) => sum + row.tools.length, 0) / mine.length : 0,
+      strayRuns: mine.filter((row) => row.tools.some((tool) => /^(moodle|edstem|ontrack):/.test(tool))).length,
+      meanToolSearches: mine.length ? mine.reduce((sum, row) => sum + (row.toolSearches ?? 0), 0) / mine.length : 0,
       harnessErrors: mine.filter((row) => row.error).length,
     };
   });
@@ -156,10 +163,10 @@ export function renderStatsReport(
         ]
       : []),
     "",
-    "| Arm | Score | Runs | Calls/run | Cost per round (agent + judge) | Harness errors |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Arm | Score | Runs | Calls/run | ToolSearch/run | Runs that strayed | Cost per round (agent + judge) | Harness errors |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ...summary.arms.map((arm) =>
-      `| ${arm.arm} | ${pct(arm.score)} ± ${Math.round(arm.margin * 100)} | ${arm.runs} | ${arm.meanCalls.toFixed(1)} | $${arm.costPerRound.toFixed(2)} ($${arm.agentPerRound.toFixed(2)} + $${arm.judgePerRound.toFixed(2)}) | ${arm.harnessErrors} |`,
+      `| ${arm.arm} | ${pct(arm.score)} ± ${Math.round(arm.margin * 100)} | ${arm.runs} | ${arm.meanCalls.toFixed(1)} | ${arm.meanToolSearches.toFixed(1)} | ${arm.strayRuns} | $${arm.costPerRound.toFixed(2)} ($${arm.agentPerRound.toFixed(2)} + $${arm.judgePerRound.toFixed(2)}) | ${arm.harnessErrors} |`,
     ),
   ];
   if (summary.deltas.length) {
