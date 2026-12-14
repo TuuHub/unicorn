@@ -16,12 +16,13 @@ import { D1BriefStore } from "../../src/briefs";
 import { runDailyDigest } from "../../src/digest";
 import { labelStructure } from "../../src/kernel/courses";
 import { D1ItemStore } from "../../src/kernel/d1-item-store";
+import { ingestFiles, type PulledFile } from "../../src/kernel/item-files";
 import { Kernel } from "../../src/kernel/kernel";
 import { D1MemoryStore } from "../../src/memory";
 import { GeminiDecisionJudge } from "../../src/perception/gemini-decision";
 import type { Judge, Judgment, Question } from "../../src/perception/judge";
 import { perceive, perceivedLinks } from "../../src/perception/perceive";
-import { staffPosts } from "../../src/perception/run";
+import { staffReplyPosts } from "../../src/perception/run";
 import { EdPlugin } from "../../src/plugins/campus/ed-plugin";
 import { MoodlePlugin } from "../../src/plugins/campus/moodle-plugin";
 import { archiveMissing } from "../../src/retention";
@@ -80,7 +81,7 @@ export class UnicornSyncer {
   private readonly now = () => this.clock;
   private readonly at = () => this.clock.toISOString();
   private readonly ed: EdPlugin;
-  private readonly plugins: Array<{ id: string; pull: () => Promise<import("../../src/kernel/types").ItemInput[]>; complete?: () => string[] }>;
+  private readonly plugins: Array<{ id: string; pull: () => Promise<import("../../src/kernel/types").ItemInput[]>; complete?: () => string[]; files?: () => PulledFile[] }>;
   private readonly kernel: Kernel;
   private readonly memory: D1MemoryStore;
   readonly briefs: D1BriefStore;
@@ -120,20 +121,46 @@ export class UnicornSyncer {
     this.clock = new Date(time);
     const at = this.at;
     const now = this.now;
+    // Carry lastOkAt / failingSince forward across cycles so stale or expired sources report how old their data is.
+    const previousRow = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
+    const previousByPlugin = new Map<string, { lastOkAt?: string | null; failingSince?: string | null }>();
+    if (previousRow) {
+      const parsed = JSON.parse(previousRow.value_json) as { sources?: Array<{ plugin: string; lastSyncAt?: string; lastError?: string | null; lastOkAt?: string | null; failingSince?: string | null }> };
+      for (const entry of parsed.sources ?? []) {
+        previousByPlugin.set(entry.plugin, {
+          lastOkAt: entry.lastOkAt ?? (entry.lastError ? null : entry.lastSyncAt ?? null),
+          failingSince: entry.failingSince ?? (entry.lastError ? entry.lastSyncAt ?? null : null),
+        });
+      }
+    }
     // runCycle's syncSources: pull every source, then ingest each in plugin order.
     const sources = [];
     for (const plugin of this.plugins) {
+      const prev = previousByPlugin.get(plugin.id);
       try {
         const items = await plugin.pull();
         await this.kernel.ingest(items);
+        const pulledFiles = plugin.files?.() ?? [];
+        if (pulledFiles.length > 0) await ingestFiles(db, pulledFiles, at());
         const complete = plugin.complete?.() ?? [];
         if (complete.length > 0) await archiveMissing(db, plugin.id, complete, items.map((item) => item.id), at());
-        sources.push({ plugin: plugin.id, lastSyncAt: at(), lastError: null, pulled: items.length, created: 0, updated: 0, unchanged: 0, events: 0 });
+        sources.push({ plugin: plugin.id, lastSyncAt: at(), lastOkAt: at(), failingSince: null, lastError: null, pulled: items.length, created: 0, updated: 0, unchanged: 0, events: 0 });
       } catch (error) {
         this.failedSyncs[plugin.id] = (this.failedSyncs[plugin.id] ?? 0) + 1;
         const status = (error as { status?: number }).status;
         const code = status === 401 || status === 403 ? "unauthorized" : status ? `http_${status}` : "sync_failed";
-        sources.push({ plugin: plugin.id, lastSyncAt: at(), lastError: `pull:${code}`, pulled: 0, created: 0, updated: 0, unchanged: 0, events: 0 });
+        sources.push({
+          plugin: plugin.id,
+          lastSyncAt: at(),
+          lastOkAt: prev?.lastOkAt ?? null,
+          failingSince: prev?.failingSince ?? at(),
+          lastError: `pull:${code}`,
+          pulled: 0,
+          created: 0,
+          updated: 0,
+          unchanged: 0,
+          events: 0,
+        });
       }
     }
     const perceived = this.perceptionOn ? await perceivedLinks(db).catch(() => undefined) : undefined;
@@ -160,7 +187,7 @@ export class UnicornSyncer {
               const id = Number(itemId.replace(/^thread:/, ""));
               if (source !== ed.id || kind !== "thread" || !Number.isInteger(id)) return null;
               const view = await ed.thread(id);
-              return staffPosts([...view.answers, ...view.comments]);
+              return staffReplyPosts([...view.answers, ...view.comments]);
             }
           : undefined,
       });

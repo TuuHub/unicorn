@@ -2,6 +2,7 @@ import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
 import { runDailyDigest, type DigestOutcome } from "../digest";
 import { D1ItemStore } from "../kernel/d1-item-store";
+import { ingestFiles } from "../kernel/item-files";
 import { labelStructure } from "../kernel/courses";
 import { Kernel, type InvalidItemError } from "../kernel/kernel";
 import { DeclarativePlugin, pluginBindings } from "../plugins/declarative/plugin";
@@ -431,6 +432,12 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
     const { lastSyncAt, items } = outcome.value;
     try {
       const result = await kernel.ingest(items);
+      const pulledFiles = plugin.files?.() ?? [];
+      if (pulledFiles.length > 0) {
+        await ingestFiles(env.DB, pulledFiles, lastSyncAt).catch((error) => {
+          console.error(JSON.stringify({ event: "ingest_files_failed", plugin: plugin.id, message: errorMessage(error) }));
+        });
+      }
       const complete = plugin.complete?.() ?? [];
       let archived = 0;
       if (complete.length > 0) {
