@@ -824,7 +824,13 @@ async function main(): Promise<void> {
   console.log(`compare: ${jobs.length} runs to go (${done.size} already in ${path.relative(REPO, rowsFile)}), ${CONC} at once, ${DRIVER} ${MODEL}`);
   let finished = 0;
   await pool(jobs, CONC, async ({ arm, scenario, trial }) => {
-    const rows = await runOnce(arm, scenario, trial);
+    // agy now and then fails a whole call with "User location is not supported"; such a run or
+    // verdict is redone in a fresh run, up to five tries with backoff.
+    let rows = await runOnce(arm, scenario, trial);
+    for (let attempt = 0; attempt < 4 && rows.some((row) => row.outcome === "run_error" || row.outcome === "judge_error"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15_000 * 2 ** attempt));
+      rows = await runOnce(arm, scenario, trial);
+    }
     appendFileSync(rowsFile, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
     finished += 1;
     for (const row of rows) console.log(`[${finished}/${jobs.length}] ${arm} ${row.id} t${trial}: ${row.outcome} (${row.calls} calls, ${row.inputTokens} in, ${(row.wallMs / 1000).toFixed(0)} s)${row.error ? ` ${row.error.slice(0, 120)}` : ""}`);
