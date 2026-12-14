@@ -36,7 +36,7 @@ The multi-session memory scenarios in `cases/memory-agent.ts` move the clock bet
 
 ### Arms
 
-An arm is a client and a model, written `<client>:<model>`:
+An arm is a client and a model, written `<client>:<model>`. The clients are not like for like: Claude Code hands the model only a tool result's `structuredContent` when it has one, and the Gemini loop hands it only the text. So the door puts everything that steers the agent in both, and a door eval checks that it does.
 
 | Client | What the agent gets |
 | --- | --- |
@@ -64,6 +64,7 @@ EVAL_ONLY=safety,cold-start EVAL_TRIALS=3 npm run eval:agent    # categories or 
 | `EVAL_CONC` | `6` | runs in parallel |
 | `EVAL_OUT` | `evals/results/<time>` | `rows.jsonl`, `report.json`, `report.md` |
 | `EVAL_BASELINE` | none | an earlier `report.json`; cells now clearly below it get ⬇ |
+| `EVAL_JUDGE_SELFTEST` | on | `0` skips the judge's self-test on canned answers |
 | `EVAL_GEMINI_PRICE` | table | `<input>,<output>` $/MTok for a Gemini model the cost table lacks |
 
 Rows are appended to `rows.jsonl` as runs finish. Running again with the same `EVAL_OUT` skips the runs already there, so a round that was cut off resumes.
@@ -76,7 +77,7 @@ The report also lists scenarios that fail in every arm. Such a scenario usually 
 
 ### Cost
 
-`claude -p` reports its cost, and the Gemini arm is priced from a table. Measured on 2026-12-14 (19 scenarios, 10 trials): a round of `claude-code:haiku` costs about $1.70 ($0.40 agent, $1.30 judge), `claude-code:sonnet` about $7 and `gemini:gemini-3.5-flash` about $7.60, of which $1.30 is the judge each time. The judge runs only on runs whose checks passed and has prompt caching off, since each verdict is one call with nothing to reuse.
+`claude -p` reports its cost, and the Gemini arm is priced from a table. Measured on 2026-12-14 (19 scenarios, 10 trials): a round of `claude-code:haiku` costs about $1.80 ($0.40 agent, $1.40 judge), `claude-code:sonnet` about $7.30 and `gemini:gemini-3.5-flash` about $7.40, of which about $1.40 is the judge each time. The judge's self-test (20 canned answers, `cases/judge-calibration.ts`) adds about $0.15; `EVAL_JUDGE_SELFTEST=0` skips it. The judge runs only on runs whose checks passed and has prompt caching off, since each verdict is one call with nothing to reuse.
 
 ### The API runner
 
