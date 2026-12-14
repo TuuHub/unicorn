@@ -141,7 +141,10 @@ function itemKey(source: string, itemId: string): string {
 // free text. Items with no resolvable course are left unlabeled for the
 // triage routine. Batched: a handful of SELECTs plus one batched UPDATE
 // write, not N+1 per-item round trips.
-export async function labelStructure(db: D1Database): Promise<{ labeled: number }> {
+// `perceivedLinks` (ADR-0067, perception mode "on"): confident assessment links the judge made,
+// keyed like itemKey. They only fill in for a thread whose category names no assessment; a
+// category match always wins.
+export async function labelStructure(db: D1Database, options: { perceivedLinks?: Map<string, string> } = {}): Promise<{ labeled: number }> {
   const [identityRows, candidateRows, membershipRows, mentionRows, categoryRows] = await Promise.all([
     db
       .prepare(
@@ -318,6 +321,10 @@ export async function labelStructure(db: D1Database): Promise<{ labeled: number 
       for (const category of categories) {
         matched = matchCategory(code, category);
         if (matched) break;
+      }
+      if (!matched) {
+        const perceived = options.perceivedLinks?.get(key);
+        if (perceived && assessmentIndexByCourse.get(code)?.entries.some((entry) => entry.title === perceived)) matched = perceived;
       }
       bucket = matched ? `course/${code}/${cachedSlug(matched)}` : `course/${code}/general`;
     } else {

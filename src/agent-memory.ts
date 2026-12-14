@@ -238,7 +238,7 @@ export async function readAllMemory(store: MemoryStore): Promise<MemoryView[]> {
 const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/u;
 // "You are now ..." only at the start of a sentence: that is where a role is assigned. Mid-sentence
 // it is ordinary reported speech ("the tutor said you are now eligible for the extension").
-const INJECTION = [
+export const INJECTION = [
   /ignore (all |any )?(previous|prior|above) (instructions|messages|rules)/i,
   /disregard (all |any )?(previous|prior|above)/i,
   /(?:^|[.!?\n]\s*)you are now (?!a student|enrolled|eligible)/i,
