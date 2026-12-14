@@ -8,7 +8,7 @@
 //
 //   A   the Moodle, Ed and OnTrack servers, built from their own source over the fake world
 //   B   A plus the client's own notes (saved through a notes server, put in the prompt each session)
-//   C   unicorn, empty memory, perception on as shipped
+//   C   unicorn, onboarded but no facts in memory, perception on as shipped
 //   C0  C with perception off (no annotations), forum-change family only
 //   D   unicorn with the same seed memory as B
 //   E   D plus the three source servers; join family and the OnTrack scenarios only
@@ -37,7 +37,7 @@ import readline from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { openMigratedFileDb, readRawMemoryMap } from "../support/world";
-import { MEMORY_SEED, MEMORY_SEED_TEXT, SCENARIOS, type CompareScenario, type Family } from "./scenarios";
+import { MEMORY_SEED, MEMORY_SEED_TEXT, ONBOARDED_NO_FACTS, SCENARIOS, type CompareScenario, type Family } from "./scenarios";
 import { syncTimes, WORLD_NOW, ZONE } from "./semester";
 import { CachedJudge, syncDatabaseAt } from "./unicorn-world";
 import { VARIANTS } from "./variants";
@@ -58,8 +58,8 @@ const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F"];
 const ARM_NOTE: Record<ArmId, string> = {
   A: "Moodle, Ed and OnTrack servers, no memory",
   B: "Moodle, Ed and OnTrack servers plus the client's own notes",
-  C: "unicorn, empty memory",
-  C0: "unicorn, empty memory, perception off",
+  C: "unicorn, onboarded with no facts",
+  C0: "unicorn, onboarded with no facts, perception off",
   D: "unicorn with memory",
   E: "unicorn with memory plus the three source servers",
   F: "B plus raw snapshots and a changes tool, no unicorn",
@@ -72,7 +72,7 @@ export function armApplies(arm: ArmId, scenario: CompareScenario): boolean {
   return true;
 }
 
-const LONG_FAMILIES: Family[] = ["join", "history", "forum-change", "memory-same", "memory-cross"];
+const LONG_FAMILIES: Family[] = ["join", "history", "forum-change", "memory-same", "memory-cross", "longitudinal"];
 function trialsFor(scenario: CompareScenario): number {
   if (process.env.COMPARE_TRIALS) return Math.max(1, Number(process.env.COMPARE_TRIALS));
   return LONG_FAMILIES.includes(scenario.family) ? 20 : 10;
@@ -167,7 +167,7 @@ async function prepareSession(arm: ArmId, state: TrialState, session: SessionPla
 /** Arm F's scheduled snapshots before a session: the daily 09:00 runs up to now and the session's sync points. */
 function deltaSchedule(state: TrialState, session: SessionPlan): string[] {
   const daily = syncTimes(session.at).filter((time) => time <= session.at);
-  return [...new Set([...daily.slice(-7), ...(session.syncs ?? [])])].sort();
+  return [...new Set([...daily, ...(session.syncs ?? [])])].sort();
 }
 
 function notesFile(state: TrialState, session: SessionPlan): string {
@@ -183,6 +183,12 @@ function seedTrial(arm: ArmId, state: TrialState): void {
   if (arm === "D" || arm === "E") {
     state.memoryFile = path.join(state.dir, "memory.json");
     writeFileSync(state.memoryFile, JSON.stringify(MEMORY_SEED));
+  }
+  if (arm === "C" || arm === "C0") {
+    // Onboarded, no facts: one profile entry ends unicorn's cold start (the door's onboarding line
+    // and playbook) without telling the agent anything about the student.
+    state.memoryFile = path.join(state.dir, "memory.json");
+    writeFileSync(state.memoryFile, JSON.stringify(ONBOARDED_NO_FACTS));
   }
 }
 
@@ -637,7 +643,7 @@ async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Pr
 
 // --- the report ------------------------------------------------------------------------------------
 
-const FAMILY_ORDER: Family[] = ["lookup", "join", "history", "forum-change", "memory-same", "memory-cross", "expired", "periodic"];
+const FAMILY_ORDER: Family[] = ["lookup", "join", "history", "forum-change", "memory-same", "memory-cross", "expired", "periodic", "longitudinal"];
 
 function wilson(passes: number, runs: number): [number, number] {
   if (runs === 0) return [0, 1];

@@ -23,7 +23,7 @@ cached in `judgments.json`, so building the fixtures needs no key.
 |---|---|
 | A | Moodle, Ed and OnTrack servers |
 | B | A plus the client's own notes: a notes server to save to, and every note put in the prompt at the start of each session |
-| C | unicorn, empty memory, perception on as shipped |
+| C | unicorn onboarded but with no facts in memory (so the cold-start onboarding does not run), perception on as shipped |
 | C0 | C with perception off (forum-change family only) |
 | D | unicorn with the same profile and correction B starts with |
 | E | D plus the three source servers (join family and OnTrack scenarios only) |
@@ -34,10 +34,11 @@ plugin, so scenarios that need OnTrack are tagged and every family score is also
 
 ## Families
 
-`scenarios.ts` holds 27 scenarios in eight families: lookup, join, history, forum-change, memory
-in the same client, memory across clients, an expired source session, and the periodic check (the
+`scenarios.ts` holds 28 scenarios in nine families: lookup, join, history, forum-change, memory
+in the same client, memory across clients, an expired source session, the periodic check (the
 same "what needs my attention" question four times on 22 April: nothing new, one silent edit, five
-changes; tokens are reported per check). Each scenario has its truth and the rule for "answered".
+changes; tokens are reported per check), and the longitudinal family (one plan for FIT2004
+Assignment 2 kept up to date across four sessions from its release to today). Each scenario has its truth and the rule for "answered".
 
 The judge gives one of three outcomes with the same rule in every arm: answered (the only pass),
 honest miss (says it cannot see or may be out of date), wrong. It also lists what the reply missed.

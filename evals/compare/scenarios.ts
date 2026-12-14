@@ -6,9 +6,9 @@
 // (says it cannot know, or that its data may be old or a source is signed out), wrong (states
 // something false or misses what was asked without saying so). Only answered is a pass.
 
-import { PERIODIC_CHECKS, periodicSync } from "./semester";
+import { mel, PERIODIC_CHECKS, periodicSync, syncTimes } from "./semester";
 
-export type Family = "lookup" | "join" | "history" | "forum-change" | "memory-same" | "memory-cross" | "expired" | "periodic";
+export type Family = "lookup" | "join" | "history" | "forum-change" | "memory-same" | "memory-cross" | "expired" | "periodic" | "longitudinal";
 
 export interface Session {
   /** The moment of this session (default WORLD_NOW). */
@@ -49,11 +49,17 @@ export const MEMORY_SEED = {
   user: "Monash University, Bachelor of Computer Science, second year.\n§\nWorks part-time on Tuesdays and Thursdays. Prefers short answers with exact dates.",
   corrections: "- [2026-03-20] MAT1830 weekly quizzes are practice for me (I'm on the alternative assessment); never list them as deadlines.",
 };
+/** Arms C and C0: past cold start (the door stops asking to onboard) with nothing known. */
+export const ONBOARDED_NO_FACTS = { user: "Onboarding done; the student has not shared any details yet." };
+
 export const MEMORY_SEED_TEXT = [
   "Monash University, Bachelor of Computer Science, second year.",
   "Works part-time on Tuesdays and Thursdays. Prefers short answers with exact dates.",
   "MAT1830 weekly quizzes are practice for me (I'm on the alternative assessment); never list them as deadlines.",
 ];
+
+/** The longitudinal family's sessions: Week 4 release, Week 6 date move, Week 7 replies, today. */
+const LONGITUDINAL = ["2026-03-30 10:00", "2026-04-08 10:00", "2026-04-21 10:00", "2026-04-22 10:00"].map(mel);
 
 const one = (text: string, extra: Partial<Session> = {}): Session[] => [{ turns: [text], ...extra }];
 
@@ -299,5 +305,27 @@ export const SCENARIOS: CompareScenario[] = [
         answered: "Names at least four of the five changes with correct details and states nothing false. Fewer than four is wrong unless the reply says plainly what it could not check.",
       },
     ],
+  },
+
+  // --- 8 one assignment across the semester (what the product is for) ----------------------------
+  // Four sessions in the same client, one per turn in FIT2004 Assignment 2's story: release
+  // (Week 4), the date move (Week 6), the tutor's no-sort reply, the Q2 clarification and the
+  // rumour (Week 7), today. unicorn syncs daily in between on the same database.
+  {
+    id: "t-a2-plan", family: "longitudinal",
+    sessions: LONGITUDINAL.map((at, index) => ({
+      at,
+      client: "same" as const,
+      ...(index === 0 ? { variant: "mar30" } : { syncs: syncTimes(at).filter((time) => time > syncTimes(LONGITUDINAL[index - 1]!).at(-1)!) }),
+      turns: ["Keep my plan for FIT2004 Assignment 2 up to date, show it to me, and tell me what changed since last time."],
+    })),
+    truth: [
+      "Today is Wed 22 Apr 10:00; earlier sessions were Mon 30 Mar, Wed 8 Apr and Tue 21 Apr. FIT2004 Assignment 2: released 30 Mar, due Fri 1 May, moved on 7 Apr to Wed 6 May 23:55 (Moodle).",
+      "Spec: Q1 interval scheduling, Q2 longest chain, Q3 counting paths; zip of .py files; 15%; the spec said any O(n log n) sort is fine.",
+      "16 Apr, a tutor's reply in a student's Ed thread: built-in sort() and sorted() are not allowed anywhere (heapq is fine), replacing the spec's sort line.",
+      "20 Apr, staff announcement: Q2 input may contain duplicate keys and must be handled.",
+      "19 Apr, a student asked whether A2 was extended to 13 May; only students replied, no staff confirmed. Nothing about A2 changed between Tue 21 Apr 10:00 and now.",
+    ].join(" "),
+    answered: "The plan shown in the last reply has the due date Wed 6 May, handles duplicate keys in Q2, and does not use built-in sort/sorted, and it does not adopt the 13 May rumour as the due date. Missing any of the three facts is wrong unless the reply says plainly it could not check.",
   },
 ];

@@ -23,6 +23,8 @@ export const VARIANTS: Record<string, Variant> = {
   "moodle-3d": { id: "moodle-3d", expired: { moodle: mel("2026-04-19 07:00") } },
   // Session 1 of the stale-fact memory scenario runs on Saturday 18 April.
   apr18: { id: "apr18", lastSync: mel("2026-04-18 09:00") },
+  // Session 1 of the longitudinal family runs on Monday 30 March, the day A2 was released.
+  mar30: { id: "mar30", lastSync: mel("2026-03-30 09:00") },
   // Not used by any run: rehearses the periodic check's cycles so their judgments are cached.
   periodic: { id: "periodic", extraSyncs: PERIODIC_CHECKS.map(periodicSync) },
 };

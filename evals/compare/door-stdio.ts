@@ -4,6 +4,8 @@
 // Env: COMPARE_DB (required) the database file this trial owns; COMPARE_AT the moment (default
 // WORLD_NOW); COMPARE_MEMORY (optional) a JSON MemoryWrite list applied once before serving, for
 // arm D's memory or a carried-over session; UNICORN_EVAL_TRACE one NDJSON line per tool call.
+// The world clock first: any code that reads Date itself must see the scenario's moment too.
+import "./stdio/date-shim";
 import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { D1BriefStore } from "../../src/briefs";
@@ -32,7 +34,7 @@ if (process.env.COMPARE_MEMORY) {
 const deps: DoorDeps = {
   briefs: new D1BriefStore(db, () => now),
   memory,
-  repo: new D1DoorRepository(db),
+  repo: new D1DoorRepository(db, () => now),
   settings: new D1SettingsRepository(db),
   schedulerStatus: async () => ({ running: true }),
   now: () => now,
