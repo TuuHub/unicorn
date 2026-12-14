@@ -86,7 +86,10 @@ function asOldCall(call: ToolCallRecord): ToolCallRecord {
   switch (call.name) {
     case "search": return named("search_items");
     case "changes": return named("changes_since");
-    case "query": return named("upcoming");
+    case "query": {
+      const sql = String(call.input.sql ?? "");
+      return named(/v_changes/i.test(sql) ? "changes_since" : /v_upcoming|due_at/i.test(sql) ? "upcoming" : "search_items");
+    }
     case "list": return named("list");
     case "read": {
       if (/^\/now/.test(p)) return named("upcoming");

@@ -19,7 +19,12 @@ const OUT = process.env.E6_OUT!;
 const TRIALS = Number(process.env.E6_TRIALS ?? 5);
 const MODEL = process.env.E6_MODEL ?? "claude-haiku-5-5";
 const JUDGE = process.env.E6_JUDGE ?? "claude-sonnet-5-5";
-const PRICE = { input: 0.1 / 1e6, output: 0.5 / 1e6 };
+// API list prices per token (Haiku 5.5 under 100K-token prompts; Sonnet 5.5).
+const PRICES: Record<string, { input: number; output: number }> = {
+  "claude-haiku-5-5": { input: 0.1 / 1e6, output: 0.5 / 1e6 },
+  "claude-sonnet-5-5": { input: 2 / 1e6, output: 10 / 1e6 },
+};
+const PRICE = PRICES[MODEL] ?? PRICES["claude-haiku-5-5"]!;
 
 export const JOBS = [
   {
