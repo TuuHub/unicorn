@@ -445,7 +445,8 @@ async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: s
       judgeCost: verdict?.cost ?? 0,
       durationMs: agent.transcript.durationMs,
       answer: agent.transcript.answers.at(-1)?.slice(0, 1500) ?? "",
-      error: agent.transcript.error ?? null,
+      // A judge that never answered is a harness error, not a failed run.
+      error: agent.transcript.error ?? (verdict?.reason.startsWith("judge returned no structured_output") ? verdict.reason.slice(0, 300) : null),
     };
   } finally {
     await agent.close();
