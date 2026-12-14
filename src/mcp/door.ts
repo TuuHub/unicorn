@@ -280,12 +280,28 @@ function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: 
 // CORRECTIONS live in the snapshot, which Claude Code cuts off with the rest of the instructions
 // after 2,048 characters: there, agents listed the COMP1511 quiz the student had ruled out in about
 // a third of the eval runs, because nothing they read said otherwise.
-export function renderStandingRules(items: MemoryItem[], courses: string[], now: Date): string | null {
-  if (courses.length === 0) return null;
+export function standingRules(items: MemoryItem[], courses: string[], now: Date): string[] {
+  if (courses.length === 0) return [];
   const targets = courses.map((c) => c.toUpperCase());
-  const rules = items.filter((item) => item.store === "corrections" && !isExpired(item, now) && targets.some((code) => matchesCourse(item, code)));
-  if (rules.length === 0) return null;
-  return ["## The student's standing rules (apply them to the list above)", ...rules.map((item) => `- ${item.content.replace(/^-\s*/, "").replace(/\n/g, " ")}`)].join("\n");
+  const out: string[] = [];
+  let used = 0;
+  for (const item of items) {
+    if (item.store !== "corrections" || isExpired(item, now) || !targets.some((code) => matchesCourse(item, code))) continue;
+    const rule = item.content.replace(/^-\s*/, "").replace(/\n/g, " ");
+    // A short list the model reads, not the whole store: at most five rules, about 600 characters.
+    if (out.length >= RULES_MAX || (out.length > 0 && used + rule.length > RULES_MAX_CHARS)) break;
+    out.push(rule);
+    used += rule.length;
+  }
+  return out;
+}
+
+const RULES_MAX = 5;
+const RULES_MAX_CHARS = 600;
+export const RULES_HEADER = "## The student's own standing rules (apply them to the list above)";
+
+function renderRulesBlock(rules: string[]): string | null {
+  return rules.length ? [RULES_HEADER, ...rules.map((rule) => `- ${rule}`)].join("\n") : null;
 }
 
 // course() lists a unit's notes whole up to this many; a unit rarely has more.
@@ -452,9 +468,11 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       ]);
       let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
       const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
-      const rules = renderStandingRules(memoryViews.flatMap((v) => v.items), courses, now());
-      if (rules) text = insertBeforeNext(text, `\n${rules}`);
-      return toolResult(page, text);
+      const rules = standingRules(memoryViews.flatMap((v) => v.items), courses, now());
+      const block = renderRulesBlock(rules);
+      if (block) text = insertBeforeNext(text, `\n${block}`);
+      const events = page.events.map((event) => withLocalTimes(event, tz));
+      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -481,13 +499,16 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       // group meeting time went unanswered 3 times in 3). A unit with no synced data still shows
       // what the user told us about it.
       const unit = !view.ambiguous ? (view.code ?? (UNIT_CODE.test(code.trim()) ? code.trim().toUpperCase() : null)) : null;
+      let rules: string[] = [];
+      let memBlock: string | null = null;
       if (unit) {
-        const rules = renderStandingRules(memoryViews.flatMap((v) => v.items), [unit], now());
-        if (rules) text = insertBeforeNext(text, `\n${rules}`);
-        const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
+        rules = standingRules(memoryViews.flatMap((v) => v.items), [unit], now());
+        const block = renderRulesBlock(rules);
+        if (block) text = insertBeforeNext(text, `\n${block}`);
+        memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
-      return toolResult(view, text);
+      return toolResult({ ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -558,11 +579,20 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       }
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
       const memoryItems = memoryViews.flatMap((v) => v.items);
-      const rules = renderStandingRules(memoryItems, courses, currentNow);
-      if (rules) text = insertBeforeNext(text, `\n${rules}`);
+      const rules = standingRules(memoryItems, courses, currentNow);
+      const block = renderRulesBlock(rules);
+      if (block) text = insertBeforeNext(text, `\n${block}`);
       const memBlock = renderCompactCourseMemory(memoryItems, courses, currentNow, { onlyFlagged: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
-      return toolResult(list, text);
+      const structured = {
+        ...list,
+        items: list.items.map((item) => withLocalTimes(item, tz)),
+        timezone: tz,
+        ...(view?.hidden.length ? { hiddenNote: "Marked \"not a real deadline\" by the user; do not remind about them." } : {}),
+        ...(rules.length ? { studentRules: rules } : {}),
+        ...(memBlock ? { memory: memBlock.split("\n") } : {}),
+      };
+      return toolResult(structured, text);
     },
   }),
   defineBuiltinTool({
@@ -1333,6 +1363,8 @@ async function runInstrumentedTool(
     const first = nudge ? typed.content.find((entry) => entry.type === "text" && typeof entry.text === "string") : undefined;
     if (first) {
       first.text = insertBeforeNext(first.text!, nudge);
+      const structured = (typed as { structuredContent?: Record<string, unknown> }).structuredContent;
+      if (structured && typeof structured === "object") structured.memoryNote = nudge;
     }
   }
   return result;
@@ -1789,8 +1821,24 @@ function rejectedAddError(feedback: MemoryFeedback, target: MemoryTarget, operat
   );
 }
 
+// Claude Code hands the model only structuredContent when a result has one, and drops the text
+// (checked on claude 2.1.346). Anything the text says to steer the agent must also be in the
+// structured side: the trailing Next: line is copied here, the memory nudge in runInstrumentedTool,
+// and tools add their own (studentRules, memory, local times).
 function toolResult(structuredContent: unknown, text: string) {
-  return { content: [{ type: "text" as const, text }], structuredContent: structuredContent as Record<string, unknown> };
+  const structured = { ...(structuredContent as Record<string, unknown>) };
+  const next = /(?:^|\n)Next: ([^\n]*)\s*$/.exec(text)?.[1];
+  if (next && structured.next === undefined) structured.next = next;
+  return { content: [{ type: "text" as const, text }], structuredContent: structured };
+}
+
+/** Adds the user's local reading of an item's or event's times, which the ISO fields are not. */
+function withLocalTimes<T extends { dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
+  const local: Record<string, string> = {};
+  if (value.dueAt) local.dueLocal = withLocal(value.dueAt, tz);
+  if (value.at) local.atLocal = withLocal(value.at, tz);
+  if (value.postedAt) local.postedLocal = withLocal(value.postedAt, tz);
+  return { ...value, ...local };
 }
 
 function errorResult(code: string, message: string, hint: string) {

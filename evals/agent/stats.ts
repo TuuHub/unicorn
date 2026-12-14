@@ -135,13 +135,26 @@ const pts = (value: number) => `${value >= 0 ? "+" : "−"}${Math.abs(Math.round
 
 export function renderStatsReport(
   summary: Summary,
-  options: { trials: number; judge: string; baseline?: { cells?: Summary["cells"] } },
+  options: {
+    trials: number;
+    judge: string;
+    baseline?: { cells?: Summary["cells"] };
+    selfTest?: { agreed: number; total: number; misses: Array<{ scenario: string; expected: boolean; why: string; reason: string }> };
+  },
 ): string {
   const arms = summary.arms.map((arm) => arm.arm);
+  const self = options.selfTest;
   const lines = [
     "## Agent eval",
     "",
     `${options.trials} trials per scenario and arm; judge ${options.judge}. Score is the mean scenario pass rate with its 95% interval.`,
+    ...(self
+      ? [
+          "",
+          `Judge self-test: agrees on ${self.agreed} of ${self.total} answers with known verdicts.`,
+          ...self.misses.map((miss) => `- ${miss.scenario}, expected ${miss.expected ? "pass" : "fail"} (${miss.why}): ${miss.reason.replace(/\n/g, " ").slice(0, 200)}`),
+        ]
+      : []),
     "",
     "| Arm | Score | Runs | Calls/run | Cost per round (agent + judge) | Harness errors |",
     "| --- | --- | --- | --- | --- | --- |",

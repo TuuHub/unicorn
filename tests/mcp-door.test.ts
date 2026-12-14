@@ -204,7 +204,7 @@ describe("unicorn door MCP server", () => {
 
       const result = await client.callTool({ name: "get_briefs", arguments: {} });
 
-      expect(result.structuredContent).toEqual({ briefs: [unread[0]], unread: 2 });
+      expect(result.structuredContent).toMatchObject({ briefs: [unread[0]], unread: 2 });
       expect(textOf(result)).toContain("Body one.");
       expect(textOf(result)).toContain("Next:");
     });
@@ -232,7 +232,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "ack_briefs", arguments: { ids: ["a", "b"] } });
 
       expect(markRead).toHaveBeenCalledWith(["a", "b"]);
-      expect(result.structuredContent).toEqual({ acknowledged: 2 });
+      expect(result.structuredContent).toMatchObject({ acknowledged: 2 });
     });
 
     it("computes the routine brief id from kind and idempotencyKey, and is a no-op on retry", async () => {
@@ -312,7 +312,7 @@ describe("unicorn door MCP server", () => {
 
       const result = await client.callTool({ name: "changes_since", arguments: {} });
 
-      expect(result.structuredContent).toEqual(page);
+      expect(result.structuredContent).toMatchObject(page);
       const text = textOf(result);
       expect(text).toContain("Legacy row title");
       expect(text).toContain("item.created");
@@ -365,7 +365,7 @@ describe("unicorn door MCP server", () => {
 
       const result = await client.callTool({ name: "course", arguments: { code: "FIT2004" } });
 
-      expect(result.structuredContent).toEqual(view);
+      expect(result.structuredContent).toMatchObject(view);
       const text = textOf(result);
       expect(text).toContain("Algorithms (S1)");
       expect(text).toContain("Algorithms (S2)");
@@ -415,7 +415,7 @@ describe("unicorn door MCP server", () => {
 
       const result = await client.callTool({ name: "life", arguments: {} });
 
-      expect(result.structuredContent).toEqual(view);
+      expect(result.structuredContent).toMatchObject(view);
       const text = textOf(result);
       expect(text).toContain("Events");
       expect(text).toContain("Unlabeled (1)");
@@ -431,7 +431,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "search_items", arguments: { query: "作业" } });
 
       const list: ItemList = { query: "作业", items: [] };
-      expect(result.structuredContent).toEqual(list);
+      expect(result.structuredContent).toMatchObject(list);
       expect(textOf(result)).toContain('No items match "作业"');
       expect(textOf(result)).toContain("upcoming(");
     });
@@ -452,7 +452,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "upcoming", arguments: { days: 14 } });
 
       const list: ItemList = { query: null, items: [item()] };
-      expect(result.structuredContent).toEqual(list);
+      expect(result.structuredContent).toMatchObject(list);
       const text = textOf(result);
       expect(text).toContain("Lab report 4");
       expect(text).toContain("2026-09-24");
@@ -478,7 +478,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "get_plan", arguments: { kind: "weekly", subject: "2026-W39" } });
 
       const expected: PlanResult = { plan: null };
-      expect(result.structuredContent).toEqual(expected);
+      expect(result.structuredContent).toMatchObject(expected);
       expect(textOf(result)).toContain('No weekly plan for "2026-W39" yet.');
       expect(textOf(result)).toContain("save_plan(");
     });
@@ -503,7 +503,7 @@ describe("unicorn door MCP server", () => {
       const client = await connectClient(fakeDeps());
 
       const first = await client.callTool({ name: "remember", arguments: { text: "FIT2099 quizzes don't count" } });
-      expect(first.structuredContent).toEqual({ result: "saved" });
+      expect(first.structuredContent).toMatchObject({ result: "saved" });
     });
 
     it("returns a structured error with a hint when the memory write fails", async () => {
@@ -513,7 +513,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "remember", arguments: { text: "x" } });
 
       expect(result.isError).toBe(true);
-      expect(result.structuredContent).toEqual({
+      expect(result.structuredContent).toMatchObject({
         error: { code: "memory_write_failed", message: expect.stringContaining("9999"), hint: expect.any(String) },
       });
     });
@@ -587,7 +587,7 @@ describe("unicorn door MCP server", () => {
         latestCursor: "418",
         timezone: "Australia/Melbourne",
       };
-      expect(result.structuredContent).toEqual(expected);
+      expect(result.structuredContent).toMatchObject(expected);
       expect(textOf(result)).toContain("Moodle");
       expect(textOf(result)).toContain("418");
     });

@@ -29,6 +29,7 @@ import { promisify } from "node:util";
 import { textOf } from "../support/door";
 import { buildWorld, openMigratedFileDb, type World } from "../support/world";
 import { AGENT_SCENARIOS, worldFacts, type AgentScenario } from "../cases/agent";
+import { JUDGE_CALIBRATION } from "../cases/judge-calibration";
 import { MEMORY_V3_AGENT_SCENARIOS } from "../cases/memory-agent";
 import { ensureDoorStdioBundle } from "./agy-driver";
 import { deterministicChecks, JUDGE_SYSTEM } from "./grade";
@@ -357,6 +358,32 @@ async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: s
   }
 }
 
+export interface JudgeSelfTest {
+  agreed: number;
+  total: number;
+  misses: Array<{ scenario: string; expected: boolean; why: string; reason: string }>;
+  cost: number;
+}
+
+// Canned answers with known verdicts (cases/judge-calibration.ts), judged like any run.
+async function judgeSelfTest(): Promise<JudgeSelfTest> {
+  const results: JudgeSelfTest = { agreed: 0, total: 0, misses: [], cost: 0 };
+  await pool(JUDGE_CALIBRATION, CONC, async (item) => {
+    const scenario = AGENT_SCENARIOS.find((entry) => entry.id === item.scenario);
+    if (!scenario?.rubric) throw new Error(`calibration case names a scenario without a rubric: ${item.scenario}`);
+    const transcript: Transcript = {
+      scenario: scenario.id, model: "calibration", answers: [item.answer], stopReason: "end_turn", usage: zeroUsage(), durationMs: 0,
+      calls: item.calls.map((name) => ({ turn: 0, name, input: {}, isError: false, preview: "" })),
+    };
+    const verdict = await judge({ ...scenario, turns: scenario.turns.slice(0, 1) }, transcript);
+    results.total += 1;
+    results.cost += verdict.cost;
+    if (verdict.pass === item.pass) results.agreed += 1;
+    else results.misses.push({ scenario: item.scenario, expected: item.pass, why: item.why, reason: verdict.reason });
+  });
+  return results;
+}
+
 async function pool<T>(items: T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
@@ -392,12 +419,18 @@ async function main() {
     process.stdout.write(`${row.pass ? "ok  " : "FAIL"} ${arm.id} ${scenario.id}#${index}${row.error ? ` (${row.error.slice(0, 80)})` : ""}\n`);
   });
 
-  const rows = readFileSync(rowsFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Row);
+  // The judge's own check, once per round (EVAL_JUDGE_SELFTEST=0 skips it).
+  let selfTest: JudgeSelfTest | undefined;
+  if (process.env.EVAL_JUDGE_SELFTEST !== "0") {
+    selfTest = await judgeSelfTest();
+    process.stdout.write(`judge self-test: ${selfTest.agreed}/${selfTest.total} agree\n`);
+  }
+  const rows = existsSync(rowsFile) ? readFileSync(rowsFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Row) : [];
   const summary = summarise(rows, arms.map((arm) => arm.id), scenarios.map((scenario) => scenario.id));
   const baselinePath = process.env.EVAL_BASELINE;
   const baseline = baselinePath && existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : undefined;
-  writeFileSync(path.join(OUT, "report.json"), JSON.stringify({ startedAt: new Date().toISOString(), trials: TRIALS, judge: JUDGE, ...summary }, null, 2));
-  const markdown = renderStatsReport(summary, { trials: TRIALS, judge: JUDGE, baseline });
+  writeFileSync(path.join(OUT, "report.json"), JSON.stringify({ startedAt: new Date().toISOString(), trials: TRIALS, judge: JUDGE, judgeSelfTest: selfTest, ...summary }, null, 2));
+  const markdown = renderStatsReport(summary, { trials: TRIALS, judge: JUDGE, baseline, selfTest });
   writeFileSync(path.join(OUT, "report.md"), markdown);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   process.stdout.write(`\n${markdown}\nWrote ${path.join(OUT, "report.md")}\n`);
