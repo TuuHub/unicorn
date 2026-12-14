@@ -89,6 +89,42 @@ describe("runNotifications (real schema)", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("tells a judged requirement change only when switched on, once per judgment, and says it is Gemini's reading", async () => {
+    await store.saveChannel("ntfy", { server: "https://ntfy.sh", topic: "unicorn-test-topic-1" });
+    await store.savePrefs({ ...DEFAULT_PREFS, quietStart: null, quietEnd: null });
+    const { sent, fetcher } = recorder();
+    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    const judge = async (itemId: string, observedAt: string, probability = 0.8, judgeName = "gemini-decision") =>
+      db
+        .prepare(
+          `INSERT INTO annotations (source, item_id, question, answer, probability, judge, model, question_version, input_key, observed_at, created_at, checked_at)
+           VALUES ('campus-moodle', ?, 'requirement_change', 'changed', ?, ?, 'gemini-decision-1', 'v', 'k', ?, ?, ?)
+           ON CONFLICT (source, item_id, question) DO UPDATE SET observed_at = excluded.observed_at`,
+        )
+        .bind(itemId, probability, judgeName, observedAt, NOON.toISOString(), NOON.toISOString())
+        .run();
+    await judge("1", inHours(-2));
+    await judge("2", inHours(-24 * 10)); // too old to be news
+
+    // Off by default.
+    expect(DEFAULT_PREFS.staffChange).toBe(false);
+    expect((await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher })).status).toBe("nothing");
+
+    await store.savePrefs({ ...(await store.prefs()), staffChange: true });
+    const outcome = await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    expect(outcome).toMatchObject({ status: "queued", lines: 1 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatchObject({ title: "Requirement changed, by Gemini's reading" });
+    expect(String(sent[0].body.message)).toContain("Assignment 1");
+
+    // The same judgment is not told twice; a staff reply judged later is.
+    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    expect(sent).toHaveLength(1);
+    await judge("1", inHours(-1));
+    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    expect(sent).toHaveLength(2);
+  });
+
   it("holds messages during quiet hours and sends them after", async () => {
     await store.saveChannel("ntfy", { server: "https://ntfy.sh", topic: "unicorn-test-topic-1" });
     await store.savePrefs({ ...DEFAULT_PREFS, quietStart: 23, quietEnd: 8 });

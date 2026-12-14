@@ -156,7 +156,7 @@ export async function renderNotificationsPage(
   const hourOptions = (selected: number | null) =>
     Array.from({ length: 24 }, (_, hour) => `<option value="${hour}"${selected === hour ? " selected" : ""}>${String(hour).padStart(2, "0")}:00</option>`).join("");
   const prefsCard = `<section class="card" id="what">
-      <div class="card-head"><h2>What to tell you</h2><p class="card-sub">Everything from one sync arrives as one message. Rules decide, not a model, so the same change always gets the same message.</p></div>
+      <div class="card-head"><h2>What to tell you</h2><p class="card-sub">Everything from one sync arrives as one message. Rules decide, so the same change always gets the same message. Requirement changes are the one exception: Gemini judges those.</p></div>
       <div class="card-body"><form method="post" action="/panel/notifications/prefs">${hidden}
         ${check("newDeadline", "New deadlines", "An assignment, quiz or task with a due date appears.")}
         ${check("deadlineChanged", "Moved deadlines", "A due date changes, with the old and new time.")}
@@ -164,6 +164,7 @@ export async function renderNotificationsPage(
         ${check("notice", "Staff posts", "A lecturer or tutor posts on Ed, Moodle or Canvas.")}
         ${check("syncProblem", "Sync problems", "A source stops syncing, for example when a sign-in expires.")}
         ${check("agentNote", "Notes from your agent", "Your agent replies to a message you left it, leaves you a note, or adds to one of yours.")}
+        ${check("staffChange", "Requirement changes", "Gemini reads a staff post as changing what you must do. A model's reading, so it can be wrong. Needs the Gemini key in Settings.")}
         <p class="group">Remind me before an unsubmitted deadline</p>
         <div class="chips">${REMIND_HOURS.map((hours) => `<label class="chip"><input type="checkbox" name="remindHours" value="${hours}"${prefs.remindHours.includes(hours) ? " checked" : ""}><span>${hours >= 24 ? `${hours / 24} day${hours === 24 ? "" : "s"}` : `${hours} hours`}</span></label>`).join("")}</div>
         <p class="group">Quiet hours <span class="purpose">(${escapeHtml(zone)})</span></p>
@@ -257,6 +258,7 @@ export async function handleNotificationsPost(runtime: PanelRuntime, path: strin
       notice: on("notice"),
       syncProblem: on("syncProblem"),
       agentNote: on("agentNote"),
+      staffChange: on("staffChange"),
       remindHours: form.getAll("remindHours").map((value) => Number(value)),
       quietStart: quiet ? Number(form.get("quietStart")) : null,
       quietEnd: quiet ? Number(form.get("quietEnd")) : null,

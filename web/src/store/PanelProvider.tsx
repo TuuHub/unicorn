@@ -878,6 +878,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       if (prefs.notice) body.set("notice", "1");
       if (prefs.syncProblem) body.set("syncProblem", "1");
       if (prefs.agentNote) body.set("agentNote", "1");
+      if (prefs.staffChange) body.set("staffChange", "1");
       for (const h of prefs.remindHours) body.append("remindHours", String(h));
       if (prefs.quietStart !== null && prefs.quietEnd !== null) {
         body.set("quiet", "1");

@@ -362,7 +362,7 @@ export default function NotificationsPage() {
             <div {...stylex.props(ui.cardHead)}>
               <h2 {...stylex.props(ui.cardTitle)}>What to tell you</h2>
               <p {...stylex.props(ui.cardSub)}>
-                Everything from one sync arrives as one message. Rules decide, not a model, so the same change always gets the same message.
+                Everything from one sync arrives as one message. Rules decide, so the same change always gets the same message. Requirement changes are the one exception: Gemini judges those.
               </p>
             </div>
             <form onSubmit={(e) => void onSavePrefs(e)} {...stylex.props(ui.cardBody)}>
@@ -374,6 +374,7 @@ export default function NotificationsPage() {
                   ["notice", "Staff posts", "A lecturer or tutor posts on Ed, Moodle or Canvas."],
                   ["syncProblem", "Sync problems", "A source stops syncing, for example when a sign-in expires."],
                   ["agentNote", "Notes from your agent", "Your agent replies to a message you left it, leaves you a note, or adds to one of yours."],
+                  ["staffChange", "Requirement changes", "Gemini reads a staff post as changing what you must do. A model's reading, so it can be wrong. Needs the Gemini key in Settings."],
                 ] as const
               ).map(([key, title, desc], idx) => (
                 <div key={key} onClick={() => setPrefs((p) => (p ? { ...p, [key]: !p[key] } : p))} {...stylex.props(s.toggleRow, idx === 0 && s.toggleRowFirst)}>
