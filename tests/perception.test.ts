@@ -50,9 +50,10 @@ async function seeded() {
 }
 
 describe("perception mode", () => {
-  it("is off without a key, whatever the mode says, and shadow with a key and no mode", () => {
+  it("is off without a key, whatever the mode says, and on with a key and no mode", () => {
     expect(perceptionMode({ PERCEPTION_MODE: "on" })).toBe("off");
-    expect(perceptionMode({ GEMINI_API_KEY: "k" })).toBe("shadow");
+    expect(perceptionMode({ GEMINI_API_KEY: "k" })).toBe("on");
+    expect(perceptionMode({ GEMINI_API_KEY: "k", PERCEPTION_MODE: "shadow" })).toBe("shadow");
     expect(perceptionMode({ GEMINI_API_KEY: "k", PERCEPTION_MODE: "ON" })).toBe("on");
     expect(perceptionMode({ GEMINI_API_KEY: "k", PERCEPTION_MODE: "off" })).toBe("off");
   });

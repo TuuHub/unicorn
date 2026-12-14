@@ -35,8 +35,8 @@ const PERCEIVE_NEXT = "perceive_next_cycle_at";
 export interface Env {
   ADMIN_TOKEN: string;
   // Optional perception at ingest (ADR-0067): a Gemini Decision key turns on typed judgments about
-  // new forum posts, stored as annotations. PERCEPTION_MODE is off, shadow (default with a key:
-  // store only) or on (confident assessment links file threads). No key means off.
+  // new forum posts, stored as annotations. PERCEPTION_MODE is on (default with a key:
+  // confident assessment links file threads), shadow (store only) or off. No key means off.
   GEMINI_API_KEY?: string;
   PERCEPTION_MODE?: string;
   PERCEPTION_MAX_PER_RUN?: string;
