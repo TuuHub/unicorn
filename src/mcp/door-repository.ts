@@ -103,6 +103,17 @@ export interface DoorRepository {
   listKnownCourseCodes(): Promise<string[]>;
   unlabeledItems(limit: number): Promise<ItemSummary[]>;
   sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }>;
+  /** The opening of each item's body (whitespace collapsed, at most `maxChars`) and whether staff wrote it. */
+  itemTexts?(refs: Array<{ source: string; itemId: string }>, maxChars: number): Promise<Map<string, ItemText>>;
+}
+
+export interface ItemText {
+  text: string;
+  staff: boolean;
+}
+
+export function itemKey(source: string, itemId: string): string {
+  return `${source}:${itemId}`;
 }
 
 // --- shared item-summary projection -----------------------------------------
@@ -578,7 +589,14 @@ interface ChangeRow {
   created_at: string;
   course: string | null;
   bucket: string | null;
+  due_at?: string | null;
+  state?: string | null;
+  snippet?: string | null;
+  posted_at?: string | null;
 }
+
+// Kinds whose timestamp is when someone wrote them (an assessment's is its deadline).
+const POSTED_KINDS = new Set(["thread", "announcement", "email", "message", "post", "notice"]);
 
 function parseChangeEvent(row: ChangeRow): ChangeEvent {
   return {
@@ -596,6 +614,9 @@ function parseChangeEvent(row: ChangeRow): ChangeEvent {
     field: row.field,
     before: row.before_json ? JSON.parse(row.before_json) : null,
     after: row.after_json ? JSON.parse(row.after_json) : null,
+    ...(row.due_at ? { dueAt: row.due_at, ...(row.state ? { state: row.state } : {}) } : {}),
+    ...(row.type === "notice.posted" && row.snippet ? { snippet: row.snippet } : {}),
+    ...(row.posted_at && POSTED_KINDS.has(row.kind) && row.posted_at.slice(0, 10) !== row.created_at.slice(0, 10) ? { postedAt: row.posted_at } : {}),
   };
 }
 
@@ -738,8 +759,11 @@ export class D1DoorRepository implements DoorRepository {
   constructor(private readonly db: D1Database) {}
 
   async changesSince(input: ChangesSinceInput): Promise<ChangesPage> {
+    // No cursor means "the latest": the newest `limit` changes (in the `since` window when given),
+    // never a page of the oldest ones. Paging forward from the start of a busy week took an agent
+    // several calls to reach today, and each call drew its own card.
     const noCursor = input.cursor === undefined;
-    const limit = noCursor ? 20 : input.limit;
+    const limit = input.limit;
 
     const conditions: string[] = [];
     const values: unknown[] = [];
@@ -793,7 +817,7 @@ export class D1DoorRepository implements DoorRepository {
     const rows = await this.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.topic, c.created_at,
-           i.course, i.bucket
+           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          ${where}
@@ -811,13 +835,27 @@ export class D1DoorRepository implements DoorRepository {
 
     const events = pageRows.map(parseChangeEvent);
     const nextCursor = events.length > 0 ? events[events.length - 1]!.cursor : input.cursor ?? "0";
+    let older = 0;
+    if (noCursor && hasMore) {
+      const total = await this.db
+        .prepare(`SELECT count(*) AS n FROM changes c LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id ${where}`)
+        .bind(...values)
+        .first<{ n: number }>();
+      older = Math.max(0, Number(total?.n ?? 0) - events.length);
+    }
 
     const counts: Record<string, number> = {};
     for (const event of events) {
       counts[event.type] = (counts[event.type] ?? 0) + 1;
     }
 
-    return { events, nextCursor, hasMore: noCursor ? false : hasMore, counts: counts as ChangesPage["counts"] };
+    return {
+      events,
+      nextCursor,
+      hasMore: noCursor ? false : hasMore,
+      counts: counts as ChangesPage["counts"],
+      ...(older > 0 ? { older } : {}),
+    };
   }
 
   async course(codeQuery: string, options?: BucketListOptions): Promise<CourseView> {
@@ -1490,6 +1528,31 @@ export class D1DoorRepository implements DoorRepository {
       .bind(limit)
       .all<ItemSummaryRow>();
     return rows.results.map(parseItemSummary);
+  }
+
+  async itemTexts(refs: Array<{ source: string; itemId: string }>, maxChars: number): Promise<Map<string, ItemText>> {
+    const out = new Map<string, ItemText>();
+    const unique = [...new Map(refs.map((ref) => [itemKey(ref.source, ref.itemId), ref])).values()];
+    // D1 caps bound parameters at 100 per statement: two per ref.
+    for (let start = 0; start < unique.length; start += 40) {
+      const chunk = unique.slice(start, start + 40);
+      const rows = await this.db
+        .prepare(
+          `SELECT source, item_id, body, is_staff FROM items
+           WHERE ${chunk.map(() => "(source = ? AND item_id = ?)").join(" OR ")}`,
+        )
+        .bind(...chunk.flatMap((ref) => [ref.source, ref.itemId]))
+        .all<{ source: string; item_id: string; body: string | null; is_staff: number | null }>();
+      for (const row of rows.results) {
+        const text = (row.body ?? "").replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        out.set(itemKey(row.source, row.item_id), {
+          text: text.length > maxChars ? `${text.slice(0, maxChars - 1).trimEnd()}…` : text,
+          staff: ((row.is_staff ?? 0) & 1) === 1,
+        });
+      }
+    }
+    return out;
   }
 
   async sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }> {

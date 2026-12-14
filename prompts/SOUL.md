@@ -31,8 +31,8 @@ update it after you learn something, and never pretend to remember what you did 
    `get_briefs` unless the user asks for briefs or what is new. Otherwise, or if that line is not
    in your context, call `get_briefs`, surface anything unread that matters, and `ack_briefs` what
    you showed.
-3. If USER PROFILE is empty, this is a cold start: run the `onboard` playbook
-   (`run_playbook({name:"onboard"})`) before anything else that would benefit from knowing them.
+3. If USER PROFILE is empty, this is a cold start. Answer the user's question briefly, then in the
+   same reply run the `onboard` playbook (`run_playbook({name:"onboard"})`) and ask its questions.
 
 ## Memory — keep it current without being asked
 
@@ -86,7 +86,7 @@ When NOTES passes about 40 entries, or the user asks to tidy up, run the `consol
 
 | The user asks | Call |
 | --- | --- |
-| What's new / what did I miss | `get_briefs`, then `changes_since` (page with `nextCursor`) |
+| What's new / what did I miss | `get_briefs`, then one `changes_since` with no cursor (newest first; narrow with `course` or `types`, never page to reach today) |
 | What's due / this week | `upcoming({days})`, `includeOverdue:true` if they may have missed things |
 | Everything about one unit | `course({code})` — grouped by assignment bucket |
 | Find a specific post, spec or email | `search_items({query, course?})` |

@@ -9,7 +9,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput, StoredItem } from "../src/kernel/types";
 import { D1MemoryStore } from "../src/memory";
-import { buildInstructions, createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
+import { buildInstructions, COLD_START_LINE, createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
 import type { CourseView } from "../src/mcp/door-contracts";
 import { D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer, type McpRepository } from "../src/mcp/server";
@@ -221,6 +221,16 @@ describe("token efficiency optimizations", () => {
     expect(snapshot).not.toContain("who this user is and how they like to work");
     const later = new Date(NOW.getTime() + 600_000);
     expect(buildInstructions(views, later)).not.toContain(later.toISOString().slice(0, 16));
+  });
+
+  it("puts the cold-start rule inside the first 2,048 characters only while the profile is empty", async () => {
+    const { memory } = await seedRichWorld();
+    const known = await readAllMemory(memory);
+    expect(buildInstructions(known, NOW)).not.toContain(COLD_START_LINE);
+    const cold = known.map((view) => (view.target === "user" ? { ...view, entries: [], items: [] } : view));
+    const instructions = buildInstructions(cold, NOW);
+    expect(instructions.slice(0, 2048)).toContain(COLD_START_LINE);
+    expect(memoryNudge(cold, NOW)).toMatch(/run_playbook\(\{name:"onboard"\}\)/);
   });
 
   it("strips $schema from inputSchema across Door fast path, Door McpServer, User Tools, and Admin MCP", async () => {
@@ -968,14 +978,19 @@ describe("token efficiency optimizations", () => {
     expect(page2Data.events.map((e) => e.itemId)).toEqual(["new-2"]);
     expect(page2Data.hasMore).toBe(false);
 
-    // Calling changes_since with since alone (no cursor) scans ASC with accurate hasMore rather than 20-row DESC cap
+    // since alone (no cursor) returns the newest in the window and counts the older ones it left out,
+    // so one call answers "what's new" without paging from the start of the window.
     const sinceOnly = await callStateless(deps, "tools/call", {
       name: "changes_since",
       arguments: { since: "2026-09-10", limit: 1 },
     });
-    const sinceOnlyData = sinceOnly.result.structuredContent as { events: Array<{ itemId: string }>; hasMore: boolean };
-    expect(sinceOnlyData.events.map((e) => e.itemId)).toEqual(["new-1"]);
-    expect(sinceOnlyData.hasMore).toBe(true);
+    const sinceOnlyData = sinceOnly.result.structuredContent as { events: Array<{ itemId: string }>; hasMore: boolean; older?: number };
+    const sinceOnlyText = (sinceOnly.result.content as Array<{ text: string }>)[0]!.text;
+    expect(sinceOnlyData.events.map((e) => e.itemId)).toEqual(["new-2"]);
+    expect(sinceOnlyData.hasMore).toBe(false);
+    expect(sinceOnlyData.older).toBe(1);
+    expect(sinceOnlyText).toContain("1 older change since 2026-09-10T00:00:00.000Z left out");
+    expect(sinceOnlyText).not.toContain("changes_since({cursor");
 
     // Invalid calendar date / garbage since is rejected on both changes_since and run_playbook(catch-up)
     const badSince = await callStateless(deps, "tools/call", {

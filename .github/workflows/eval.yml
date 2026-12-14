@@ -76,7 +76,7 @@ jobs:
           EVAL_TRIALS: ${{ inputs.trials || '1' }}
           EVAL_ONLY: ${{ inputs.only || '' }}
           EVAL_OUT: evals/results/run
-        run: npm run eval:agent
+        run: npm run eval:agent:api
       - if: always()
         uses: actions/upload-artifact@v4
         with:
