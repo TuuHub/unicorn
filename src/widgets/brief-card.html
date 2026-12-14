@@ -187,7 +187,7 @@
         updateHeader();
 
         try {
-          await bridge.callTool("ack_briefs", { ids: targets.map((b) => b.id) });
+          await bridge.callTool("briefs", { action: "read", ids: targets.map((b) => b.id) });
           if (data !== reqData) return;
           bridge.updateModelContext(
             targets.length === 1 ? ackBriefSummary(targets[0]) : ackAllBriefsSummary(targets.length),

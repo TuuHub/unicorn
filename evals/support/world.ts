@@ -277,6 +277,13 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<World
       repo: new D1DoorRepository(db),
       settings: new D1SettingsRepository(db),
       schedulerStatus: async () => ({ running: true }),
+      // The seeded world: FIT2004 on Moodle and Ed, COMP1511 on Canvas, and two emails.
+      sourcePresets: async () => [
+        { id: "campus-ed", label: "Ed Discussion", configured: true },
+        { id: "campus-moodle", label: "Moodle", configured: true },
+        { id: "campus-canvas", label: "Canvas", configured: true },
+        { id: "campus-gmail", label: "Gmail", configured: true },
+      ],
       now: () => at,
       db,
     };

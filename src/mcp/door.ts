@@ -125,6 +125,16 @@ export interface DoorDeps {
   onNoteWritten?: (event: AgentNoteEvent) => Promise<unknown>;
 }
 
+/** Labels of the sources set up for this student, or undefined when the deployment can't say. */
+async function configuredSources(deps: DoorDeps): Promise<string[] | undefined> {
+  if (!deps.sourcePresets) return undefined;
+  try {
+    return (await deps.sourcePresets()).filter((preset) => preset.configured).map((preset) => preset.label);
+  } catch {
+    return undefined;
+  }
+}
+
 function noteWritten(deps: DoorDeps, event: AgentNoteEvent): Promise<void> {
   if (!deps.onNoteWritten) return Promise.resolve();
   const pending = deps.onNoteWritten(event).then(
@@ -153,14 +163,14 @@ export function buildInstructions(
   views: MemoryView[],
   now: Date,
   rejections: Rejection[] = [],
-  options: { focus?: string[]; timeZone?: string; unreadBriefs?: number; lastPanelEditAt?: string | null; notesForYou?: string; userInstructions?: string } = {},
+  options: { focus?: string[]; timeZone?: string; unreadBriefs?: number; lastPanelEditAt?: string | null; notesForYou?: string; userInstructions?: string; sources?: string[] } = {},
 ): string {
   const timeZone = options.timeZone ?? "UTC";
   const lastEdit = lastMemoryEdit(views, options.lastPanelEditAt);
   // The student's own instructions (ADR-0062) follow unicorn's rules and come before memory.
   const own = instructionsSection(options.userInstructions ?? "");
   return [
-    sessionHeader(now, timeZone, isColdStart(views)),
+    sessionHeader(now, timeZone, isColdStart(views), options.sources),
     SOUL,
     ...(own ? ["---", own] : []),
     "---",
@@ -179,14 +189,14 @@ function lastMemoryEdit(views: MemoryView[], lastPanelEditAt?: string | null): s
 }
 
 /** The first lines of the instructions: the user's local date and where memory is. Stable all day. */
-export function sessionHeader(now: Date, timeZone: string, coldStart = false): string {
+export function sessionHeader(now: Date, timeZone: string, coldStart = false, sources?: string[]): string {
   return [
     `Today is ${formatLocalDate(now, timeZone)} for this user. Use this, not your own idea of today, for "today", "this week" and "due in N days"; the last line of these instructions has the time.`,
     'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section near the end of these instructions. If that section is not in your context, call memory({snapshot:true}) before your first answer.',
     // A cold start must survive clients that keep only the first 2,048 characters: SOUL.md's own
     // session-start rule sits past that cut, and a rule phrased as "before anything that would
     // benefit" let every agent answer a plain question and skip onboarding (0 of 26 eval runs).
-    SOURCES_FIRST_LINE,
+    sourcesFirstLine(sources),
     ...(coldStart ? [COLD_START_LINE] : []),
     // The playbooks too: SOUL.md's tool table and playbook list sit past the cut, and Haiku in
     // Claude Code answered "plan my week" from upcoming() instead of weekly-plan in 8 of 10 runs.
@@ -215,9 +225,29 @@ export const PLAYBOOK_GUIDE = [
 
 // A student's client often also holds Moodle, Ed or OnTrack servers, and with tools deferred an
 // agent asked about "the Ed forum" looked for an Ed tool first and stopped when it failed
-// (crowded-client eval, 2026-12-14). The tool names also give ToolSearch something to find.
-export const SOURCES_FIRST_LINE =
-  "unicorn already holds this student's Moodle, Ed, Canvas and email, synced hourly: answer from it first, even when they name the source, and use another app's tools only for what unicorn lacks. Its tools: upcoming (deadlines), changes_since, course, search, memory, plan, briefs, notes, settings, run_playbook.";
+// (crowded-client eval, 2026-12-14). The line names only the sources this deployment syncs:
+// naming one the student never connected would send the agent to unicorn for data it lacks.
+// The tool names also give ToolSearch something to find.
+const DOOR_TOOLS_CLAUSE = "Its tools: upcoming (deadlines), changes_since, course, search, memory, plan, briefs, notes, settings, run_playbook.";
+
+/** Source labels as the line reads them ("Ed Discussion" is "Ed" to students, Gmail is their email). */
+const SOURCE_WORD: Record<string, string> = { "Ed Discussion": "Ed", Gmail: "email (Gmail)" };
+
+/**
+ * The sources line. `sources` holds the labels of the sources set up for this student; undefined
+ * means the caller could not tell, and the line then names none.
+ */
+export function sourcesFirstLine(sources?: string[]): string {
+  if (sources && sources.length === 0) {
+    return `No campus source is connected to unicorn yet, so it holds only what agents and the student saved (memory, plans, briefs, notes); use another app's tools for course data. ${DOOR_TOOLS_CLAUSE}`;
+  }
+  const what = sources ? `this student's ${joinAnd(sources.map((label) => SOURCE_WORD[label] ?? label))}, synced hourly` : "this student's synced campus data";
+  return `unicorn already holds ${what}: answer from it first, even when they name the source, and use another app's tools only for what unicorn lacks. ${DOOR_TOOLS_CLAUSE}`;
+}
+
+function joinAnd(words: string[]): string {
+  return words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
 
 export const COLD_START_LINE =
   'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
@@ -1713,7 +1743,7 @@ export async function handleDoorStatelessRequest(
     }
     const requestedVersion = parsedInit.data.params.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOL_SET.has(requestedVersion) ? requestedVersion : LATEST_PROTOCOL_VERSION;
-    const [memoryViews, feedback, unreadBriefs, focus, tz, notesForYou, own] = await Promise.all([
+    const [memoryViews, feedback, unreadBriefs, focus, tz, notesForYou, own, sources] = await Promise.all([
       ctx.getMemoryViews(),
       ctx.getFeedback(),
       deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
@@ -1721,6 +1751,7 @@ export async function handleDoorStatelessRequest(
       timezoneOf(deps),
       openNotesSection(deps.db),
       readInstructions(deps.db),
+      configuredSources(deps),
     ]);
     return jsonRpcResultResponse(id, {
       protocolVersion,
@@ -1730,7 +1761,7 @@ export async function handleDoorStatelessRequest(
         resources: { listChanged: true },
       },
       serverInfo: { name: "unicorn-door", version: "0.4.0" },
-      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, notesForYou, userInstructions: own.text }),
+      instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, notesForYou, userInstructions: own.text, sources }),
     });
   }
 
@@ -1900,7 +1931,7 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
   const needsInstructions = !deps.rpcMethod || deps.rpcMethod === "initialize";
   let server: McpServer;
   if (needsInstructions) {
-    const [memoryViews, feedback, unreadBriefs, focus, tz, notesForYou, own] = await Promise.all([
+    const [memoryViews, feedback, unreadBriefs, focus, tz, notesForYou, own, sources] = await Promise.all([
       ctx.getMemoryViews(),
       ctx.getFeedback(),
       deps.briefs.countUnread ? deps.briefs.countUnread().catch(() => undefined) : Promise.resolve(undefined),
@@ -1908,10 +1939,11 @@ export async function createDoorMcpServer(deps: DoorDeps): Promise<McpServer> {
       timezoneOf(deps),
       openNotesSection(deps.db),
       readInstructions(deps.db),
+      configuredSources(deps),
     ]);
     server = new McpServer(
       { name: "unicorn-door", version: "0.4.0" },
-      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, notesForYou, userInstructions: own.text }) },
+      { instructions: buildInstructions(memoryViews, ctx.now(), feedback.rejections, { focus, timeZone: tz, unreadBriefs, lastPanelEditAt: feedback.lastPanelEditAt, notesForYou, userInstructions: own.text, sources }) },
     );
   } else {
     server = new McpServer({ name: "unicorn-door", version: "0.4.0" });

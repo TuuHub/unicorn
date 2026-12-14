@@ -19,6 +19,7 @@ const SPLIT_BREAK = "@media (max-width: 960px)";
 // What a tool call did, in the words a student would use. The tool's own name stays one click
 // away under Details, for anyone debugging a client.
 const TOOL_SAYS: Record<string, string> = {
+  // Names before the door was cut to ten tools (#64) stay for older activity rows.
   status: "checked what's due and what's new",
   upcoming: "read your upcoming deadlines",
   changes_since: "read what changed in your units",
@@ -32,7 +33,12 @@ const TOOL_SAYS: Record<string, string> = {
   save_plan: "updated your plan",
   get_memory: "read its memory of you",
   memory_search: "searched its memory",
-  memory: "changed its memory",
+  memory: "used its memory of you",
+  search: "searched your units and its memory",
+  plan: "read or updated your plan",
+  briefs: "used your briefs",
+  notes: "used your notes",
+  settings: "checked your settings",
   remember: "saved something to memory",
   run_playbook: "ran a playbook",
   life: "read your timetable",

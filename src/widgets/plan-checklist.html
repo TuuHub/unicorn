@@ -198,7 +198,7 @@
         const summaries = pendingSummaries.splice(0);
         setStatus("saving");
         try {
-          await bridge.callTool("save_plan", { kind: plan.kind, subject: plan.subject, content });
+          await bridge.callTool("plan", { kind: plan.kind, subject: plan.subject, content });
           saving = false;
           if (myRev !== rev || !plan) {
             if (pendingResave && plan) {

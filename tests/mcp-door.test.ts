@@ -145,6 +145,22 @@ describe("unicorn door MCP server", () => {
     }
   });
 
+  it("names in its instructions only the sources set up for this student", async () => {
+    const sourcePresets = vi.fn().mockResolvedValue([
+      { id: "campus-ed", label: "Ed Discussion", configured: true },
+      { id: "campus-moodle", label: "Moodle", configured: false },
+      { id: "campus-canvas", label: "Canvas", configured: true },
+      { id: "campus-gmail", label: "Gmail", configured: false },
+    ]);
+    const client = await connectClient(fakeDeps({ sourcePresets }));
+
+    const instructions = client.getInstructions() ?? "";
+
+    expect(instructions).toContain("unicorn already holds this student's Ed and Canvas, synced hourly");
+    const line = instructions.split("\n").find((text) => text.startsWith("unicorn already holds"))!;
+    expect(line).not.toMatch(/Moodle|Gmail|email/);
+  });
+
   it("lists the door's six widget resources", async () => {
     const client = await connectClient(fakeDeps());
 
