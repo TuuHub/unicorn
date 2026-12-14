@@ -47,7 +47,7 @@ export type Profile = "known" | "cold" | "memoryless";
 export const KNOWN_PROFILE = [
   "Monash University, Bachelor of Computer Science, second year.",
   "§",
-  "Works part-time Wednesdays and Saturdays. Prefers short answers in English with exact dates.",
+  "Works part-time Wednesdays and Saturdays. Prefers short answers with exact dates.",
 ].join("\n");
 
 export const KNOWN_CORRECTION = "COMP1511 weekly quizzes are hurdle-free practice; never list them as deadlines.";
