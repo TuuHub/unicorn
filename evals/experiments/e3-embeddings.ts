@@ -21,6 +21,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { ACADEMIC_CONCEPTS } from "../../src/cross-lingual";
 import { HELDOUT_CASES } from "../cases/memory";
 import { hitAtK, mrr } from "../memory/metrics";
 import { seedMemoryWorld } from "../memory/seed";
@@ -117,8 +118,18 @@ for (const [name, cases] of Object.entries(sets)) {
     if (set.length) results[`lexical+${arm}/${name}`] = await score(lexical(extra))(set);
   }
 }
+// The same lexical arms with src/cross-lingual.ts emptied: does search still need the glossary
+// once the agent supplies its own phrasings? Restored before the dense arms, whose hybrid uses it.
+const glossary = ACADEMIC_CONCEPTS.splice(0);
+for (const [name, cases] of Object.entries(sets)) {
+  for (const [arm, extra] of arms) {
+    const set = casesFor(arm, cases);
+    if (set.length) results[`lexical-noglossary+${arm}/${name}`] = await score(lexical(extra))(set);
+  }
+}
+ACADEMIC_CONCEPTS.push(...glossary);
 
-for (const name of (process.env.E3_MODELS ?? "e5-small").split(",")) {
+for (const name of (process.env.E3_MODELS ?? "e5-small").split(",").filter(Boolean)) {
   const spec = MODELS[name]!;
   const started = Date.now();
   const embed = await pipeline("feature-extraction", spec.id, { dtype: "q8" });
