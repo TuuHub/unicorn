@@ -90,6 +90,11 @@ The report also lists scenarios that fail in every arm. Such a scenario usually 
 
 `npm run eval:agent:api` is the earlier runner on the Anthropic API (`agent/runner.ts`, needs `ANTHROPIC_API_KEY`): SOUL.md and the snapshot as the system prompt, one trial by default, judged by `grade.ts`. CI uses it when the repository has that secret.
 
+## unicorn compared with the separate source servers
+
+`evals/compare/` runs the same questions against unicorn and against the Moodle, Ed and OnTrack
+servers attached side by side, with and without memory. See `evals/compare/README.md`.
+
 ## In CI
 
 `.github/workflows/eval.yml` runs the door layer on every PR. CI has no Claude sign-in, so the standard agent eval runs locally or in a cloud session, and its `report.md` goes into the PR that changes SOUL.md, a tool, a playbook or what the door returns. The workflow can still run the API runner by hand (Actions → eval → Run workflow) or on a PR labelled `eval:agent`, once the repository has the secret `ANTHROPIC_API_KEY`.

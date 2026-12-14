@@ -1,6 +1,8 @@
 {
   "compilerOptions": {
-    "lib": ["ESNext"],
+    "lib": [
+      "ESNext"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "noEmit": true,
@@ -8,7 +10,20 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ESNext",
-    "types": ["@cloudflare/workers-types", "node", "vitest/globals"]
+    "types": [
+      "@cloudflare/workers-types",
+      "node",
+      "vitest/globals"
+    ]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "server/**/*.ts", "evals/**/*.ts", "vitest.eval.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "server/**/*.ts",
+    "evals/**/*.ts",
+    "vitest.eval.config.ts"
+  ],
+  "exclude": [
+    "evals/compare/stdio/**"
+  ]
 }
