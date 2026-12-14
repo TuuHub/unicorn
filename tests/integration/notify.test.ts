@@ -123,6 +123,14 @@ describe("runNotifications (real schema)", () => {
     await judge("1", inHours(-1));
     await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
     expect(sent).toHaveLength(2);
+
+    // More than one batch of judgments: the ones already told never crowd out the rest.
+    await kernel.ingest(Array.from({ length: 25 }, (_, n) => assessment(String(10 + n), inHours(24 * 20))));
+    for (let n = 0; n < 25; n += 1) await judge(String(10 + n), inHours(-3 - n / 100));
+    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
+    const told = await db.prepare("SELECT COUNT(*) AS n FROM notification_marks WHERE key LIKE 'changed:%'").first<{ n: number }>();
+    expect(told?.n).toBe(27);
   });
 
   it("holds messages during quiet hours and sends them after", async () => {

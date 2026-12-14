@@ -173,6 +173,8 @@ async function recentJudgedChanges(db: D1Database, now: Date): Promise<JudgedCha
          FROM annotations a JOIN items i ON i.source = a.source AND i.item_id = a.item_id
          WHERE a.question = 'requirement_change' AND a.answer = 'changed' AND a.judge != 'student'
            AND a.probability >= ? AND a.observed_at >= ? AND i.archived_at IS NULL
+           -- Already told (judgedChangeKey): skipped here, so the limit never fills with old news.
+           AND NOT EXISTS (SELECT 1 FROM notification_marks m WHERE m.key = 'changed:' || a.source || ':' || a.item_id || ':' || a.observed_at)
          ORDER BY a.observed_at
          LIMIT 20`,
       )
