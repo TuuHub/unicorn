@@ -3,7 +3,7 @@
 // output tokens. Request and answer shapes follow aistudio.google.com/docs/decisions-api
 // (read 2026-12-14): `noul` questions answer `noul` = P(yes), `choice` questions answer `choice`
 // plus `probabilities` per option; a safety refusal is HTTP 400 with an error code.
-import { JudgeBlockedError, type Answer, type Judge, type Judgment, type Question } from "./judge";
+import { JudgeBlockedError, JudgeUnavailableError, type Answer, type Judge, type Judgment, type Question } from "./judge";
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 const SAFETY_CODES = new Set(["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"]);
@@ -32,6 +32,7 @@ export class GeminiDecisionJudge implements Judge {
     if (!response.ok || !json.answers) {
       const code = typeof json.error?.code === "string" ? json.error.code : typeof json.error?.status === "string" ? json.error.status : "";
       if (response.status === 400 && SAFETY_CODES.has(code.toLowerCase())) throw new JudgeBlockedError(code.toLowerCase());
+      if (response.status === 401 || response.status === 403 || response.status === 429) throw new JudgeUnavailableError(response.status);
       // Never echo the body: it can quote the input, which is a student's forum text.
       throw new Error(`gemini decision failed: http ${response.status}${code ? ` ${code}` : ""}`);
     }

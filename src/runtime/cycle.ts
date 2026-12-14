@@ -24,7 +24,11 @@ import { refreshTimetableIfStale } from "../timetable";
 import { DEMO_SOURCES, reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
 import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
-import { DEFAULT_LIMIT, judgeFor, perceive, perceivedLinks, perceptionMode } from "../perception/perceive";
+import { perceivedLinks, perceptionMode } from "../perception/perceive";
+import { runPerception } from "../perception/run";
+
+// Durable Object storage key: set while the perception alarm is pending; holds the next cycle time.
+const PERCEIVE_NEXT = "perceive_next_cycle_at";
 
 // ADR-0034: no model runtime. ADR-0055 brought notifications back as deterministic rules; their
 // channels are configured in the panel and stored in D1, so they need nothing here.
@@ -35,7 +39,7 @@ export interface Env {
   // store only) or on (confident assessment links file threads). No key means off.
   GEMINI_API_KEY?: string;
   PERCEPTION_MODE?: string;
-  PERCEPTION_MAX_PER_CYCLE?: string;
+  PERCEPTION_MAX_PER_RUN?: string;
   // Cloudflare's version metadata binding: which deployment is running (src/build-info.ts).
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
   DB: D1Database;
@@ -106,6 +110,7 @@ export class Scheduler {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/start") {
+      await this.state.storage.delete(PERCEIVE_NEXT);
       await this.state.storage.setAlarm(Date.now() + 5_000);
       return Response.json({ scheduled: true });
     }
@@ -130,6 +135,19 @@ export class Scheduler {
   }
 
   async alarm(): Promise<void> {
+    // ADR-0067: perception is its own alarm, a minute after the cycle, with its own subrequest
+    // budget. The next hourly cycle keeps the time the cycle set for it.
+    const nextCycleAt = await this.state.storage.get<number>(PERCEIVE_NEXT);
+    if (nextCycleAt !== undefined) {
+      await this.state.storage.delete(PERCEIVE_NEXT);
+      try {
+        await runPerception(this.env);
+      } finally {
+        await this.state.storage.setAlarm(Math.max(nextCycleAt, Date.now() + 60_000));
+      }
+      return;
+    }
+    const nextCycle = Date.now() + 60 * 60 * 1000;
     try {
       const cycle = await runCycle(this.env, false);
       // Log counts only, never item titles or digest prose — observability logs
@@ -153,7 +171,12 @@ export class Scheduler {
       const message = error instanceof Error ? error.message : "unknown";
       console.error(JSON.stringify({ event: "scheduler_cycle_failed", code: "cycle_failed", message }));
     } finally {
-      await this.state.storage.setAlarm(Date.now() + 60 * 60 * 1000);
+      if (perceptionMode(this.env) !== "off" && this.env.UNICORN_DEMO !== "1") {
+        await this.state.storage.put(PERCEIVE_NEXT, nextCycle);
+        await this.state.storage.setAlarm(Date.now() + 60_000);
+      } else {
+        await this.state.storage.setAlarm(nextCycle);
+      }
     }
   }
 }
@@ -224,22 +247,9 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
       return { labeled: 0 };
     });
   };
-  let { labeled } = needsLabel ? await label() : { labeled: 0 };
-
-  // ADR-0067: after labelling, because the questions need the item's unit and its assessments.
-  // Never fails the cycle; logs counts only.
-  const judge = judgeFor(env);
-  if (judge && mode !== "off") {
-    const limit = Number.parseInt(env.PERCEPTION_MAX_PER_CYCLE ?? "", 10);
-    const perceived = await perceive(env.DB, judge, { mode, limit: Number.isFinite(limit) ? limit : DEFAULT_LIMIT, now }).catch((error) => {
-      console.error(JSON.stringify({ event: "perceive_failed", message: errorMessage(error) }));
-      return null;
-    });
-    if (perceived && (perceived.judged || perceived.blocked || perceived.failed)) {
-      console.log(JSON.stringify({ event: "perceived", ...perceived }));
-      if (mode === "on" && perceived.judged > 0) labeled += (await label()).labeled;
-    }
-  }
+  // Perception runs in its own alarm step after the cycle (src/perception/run.ts); in mode "on"
+  // its confident links take part in every labelling pass, or this pass would undo them.
+  const { labeled } = needsLabel ? await label() : { labeled: 0 };
 
   // ADR-0047: keep the TERM memory store in step with the units the user is enrolled in now.
   if (sources.length > 0) {

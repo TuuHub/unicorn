@@ -3,9 +3,11 @@ import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import { GeminiDecisionJudge } from "../src/perception/gemini-decision";
-import { JudgeBlockedError, type Judge, type Judgment, type Question } from "../src/perception/judge";
+import { JudgeBlockedError, JudgeUnavailableError, type Judge, type Judgment, type Question } from "../src/perception/judge";
 import { perceive, perceivedLinks, perceptionMode } from "../src/perception/perceive";
 import { questionsFor, renderItem } from "../src/perception/questions";
+import { staffPosts } from "../src/perception/run";
+import type { EdPost } from "../src/plugins/campus/ed-plugin";
 import { buildMixedDataset } from "./support/dataset";
 import { createTestDb } from "./support/sqlite-d1";
 
@@ -87,17 +89,74 @@ describe("perceive", () => {
     const link = rows.find((row) => row.item_id === "thread:12" && row.question === "assessment")!;
     expect(link).toMatchObject({ answer: "Assignment 2", probability: 0.82, judge: "scripted", model: "scripted-1", created_at: NOW().toISOString() });
     expect(link.question_version).toMatch(/^[0-9a-f]{16}$/);
+    expect(link.input_key).toMatch(/^[0-9a-f]{16}$/);
     expect(JSON.parse(link.distribution_json as string)).toEqual({ "Assignment 2": 0.82 });
-    expect(rows.find((row) => row.item_id === "thread:11" && row.question === "requirement_change")).toMatchObject({ answer: "changed", input_tokens: 100 });
+    expect(rows.find((row) => row.item_id === "thread:11" && row.question === "requirement_change")).toMatchObject({ answer: "changed" });
+    // Tokens are counted once per call, on the first row it wrote.
+    expect(rows.reduce((sum, row) => sum + Number(row.input_tokens ?? 0), 0)).toBe(400);
 
     // Nothing changed: nothing is asked.
     expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(0);
-    // The item's content changed: only it is asked again.
-    await db.prepare("UPDATE items SET content_hash = 'new' WHERE item_id = 'thread:11'").run();
+    // A vote moves updated_at but not what the judge reads: the row is re-stamped, nothing asked.
+    await db.prepare("UPDATE items SET updated_at = '2026-03-11T00:00:00.000Z' WHERE item_id = 'thread:11'").run();
+    expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(0);
+    // An edit to the body: only that item is asked again.
+    await db.prepare("UPDATE items SET body = body || ' Edited.', updated_at = '2026-03-12T00:00:00.000Z' WHERE item_id = 'thread:11'").run();
     expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(1);
     // A new model re-judges everything.
     judge.model = "scripted-2";
     expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(4);
+  });
+
+  it("asks only the questions that are out of date", async () => {
+    const db = await seeded();
+    const judge = new ScriptedJudge((input, questions) => answers(input, questions, {}));
+    await perceive(db, judge, { mode: "shadow", now: NOW });
+    judge.calls = [];
+    // A new FIT2004 assessment changes FIT2004's link question only.
+    await db.prepare(`INSERT INTO items (source, item_id, kind, title, timestamp, raw_json, created_at, updated_at, course, bucket, labeled_by) VALUES ('campus-moodle', 'assessment:3', 'assessment', 'Assignment 3', '2026-03-01T00:00:00Z', '{}', '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z', 'FIT2004', 'course/FIT2004/assignment-3', 'structure')`).run();
+    expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(3);
+    expect(judge.calls.map((call) => call.questions.map((q) => q.id))).toEqual([["assessment"], ["assessment"], ["assessment"]]);
+    // A moved deadline reorders nothing: no version changes.
+    await db.prepare("UPDATE items SET due_at = '2026-01-01T00:00:00Z' WHERE item_id = 'assessment:3'").run();
+    expect((await perceive(db, judge, { mode: "shadow", now: NOW })).judged).toBe(0);
+  });
+
+  it("stops the run when the key is refused or the quota is spent", async () => {
+    const db = await seeded();
+    const judge = new ScriptedJudge(() => new JudgeUnavailableError(429));
+    const outcome = await perceive(db, judge, { mode: "shadow", now: NOW });
+    expect(outcome).toMatchObject({ judged: 0, unavailable: 429 });
+    expect(judge.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it("shows the judge the staff replies of a thread that has replies", async () => {
+    const db = await seeded();
+    await db.prepare("UPDATE facets SET data_json = json_set(data_json, '$.replies', 2) WHERE item_id = 'thread:12' AND type = 'engagement'").run();
+    const asked: string[] = [];
+    const judge = new ScriptedJudge((input, questions) => answers(input, questions, {}));
+    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async ({ itemId }) => (asked.push(itemId), ["The deadline for Assignment 2 is now Friday."]) });
+    expect(asked).toContain("thread:12");
+    expect(asked).not.toContain("thread:11");
+    expect(judge.calls.find((call) => call.input.includes("Which assignment"))!.input).toContain("Replies from teaching staff:\n- The deadline for Assignment 2 is now Friday.");
+  });
+
+  it("never overwrites a student's correction", async () => {
+    const db = await seeded();
+    const judge = new ScriptedJudge((input, questions) => answers(input, questions, { assessment: ["Assignment 2", 0.95] }));
+    await perceive(db, judge, { mode: "shadow", now: NOW });
+    await db.prepare("UPDATE annotations SET judge = 'student', answer = 'none', probability = 1 WHERE item_id = 'thread:12' AND question = 'assessment'").run();
+    judge.model = "scripted-2";
+    await perceive(db, judge, { mode: "shadow", now: NOW });
+    const row = await db.prepare("SELECT judge, answer FROM annotations WHERE item_id = 'thread:12' AND question = 'assessment'").first();
+    expect(row).toEqual({ judge: "student", answer: "none" });
+  });
+
+  it("counts confident answers that disagree with the category rule", async () => {
+    const db = await seeded();
+    // thread:10 sits in assignment-1 by its category; the judge says Assignment 2 at 0.95.
+    const judge = new ScriptedJudge((input, questions) => answers(input, questions, input.includes("Help with Assignment 1") ? { assessment: ["Assignment 2", 0.95] } : {}));
+    expect((await perceive(db, judge, { mode: "shadow", now: NOW })).disagreements).toBe(1);
   });
 
   it("stays within its per-cycle limit and skips a failed call until the next cycle", async () => {
@@ -176,5 +235,13 @@ describe("Gemini Decision adapter", () => {
     const error = await new GeminiDecisionJudge("k", fail).judge("x", questionsFor("U", [])).catch((e: Error) => e);
     expect(String(error)).toContain("http 429");
     expect(String(error)).not.toContain("secret");
+  });
+});
+
+describe("staff replies", () => {
+  it("keeps staff posts from answers, comments and nested replies, oldest first", () => {
+    const post = (role: string | null, at: string, body: string, replies: EdPost[] = []): EdPost => ({ author: "x", role, at, body, endorsed: false, votes: 0, replies });
+    const posts = [post("student", "2026-03-01", "q?", [post("tutor", "2026-03-03", "second")]), post("admin", "2026-03-02", "first")];
+    expect(staffPosts(posts)).toEqual(["first", "second"]);
   });
 });

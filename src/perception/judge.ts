@@ -35,3 +35,11 @@ export class JudgeBlockedError extends Error {
     this.name = "JudgeBlockedError";
   }
 }
+
+/** The provider refused the key or the quota is spent (401, 403, 429): stop this cycle's batch. */
+export class JudgeUnavailableError extends Error {
+  constructor(readonly status: number) {
+    super(`judge unavailable: http ${status}`);
+    this.name = "JudgeUnavailableError";
+  }
+}
