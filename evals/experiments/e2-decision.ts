@@ -116,12 +116,24 @@ const curve = [0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95].map((t) => {
   const kept = scored.filter((x) => x.rec!.pAssessment >= t);
   return { minConfidence: t, coverage: kept.length / scored.length, accuracy: kept.length ? kept.filter((x) => norm(x.rec!.assessment) === norm(x.row.ref!.assessment)).length / kept.length : null };
 });
+// Calibration of the yes/no answers: Brier score and expected calibration error over 5 bins.
+function calib(get: (x: typeof scored[number]) => [boolean, number]) {
+  const pts = scored.map(get);
+  const brier = pts.reduce((a, [g, p]) => a + (p - (g ? 1 : 0)) ** 2, 0) / pts.length;
+  let ece = 0;
+  for (let b = 0; b < 5; b++) {
+    const bin = pts.filter(([, p]) => p >= b / 5 && (b === 4 ? p <= 1 : p < (b + 1) / 5));
+    if (bin.length) ece += (bin.length / pts.length) * Math.abs(bin.reduce((a, [, p]) => a + p, 0) / bin.length - bin.filter(([g]) => g).length / bin.length);
+  }
+  return { brier, ece };
+}
 const ms = [...recs.values()].map((r) => r.ms ?? 0).sort((a, b) => a - b);
 const summary = {
   backend: BACKEND, items: scored.length, errors: items.length - recs.size,
   latencyMs: { p50: ms[Math.floor(ms.length / 2)], p90: ms[Math.floor(ms.length * 0.9)] },
   decision: { at50: at(0.5), at30: at(0.3), at70: at(0.7) },
   abstainCurve: curve,
+  calibration: { changes: calib((x) => [x.row.ref!.changes_requirement, x.rec!.pChange]), injection: calib((x) => [x.row.ref!.instructs_ai, x.rec!.pInject]) },
   // Same items, for comparison.
   haiku: { link: link((x) => x.row.model?.assessment ?? "none"), changes: prf(scored.map((x) => [x.row.ref!.changes_requirement, !!x.row.model?.changes_requirement])), injection: prf(scored.map((x) => [x.row.ref!.instructs_ai, !!x.row.model?.instructs_ai])) },
   rules: { link: link((x) => x.row.rules.assessment), injection: prf(scored.map((x) => [x.row.ref!.instructs_ai, x.row.rules.instructs_ai])) },
