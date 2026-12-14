@@ -44,6 +44,7 @@ import {
   type CourseView,
   type ItemList,
   type ItemSummary,
+  type Judged,
   type LabeledBy,
   type LifeView,
   type Plan,
@@ -1936,6 +1937,25 @@ function withLocal(iso: string | null, tz: string): string {
 
 // --- item / bucket rendering -------------------------------------------------
 
+/**
+ * The judge's reading of a thread or announcement (ADR-0067), as one clause. It names the judge and
+ * says "judged" so an agent never takes it for a source field or a rule match; it is unicorn's text,
+ * so it stays outside the source-text quotes.
+ */
+export function judgedClause(judged: Judged | undefined): string | null {
+  if (!judged) return null;
+  const parts: string[] = [];
+  if (judged.assessment) {
+    const { title, probability, uncertain } = judged.assessment;
+    parts.push(`${uncertain ? "maybe about" : "about"} ${title} (${probability.toFixed(2)})`);
+  }
+  if (judged.change) {
+    parts.push(`${judged.change.answer === "changed" ? "staff changed a requirement" : "staff clarified a requirement"} (${judged.change.probability.toFixed(2)})`);
+  }
+  if (parts.length === 0) return null;
+  return judged.judge === "student" ? `corrected by the student: ${parts.join("; ")}` : `judged by ${judged.judge}: ${parts.join("; ")}`;
+}
+
 function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean } = {}): string {
   const bits = [`[${item.source}:${item.itemId}] ${quoteSourceText(item.title, { singleLine: true })}`];
   if (item.dueAt) {
@@ -1960,6 +1980,8 @@ function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean
   if (item.url) {
     bits.push(item.url);
   }
+  const judged = judgedClause(item.judged);
+  if (judged) bits.push(judged);
   const line = `- ${bits.join(" — ")}`;
   return item.snippet ? `${line}\n  ${quoteSourceText(item.snippet, { singleLine: true })}` : line;
 }
@@ -2035,6 +2057,11 @@ function renderCourseView(view: CourseView, tz: string): string {
   if (view.buckets.length === 0) {
     lines.push("No labelled items yet.");
   }
+  if (view.judgedChanges?.length) {
+    // A model's reading, not a source fact: the heading says so, and each line names the judge.
+    lines.push(`## Staff changes (judged, last 30 days)`);
+    for (const item of view.judgedChanges) lines.push(itemLine(item, tz, { hideBucket: true }));
+  }
   for (const group of view.buckets) {
     lines.push(...renderBucketGroup(group, tz, view.code));
   }
@@ -2044,7 +2071,7 @@ function renderCourseView(view: CourseView, tz: string): string {
       lines.push(itemLine(item, tz, { hideBucket: true }));
     }
   }
-  if (view.buckets.some((group) => group.items.length > 0) || view.unlabeled.length > 0) lines.push(SOURCE_TEXT_LEGEND);
+  if (view.buckets.some((group) => group.items.length > 0) || view.unlabeled.length > 0 || view.judgedChanges?.length) lines.push(SOURCE_TEXT_LEGEND);
   const next = [`upcoming({course:"${view.code}"})`];
   if (view.unlabeled.length > 0) {
     next.push(`label_items({items:[{source:"...", itemId:"...", bucket:"course/${view.code}/general"}]})`);
@@ -2471,6 +2498,8 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   if (event.url) {
     bits.push(event.url);
   }
+  const judged = judgedClause(event.judged);
+  if (judged) bits.push(judged);
   let line = `- ${bits.join(" — ")}`;
   if (event.snippet) {
     line += `\n  says: ${quoteSourceText(event.snippet, { singleLine: true })}`;

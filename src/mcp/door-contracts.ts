@@ -37,6 +37,17 @@ export interface ItemSummary {
   unlabeled: boolean; // true when bucket is null — the client decides on the spot
   staff: boolean; // authored by teaching staff
   snippet: string | null; // first ~240 chars of body, whitespace-collapsed
+  judged?: Judged; // a model's reading of a thread or announcement (ADR-0067); absent when not judged
+}
+
+/**
+ * What the ingest judge (or the student, correcting it) said about a thread or announcement.
+ * It is a model's judgment, not a field of the source: readers must say so when they show it.
+ */
+export interface Judged {
+  judge: string; // the model, e.g. "gemini-decision-1", or "student" for a correction
+  assessment?: { title: string; probability: number; uncertain: boolean }; // uncertain below 0.7
+  change?: { answer: "changed" | "clarification"; probability: number }; // does staff change what students must do
 }
 
 // --- changes_since -----------------------------------------------------------
@@ -52,6 +63,7 @@ export type ChangeType =
   | "notice.posted";
 
 export interface ChangeEvent {
+  judged?: Judged; // see ItemSummary.judged
   cursor: string; // monotonic integer as a string; pass back as `cursor`
   type: ChangeType | string; // legacy v1 rows keep their old type names
   at: string; // ISO
@@ -110,6 +122,7 @@ export interface CourseView {
   sources: string[]; // sources that know this course
   buckets: BucketGroup[]; // assignment buckets by dueAt, then general
   unlabeled: ItemSummary[]; // course-related items without a bucket yet
+  judgedChanges?: ItemSummary[]; // threads/announcements judged to change a requirement, last 30 days, newest 5
 }
 
 export interface LifeView {
