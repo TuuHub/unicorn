@@ -102,8 +102,26 @@ async function claude(args: string[], cwd: string, env: NodeJS.ProcessEnv = proc
 // A turn's answer is every text block the student saw in it, not only the last one: an agent that
 // asks its onboarding questions and then calls ack_briefs ends the turn on a one-line coda, and
 // `--output-format json` returns only that coda.
+// A failed `claude -p` (an API outage or rate limit, before any answer) is retried with backoff,
+// so a bad half hour does not leave a round full of harness errors. The thrown message ends with
+// the process's last output, which names the cause.
+async function claudeStdout(args: string[], cwd: string): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return (await run("claude", args, { cwd, timeout: 300_000, maxBuffer: 1 << 26 })).stdout;
+    } catch (caught) {
+      const failed = caught as Error & { stdout?: string; stderr?: string };
+      if (attempt >= 3) {
+        const tail = `${failed.stderr ?? ""}\n${failed.stdout ?? ""}`.trim().slice(-200);
+        throw new Error(`claude -p failed after ${attempt + 1} tries: ${tail || failed.message.slice(-200)}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15_000 * 2 ** attempt));
+    }
+  }
+}
+
 async function claudeTurn(args: string[], cwd: string): Promise<ClaudeResult & { text: string; toolUses: string[] }> {
-  const { stdout } = await run("claude", [...args, "--output-format", "stream-json", "--verbose"], { cwd, timeout: 300_000, maxBuffer: 1 << 26 });
+  const stdout = await claudeStdout([...args, "--output-format", "stream-json", "--verbose"], cwd);
   const texts: string[] = [];
   const toolUses: string[] = [];
   let result: ClaudeResult | undefined;
