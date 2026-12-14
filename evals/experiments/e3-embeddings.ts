@@ -7,13 +7,25 @@
 //
 // Embeddings run locally with transformers.js (E3_TRANSFORMERS: path to its package entry), since
 // the Workers AI token here has no AI permission. Env: E3_OUT, E3_MODELS (comma list).
-import { mkdirSync, writeFileSync } from "node:fs";
+//
+// Agent arm (added 2026-12-14). ADR-0057 rejected embeddings because the agent calling
+// memory_search rephrases: the door's description asks it to pass other phrasings in `queries`
+// (another language, synonyms). Scoring the user's words alone gave lexical search no such help.
+// So each arm also runs with phrasings an agent wrote: E3_PHRASE_MODELS (comma list of Claude
+// models, run with `claude -p`) are shown the door's memory_search description and the user's
+// message, never the memory, and return up to four phrasings. They are cached in
+// E3_OUT/phrasings.json, so a rerun scores the same phrasings. The held-out set's hand-written
+// phrasings are a further arm ("hand"). Dense search with phrasings takes each entry's best
+// similarity over the query and its phrasings, like the lexical side keeps an entry's best score.
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { HELDOUT_CASES } from "../cases/memory";
 import { hitAtK, mrr } from "../memory/metrics";
 import { seedMemoryWorld } from "../memory/seed";
 
-interface Case { id: string; query: string; expectedKeys: string[] }
+interface Case { id: string; query: string; expectedKeys: string[]; phrasings?: string[] }
 
 export const E3_CASES: Case[] = [
   { id: "e3-paper-size", query: "what's the paper rule for my algorithms exam", expectedKeys: ["n_fit2004_exam"] },
@@ -69,10 +81,42 @@ const score = (ranked: (c: Case) => Promise<string[]>) => async (cases: Case[]) 
   return { hit5: h5 / cases.length, mrr: rr / cases.length, misses };
 };
 
-const lexical = async (c: Case) => (await world.memory.search(c.query, { limit: 8 })).map((h) => h.item.id);
+// The door's own words for memory_search (src/mcp/door.ts), as an agent sees them.
+const SEARCH_DESCRIPTION = "Search memory before answering about a unit, a person, a decision or a past follow-up. Matching is by words, not meaning: when the user asks in one language and entries may be in another, or in different words, pass those phrasings in queries (e.g. query \"和谁一起复习\", queries [\"study partner\", \"studies with\"]).";
+const PHRASE_SYSTEM = `You are a university student's study assistant. You are about to call the tool memory_search to look up what you remember about the student. Tool description: ${SEARCH_DESCRIPTION}
+The parameter queries takes up to 4 other phrasings of the same question. You cannot see the memory. Reply with only a JSON array of strings: the phrasings you would pass in queries for the student's message.`;
+
+const run = promisify(execFile);
+async function phrase(model: string, query: string): Promise<string[]> {
+  const { stdout } = await run("claude", ["-p", query, "--model", model, "--system-prompt", PHRASE_SYSTEM, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--max-turns", "1", "--output-format", "json"], { timeout: 120_000, maxBuffer: 1 << 22 });
+  const text = (JSON.parse(stdout) as { result?: string }).result ?? "";
+  try { return (JSON.parse(text.match(/\[[\s\S]*\]/)?.[0] ?? "[]") as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 4); } catch { return []; }
+}
+
 const sets = { heldout: HELDOUT_CASES as Case[], e3: E3_CASES };
+mkdirSync(OUT, { recursive: true });
+const phraseFile = path.join(OUT, "phrasings.json");
+const phrasings: Record<string, Record<string, string[]>> = existsSync(phraseFile) ? JSON.parse(readFileSync(phraseFile, "utf8")) : {};
+for (const model of (process.env.E3_PHRASE_MODELS ?? "").split(",").filter(Boolean)) {
+  const got = (phrasings[model] ??= {});
+  const todo = Object.values(sets).flat().filter((c) => !got[c.id]);
+  for (let i = 0; i < todo.length; i += 6) {
+    await Promise.all(todo.slice(i, i + 6).map(async (c) => { got[c.id] = await phrase(model, c.query).catch(() => []); }));
+    writeFileSync(phraseFile, JSON.stringify(phrasings, null, 1));
+  }
+}
+phrasings.hand = Object.fromEntries((HELDOUT_CASES as Case[]).map((c) => [c.id, c.phrasings ?? []]));
+const arms: Array<[string, (c: Case) => string[]]> = [["user", () => []], ...Object.keys(phrasings).map((m): [string, (c: Case) => string[]] => [m, (c) => phrasings[m]![c.id] ?? []])];
+const casesFor = (arm: string, cases: Case[]) => (arm === "hand" ? cases.filter((c) => phrasings.hand![c.id]) : cases);
+
+const lexical = (extra: (c: Case) => string[]) => async (c: Case) => (await world.memory.search(c.query, { limit: 8, queries: extra(c) })).map((h) => h.item.id);
 const results: Record<string, unknown> = {};
-for (const [name, cases] of Object.entries(sets)) results[`lexical/${name}`] = await score(lexical)(cases);
+for (const [name, cases] of Object.entries(sets)) {
+  for (const [arm, extra] of arms) {
+    const set = casesFor(arm, cases);
+    if (set.length) results[`lexical+${arm}/${name}`] = await score(lexical(extra))(set);
+  }
+}
 
 for (const name of (process.env.E3_MODELS ?? "e5-small").split(",")) {
   const spec = MODELS[name]!;
@@ -80,23 +124,31 @@ for (const name of (process.env.E3_MODELS ?? "e5-small").split(",")) {
   const embed = await pipeline("feature-extraction", spec.id, { dtype: "q8" });
   const vec = async (texts: string[]) => (await embed(texts, { pooling: spec.pooling, normalize: true })).tolist();
   const docVecs = await vec(entries.map((e) => `${spec.passage}${e.content}`));
-  const dense = async (c: Case) => {
-    const [q] = await vec([`${spec.query}${c.query}`]);
-    return entries.map((e, i) => ({ id: e.id, s: docVecs[i]!.reduce((a, x, j) => a + x * q![j]!, 0) })).sort((a, b) => b.s - a.s).slice(0, 8).map((x) => x.id);
+  const dense = (extra: (c: Case) => string[]) => async (c: Case) => {
+    const qs = await vec([c.query, ...extra(c)].map((q) => `${spec.query}${q}`));
+    return entries
+      .map((e, i) => ({ id: e.id, s: Math.max(...qs.map((q) => docVecs[i]!.reduce((a, x, j) => a + x * q[j]!, 0))) }))
+      .sort((a, b) => b.s - a.s).slice(0, 8).map((x) => x.id);
   };
   // Reciprocal rank fusion of the two lists: what a hybrid search would return.
-  const hybrid = async (c: Case) => {
-    const [a, b] = [await lexical(c), await dense(c)];
+  const hybrid = (extra: (c: Case) => string[]) => async (c: Case) => {
+    const [a, b] = [await lexical(extra)(c), await dense(extra)(c)];
     const s = new Map<string, number>();
     [a, b].forEach((list) => list.forEach((id, i) => s.set(id, (s.get(id) ?? 0) + 1 / (60 + i))));
     return [...s].sort((x, y) => y[1] - x[1]).slice(0, 8).map(([id]) => id);
   };
   for (const [set, cases] of Object.entries(sets)) {
-    results[`${name}/${set}`] = await score(dense)(cases);
-    results[`hybrid-${name}/${set}`] = await score(hybrid)(cases);
+    for (const [arm, extra] of arms) {
+      const subset = casesFor(arm, cases);
+      if (!subset.length) continue;
+      results[`${name}+${arm}/${set}`] = await score(dense(extra))(subset);
+      results[`hybrid-${name}+${arm}/${set}`] = await score(hybrid(extra))(subset);
+    }
   }
   results[`${name}/seconds`] = (Date.now() - started) / 1000;
 }
-mkdirSync(OUT, { recursive: true });
 writeFileSync(path.join(OUT, "summary.json"), JSON.stringify(results, null, 2));
-console.log(JSON.stringify(results, null, 2));
+// One line per arm: hit@5 and MRR, for reading at a glance.
+const table = Object.entries(results).filter(([, v]) => typeof v === "object").map(([k, v]) => `${k.padEnd(40)} hit5 ${(v as { hit5: number }).hit5.toFixed(3)}  mrr ${(v as { mrr: number }).mrr.toFixed(3)}`);
+writeFileSync(path.join(OUT, "table.txt"), table.join("\n") + "\n");
+console.log(table.join("\n"));
