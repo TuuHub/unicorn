@@ -113,6 +113,15 @@ export interface SerializedItem {
   staff: boolean;
   snippet: string | null;
   timestamp: string;
+  /** A model's reading of a thread or announcement; null when it was not judged. */
+  judged?: Judged | null;
+}
+
+/** What the forum judge (or the student, correcting it) said about a post. Never a source fact. */
+export interface Judged {
+  /** judge: the model ("gemini-decision-1") or "student" for the student's own correction. */
+  assessment?: { title: string; probability: number; uncertain: boolean; judge: string };
+  change?: { answer: "changed" | "clarification"; probability: number; judge: string };
 }
 
 export interface SerializedChange {
@@ -496,6 +505,8 @@ export interface UnitDetailPayload {
     items: SerializedItem[];
   }>;
   unlabeled: SerializedItem[];
+  /** Threads and announcements judged to change a requirement in the last 30 days. */
+  judgedChanges?: SerializedItem[];
   upcoming: SerializedItem[];
   changes: SerializedChange[];
 }
