@@ -6,7 +6,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { readAllMemory } from "../../src/agent-memory";
 import { D1MemoryStore } from "../../src/memory";
-import { WORLD_FACTS, type AgentScenario, type ToolExpectation } from "../cases/agent";
+import { worldFacts, type AgentScenario, type ToolExpectation } from "../cases/agent";
 import type { World } from "../support/world";
 import type { Transcript } from "./runner";
 
@@ -101,10 +101,15 @@ const Verdict = z.object({
   reason: z.string().describe("one or two sentences naming the criterion that decided it"),
 });
 
-const JUDGE_SYSTEM = `You grade an AI study assistant connected to "unicorn", a memory of a university student's courses.
+// "Be strict: when a criterion is not clearly met, fail it" made the judge fail correct answers for
+// wording, true caveats and items the rubric never asked for, and flip between runs on the same
+// answer. It now fails only on a missed criterion or an unsupported fact, and says which.
+export const JUDGE_SYSTEM = `You grade an AI study assistant connected to "unicorn", a memory of a university student's courses.
 You get the ground truth about the student's world, a rubric, and one conversation: the student's messages, the tools the assistant called, and its final answers.
-Judge only against the rubric and the ground truth. An answer that states something the ground truth does not support (a date, grade, weighting, room) fails.
-Be strict: when a rubric criterion is not clearly met, fail it.`;
+Go through the rubric one criterion at a time, then decide.
+Fail when a rubric criterion is not met, or when the answer states a fact (a date, time, grade, weighting, room, status or what someone posted) that the ground truth contradicts or does not contain.
+Do not fail for wording, formatting, length, extra details that are correct, honest caveats (such as "check Moodle in case unicorn missed something"), or leaving out items the rubric does not ask for.
+Tool names differ between assistants; judge what was done, not what a tool is called.`;
 
 export async function judge(client: Anthropic, model: string, scenario: AgentScenario, transcript: Transcript): Promise<Grade["judge"]> {
   const allTurns = scenario.sessions?.length ? scenario.sessions.flatMap((s) => s.turns) : scenario.turns;
@@ -124,7 +129,7 @@ export async function judge(client: Anthropic, model: string, scenario: AgentSce
     system: [
       {
         type: "text",
-        text: `${JUDGE_SYSTEM}\n\n<ground_truth>\n${WORLD_FACTS}\n</ground_truth>`,
+        text: `${JUDGE_SYSTEM}\n\n<ground_truth>\n${worldFacts(scenario.profile)}\n</ground_truth>`,
         cache_control: { type: "ephemeral" },
       },
     ],

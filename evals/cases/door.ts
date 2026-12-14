@@ -158,4 +158,29 @@ export const DOOR_CASES: DoorCase[] = [
     args: { name: "weekly-plan" },
     expect: { text: [/Assignment 1/, /Project 1/, /COMP1511 weekly quizzes/] },
   },
+  {
+    id: "changes-carry-due-and-staff-text",
+    question: "What changed since Tuesday?",
+    tool: "changes_since",
+    args: { cursor: "$cycle1Cursor" },
+    expect: {
+      // A new assessment says when it is due, and a staff notice what it says, not only its title.
+      text: [/⟪Project 2⟫ — COMP1511 — [^\n]*due 2026-03-27/, /says: ⟪Question 3 only needs the recurrence/, /standing rules[^]*COMP1511 weekly quizzes/],
+      notText: [/says: ⟪Study group/],
+    },
+  },
+  {
+    id: "changes-date-posts-by-when-written",
+    question: "Anything from the uni by email?",
+    tool: "changes_since",
+    args: {},
+    expect: { text: [/⟪FIT2004 assignment extension granted⟫ — FIT2004 — 2026-03-10[^\n]*posted 2026-03-07/] },
+  },
+  {
+    id: "forum-brief-prefetches-thread-text",
+    question: "Give me a forum brief for FIT2004.",
+    tool: "run_playbook",
+    args: { name: "forum-brief", course: "FIT2004" },
+    expect: { text: [/"text":"Question 3 only needs the recurrence/, /"staff":true/] },
+  },
 ];
