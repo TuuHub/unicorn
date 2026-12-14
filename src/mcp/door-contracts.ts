@@ -66,6 +66,9 @@ export interface ChangeEvent {
   field: string | null; // the capability/field that changed, when relevant
   before: JsonValue | null; // full values, never clipped
   after: JsonValue | null;
+  dueAt?: string | null; // the item's current deadline, so a new assessment says when it is due
+  snippet?: string | null; // notice.posted only: the opening of what staff posted
+  postedAt?: string | null; // posts and emails: when they were written, which `at` (when unicorn saw them) is not
 }
 
 export interface ChangesPage {

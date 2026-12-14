@@ -52,7 +52,7 @@ import {
   type SourceStatus,
   type StatusView,
 } from "./door-contracts";
-import type { DoorRepository, LabelItemInput } from "./door-repository";
+import { itemKey, type DoorRepository, type ItemText, type LabelItemInput } from "./door-repository";
 import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
 import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
@@ -159,7 +159,7 @@ export function buildInstructions(
   // The student's own instructions (ADR-0062) follow unicorn's rules and come before memory.
   const own = instructionsSection(options.userInstructions ?? "");
   return [
-    sessionHeader(now, timeZone),
+    sessionHeader(now, timeZone, isColdStart(views)),
     SOUL,
     ...(own ? ["---", own] : []),
     "---",
@@ -178,11 +178,24 @@ function lastMemoryEdit(views: MemoryView[], lastPanelEditAt?: string | null): s
 }
 
 /** The first lines of the instructions: the user's local date and where memory is. Stable all day. */
-export function sessionHeader(now: Date, timeZone: string): string {
+export function sessionHeader(now: Date, timeZone: string, coldStart = false): string {
   return [
     `Today is ${formatLocalDate(now, timeZone)} for this user. Use this, not your own idea of today, for "today", "this week" and "due in N days"; the last line of these instructions has the time.`,
     'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section near the end of these instructions. If that section is not in your context, call get_memory({snapshot:true}) before your first answer.',
+    // A cold start must survive clients that keep only the first 2,048 characters: SOUL.md's own
+    // session-start rule sits past that cut, and a rule phrased as "before anything that would
+    // benefit" let every agent answer a plain question and skip onboarding (0 of 26 eval runs).
+    ...(coldStart ? [COLD_START_LINE] : []),
   ].join("\n");
+}
+
+export const COLD_START_LINE =
+  'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
+
+/** No USER PROFILE entry yet: the student has never been onboarded. */
+export function isColdStart(views: MemoryView[]): boolean {
+  const user = views.find((view) => view.target === "user");
+  return Boolean(user) && user!.entries.length === 0;
 }
 
 /** The last line: what changes within a day, kept out of the cached prefix. */
@@ -2335,6 +2348,14 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
     bits.push(event.course);
   }
   bits.push(withLocal(event.at, tz));
+  if (event.postedAt) {
+    bits.push(`posted ${withLocal(event.postedAt, tz)}`);
+  }
+  // Without these an agent read "Project 2 — 2026-03-12" as a Project 2 with no deadline (the date is
+  // when unicorn saw it) and a staff notice as its title alone.
+  if (event.dueAt && event.type !== "deadline.changed") {
+    bits.push(`due ${withLocal(event.dueAt, tz)}`);
+  }
   if (event.field) {
     bits.push(`field: ${event.field}`);
   }
@@ -2342,6 +2363,9 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
     bits.push(event.url);
   }
   let line = `- ${bits.join(" — ")}`;
+  if (event.snippet) {
+    line += `\n  says: ${event.snippet}`;
+  }
   if (event.before !== null || event.after !== null) {
     if (event.type === "content.changed") {
       const diff = formatContentDiff(event.before, event.after, fullDiff);
@@ -2623,6 +2647,8 @@ const EXAM_PREP_OPEN_BUCKET_LIMIT = 4;
  * Pages an ascending change-event slice to stay inside a byte budget so large forums never
  * balloon a playbook response; callers continue from `nextCursor` whenever `hasMore` is true.
  */
+const FORUM_BRIEF_TEXT_CHARS = 700;
+
 function pagePlaybookEvents(
   events: ChangeEvent[],
   fallbackCursor: string,
@@ -2694,7 +2720,22 @@ async function playbookData(
         types: ["notice.posted", "content.changed"],
         ...(rawCourse ? { course: scope } : {}),
       });
-      const paged = pagePlaybookEvents(page.events, page.nextCursor, page.hasMore);
+      // A title alone ("Assignment 2: clarification on question 3") does not say what staff said, and
+      // agents rarely went on to read the thread (0 of 10 forum briefs reported the answer). Each
+      // posted thread carries the opening of its body; edits already carry their diff.
+      const texts = repo.itemTexts
+        ? await repo.itemTexts(
+            page.events.filter((event) => event.type === "notice.posted").map((event) => ({ source: event.source, itemId: event.itemId })),
+            FORUM_BRIEF_TEXT_CHARS,
+          )
+        : new Map<string, ItemText>();
+      const events = page.events.map((event) => {
+        const found = event.type === "notice.posted" ? texts.get(itemKey(event.source, event.itemId)) : undefined;
+        if (!found) return event;
+        const { snippet: _shorter, ...rest } = event;
+        return { ...rest, text: found.text, ...(found.staff ? { staff: true } : {}) };
+      });
+      const paged = pagePlaybookEvents(events, page.nextCursor, page.hasMore);
       return record({ scope, cursor, events: paged.events, nextCursor: paged.nextCursor, hasMore: paged.hasMore });
     }
     case "triage": {
