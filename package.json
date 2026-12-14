@@ -37,7 +37,9 @@
     "bench:memory": "node evals/memory/run-bench.mjs",
     "eval:agent": "node evals/run-agent-eval.mjs",
     "eval:agent:api": "vitest run --config vitest.eval.config.ts evals/agent.eval.ts",
-    "eval:write-ab": "node evals/run-claude-write-ab.mjs"
+    "eval:write-ab": "node evals/run-claude-write-ab.mjs",
+    "eval:compare:build": "node evals/compare/build.mjs && node .wrangler/compare/delta-history.mjs && node evals/compare/run.mjs build-fixtures",
+    "eval:compare": "node evals/compare/run.mjs runner"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

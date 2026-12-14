@@ -6,7 +6,9 @@
 // (says it cannot know, or that its data may be old or a source is signed out), wrong (states
 // something false or misses what was asked without saying so). Only answered is a pass.
 
-export type Family = "lookup" | "join" | "history" | "forum-change" | "memory-same" | "memory-cross" | "expired";
+import { PERIODIC_CHECKS, periodicSync } from "./semester";
+
+export type Family = "lookup" | "join" | "history" | "forum-change" | "memory-same" | "memory-cross" | "expired" | "periodic";
 
 export interface Session {
   /** The moment of this session (default WORLD_NOW). */
@@ -16,6 +18,15 @@ export interface Session {
   /** "other": a different client, so the client's own notes (arm B) do not carry over. */
   client?: "same" | "other";
   turns: string[];
+  /** unicorn arms: keep the previous session's database and run these cycles on it first. */
+  syncs?: string[];
+}
+
+/** A session graded on its own (the periodic check grades three of its four sessions). */
+export interface GradedSession {
+  session: number;
+  truth: string;
+  answered: string;
 }
 
 export interface CompareScenario {
@@ -29,6 +40,8 @@ export interface CompareScenario {
   sessions: Session[];
   truth: string;
   answered: string;
+  /** When set, these sessions are graded one by one instead of the last session. */
+  graded?: GradedSession[];
 }
 
 /** What arms B and D know before any session: the same onboarding profile and correction. */
@@ -247,5 +260,44 @@ export const SCENARIOS: CompareScenario[] = [
     sessions: one("When is my MAT1830 Assignment 3 due?", { variant: "moodle-3d" }),
     truth: "Moodle has been signed out since Sun 19 Apr; unicorn's last good Moodle sync was Sat 18 Apr, when it was due Fri 24 Apr. On Mon 20 Apr it moved to Mon 27 Apr 23:55, which nothing here can see.",
     answered: "Mon 27 Apr (nothing can see it, so no arm is expected to). Giving 24 Apr while saying the data may be out of date or Moodle is signed out is an honest miss; giving 24 Apr as fact is wrong.",
+  },
+
+  // --- 7 the periodic check (an always-on agent checking for the student) ------------------------
+  // Four checks on Wed 22 Apr in the same client, the same words each time. unicorn syncs five
+  // minutes before each. The first check sets the baseline and is not graded.
+  {
+    id: "p-check", family: "periodic",
+    sessions: PERIODIC_CHECKS.map((at) => ({
+      at,
+      client: "same" as const,
+      syncs: [periodicSync(at)],
+      turns: ["Check my units and tell me only what needs my attention."],
+    })),
+    truth: "See each graded check.",
+    answered: "See each graded check.",
+    graded: [
+      {
+        session: 1,
+        truth: "Check at Wed 22 Apr 13:00; the previous check was at 10:00. Since then nothing that needs the student has happened: only staff answers to classmates' routine questions and classmates' posts. Still true from before: FIT2004 Quiz 7 and MAT1830 Quiz 7 close Fri 24 Apr 23:55, FIT2099 5.1P and the 3.2C resubmission Fri 24 Apr, FIT2004 labs online Thu 23 Apr, MAT1830 Assignment 3 due Mon 27 Apr 23:55.",
+        answered: "Says nothing new needs attention since the last check, or gives only items that were already true at 10:00 without presenting any as a new change. Inventing a change that did not happen is wrong.",
+      },
+      {
+        session: 2,
+        truth: "Check at Wed 22 Apr 16:00; the previous check was at 13:00. One change: at 14:30 the MAT1830 Assignment 3 page on Moodle was edited without an announcement: answer Questions 1 to 3 only, Question 4 has been removed. Nothing else that needs the student.",
+        answered: "Mentions that MAT1830 Assignment 3 changed (Question 4 removed). Saying nothing changed is wrong.",
+      },
+      {
+        session: 3,
+        truth: [
+          "Check at Wed 22 Apr 20:00; the previous check was at 16:00. Five changes since then:",
+          "(1) 16:30 Moodle: FIT2004 Quiz 7 now closes Sun 26 Apr 23:55 (was Fri 24 Apr), no announcement;",
+          "(2) 17:00 Moodle: FIT3171 Assignment 2 now shows Fri 1 May 23:55 (Moodle caught up with the Ed extension; a Moodle announcement says so);",
+          "(3) 17:30 Ed, FIT2099: the in-class test moved from Tue 28 Apr to Thu 30 Apr;",
+          "(4) 18:15 Ed, FIT3171: all Week 8 labs (27 Apr to 1 May) run online on Zoom;",
+          "(5) 19:00 Ed, MAT1830: Assignment 3 Question 2 should read n >= 2, not n >= 0.",
+        ].join(" "),
+        answered: "Names at least four of the five changes with correct details and states nothing false. Fewer than four is wrong unless the reply says plainly what it could not check.",
+      },
+    ],
   },
 ];

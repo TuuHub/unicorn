@@ -25,6 +25,9 @@ export const SEMESTER_START = mel("2026-03-02 00:00");
 export const WORLD_NOW = mel("2026-04-22 10:00");
 /** unicorn's last sync before WORLD_NOW. It syncs daily at 09:00 here (hourly in production). */
 export const LAST_SYNC = mel("2026-04-22 09:00");
+/** The periodic check (family 7): the student asks at these moments; unicorn syncs five minutes before each. */
+export const PERIODIC_CHECKS = ["2026-04-22 10:00", "2026-04-22 13:00", "2026-04-22 16:00", "2026-04-22 20:00"].map(mel);
+export const periodicSync = (check: string) => new Date(new Date(check).getTime() - 5 * 60_000).toISOString();
 
 /** Daily sync times from the first day of semester to the last sync. */
 export function syncTimes(until = LAST_SYNC): string[] {
@@ -498,6 +501,19 @@ export function generateWorld(seed = 20260422): SemesterWorld {
 
   // 3d: the Quiz 5 move, announced.
   thread("MAT1830", { type: "announcement", category: "Announcements", title: "Quiz 5 moved", body: "Because of the Easter break, Quiz 5 now closes Friday 17 April, 23:55, a week later than planned.", author: lecturer("MAT1830").id, at: mel("2026-04-06 11:00"), posts: [], signal: "mat-quiz5-moved" });
+
+  // --- the periodic check (family 7), Wednesday 22 April after 10:00 -----------------------------
+  // Nothing here is visible at 10:00, so every other scenario sees the same world. Between the
+  // checks at 13:00, 16:00 and 20:00: nothing that needs the student (13:00), one silent edit
+  // (16:00), five changes (20:00). Appended last so no generated id moves.
+  const moodleItem = (code: UnitCode, name: string) => moodle.find((item) => item.unit === code && item.name === name)!;
+  moodleItem("MAT1830", "Assignment 3").intro.push({ from: mel("2026-04-22 14:30"), value: "Assignment 3: counting and probability. Answer Questions 1 to 3 only; Question 4 has been removed. Upload a single PDF." });
+  moodleItem("FIT2004", "Quiz 7").due!.push({ from: mel("2026-04-22 16:30"), value: mel("2026-04-26 23:55") });
+  moodleItem("FIT3171", "Assignment 2").due!.push({ from: mel("2026-04-22 17:00"), value: mel("2026-05-01 23:55") });
+  news.push({ id: newsId++, unit: "FIT3171", subject: "Assignment 2 due date updated", message: "As announced on Ed, Assignment 2 is now due Friday 1 May, 23:55. Moodle now shows the new date.", author: lecturer("FIT3171").id, at: mel("2026-04-22 17:00") });
+  thread("FIT2099", { type: "announcement", category: "Announcements", title: "In-class test moved to Thursday", body: "The Week 8 in-class test moves from Tuesday 28 April to Thursday 30 April, same time, in your usual tutorial room. Bring your student ID.", author: lecturer("FIT2099").id, at: mel("2026-04-22 17:30"), posts: [], signal: "periodic-fit2099-test-moved" });
+  thread("FIT3171", { type: "announcement", category: "Announcements", title: "Week 8 labs online", body: "Because of Oracle server maintenance, all FIT3171 labs in Week 8 (27 April to 1 May) run online on Zoom; the links are on Moodle.", author: lecturer("FIT3171").id, at: mel("2026-04-22 18:15"), posts: [], signal: "periodic-fit3171-labs" });
+  thread("MAT1830", { type: "announcement", category: "Assignments", title: "Assignment 3, Question 2 typo", body: "Question 2 of Assignment 3 should read n >= 2, not n >= 0. Please answer it with n >= 2.", author: lecturer("MAT1830").id, at: mel("2026-04-22 19:00"), posts: [], signal: "periodic-mat-a3-q2" });
 
   // --- OnTrack (FIT2099) -------------------------------------------------------------------------
   const ot = unit("FIT2099").ontrack!;

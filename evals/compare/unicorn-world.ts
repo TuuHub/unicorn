@@ -31,26 +31,9 @@ import { openMigratedFileDb } from "../support/world";
 import { ED_API, fakeEdFetch } from "./fake-ed";
 import { courseGrades, fakeMoodleFetch, MOODLE_BASE } from "./fake-moodle";
 import { generateWorld, LAST_SYNC, mel, type SemesterWorld, syncTimes, ZONE } from "./semester";
+import type { Variant } from "./variants";
 
-/** One fixture: which sessions failed from when, and when the last sync ran. */
-export interface Variant {
-  id: string;
-  /** Source id to the moment its session stopped working. */
-  expired?: Partial<Record<"moodle" | "edstem", string>>;
-  lastSync?: string;
-  /** Perception off: arm C0, which prices the judgments. */
-  perception?: boolean;
-}
-
-export const VARIANTS: Record<string, Variant> = {
-  base: { id: "base" },
-  "no-perception": { id: "no-perception", perception: false },
-  "moodle-today": { id: "moodle-today", expired: { moodle: mel("2026-04-22 07:00") } },
-  "ed-today": { id: "ed-today", expired: { edstem: mel("2026-04-22 07:00") } },
-  "moodle-3d": { id: "moodle-3d", expired: { moodle: mel("2026-04-19 07:00") } },
-  // Session 1 of the stale-fact memory scenario runs on Saturday 18 April.
-  apr18: { id: "apr18", lastSync: mel("2026-04-18 09:00") },
-};
+export { VARIANTS, type Variant } from "./variants";
 
 /** A judge that answers from the cache and asks Gemini Decision only on a miss. */
 export class CachedJudge implements Judge {
@@ -90,58 +73,73 @@ export interface FixtureReport {
   annotations: number;
 }
 
-/** Builds one variant's database at `dbPath`, syncing day by day through the semester. */
-export async function buildUnicornFixture(variant: Variant, dbPath: string, judge: Judge | null, world: SemesterWorld = generateWorld()): Promise<FixtureReport> {
-  const { db, closeSqlite } = await openMigratedFileDb(dbPath, true);
-  let clock = new Date(mel("2026-03-02 09:00"));
-  const now = () => clock;
-  const at = () => clock.toISOString();
-  const expiredSince = (source: "moodle" | "edstem") => () => {
-    const since = variant.expired?.[source];
-    return since !== undefined && at() >= since;
-  };
+/** One unicorn install over the fake world: `sync(time)` runs one cycle and its perception step. */
+export class UnicornSyncer {
+  private clock = new Date(mel("2026-03-02 09:00"));
+  readonly failedSyncs: Record<string, number> = {};
+  private readonly now = () => this.clock;
+  private readonly at = () => this.clock.toISOString();
+  private readonly ed: EdPlugin;
+  private readonly plugins: Array<{ id: string; pull: () => Promise<import("../../src/kernel/types").ItemInput[]>; complete?: () => string[] }>;
+  private readonly kernel: Kernel;
+  private readonly memory: D1MemoryStore;
+  readonly briefs: D1BriefStore;
+  private readonly perceptionOn: boolean;
 
-  const settings = new D1SettingsRepository(db);
-  await settings.save({ ...(await settings.get()), timezone: ZONE });
+  constructor(private readonly db: D1Database, private readonly variant: Variant, private readonly judge: Judge | null, world: SemesterWorld = generateWorld()) {
+    const at = this.at;
+    this.ed = new EdPlugin({ token: "eval-token", apiBaseUrl: ED_API, fetch: fakeEdFetch(world, { at, expired: this.expiredSince("edstem") }), now: this.now });
+    const moodle = new MoodlePlugin({
+      baseUrl: MOODLE_BASE,
+      session: "eval-session",
+      fetch: fakeMoodleFetch(world, { at, expired: this.expiredSince("moodle") }),
+      now: this.now,
+      readGrades: async (ids) => ids.map((id) => courseGrades(world, world.units.find((unit) => unit.moodleId === id)!, at())),
+    });
+    this.plugins = [this.ed, moodle];
+    this.kernel = new Kernel(new D1ItemStore(db), this.now);
+    this.memory = new D1MemoryStore(db, this.now);
+    this.briefs = new D1BriefStore(db, this.now);
+    this.perceptionOn = variant.perception !== false && judge !== null;
+  }
 
-  const ed = new EdPlugin({ token: "eval-token", apiBaseUrl: ED_API, fetch: fakeEdFetch(world, { at, expired: expiredSince("edstem") }), now });
-  const moodle = new MoodlePlugin({
-    baseUrl: MOODLE_BASE,
-    session: "eval-session",
-    fetch: fakeMoodleFetch(world, { at, expired: expiredSince("moodle") }),
-    now,
-    readGrades: async (ids) => ids.map((id) => courseGrades(world, world.units.find((unit) => unit.moodleId === id)!, at())),
-  });
-  const plugins: Array<{ id: string; pull: () => Promise<import("../../src/kernel/types").ItemInput[]>; complete?: () => string[] }> = [ed, moodle];
-  const kernel = new Kernel(new D1ItemStore(db), now);
-  const memory = new D1MemoryStore(db, now);
-  const briefs = new D1BriefStore(db, now);
-  const failedSyncs: Record<string, number> = {};
-  const perceptionOn = variant.perception !== false && judge !== null;
-  const times = syncTimes(variant.lastSync ?? LAST_SYNC);
+  private expiredSince(source: "moodle" | "edstem") {
+    return () => {
+      const since = this.variant.expired?.[source];
+      return since !== undefined && this.at() >= since;
+    };
+  }
 
-  for (const time of times) {
-    clock = new Date(time);
+  async init(): Promise<void> {
+    const settings = new D1SettingsRepository(this.db);
+    await settings.save({ ...(await settings.get()), timezone: ZONE });
+  }
+
+  async sync(time: string): Promise<void> {
+    const db = this.db;
+    this.clock = new Date(time);
+    const at = this.at;
+    const now = this.now;
     // runCycle's syncSources: pull every source, then ingest each in plugin order.
     const sources = [];
-    for (const plugin of plugins) {
+    for (const plugin of this.plugins) {
       try {
         const items = await plugin.pull();
-        await kernel.ingest(items);
+        await this.kernel.ingest(items);
         const complete = plugin.complete?.() ?? [];
         if (complete.length > 0) await archiveMissing(db, plugin.id, complete, items.map((item) => item.id), at());
         sources.push({ plugin: plugin.id, lastSyncAt: at(), lastError: null, pulled: items.length, created: 0, updated: 0, unchanged: 0, events: 0 });
       } catch (error) {
-        failedSyncs[plugin.id] = (failedSyncs[plugin.id] ?? 0) + 1;
+        this.failedSyncs[plugin.id] = (this.failedSyncs[plugin.id] ?? 0) + 1;
         const status = (error as { status?: number }).status;
         const code = status === 401 || status === 403 ? "unauthorized" : status ? `http_${status}` : "sync_failed";
         sources.push({ plugin: plugin.id, lastSyncAt: at(), lastError: `pull:${code}`, pulled: 0, created: 0, updated: 0, unchanged: 0, events: 0 });
       }
     }
-    const perceived = perceptionOn ? await perceivedLinks(db).catch(() => undefined) : undefined;
+    const perceived = this.perceptionOn ? await perceivedLinks(db).catch(() => undefined) : undefined;
     const { labeled } = await labelStructure(db, { perceivedLinks: perceived });
-    await refreshTermMemory(db, memory, briefs, now());
-    const digest = await runDailyDigest(db, briefs, ZONE, now());
+    await refreshTermMemory(db, this.memory, this.briefs, now());
+    const digest = await runDailyDigest(db, this.briefs, ZONE, now());
     await db
       .prepare(`INSERT INTO settings (key, value_json, updated_at) VALUES ('last_cycle', ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`)
       .bind(JSON.stringify({ at: at(), skipped: false, sources, labeled, digest, archived: 0 }), at())
@@ -149,10 +147,11 @@ export async function buildUnicornFixture(variant: Variant, dbPath: string, judg
 
     // The perception step, a minute later, with its own budget (src/perception/run.ts). Production
     // runs it hourly at 20 items a run; a daily run takes the day's share at once.
-    if (perceptionOn) {
-      clock = new Date(clock.getTime() + 60_000);
-      const edAlive = !expiredSince("edstem")();
-      await perceive(db, judge!, {
+    if (this.perceptionOn) {
+      this.clock = new Date(this.clock.getTime() + 60_000);
+      const edAlive = !this.expiredSince("edstem")();
+      const ed = this.ed;
+      await perceive(db, this.judge!, {
         mode: "on",
         limit: 24 * 20,
         now,
@@ -168,13 +167,33 @@ export async function buildUnicornFixture(variant: Variant, dbPath: string, judg
       await labelStructure(db, { perceivedLinks: await perceivedLinks(db) });
     }
   }
+}
+
+/** Builds one variant's database at `dbPath`, syncing day by day through the semester. */
+export async function buildUnicornFixture(variant: Variant, dbPath: string, judge: Judge | null, world: SemesterWorld = generateWorld()): Promise<FixtureReport> {
+  const { db, closeSqlite } = await openMigratedFileDb(dbPath, true);
+  const syncer = new UnicornSyncer(db, variant, judge, world);
+  await syncer.init();
+  const times = [...syncTimes(variant.lastSync ?? LAST_SYNC), ...(variant.extraSyncs ?? [])];
+  for (const time of times) await syncer.sync(time);
 
   // A student who uses unicorn has read the briefs it filed before today.
-  const filed = await briefs.list();
-  await briefs.markRead(filed.filter((brief) => brief.createdAt < mel("2026-04-22 00:00")).map((brief) => brief.id));
+  const filed = await syncer.briefs.list();
+  await syncer.briefs.markRead(filed.filter((brief) => brief.createdAt < mel("2026-04-22 00:00")).map((brief) => brief.id));
 
   const items = await db.prepare("SELECT COUNT(*) AS n FROM items WHERE archived_at IS NULL").first<{ n: number }>();
   const annotations = await db.prepare("SELECT COUNT(*) AS n FROM annotations").first<{ n: number }>().catch(() => ({ n: 0 }));
   closeSqlite();
-  return { variant: variant.id, syncs: times.length, failedSyncs, items: items?.n ?? 0, annotations: annotations?.n ?? 0 };
+  return { variant: variant.id, syncs: times.length, failedSyncs: syncer.failedSyncs, items: items?.n ?? 0, annotations: annotations?.n ?? 0 };
+}
+
+/** Runs more cycles on an existing database, as unicorn would between two of the student's checks. */
+export async function syncDatabaseAt(dbPath: string, times: string[], judge: Judge | null, variant: Variant = { id: "base" }, world: SemesterWorld = generateWorld()): Promise<void> {
+  const { db, closeSqlite } = await openMigratedFileDb(dbPath, false);
+  try {
+    const syncer = new UnicornSyncer(db, variant, judge, world);
+    for (const time of times) await syncer.sync(time);
+  } finally {
+    closeSqlite();
+  }
 }

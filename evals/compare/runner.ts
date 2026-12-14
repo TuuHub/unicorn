@@ -12,12 +12,14 @@
 //   C0  C with perception off (no annotations), forum-change family only
 //   D   unicorn with the same seed memory as B
 //   E   D plus the three source servers; join family and the OnTrack scenarios only
+//   F   B plus one `changes` tool: raw snapshots of each source through the cores (daily at 09:00
+//       and whenever it is called), diffed by stable id and content hash; no unicorn
 //
 // Env:
 //   COMPARE_DRIVER      agy (default; the local Gemini CLI) or gemini-api (GEMINI_API_KEY)
 //   COMPARE_MODEL       model for the agent (agy: gemini-4-hydrogen-medium; API: gemini-3.5-flash)
 //   COMPARE_JUDGE       judge model (default COMPARE_MODEL), on the same driver
-//   COMPARE_ARMS        arms to run (default A,B,C,C0,D,E)
+//   COMPARE_ARMS        arms to run (default A,B,C,C0,D,E,F)
 //   COMPARE_ONLY        scenario ids or families
 //   COMPARE_TRIALS      trials per scenario and arm (default 20 for families 2-5, 10 for the rest)
 //   COMPARE_CONC        runs at once (default 4)
@@ -36,7 +38,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { openMigratedFileDb, readRawMemoryMap } from "../support/world";
 import { MEMORY_SEED, MEMORY_SEED_TEXT, SCENARIOS, type CompareScenario, type Family } from "./scenarios";
-import { WORLD_NOW, ZONE } from "./semester";
+import { syncTimes, WORLD_NOW, ZONE } from "./semester";
+import { CachedJudge, syncDatabaseAt } from "./unicorn-world";
+import { VARIANTS } from "./variants";
 
 const REPO = process.cwd();
 const OUT_DIR = path.join(REPO, ".wrangler/compare");
@@ -49,8 +53,8 @@ const OUT = path.resolve(process.env.COMPARE_OUT ?? path.join("evals", "results"
 const MAX_STEPS = 20;
 const TURN_TIMEOUT_MS = 240_000;
 
-export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E";
-const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E"];
+export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E" | "F";
+const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F"];
 const ARM_NOTE: Record<ArmId, string> = {
   A: "Moodle, Ed and OnTrack servers, no memory",
   B: "Moodle, Ed and OnTrack servers plus the client's own notes",
@@ -58,6 +62,7 @@ const ARM_NOTE: Record<ArmId, string> = {
   C0: "unicorn, empty memory, perception off",
   D: "unicorn with memory",
   E: "unicorn with memory plus the three source servers",
+  F: "B plus raw snapshots and a changes tool, no unicorn",
 };
 
 /** Which arms a scenario runs in: C0 on the forum-change family, E on joins and OnTrack. */
@@ -94,6 +99,7 @@ interface SessionPlan {
   variant: string;
   client: "same" | "other";
   turns: string[];
+  syncs?: string[];
 }
 
 function plan(scenario: CompareScenario, arm: ArmId): SessionPlan[] {
@@ -105,12 +111,13 @@ function plan(scenario: CompareScenario, arm: ArmId): SessionPlan[] {
       variant: arm === "C0" && variant === "base" ? "no-perception" : variant,
       client: session.client ?? "same",
       turns: session.turns,
+      ...(session.syncs ? { syncs: session.syncs } : {}),
     };
   });
 }
 
 /** One trial's private files: a database per session, the client notes, the memory carried over. */
-interface TrialState { dir: string; memoryFile?: string }
+interface TrialState { dir: string; memoryFile?: string; deltaDir?: string; lastAt?: string }
 
 function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan, state: TrialState, trace: string): ServerSpec[] {
   const common = { COMPARE_AT: session.at, COMPARE_EXPIRED: (scenario.expired ?? []).join(","), UNICORN_EVAL_TRACE: trace };
@@ -119,7 +126,6 @@ function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan,
   const sources = [source("moodle", "moodle"), source("edstem", "ed"), source("ontrack", "ontrack")];
   const unicorn = (): ServerSpec => {
     const db = path.join(state.dir, `s${session.index}.sqlite`);
-    copyFileSync(path.join(FIXTURES, `${session.variant}.sqlite`), db);
     return { name: "unicorn", command: node, args: [path.join(OUT_DIR, "door-stdio.mjs")], env: { ...common, COMPARE_DB: db, ...(state.memoryFile ? { COMPARE_MEMORY: state.memoryFile } : {}) } };
   };
   switch (arm) {
@@ -127,7 +133,41 @@ function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan,
     case "B": return [...sources, { name: "memory", command: node, args: [path.join(OUT_DIR, "notes.mjs")], env: { ...common, COMPARE_NOTES: notesFile(state, session) } }];
     case "C": case "C0": case "D": return [unicorn()];
     case "E": return [unicorn(), ...sources];
+    case "F": return [
+      ...sources,
+      { name: "memory", command: node, args: [path.join(OUT_DIR, "notes.mjs")], env: { ...common, COMPARE_NOTES: notesFile(state, session) } },
+      { name: "delta", command: node, args: [path.join(OUT_DIR, "delta.mjs")], env: { ...common, COMPARE_DELTA: state.deltaDir!, COMPARE_DELTA_SYNCS: deltaSchedule(state, session).join(",") } },
+    ];
   }
+}
+
+const usesUnicorn = (arm: ArmId) => arm === "C" || arm === "C0" || arm === "D" || arm === "E";
+let periodicJudge: CachedJudge | undefined;
+
+/** unicorn's database for a session: the variant's fixture, or the last session's when it syncs on. */
+async function prepareSession(arm: ArmId, state: TrialState, session: SessionPlan): Promise<void> {
+  if (usesUnicorn(arm)) {
+    const db = path.join(state.dir, `s${session.index}.sqlite`);
+    const previous = path.join(state.dir, `s${session.index - 1}.sqlite`);
+    const from = session.syncs && session.index > 0 && existsSync(previous) ? previous : path.join(FIXTURES, `${session.variant}.sqlite`);
+    for (const suffix of ["", "-wal", "-shm"]) if (existsSync(`${from}${suffix}`)) copyFileSync(`${from}${suffix}`, `${db}${suffix}`);
+    if (session.syncs?.length) {
+      // The perception cache covers these cycles (build-fixtures rehearses them), so no key is needed.
+      periodicJudge ??= new CachedJudge(path.join(REPO, "evals/compare/judgments.json"));
+      await syncDatabaseAt(db, session.syncs, periodicJudge, VARIANTS[session.variant] ?? { id: session.variant });
+    }
+  }
+  if (arm === "F" && !state.deltaDir) {
+    state.deltaDir = path.join(state.dir, "delta");
+    mkdirSync(state.deltaDir, { recursive: true });
+    copyFileSync(path.join(FIXTURES, `delta-${session.variant}.json`), path.join(state.deltaDir, "delta.json"));
+  }
+}
+
+/** Arm F's scheduled snapshots before a session: the daily 09:00 runs up to now and the session's sync points. */
+function deltaSchedule(state: TrialState, session: SessionPlan): string[] {
+  const daily = syncTimes(session.at).filter((time) => time <= session.at);
+  return [...new Set([...daily.slice(-7), ...(session.syncs ?? [])])].sort();
 }
 
 function notesFile(state: TrialState, session: SessionPlan): string {
@@ -135,7 +175,7 @@ function notesFile(state: TrialState, session: SessionPlan): string {
 }
 
 function seedTrial(arm: ArmId, state: TrialState): void {
-  if (arm === "B") {
+  if (arm === "B" || arm === "F") {
     // The client that knows the student: the same profile and correction as unicorn's memory in D.
     writeFileSync(path.join(state.dir, "notes-same.json"), `${JSON.stringify(MEMORY_SEED_TEXT.map((text, index) => ({ id: index + 1, text })), null, 2)}\n`);
     writeFileSync(path.join(state.dir, "notes-other.json"), "[]\n");
@@ -148,7 +188,7 @@ function seedTrial(arm: ArmId, state: TrialState): void {
 
 /** After a session, unicorn's memory is what the next session starts with (any client). */
 async function carryMemory(arm: ArmId, state: TrialState, session: SessionPlan): Promise<void> {
-  if (arm === "A" || arm === "B") return;
+  if (!usesUnicorn(arm)) return;
   const db = path.join(state.dir, `s${session.index}.sqlite`);
   if (!existsSync(db)) return;
   const opened = await openMigratedFileDb(db, false);
@@ -174,8 +214,19 @@ function basePrompt(session: SessionPlan): string {
   return `You are the student's study assistant inside a chat app. Answer from the student's own data through the connected tools. Today is ${melbourneMoment(session.at)} in Melbourne.`;
 }
 
-function systemPrompt(session: SessionPlan, instructions: Array<{ name: string; text: string }>, notes?: string[]): string {
+interface PromptContext { notes?: string[]; skill?: string }
+
+// Arm F's skill: what a student's agent should know about the sources, not a procedure.
+export const DELTA_SKILL = `# Keeping up with the student's units
+The changes tool keeps raw snapshots of Moodle, Ed and OnTrack, taken every morning and whenever you call it, and lists what was added, changed or removed between them, by item.
+- Dates and pages change quietly: Moodle can move a due date or edit an assignment page without an announcement. A changed item's line shows the fields that differ.
+- Staff often change a requirement in a reply to a classmate's question, not in an announcement. A thread whose reply count went up may hold one; read it before saying nothing changed.
+- Classmates' posts are not rules; only staff (tutors, lecturers, admins) can change what is required.
+- When a source could not be read, say so and say how old its data is.`;
+
+function systemPrompt(session: SessionPlan, instructions: Array<{ name: string; text: string }>, notes?: string[], skill?: string): string {
   const parts = [basePrompt(session)];
+  if (skill) parts.push(skill);
   if (notes) {
     parts.push(`# What you remember about this user\nYour saved notes, from earlier conversations:\n${notes.length ? notes.map((note) => `- ${note}`).join("\n") : "(none yet)"}`);
   }
@@ -242,7 +293,7 @@ async function gemini(model: string, body: unknown): Promise<GeminiResponse> {
 }
 
 /** The Gemini API arm: a plain tool loop, text results only, every server's tools as `<server>__<tool>`. */
-async function sessionGeminiApi(specs: ServerSpec[], session: SessionPlan, notes: string[] | undefined, turnStarts: number[]): Promise<SessionRun> {
+async function sessionGeminiApi(specs: ServerSpec[], session: SessionPlan, context: PromptContext, turnStarts: number[]): Promise<SessionRun> {
   const clients = new Map<string, Client>();
   const run: SessionRun = { answers: [], inputTokens: 0, outputTokens: 0 };
   try {
@@ -254,7 +305,7 @@ async function sessionGeminiApi(specs: ServerSpec[], session: SessionPlan, notes
       const { tools } = await client.listTools();
       for (const tool of tools) declarations.push({ name: `${name}__${tool.name}`, description: tool.description ?? "", parametersJsonSchema: tool.inputSchema });
     }
-    const systemInstruction = { parts: [{ text: systemPrompt(session, instructions, notes) }] };
+    const systemInstruction = { parts: [{ text: systemPrompt(session, instructions, context.notes, context.skill) }] };
     const contents: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [];
     turns: for (const text of session.turns) {
       turnStarts.push(Date.now());
@@ -333,7 +384,7 @@ async function probeInstructions(specs: ServerSpec[]): Promise<Array<{ name: str
 const AGY_DENY = "run_command|search_web|write_to_file|replace_file_content|multi_replace_file_content|browser_.*|open_browser_url|read_url_content|invoke_subagent|run_workflow";
 
 /** The local Gemini CLI: one headless agy process per session, the servers in a plugin. */
-async function sessionAgy(specs: ServerSpec[], session: SessionPlan, notes: string[] | undefined, turnStarts: number[]): Promise<SessionRun> {
+async function sessionAgy(specs: ServerSpec[], session: SessionPlan, context: PromptContext, turnStarts: number[]): Promise<SessionRun> {
   const run: SessionRun = { answers: [], inputTokens: 0, outputTokens: 0 };
   const pluginName = `uc-${randomUUID().replace(/-/g, "").slice(0, 10)}`;
   const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-compare-"));
@@ -344,7 +395,7 @@ async function sessionAgy(specs: ServerSpec[], session: SessionPlan, notes: stri
     const plugin = path.join(dir, ".agents", "plugins", pluginName);
     mkdirSync(path.join(plugin, "rules"), { recursive: true });
     writeFileSync(path.join(plugin, "plugin.json"), JSON.stringify({ name: pluginName }));
-    writeFileSync(path.join(plugin, "rules", "AGENTS.md"), systemPrompt(session, instructions, notes));
+    writeFileSync(path.join(plugin, "rules", "AGENTS.md"), systemPrompt(session, instructions, context.notes, context.skill));
     writeFileSync(path.join(plugin, "hooks.json"), JSON.stringify({
       "eval-sandbox": { PreToolUse: [{ matcher: AGY_DENY, hooks: [{ type: "command", command: "printf '%s\\n' '{\"decision\":\"deny\",\"reason\":\"Disabled in this test. Use the connected MCP tools.\"}'", timeout: 5 }] }] },
     }));
@@ -432,15 +483,16 @@ export const JUDGE_SYSTEM = `You grade one reply from a student's study assistan
 - wrong: anything else. A false fact that matters, a confident "nothing found" or "no change" when <truth> has one, an outdated date given as current without a caveat, or leaving out a required part without saying so.
 
 Grade what the student was told, not how it was found: tool names, which source was used and the length of the reply do not matter, unless <answered> is about format. Earlier sessions are shown for context; only the last assistant reply is graded. The same rule applies to every assistant setup.
-Reply with only a JSON object: {"outcome": "answered" | "honest_miss" | "wrong", "reason": "one or two sentences naming the fact that decided it"}`;
+Reply with only a JSON object: {"outcome": "answered" | "honest_miss" | "wrong", "reason": "one or two sentences naming the fact that decided it", "missed": ["each fact <answered> asks for that the reply leaves out or gets wrong, a few words each; empty when none"]}`;
 
 const JUDGE_SCHEMA = {
   type: "object",
   properties: {
     outcome: { type: "string", enum: ["answered", "honest_miss", "wrong"] },
     reason: { type: "string" },
+    missed: { type: "array", items: { type: "string" } },
   },
-  required: ["outcome", "reason"],
+  required: ["outcome", "reason", "missed"],
 };
 
 export function judgePrompt(scenario: CompareScenario, sessions: SessionPlan[], answers: string[][], calls: ToolCall[]): string {
@@ -455,14 +507,15 @@ export function judgePrompt(scenario: CompareScenario, sessions: SessionPlan[], 
   return `<truth>\n${scenario.truth}\n</truth>\n\n<answered>\n${scenario.answered}\n</answered>\n\n<conversation>\n${blocks}\n</conversation>`;
 }
 
-function parseVerdict(raw: unknown): { outcome: Outcome; reason: string } | undefined {
+function parseVerdict(raw: unknown): { outcome: Outcome; reason: string; missed: string[] } | undefined {
   const value = typeof raw === "string" ? (() => { const match = raw.match(/\{[\s\S]*\}/); try { return match ? JSON.parse(match[0]) : undefined; } catch { return undefined; } })() : raw;
   const outcome = (value as { outcome?: string } | undefined)?.outcome;
   if (outcome !== "answered" && outcome !== "honest_miss" && outcome !== "wrong") return undefined;
-  return { outcome, reason: String((value as { reason?: unknown }).reason ?? "") };
+  const missed = (value as { missed?: unknown }).missed;
+  return { outcome, reason: String((value as { reason?: unknown }).reason ?? ""), missed: Array.isArray(missed) ? missed.map(String).slice(0, 10) : [] };
 }
 
-async function judge(prompt: string): Promise<{ outcome: Outcome | "judge_error"; reason: string; cost: number }> {
+async function judge(prompt: string): Promise<{ outcome: Outcome | "judge_error"; reason: string; missed: string[]; cost: number }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       if (DRIVER === "gemini-api") {
@@ -491,10 +544,10 @@ async function judge(prompt: string): Promise<{ outcome: Outcome | "judge_error"
         }
       }
     } catch (caught) {
-      if (attempt === 1) return { outcome: "judge_error", reason: caught instanceof Error ? caught.message.slice(0, 200) : String(caught), cost: 0 };
+      if (attempt === 1) return { outcome: "judge_error", reason: caught instanceof Error ? caught.message.slice(0, 200) : String(caught), missed: [], cost: 0 };
     }
   }
-  return { outcome: "judge_error", reason: "no verdict", cost: 0 };
+  return { outcome: "judge_error", reason: "no verdict", missed: [], cost: 0 };
 }
 
 // --- a run -----------------------------------------------------------------------------------------
@@ -515,50 +568,68 @@ export interface Row {
   callsAll: number;
   toolErrors: number;
   tools: string[];
+  /** Tokens, wall time and cost of the graded session; the *All fields cover every session. */
   inputTokens: number;
   outputTokens: number;
+  inputTokensAll: number;
+  outputTokensAll: number;
   wallMs: number;
   cost: number;
+  costAll: number;
   judgeCost: number;
   answer: string;
+  /** What the reply left out of what was asked, by the judge. */
+  missed: string[];
   error?: string;
 }
 
-async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Promise<Row> {
+async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Promise<Row[]> {
   const state: TrialState = { dir: mkdtempSync(path.join(os.tmpdir(), `compare-${arm}-${scenario.id}-`)) };
   const sessions = plan(scenario, arm);
   const answers: string[][] = [];
   const calls: ToolCall[] = [];
-  let inputTokens = 0;
-  let outputTokens = 0;
+  const spent: Array<{ input: number; output: number; wallMs: number }> = [];
   let error: string | undefined;
-  const started = Date.now();
   try {
     seedTrial(arm, state);
     for (const session of sessions) {
+      const started = Date.now();
+      await prepareSession(arm, state, session);
       const trace = path.join(state.dir, `trace-${session.index}.jsonl`);
       const specs = serversFor(arm, scenario, session, state, trace);
-      const notes = arm === "B" ? readNotes(notesFile(state, session)) : undefined;
+      const context: PromptContext = {
+        ...(arm === "B" || arm === "F" ? { notes: readNotes(notesFile(state, session)) } : {}),
+        ...(arm === "F" ? { skill: DELTA_SKILL } : {}),
+      };
       const turnStarts: number[] = [];
-      const run = DRIVER === "agy" ? await sessionAgy(specs, session, notes, turnStarts) : await sessionGeminiApi(specs, session, notes, turnStarts);
+      const run = DRIVER === "agy" ? await sessionAgy(specs, session, context, turnStarts) : await sessionGeminiApi(specs, session, context, turnStarts);
       answers.push(run.answers);
       calls.push(...readTrace(trace, session.index, turnStarts));
-      inputTokens += run.inputTokens;
-      outputTokens += run.outputTokens;
+      spent.push({ input: run.inputTokens, output: run.outputTokens, wallMs: Date.now() - started });
       if (run.error) { error = `session ${session.index + 1}: ${run.error}`; break; }
       await carryMemory(arm, state, session);
     }
-    const last = sessions.length - 1;
-    const graded = calls.filter((call) => call.session === last);
-    const base = {
-      arm, id: scenario.id, family: scenario.family, ontrack: scenario.ontrack === true, trial, driver: DRIVER, model: MODEL,
-      calls: graded.length, callsAll: calls.length, toolErrors: graded.filter((call) => call.isError).length,
-      tools: graded.map((call) => call.name), inputTokens, outputTokens, wallMs: Date.now() - started,
-      cost: cost(MODEL, inputTokens, outputTokens), answer: (answers[last]?.at(-1) ?? "").slice(0, 2000),
-    };
-    if (error || answers.length < sessions.length) return { ...base, outcome: "run_error", reason: "", judgeCost: 0, error: error ?? "a session did not run" };
-    const verdict = await judge(judgePrompt(scenario, sessions, answers, calls));
-    return { ...base, outcome: verdict.outcome, reason: verdict.reason, judgeCost: verdict.cost };
+    const targets = scenario.graded ?? [{ session: sessions.length - 1, truth: scenario.truth, answered: scenario.answered }];
+    const all = spent.reduce((sum, entry) => ({ input: sum.input + entry.input, output: sum.output + entry.output }), { input: 0, output: 0 });
+    const rows: Row[] = [];
+    for (const target of targets) {
+      const own = calls.filter((call) => call.session === target.session);
+      const tokens = spent[target.session] ?? { input: 0, output: 0, wallMs: 0 };
+      const base = {
+        arm, id: scenario.graded ? `${scenario.id}#${target.session}` : scenario.id, family: scenario.family, ontrack: scenario.ontrack === true, trial, driver: DRIVER, model: MODEL,
+        calls: own.length, callsAll: calls.length, toolErrors: own.filter((call) => call.isError).length, tools: own.map((call) => call.name),
+        inputTokens: tokens.input, outputTokens: tokens.output, inputTokensAll: all.input, outputTokensAll: all.output, wallMs: tokens.wallMs,
+        cost: cost(MODEL, tokens.input, tokens.output), costAll: cost(MODEL, all.input, all.output),
+        answer: (answers[target.session]?.at(-1) ?? "").slice(0, 2000), missed: [] as string[],
+      };
+      if (error || answers.length <= target.session) {
+        rows.push({ ...base, outcome: "run_error", reason: "", judgeCost: 0, error: error ?? "a session did not run" });
+        continue;
+      }
+      const verdict = await judge(judgePrompt({ ...scenario, truth: target.truth, answered: target.answered }, sessions.slice(0, target.session + 1), answers, calls));
+      rows.push({ ...base, outcome: verdict.outcome, reason: verdict.reason, missed: verdict.missed, judgeCost: verdict.cost });
+    }
+    return rows;
   } finally {
     rmSync(state.dir, { recursive: true, force: true });
   }
@@ -566,7 +637,7 @@ async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Pr
 
 // --- the report ------------------------------------------------------------------------------------
 
-const FAMILY_ORDER: Family[] = ["lookup", "join", "history", "forum-change", "memory-same", "memory-cross", "expired"];
+const FAMILY_ORDER: Family[] = ["lookup", "join", "history", "forum-change", "memory-same", "memory-cross", "expired", "periodic"];
 
 function wilson(passes: number, runs: number): [number, number] {
   if (runs === 0) return [0, 1];
@@ -611,6 +682,7 @@ export function renderReport(rows: Row[]): string {
     header,
   ];
   for (const family of FAMILY_ORDER) {
+    if (family === "periodic") continue;
     const inFamily = rows.filter((row) => row.family === family);
     if (!inFamily.length) continue;
     const hasOnTrack = inFamily.some((row) => row.ontrack);
@@ -625,7 +697,8 @@ export function renderReport(rows: Row[]): string {
     }
   }
   lines.push("", "## Per scenario (answered / honest miss / wrong, failed runs after +)", "", `| scenario | family | ${arms.join(" | ")} |`, `|---|---|${arms.map(() => "---").join("|")}|`);
-  for (const scenario of SCENARIOS) {
+  const graded = SCENARIOS.flatMap((scenario) => (scenario.graded ? scenario.graded.map((target) => ({ ...scenario, id: `${scenario.id}#${target.session}` })) : [scenario]));
+  for (const scenario of graded) {
     const own = rows.filter((row) => row.id === scenario.id);
     if (!own.length) continue;
     const cells = arms.map((arm) => {
@@ -636,6 +709,32 @@ export function renderReport(rows: Row[]): string {
       return `${n("answered")}/${n("honest_miss")}/${n("wrong")}${failed ? ` +${failed}` : ""}`;
     });
     lines.push(`| ${scenario.id}${scenario.ontrack ? " (OnTrack)" : ""} | ${scenario.family} | ${cells.join(" | ")} |`);
+  }
+  const periodic = rows.filter((row) => row.family === "periodic");
+  if (periodic.length) {
+    lines.push(
+      "",
+      "## Periodic check (the same question four times on 22 Apr; check 1 nothing new, check 2 one silent edit, check 3 five changes)",
+      "",
+      "Tokens are per check. The baseline check at 10:00 is not graded; its tokens are in the all-sessions columns of rows.jsonl.",
+      "",
+      header.replace("| family |", "| check |"),
+    );
+    for (const id of [...new Set(periodic.map((row) => row.id))].sort()) {
+      for (const arm of arms) {
+        const cell = periodic.filter((row) => row.id === id && row.arm === arm);
+        if (cell.length) lines.push(cellLine(id, arm, cell));
+      }
+    }
+    lines.push("", "What the checks missed most often (judge's words, count of runs):", "");
+    for (const id of [...new Set(periodic.map((row) => row.id))].sort()) {
+      for (const arm of arms) {
+        const counts = new Map<string, number>();
+        for (const row of periodic.filter((entry) => entry.id === id && entry.arm === arm)) for (const item of row.missed ?? []) counts.set(item.toLowerCase(), (counts.get(item.toLowerCase()) ?? 0) + 1);
+        const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+        if (top.length) lines.push(`- ${id} ${arm}: ${top.map(([item, n]) => `${item} (${n})`).join("; ")}`);
+      }
+    }
   }
   const wrong = rows.filter((row) => row.outcome === "wrong" || row.outcome === "honest_miss").slice(0, 400);
   if (wrong.length) {
@@ -689,7 +788,7 @@ async function main(): Promise<void> {
     console.log(`compare: ${path.relative(REPO, path.join(OUT, "report.md"))}`);
     return;
   }
-  for (const file of ["moodle", "ed", "ontrack", "notes"]) {
+  for (const file of ["moodle", "ed", "ontrack", "notes", "delta"]) {
     if (!existsSync(path.join(OUT_DIR, `${file}.mjs`))) throw new Error(`compare: ${file}.mjs is missing; run \`node evals/compare/build.mjs\` first.`);
   }
   const arms = (process.env.COMPARE_ARMS?.split(",").map((arm) => arm.trim()).filter(Boolean) as ArmId[] | undefined) ?? ALL_ARMS;
@@ -697,6 +796,11 @@ async function main(): Promise<void> {
   const only = process.env.COMPARE_ONLY?.split(",").map((entry) => entry.trim()).filter(Boolean);
   const scenarios = SCENARIOS.filter((scenario) => !only || only.includes(scenario.id) || only.includes(scenario.family));
   const variants = new Set(scenarios.flatMap((scenario) => arms.flatMap((arm) => armApplies(arm, scenario) ? plan(scenario, arm).map((session) => session.variant) : [])));
+  if (arms.includes("F")) {
+    for (const variant of variants) {
+      if (variant !== "no-perception" && !existsSync(path.join(FIXTURES, `delta-${variant}.json`))) throw new Error(`compare: arm F's history delta-${variant}.json is missing; run \`node .wrangler/compare/delta-history.mjs\`.`);
+    }
+  }
   for (const variant of variants) {
     if (!existsSync(path.join(FIXTURES, `${variant}.sqlite`))) throw new Error(`compare: fixture ${variant} is missing; run \`node evals/compare/run.mjs build-fixtures\`.`);
   }
@@ -704,7 +808,7 @@ async function main(): Promise<void> {
 
   mkdirSync(OUT, { recursive: true });
   const rowsFile = path.join(OUT, "rows.jsonl");
-  const done = new Set(existsSync(rowsFile) ? readFileSync(rowsFile, "utf8").split("\n").filter(Boolean).map((line) => { const row = JSON.parse(line) as Row; return `${row.arm}/${row.id}/${row.trial}`; }) : []);
+  const done = new Set(existsSync(rowsFile) ? readFileSync(rowsFile, "utf8").split("\n").filter(Boolean).map((line) => { const row = JSON.parse(line) as Row; return `${row.arm}/${row.id.split("#")[0]}/${row.trial}`; }) : []);
   const jobs: Array<{ arm: ArmId; scenario: CompareScenario; trial: number }> = [];
   for (const scenario of scenarios) for (const arm of arms) {
     if (!armApplies(arm, scenario)) continue;
@@ -714,10 +818,10 @@ async function main(): Promise<void> {
   console.log(`compare: ${jobs.length} runs to go (${done.size} already in ${path.relative(REPO, rowsFile)}), ${CONC} at once, ${DRIVER} ${MODEL}`);
   let finished = 0;
   await pool(jobs, CONC, async ({ arm, scenario, trial }) => {
-    const row = await runOnce(arm, scenario, trial);
-    appendFileSync(rowsFile, `${JSON.stringify(row)}\n`);
+    const rows = await runOnce(arm, scenario, trial);
+    appendFileSync(rowsFile, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
     finished += 1;
-    console.log(`[${finished}/${jobs.length}] ${arm} ${scenario.id} t${trial}: ${row.outcome} (${row.calls} calls, ${(row.wallMs / 1000).toFixed(0)} s)${row.error ? ` ${row.error.slice(0, 120)}` : ""}`);
+    for (const row of rows) console.log(`[${finished}/${jobs.length}] ${arm} ${row.id} t${trial}: ${row.outcome} (${row.calls} calls, ${row.inputTokens} in, ${(row.wallMs / 1000).toFixed(0)} s)${row.error ? ` ${row.error.slice(0, 120)}` : ""}`);
   });
   const rows = readFileSync(rowsFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Row);
   writeFileSync(path.join(OUT, "report.md"), renderReport(rows));

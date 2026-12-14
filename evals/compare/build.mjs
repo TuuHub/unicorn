@@ -26,7 +26,7 @@ for (const repo of Object.values(repos)) {
 writeFileSync(path.join(out, "pins.json"), `${JSON.stringify(pins, null, 2)}\n`);
 
 const alias = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [name, path.join(sources, repo, "src")]));
-for (const name of ["moodle", "ed", "ontrack", "notes"]) {
+for (const name of ["moodle", "ed", "ontrack", "notes", "delta", "delta-history"]) {
   await build({
     entryPoints: [path.join(root, `evals/compare/stdio/${name}.ts`)],
     outfile: path.join(out, `${name}.mjs`),

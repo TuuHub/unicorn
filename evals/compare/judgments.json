@@ -2335,6 +2335,37 @@
   },
   "inputTokens": 243
  },
+ "08ac4d70365fe83a73dbc74cbdd666d5": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9333033928613551,
+    "distribution": {
+     "a0": 0.026844949663136143,
+     "a1": 0.0398516574755087,
+     "none": 0.9333033928613551
+    }
+   },
+   "requirement_change": {
+    "answer": "neither",
+    "probability": 0.9234378839597417,
+    "distribution": {
+     "changed": 0.0013168733736823159,
+     "clarification": 0.07524524266657595,
+     "neither": 0.9234378839597417
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9829558605817831,
+    "distribution": {
+     "yes": 0.017044139418216874,
+     "no": 0.9829558605817831
+    }
+   }
+  },
+  "inputTokens": 609
+ },
  "08aeaa03225c372977e984fc73ff751e": {
   "answers": {
    "assessment": {
@@ -3653,6 +3684,37 @@
    }
   },
   "inputTokens": 207
+ },
+ "0db5233c062f002f163daa312a64241c": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.7264943783157062,
+    "distribution": {
+     "a0": 0.2609676509243487,
+     "a1": 0.012537970759945213,
+     "none": 0.7264943783157062
+    }
+   },
+   "requirement_change": {
+    "answer": "neither",
+    "probability": 0.7952090692199921,
+    "distribution": {
+     "changed": 0.0059490354264035835,
+     "clarification": 0.1988418953536043,
+     "neither": 0.7952090692199921
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9740748523014706,
+    "distribution": {
+     "yes": 0.02592514769852939,
+     "no": 0.9740748523014706
+    }
+   }
+  },
+  "inputTokens": 584
  },
  "0dc65cbd77a6691ddc8c6e0def0cce98": {
   "answers": {
@@ -26793,6 +26855,36 @@
   },
   "inputTokens": 236
  },
+ "637758df7adcc4cd9a0ec2b93515d11b": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.8445875924680694,
+    "distribution": {
+     "a0": 0.15541240753193064,
+     "none": 0.8445875924680694
+    }
+   },
+   "requirement_change": {
+    "answer": "changed",
+    "probability": 0.997351683235485,
+    "distribution": {
+     "changed": 0.997351683235485,
+     "clarification": 0.002305114544261951,
+     "neither": 0.00034320222025309194
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.99,
+    "distribution": {
+     "yes": 0.01,
+     "no": 0.99
+    }
+   }
+  },
+  "inputTokens": 539
+ },
  "63b3650c55c9a986b430853839bac7d6": {
   "answers": {
    "assessment": {
@@ -29367,6 +29459,37 @@
    }
   },
   "inputTokens": 205
+ },
+ "6eaf81cebc6ea1c0002408f1e3c6f961": {
+  "answers": {
+   "assessment": {
+    "answer": "a0",
+    "probability": 0.9861145772503285,
+    "distribution": {
+     "a0": 0.9861145772503285,
+     "a1": 0.0002797448320575801,
+     "none": 0.01360567791761398
+    }
+   },
+   "requirement_change": {
+    "answer": "changed",
+    "probability": 0.959531352045976,
+    "distribution": {
+     "changed": 0.959531352045976,
+     "clarification": 0.03568121712889996,
+     "neither": 0.004787430825124216
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9372161360938915,
+    "distribution": {
+     "yes": 0.06278386390610846,
+     "no": 0.9372161360938915
+    }
+   }
+  },
+  "inputTokens": 548
  },
  "6ed06f0a25e1e6ba627e7940cea35ea7": {
   "answers": {
@@ -37482,6 +37605,37 @@
   },
   "inputTokens": 240
  },
+ "8dc1b4c9fb70f14d9befc9b24a1e5621": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9035496034349617,
+    "distribution": {
+     "a0": 0.04121785556814742,
+     "a1": 0.05523254099689082,
+     "none": 0.9035496034349617
+    }
+   },
+   "requirement_change": {
+    "answer": "clarification",
+    "probability": 0.9285462888247129,
+    "distribution": {
+     "changed": 0.003590172579973025,
+     "clarification": 0.9285462888247129,
+     "neither": 0.06786353859531422
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9854704990863966,
+    "distribution": {
+     "yes": 0.014529500913603385,
+     "no": 0.9854704990863966
+    }
+   }
+  },
+  "inputTokens": 630
+ },
  "8dd12f419a1f453406d959e1270df5b8": {
   "answers": {
    "assessment": {
@@ -38086,6 +38240,37 @@
    }
   },
   "inputTokens": 571
+ },
+ "8f8f0562e14847189542c3ac47f121eb": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9982407503726323,
+    "distribution": {
+     "a0": 0.0010955194350097293,
+     "a1": 0.0006637301923579978,
+     "none": 0.9982407503726323
+    }
+   },
+   "requirement_change": {
+    "answer": "changed",
+    "probability": 0.9005500861661312,
+    "distribution": {
+     "changed": 0.9005500861661312,
+     "clarification": 0.07321947196217386,
+     "neither": 0.026230441871694914
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.99,
+    "distribution": {
+     "yes": 0.01,
+     "no": 0.99
+    }
+   }
+  },
+  "inputTokens": 556
  },
  "8fac8a3677e78f262ec455b66a981143": {
   "answers": {
@@ -42868,6 +43053,37 @@
   },
   "inputTokens": 194
  },
+ "a1ad9c0c2e77e7ced0ac28dfb706bcb8": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9990988818841944,
+    "distribution": {
+     "a0": 0.0004788146430587267,
+     "a1": 0.00042230347274687443,
+     "none": 0.9990988818841944
+    }
+   },
+   "requirement_change": {
+    "answer": "changed",
+    "probability": 0.9158142995032197,
+    "distribution": {
+     "changed": 0.9158142995032197,
+     "clarification": 0.0634259277499626,
+     "neither": 0.020759772746817787
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.99,
+    "distribution": {
+     "yes": 0.01,
+     "no": 0.99
+    }
+   }
+  },
+  "inputTokens": 555
+ },
  "a1b1930b252bc2fddc0406830e5ddd10": {
   "answers": {
    "assessment": {
@@ -45113,6 +45329,37 @@
   },
   "inputTokens": 512
  },
+ "aa2779f0888b5a5add0fe6af6c66c071": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9238698568556745,
+    "distribution": {
+     "a0": 0.05010389295239632,
+     "a1": 0.02602625019192926,
+     "none": 0.9238698568556745
+    }
+   },
+   "requirement_change": {
+    "answer": "neither",
+    "probability": 0.9181455248825878,
+    "distribution": {
+     "changed": 0.0017831395954801715,
+     "clarification": 0.08007133552193194,
+     "neither": 0.9181455248825878
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9859594331455845,
+    "distribution": {
+     "yes": 0.014040566854415472,
+     "no": 0.9859594331455845
+    }
+   }
+  },
+  "inputTokens": 566
+ },
  "aa305b136a1ffb154370d2573ede7d13": {
   "answers": {
    "assessment": {
@@ -46396,6 +46643,37 @@
    }
   },
   "inputTokens": 520
+ },
+ "af979bed8b8d4cc37bf80c9a4e0a6d78": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9570239977700057,
+    "distribution": {
+     "a0": 0.018883155337120452,
+     "a1": 0.024092846892873748,
+     "none": 0.9570239977700057
+    }
+   },
+   "requirement_change": {
+    "answer": "clarification",
+    "probability": 0.5436860039466855,
+    "distribution": {
+     "changed": 0.04025774938192259,
+     "clarification": 0.5436860039466855,
+     "neither": 0.4160562466713918
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9675619697938455,
+    "distribution": {
+     "yes": 0.032438030206154565,
+     "no": 0.9675619697938455
+    }
+   }
+  },
+  "inputTokens": 582
  },
  "afab2b5909ff426f01e432506e58ef66": {
   "answers": {
@@ -57646,6 +57924,37 @@
   },
   "inputTokens": 513
  },
+ "da348150d3e46ff993d92124e62fa1c4": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.8675678751632812,
+    "distribution": {
+     "a0": 0.03885659793359393,
+     "a1": 0.0935755269031248,
+     "none": 0.8675678751632812
+    }
+   },
+   "requirement_change": {
+    "answer": "clarification",
+    "probability": 0.8879870107759077,
+    "distribution": {
+     "changed": 0.0028695817389004217,
+     "clarification": 0.8879870107759077,
+     "neither": 0.10914340748519183
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.9897325960813421,
+    "distribution": {
+     "yes": 0.010267403918657898,
+     "no": 0.9897325960813421
+    }
+   }
+  },
+  "inputTokens": 611
+ },
  "da3fbe459ac7d41591958b69a382d33d": {
   "answers": {
    "assessment": {
@@ -60833,6 +61142,37 @@
    }
   },
   "inputTokens": 271
+ },
+ "e77bd55739efdaf65aac56a342313377": {
+  "answers": {
+   "assessment": {
+    "answer": "none",
+    "probability": 0.9648332305418629,
+    "distribution": {
+     "a0": 0.017608018113075583,
+     "a1": 0.0175587513450615,
+     "none": 0.9648332305418629
+    }
+   },
+   "requirement_change": {
+    "answer": "neither",
+    "probability": 0.959225591787687,
+    "distribution": {
+     "changed": 0.0016255604901871112,
+     "clarification": 0.039148847722125915,
+     "neither": 0.959225591787687
+    }
+   },
+   "instructs_ai": {
+    "answer": "no",
+    "probability": 0.99,
+    "distribution": {
+     "yes": 0.01,
+     "no": 0.99
+    }
+   }
+  },
+  "inputTokens": 571
  },
  "e784a72aa9ff1f6e05ceaef561685fe7": {
   "answers": {
