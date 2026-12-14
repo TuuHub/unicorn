@@ -9,7 +9,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput, StoredItem } from "../src/kernel/types";
 import { D1MemoryStore } from "../src/memory";
-import { buildInstructions, createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
+import { buildInstructions, COLD_START_LINE, createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
 import type { CourseView } from "../src/mcp/door-contracts";
 import { D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer, type McpRepository } from "../src/mcp/server";
@@ -221,6 +221,16 @@ describe("token efficiency optimizations", () => {
     expect(snapshot).not.toContain("who this user is and how they like to work");
     const later = new Date(NOW.getTime() + 600_000);
     expect(buildInstructions(views, later)).not.toContain(later.toISOString().slice(0, 16));
+  });
+
+  it("puts the cold-start rule inside the first 2,048 characters only while the profile is empty", async () => {
+    const { memory } = await seedRichWorld();
+    const known = await readAllMemory(memory);
+    expect(buildInstructions(known, NOW)).not.toContain(COLD_START_LINE);
+    const cold = known.map((view) => (view.target === "user" ? { ...view, entries: [], items: [] } : view));
+    const instructions = buildInstructions(cold, NOW);
+    expect(instructions.slice(0, 2048)).toContain(COLD_START_LINE);
+    expect(memoryNudge(cold, NOW)).toMatch(/run_playbook\(\{name:"onboard"\}\)/);
   });
 
   it("strips $schema from inputSchema across Door fast path, Door McpServer, User Tools, and Admin MCP", async () => {
