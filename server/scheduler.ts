@@ -3,6 +3,7 @@
 // once an hour, a few tenants at a time so one slow Moodle doesn't hold up everyone else.
 
 import { runCycle as defaultRunCycle, type CycleResult, type Env } from "../src/runtime/cycle";
+import { runPerception } from "../src/perception/run";
 import type { ControlStore } from "./control";
 import type { DemoInstances } from "./demo";
 import type { TenantManager } from "./tenants";
@@ -86,7 +87,10 @@ export class HostedScheduler {
 
   private async runOne(id: string): Promise<void> {
     const log = this.options.log ?? ((event) => console.log(JSON.stringify(event)));
-    const run = this.options.runCycle ?? ((env: Env) => defaultRunCycle(env, false));
+    // Perception (ADR-0067) follows the cycle; it does nothing without a judge key. Tenant envs
+    // (server/tenants.ts) carry no key on purpose: hosted stays off until the operator decides
+    // who pays for the calls, and then the key is wired through TenantConfig.
+    const run = this.options.runCycle ?? ((env: Env) => defaultRunCycle(env, false).then(async (cycle) => (await runPerception(env), cycle)));
     this.running.add(id);
     const started = Date.now();
     try {
