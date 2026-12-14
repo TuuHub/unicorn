@@ -41,6 +41,10 @@ export interface AgyRunOptions {
   turnTimeoutMs?: number;
   /** Clean up saved `agy` conversation after run (default true). */
   cleanConversation?: boolean;
+  /** Text put before the instructions in the injected rules (the eval's base system prompt). */
+  systemPrefix?: string;
+  /** Leave the trial directory (and its world.sqlite) for the caller to read and remove. */
+  keepWorkspace?: boolean;
 }
 
 export interface AgyRunResult {
@@ -49,6 +53,9 @@ export interface AgyRunResult {
   afterMemory: MemorySnapshotMap;
   afterRawMemory: Record<"user" | "notes" | "corrections", string>;
   conversationId: string | null;
+  /** The trial's world.sqlite, still on disk only when keepWorkspace was set. */
+  dbPath: string;
+  workspace: string;
 }
 
 interface RawTraceLine {
@@ -159,7 +166,8 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
       await prebuiltWorld.close();
     }
 
-    const effectiveInstructions = transformInstructions(rawInstructions, options.condition);
+    const transformed = transformInstructions(rawInstructions, options.condition);
+    const effectiveInstructions = options.systemPrefix ? [options.systemPrefix, transformed].filter(Boolean).join("\n\n") : transformed;
 
     const pluginDir = path.join(tmpDir, ".agents", "plugins", pluginName);
     mkdirSync(pluginDir, { recursive: true });
@@ -415,14 +423,18 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
       afterMemory,
       afterRawMemory,
       conversationId,
+      dbPath,
+      workspace: tmpDir,
     };
   } finally {
     if (options.cleanConversation !== false) {
       cleanAgyConversation(conversationId);
     }
-    try {
-      rmSync(tmpDir, { recursive: true, force: true });
-    } catch {}
+    if (!options.keepWorkspace) {
+      try {
+        rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
     try {
       rmSync(mcpCacheDir, { recursive: true, force: true });
     } catch {}
