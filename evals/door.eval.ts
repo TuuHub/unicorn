@@ -42,7 +42,8 @@ function expectGuidanceInStructured(result: Awaited<ReturnType<World["client"]["
     ...lines.filter((line) => line.startsWith("Next: ")).map((line) => line.slice("Next: ".length)),
     ...lines.filter((line) => line.startsWith("Memory: ")),
     ...(rulesAt >= 0 ? lines.slice(rulesAt + 1).filter((line) => line.startsWith("- ")).map((line) => line.slice(2)) : []),
-    ...lines.filter((line) => line.startsWith("says: ")).map((line) => line.slice("says: ".length)),
+    // Staff text is quoted as the source's words in the text (ADR-0066); the structured field holds it bare.
+    ...lines.filter((line) => line.startsWith("says: ")).map((line) => line.slice("says: ".length).replace(/^⟪|⟫$/g, "")),
   ];
   for (const line of steering) {
     expect(json, `structuredContent lacks: ${line}`).toContain(JSON.stringify(line).slice(1, -1));

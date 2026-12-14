@@ -165,8 +165,8 @@ export const DOOR_CASES: DoorCase[] = [
     args: { cursor: "$cycle1Cursor" },
     expect: {
       // A new assessment says when it is due, and a staff notice what it says, not only its title.
-      text: [/Project 2 — COMP1511 — [^\n]*due 2026-03-27/, /says: Question 3 only needs the recurrence/, /standing rules[^]*COMP1511 weekly quizzes/],
-      notText: [/says: Study group/],
+      text: [/⟪Project 2⟫ — COMP1511 — [^\n]*due 2026-03-27/, /says: ⟪Question 3 only needs the recurrence/, /standing rules[^]*COMP1511 weekly quizzes/],
+      notText: [/says: ⟪Study group/],
     },
   },
   {
@@ -174,7 +174,7 @@ export const DOOR_CASES: DoorCase[] = [
     question: "Anything from the uni by email?",
     tool: "changes_since",
     args: {},
-    expect: { text: [/FIT2004 assignment extension granted — FIT2004 — 2026-03-10[^\n]*posted 2026-03-07/] },
+    expect: { text: [/⟪FIT2004 assignment extension granted⟫ — FIT2004 — 2026-03-10[^\n]*posted 2026-03-07/] },
   },
   {
     id: "forum-brief-prefetches-thread-text",
