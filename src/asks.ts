@@ -55,10 +55,10 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Plan my week. ${CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Run Unicorn\'s "weekly-plan" playbook. If you can\'t run playbooks, use upcoming (14 days, with overdue), get_plan and get_memory.',
+        'Run Unicorn\'s "weekly-plan" playbook. If you can\'t run playbooks, use upcoming (14 days, with overdue), plan and memory({}).',
         "Build a 7-day checklist from every unit's deadlines: split big assessments into steps, put overdue work first, and leave the days before each deadline for finishing and submitting.",
         "Respect what my memory says about how I like to plan, my job and other commitments, and my standing rules.",
-        "Show the plan by day with the unit code on each task, then save it with save_plan as this week's plan. Tell me what you left out and why.",
+        "Show the plan by day with the unit code on each task, then save it with plan as this week's plan. Tell me what you left out and why.",
         HONEST,
       ),
     },
@@ -68,7 +68,7 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
         `Get to know me so you can help with uni. ${CONNECTOR}${today}`,
         "",
         'Run Unicorn\'s "onboard" playbook. Answer its questions from what you already remember about me first, then ask me only for the gaps, at most four questions, one at a time.',
-        "Send everything with import_memory so I can check each entry in the Unicorn panel; nothing is saved until I keep it there.",
+        "Send everything with memory({importFrom, entries}) so I can check each entry in the Unicorn panel; nothing is saved until I keep it there.",
         "One fact per entry. Never mark a guess as something I said. Leave out secrets, ID numbers, health and money details.",
       ),
     },
@@ -81,7 +81,7 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Help me prepare for my next exam. ${CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Find which unit has the next exam with upcoming, then run Unicorn\'s "exam-prep" playbook for that unit (or read its exam notices, staff hints and assessments with course and search_items).',
+        'Find which unit has the next exam with upcoming, then run Unicorn\'s "exam-prep" playbook for that unit (or read its exam notices, staff hints and assessments with course and search).',
         "Tell me the exam's date, format and what it covers, as staff said it, with where each fact comes from.",
         "Then build a revision plan from today to the exam: topics by day, the past papers or practice to do, and what to ask staff. Ask before you save it as a plan.",
         HONEST,
@@ -92,7 +92,7 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `What did teaching staff post on my unit forums since I last checked? ${CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Run Unicorn\'s "forum-brief" playbook. If you can\'t run playbooks, use changes_since and search_items for staff posts.',
+        'Run Unicorn\'s "forum-brief" playbook. If you can\'t run playbooks, use changes_since and search for staff posts.',
         "Group by unit. For each post: what staff said in one line, whether I need to do anything, and the link.",
         "Put anything that changes a deadline, an exam or what to submit first. Skip student chatter unless staff answered it.",
         HONEST,
@@ -121,7 +121,7 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Zoom out on my term: the big picture, not this week's to-do list. ${CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Run Unicorn\'s "zoom-out" playbook. If you can\'t run playbooks, use upcoming (150 days), course for each unit and get_memory.',
+        'Run Unicorn\'s "zoom-out" playbook. If you can\'t run playbooks, use upcoming (150 days), course for each unit and memory({}).',
         "Lead with the three things that matter most over the next few weeks and why. Then one line per unit: marks so far, what is left, the next big piece. Name the heavy weeks ahead.",
         "If my memory says what I'm aiming for, tell me plainly whether it still fits. Propose any pattern you see in how I work as a suggestion; save nothing else to memory.",
         HONEST,
@@ -141,7 +141,7 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Sort my unsorted uni items. ${CONNECTOR}${today}`,
         "",
-        'Run Unicorn\'s "triage" playbook: file each item that has no assignment group yet with label_items.',
+        'Run Unicorn\'s "triage" playbook: file each item that has no assignment group yet with course({labels}).',
         "Only label what is clear from the item itself. List the ones you left alone and why, so I can sort them.",
       ),
     },
@@ -157,7 +157,7 @@ export function decomposePrompt(item: { course: string | null; title: string; du
     "",
     `Run Unicorn's "decompose-assignment" playbook${item ? ` for ${item.ref}` : ""}. Read the assessment and everything filed under it: the spec, staff clarifications on the forum, rubric and submission rules.`,
     "Split the remaining work into dated tasks from today to the due date: about one to two hours each, finishing a day early, with testing and submitting as their own tasks.",
-    "Show the tasks by day, then save them with save_plan as an assignment plan. Point out anything in the spec that is unclear and who to ask.",
+    "Show the tasks by day, then save them with plan as an assignment plan. Point out anything in the spec that is unclear and who to ask.",
     HONEST,
   );
 }
@@ -168,8 +168,8 @@ const MORE: Array<(ctx: AskContext) => Ask> = [
     prompt: lines(
       `Find out who teaches each of my units and how to contact them. ${CONNECTOR}`,
       "",
-      "For each unit, look for the chief examiner, lecturers, tutors, the teaching team's shared email and consultation times: in staff posts on Ed and Moodle (course and search_items), and in what you already remember about me.",
-      'Send each person or address as one entry of kind "staff" with import_memory, with the unit code and their university email when it is written somewhere. I check them in the Unicorn panel before they are saved.',
+      "For each unit, look for the chief examiner, lecturers, tutors, the teaching team's shared email and consultation times: in staff posts on Ed and Moodle (course and search), and in what you already remember about me.",
+      'Send each person or address as one entry of kind "staff" with memory({importFrom, entries}), with the unit code and their university email when it is written somewhere. I check them in the Unicorn panel before they are saved.',
       "Only work contacts, never a personal phone or address. Say which units you found nothing for.",
     ),
   }),
@@ -178,7 +178,7 @@ const MORE: Array<(ctx: AskContext) => Ask> = [
     prompt: lines(
       `What should you keep track of for me this week? ${CONNECTOR}`,
       "",
-      "Look at my deadlines, plans and recent changes (upcoming, get_plan, changes_since) and suggest the follow-ups worth remembering: promises I made, extensions, things to ask staff, clashes.",
+      "Look at my deadlines, plans and recent changes (upcoming, plan, changes_since) and suggest the follow-ups worth remembering: promises I made, extensions, things to ask staff, clashes.",
       "List them first. Save the ones I agree to with memory as notes, each with its unit and the day it stops mattering.",
     ),
   }),

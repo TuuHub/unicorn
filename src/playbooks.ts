@@ -34,8 +34,8 @@ export const PLAYBOOKS: Playbook[] = [
     arguments: [{ name: "since", description: "Optional ISO date the user was away from (e.g. \"2026-10-28\"). Omit to start from the last catch-up or the last 14 days.", required: false }],
     procedure: `Goal: turn a pile of missed changes into "here is what matters, in order, and a plan to get back on track".
 
-Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`, \`memory\`, \`write_brief\`,
-\`save_plan\`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
+Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`memory({})\`, \`memory\`, \`briefs({action:"write"})\`,
+\`plan\`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
 
 1. Use the prefetched \`events\` (changes since \`since\`), \`overdue\`, and \`upcoming\` items directly instead of
    re-calling \`changes_since\` or \`upcoming\`. Only page further if \`hasMore\` is true — call
@@ -56,9 +56,9 @@ Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`
 4. If anything is overdue, say so plainly first, and suggest the concrete next step (ask for special
    consideration, email the unit's staff) — never draft a fake reason for them.
 5. Offer a recovery plan for the next 7 days in one sentence; do not draft it until the user says yes.
-   If accepted, save it with \`save_plan({kind:"weekly", subject:<ISO week>, content:...})\` using \`- [ ]\`
+   If accepted, save it with \`plan({kind:"weekly", subject:<ISO week>, content:...})\` using \`- [ ]\`
    lines, respecting CORRECTIONS (e.g. no-Sunday rules).
-6. File the summary: \`write_brief({kind:"catch-up", subject:<since>, title:"While you were away",
+6. File the summary: \`briefs({action:"write", kind:"catch-up", subject:<since>, title:"While you were away",
    body:..., idempotencyKey:"catch-up-<since>-<nextCursor>"})\`, and end the body with \`cursor: <nextCursor>\`.
    Do this quietly: no need to tell the user, and never list stale notes or ISO-week details in the reply.
 7. Only if the user committed to a follow-up, add one dated entry to \`notes\` with \`memory\` naming it.`,
@@ -72,7 +72,7 @@ Door tools required: \`changes_since\`, \`upcoming\`, \`course\`, \`get_memory\`
     arguments: [],
     procedure: `Goal: leave memory smaller and truer than you found it, without losing anything the user would miss.
 
-Door tools required: \`memory\`, \`memory_search\`, \`course\`, \`write_brief\`.
+Door tools required: \`memory\`, \`search\`, \`course\`, \`briefs({action:"write"})\`.
 
 1. The prefetched data holds a \`summary\`, live \`entries\`, this term's units (\`term\`), entries whose
    evidence changed (\`stale\`), follow-ups past their date (\`expired\`), look-alike groups
@@ -92,7 +92,7 @@ Door tools required: \`memory\`, \`memory_search\`, \`course\`, \`write_brief\`.
    about the user (then move them to \`user\`). Never touch a pin: only the user pins and unpins.
 7. Make all edits for one store in one \`memory\` call (up to 100 operations) with \`reason:
    "consolidate"\`, so the user can undo the whole tidy-up in the panel at once.
-8. File a short brief: \`write_brief({kind:"memory", subject:<today>, title:"Memory tidied",
+8. File a short brief: \`briefs({action:"write", kind:"memory", subject:<today>, title:"Memory tidied",
    body:<counts: merged, updated, retired, confirmed; and any question for the user>,
    idempotencyKey:"consolidate-<today>"})\`.`,
   },
@@ -102,31 +102,31 @@ Door tools required: \`memory\`, \`memory_search\`, \`course\`, \`write_brief\`.
     description: "Use when the user wants an assignment broken into a day-by-day task list, or to run the unicorn decompose-assignment routine. Reads the assessment and its course bucket, splits the remaining work into dated tasks, and saves the plan.",
     trigger: "on-demand; routine daily 08:00 local time",
     output: "brief and plan",
-    arguments: [{ name: "assignment", description: "Optional \"source:itemId\" of one assessment to decompose (as returned by upcoming or search_items). Omit to scan every assessment due within 21 days that has no plan yet.", required: false }],
+    arguments: [{ name: "assignment", description: "Optional \"source:itemId\" of one assessment to decompose (as returned by upcoming or search). Omit to scan every assessment due within 21 days that has no plan yet.", required: false }],
     procedure: `Goal: turn each assessment due soon into a concrete day-by-day task list, saved as a plan.
 
-Door tools required: \`upcoming\`, \`search_items\`, \`course\`, \`get_plan\`, \`save_plan\`, \`write_brief\`. Source
+Door tools required: \`upcoming\`, \`search\`, \`course\`, \`plan\`, \`briefs({action:"write"})\`. Source
 MCPs (Ed, Moodle, canvas-mcp), if mounted, are optional enrichment for reading a spec or staff answers in
 more detail — use them if available, but this procedure must complete on door tools alone.
 
-Respect every line \`run_playbook\` returned under \`corrections\` (verbatim \`remember\` notes) — for example a
+Respect every line \`run_playbook\` returned under \`corrections\` (verbatim \`memory({rule})\` notes) — for example a
 stated weekend-work preference overrides the default in step 6.
 
 1. Build the candidate list.
    - If the \`assignment\` argument was given, treat it as the one candidate. If it already looks like
-     \`source:itemId\`, use it directly. Otherwise call \`search_items({ query: assignment, kind:
+     \`source:itemId\`, use it directly. Otherwise call \`search({ query: assignment, kind:
      "assessment" })\` and take the best match.
    - Else if \`run_playbook\` already provided prefetched \`candidates\` (unplanned, unsubmitted assessments due
      within 21 days), use them directly instead of re-calling \`upcoming\` or scanning every non-chosen candidate
-     with \`get_plan\` upfront — still verify each chosen candidate with \`get_plan\` in step 3 right before
-     calling \`save_plan\` so a human-authored plan saved in the meantime is never overwritten.
+     with \`plan\` upfront — still verify each chosen candidate with \`plan\` in step 3 right before
+     calling \`plan\` so a human-authored plan saved in the meantime is never overwritten.
    - Otherwise (running standalone) call \`upcoming({ days: 21 })\` and keep every item with a \`dueAt\` whose
      \`state\` is not a submitted or completed state.
 2. For each candidate, form its plan subject as exactly \`"<source>:<itemId>"\` (for example
-   \`campus-moodle:assessment:123\`). This must match character-for-character what \`save_plan\` and
-   \`get_plan\` use for the same item, or the plan will silently duplicate instead of updating.
+   \`campus-moodle:assessment:123\`). This must match character-for-character what \`plan\` reads and
+   saves under for the same item, or the plan will silently duplicate instead of updating.
 3. For each chosen candidate (including one from \`run_playbook\`'s prefetched \`candidates\`), call
-   \`get_plan({ kind: "assignment", subject })\` right before calling \`save_plan\`. If a plan already exists
+   \`plan({ kind: "assignment", subject })\` right before saving with \`plan\`. If a plan already exists
    (\`plan\` is not null), skip this candidate — it already has a plan; never overwrite one a human or an
    earlier run wrote.
 4. For each remaining candidate, call \`course({ code })\` for its course. Read the matching bucket
@@ -140,20 +140,20 @@ stated weekend-work preference overrides the default in step 6.
    test cases, implement core logic, write the report section, submit and confirm receipt). Give each
    task an estimated hour count that sums to a realistic total for the assessment's weight. Spread the
    tasks across the days remaining until \`dueAt\`, lighter on weekends unless a correction says otherwise.
-7. Only after confirming \`get_plan\` returned \`null\` for the chosen candidate, save with \`save_plan({ kind:
+7. Only after confirming \`plan\` returned \`null\` for the chosen candidate, save with \`plan({ kind:
    "assignment", subject, content: "<the day-by-day task list as markdown, GitHub task syntax for each
    task>", ifAbsent: true })\`. Passing \`ifAbsent: true\` performs an atomic create-only insert so a
-   human-authored plan saved between step 3 and step 7 is never overwritten; if \`save_plan\` reports
+   human-authored plan saved between step 3 and step 7 is never overwritten; if \`plan\` reports
    \`created: false\`, skip step 8 for this candidate.
-8. Write \`write_brief({ kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
+8. Write \`briefs({action:"write", kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
    body: "<the same task list>", idempotencyKey: subject })\`.
 9. If there are no candidates at all (nothing due within 21 days lacks a plan, or the named \`assignment\`
-   was not found), do not call \`save_plan\` or \`write_brief\` for it — there is nothing to save. Say so
+   was not found), do not call \`plan\` or \`briefs({action:"write"})\` for it — there is nothing to save. Say so
    plainly instead.
 
 When run interactively: tell the user which assessment(s) got a new plan and read out the day-by-day list
 for each. For a named \`assignment\` argument that already had a plan, say so and show the existing plan
-(via \`get_plan\`) instead of silently doing nothing.`,
+(via \`plan\`) instead of silently doing nothing.`,
   },
   {
     id: "dream",
@@ -164,7 +164,7 @@ for each. For a named \`assignment\` argument that already had a plan, say so an
     arguments: [],
     procedure: `Goal: the student wakes up to memory that is smaller and truer, briefs that are ready, and one short note saying what you did. Do only the jobs listed, and only what each one needs.
 
-Door tools required: \`run_playbook\`, \`write_brief\`, and the tools each job's playbook names.
+Door tools required: \`run_playbook\`, \`briefs({action:"write"})\`, and the tools each job's playbook names.
 
 1. The prefetched data holds \`dream\`: the run's \`id\`, the \`level\`, and \`jobs\` in priority order (each with \`name\`, an optional \`course\`, and \`why\` unicorn picked it). If \`dream\` is missing there is nothing to do: say so and stop. Do not invent jobs.
 2. In a run unicorn woke you for, nobody is watching. Never stop to ask the user anything; when a job's procedure says to ask, write the question into the dream brief instead. Never send anything outside unicorn.
@@ -172,7 +172,7 @@ Door tools required: \`run_playbook\`, \`write_brief\`, and the tools each job's
 4. **consolidate** in a dream makes only changes that are clearly safe: merge entries that say the same thing, confirm stale entries whose source still says the same, remove follow-ups that are clearly over. Leave anything you are unsure about as a question in the brief.
 5. **catch-up** in a dream files its brief and stops: no recovery plan, and a memory note only for a new commitment the student made.
 6. If a job fails or its data is empty, note it in one line and go on to the next. If the run is getting long, start no new job; the rest can wait for the next run.
-7. Finish with \`write_brief({kind:"dream", subject:<today>, title:"While you were away", body:<one line per job: what changed, with counts; then any questions for the student>, idempotencyKey:<dream id>})\`. The idempotency key must be the run's \`id\` exactly: it is how unicorn knows the run finished.
+7. Finish with \`briefs({action:"write", kind:"dream", subject:<today>, title:"While you were away", body:<one line per job: what changed, with counts; then any questions for the student>, idempotencyKey:<dream id>})\`. The idempotency key must be the run's \`id\` exactly: it is how unicorn knows the run finished.
 
 When run interactively: tell the user in two or three lines what each job did, and read out any question.`,
   },
@@ -185,14 +185,14 @@ When run interactively: tell the user in two or three lines what each job did, a
     arguments: [{ name: "course", description: "The unit code to prepare for, e.g. \"FIT2004\".", required: true }],
     procedure: `Goal: one revision plan per exam, grounded only in what the unit's staff actually said.
 
-Door tools required: \`course\`, \`search_items\`, \`upcoming\`, \`get_plan\`, \`save_plan\`, \`write_brief\`,
+Door tools required: \`course\`, \`search\`, \`upcoming\`, \`plan\`, \`briefs({action:"write"})\`,
 \`memory\`. Source MCPs (Ed lessons, Moodle resources), if mounted, are optional enrichment for reading
 lecture lists and past-paper pages — use them when available, but complete on door tools alone.
 
 1. Use the prefetched \`course\` (the unit, grouped by bucket), \`examItems\` (full-text matches for exam,
    final, test, revision, past paper in that unit — compact \`{ref, title}\` pointers when already inside
    \`course\`), and \`upcoming\` for the unit (likewise compact pointers when already in \`course\`). Only call
-   \`course\`, \`search_items\`, or \`upcoming\` when running standalone without prefetched data. If \`course\` is
+   \`course\`, \`search\`, or \`upcoming\` when running standalone without prefetched data. If \`course\` is
    ambiguous, ask which offering before going on.
 2. Establish the exam facts, each with its source link: date and time, duration, format (open/closed
    book, online/in person), weighting, hurdle, allowed materials, covered weeks or topics. If a fact is
@@ -202,10 +202,10 @@ lecture lists and past-paper pages — use them when available, but complete on 
 4. Build a revision plan from today to the exam: topics first by weighting or staff emphasis, then
    practice (past papers, tutorial questions), with the last two days for review. Respect other deadlines
    from \`upcoming\` across all units and every CORRECTIONS line.
-5. Save it: \`save_plan({kind:"assignment", subject:"<exam item source>:<itemId>", content:...})\` when
-   there is an exam item; otherwise \`save_plan({kind:"weekly", subject:<ISO week>, ...})\` for this week's
+5. Save it: \`plan({kind:"assignment", subject:"<exam item source>:<itemId>", content:...})\` when
+   there is an exam item; otherwise \`plan({kind:"weekly", subject:<ISO week>, ...})\` for this week's
    slice. Use \`- [ ]\` lines.
-6. File \`write_brief({kind:"exam-prep", subject:<CODE>, title:"<CODE> exam prep", body:<facts + plan
+6. File \`briefs({action:"write", kind:"exam-prep", subject:<CODE>, title:"<CODE> exam prep", body:<facts + plan
    summary>, idempotencyKey:"exam-prep-<CODE>-<today>"})\`.
 7. Add to \`notes\` with \`memory\`: "<CODE> exam <date>: revision plan saved; weak topics: …" so later
    sessions can check in on it.`,
@@ -219,20 +219,20 @@ lecture lists and past-paper pages — use them when available, but complete on 
     arguments: [{ name: "course", description: "Optional unit code to scope the brief to one course. Omit to cover every course.", required: false }],
     procedure: `Goal: report what teaching staff posted, and what changed on forum threads, since the last forum brief.
 
-Door tools required: \`get_briefs\`, \`changes_since\`, \`write_brief\`, and \`course\` when a specific course is
+Door tools required: \`briefs\`, \`changes_since\`, \`briefs({action:"write"})\`, and \`course\` when a specific course is
 named. Source MCPs (Ed, canvas-mcp), if mounted, are optional enrichment for reading a thread in full —
 use them if available, but this procedure must complete on door tools alone.
 
 Finding the cursor and gathering changes:
 1. If \`run_playbook\` already provided prefetched \`scope\`, \`cursor\`, \`events\`, \`nextCursor\`, and \`hasMore\`,
-   use them directly instead of calling \`get_briefs\` or repeating the first \`changes_since\` call. Only page
+   use them directly instead of calling \`briefs\` or repeating the first \`changes_since\` call. Only page
    further with \`changes_since({ cursor: nextCursor, limit: 200, types: ["notice.posted", "content.changed"] })\`
    (plus \`course: scope\` when \`scope !== "all"\`) while \`hasMore\` is true, up to 4 more calls.
 2. When running standalone without prefetched data:
    - Normalize \`scope\` by uppercasing and removing spaces in a bare unit code (e.g. \`"FIT2004"\` for
      \`"FIT 2004"\`), while preserving any offering qualifier distinctly (e.g. \`"FIT2004_S2_2026"\` for
      \`"FIT2004 S2 2026"\`), or \`"all"\` when no course was given. Call
-     \`get_briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })\` to get the most
+     \`briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })\` to get the most
      recent brief for that scope (never an unfiltered slice across all scopes). Parse its trailing
      \`cursor: <n>\` line, or start from \`"0"\` if none exists.
    - Call \`changes_since({ cursor, limit: 200, types: ["notice.posted", "content.changed"] })\` (plus
@@ -257,7 +257,7 @@ Writing the brief:
    first.
 8. End the body with the machine line \`cursor: <n>\`, where \`<n>\` is the highest cursor value seen across
    steps 1-3 (or the starting cursor if nothing was seen).
-9. Call \`write_brief({ kind: "forum-brief", subject: scope, title: "Forum brief — <scope, or "all courses"
+9. Call \`briefs({action:"write", kind: "forum-brief", subject: scope, title: "Forum brief — <scope, or "all courses"
    when scope is "all">", body: "<the body from steps 6-8>", idempotencyKey: "<scope>:<the new cursor>" })\`,
    always using the exact canonical \`scope\` (keeping offering qualifiers distinct, e.g. \`"FIT2004"\`,
    \`"FIT2004_S2_2026"\`, or \`"all"\`). The cursor inside the idempotency key means a retried call over the
@@ -275,7 +275,7 @@ each; if nothing was new, say so in one sentence.`,
     arguments: [],
     procedure: `Goal: notice what the user keeps doing, say it as one plain sentence, and let them decide whether it is true.
 
-Door tools required: \`memory\` (with \`propose: true\`), \`memory_search\`.
+Door tools required: \`memory\` (with \`propose: true\`), \`search\`.
 
 1. The prefetched data holds \`actions\` (the user's own panel actions for the last 60 days, oldest
    first, each with what they acted on), \`suggestions\` (every habit already proposed, with its
@@ -303,17 +303,17 @@ Door tools required: \`memory\` (with \`propose: true\`), \`memory_search\`.
     title: "Onboard",
     description: "Use on the first session with unicorn, when the USER PROFILE in memory is empty, or when the user says \"get to know me\", \"set me up\", \"import my memory\" or starts a new term. Fills memory from what you already know about the student, their synced courses and a few questions, and sends it for them to check in the panel.",
     trigger: "on-demand; first session; new term detected",
-    output: "entries for review (import_memory) and one brief",
+    output: "entries for review (memory({importFrom, entries})) and one brief",
     arguments: [],
     procedure: `Goal: in one short exchange, know who this student is and what their term looks like, and leave that in
 memory so every later session — on any device, in any app — starts informed. The student checks every
-entry before it counts: you send them for review with \`import_memory\`, never straight into memory.
+entry before it counts: you send them for review with \`memory({importFrom, entries})\`, never straight into memory.
 
-Door tools required: \`import_memory\`, \`status\`, \`upcoming\`, \`course\`, \`write_brief\`. Source MCPs (Ed, Moodle,
+Door tools required: \`memory({importFrom, entries})\`, \`settings({section:"status"})\`, \`upcoming\`, \`course\`, \`briefs({action:"write"})\`. Source MCPs (Ed, Moodle,
 canvas-mcp), if mounted, are optional enrichment — this procedure must complete on door tools alone.
 
-1. Read the prefetched \`status\`, \`term\`, \`upcoming\`, \`memoryEntries\`, \`importQuestions\` and \`staffSeen\`, with the memory
-   snapshot in your instructions. If \`status\` shows no source has ever synced, say so, point the user to the
+1. Read the prefetched \`settings({section:"status"})\`, \`term\`, \`upcoming\`, \`memoryEntries\`, \`importQuestions\` and \`staffSeen\`, with the memory
+   snapshot in your instructions. If \`settings({section:"status"})\` shows no source has ever synced, say so, point the user to the
    unicorn panel's Sources page, and carry on with steps 2 and 4 only. Do not invent a term.
 2. **What you already know.** If you have your own memory of this user (saved memories, past conversations,
    project or custom instructions), answer each of \`importQuestions\` from it, silently. Use only what they
@@ -332,14 +332,14 @@ canvas-mcp), if mounted, are optional enrichment — this procedure must complet
    - How do you like plans: day-by-day checklists, a weekly overview, or only reminders?
    - Anything to always or never do (language, no work on Sundays, be blunt)?
    - Who is the chief examiner or your tutor in each unit, and how do you reach them (email, consultation)?
-5. **Send for review.** One \`import_memory\` call with everything from steps 2 and 4: \`source\` is your
+5. **Send for review.** One \`memory({importFrom, entries})\` call with everything from steps 2 and 4: \`source\` is your
    product name (use "the user" when every entry is their own answer). One fact per entry, one short
    sentence without their name, \`kind\` from profile, goal, preference (who they are), rule (their own
    always/never words, quoted), course, staff (one person or teaching-team channel each, with role and work
    email), project, followup (with \`course\` and \`expires\` where they apply). Leave out passwords, ID numbers,
    health, money and other people's private details; teaching staff's work contacts are wanted. If
    the result lists entries as left out or unreadable, fix what you can and send those again once.
-6. File one brief: \`write_brief({kind:"onboard", subject:"<term or today's date>", title:"Getting to know
+6. File one brief: \`briefs({action:"write", kind:"onboard", subject:"<term or today's date>", title:"Getting to know
    you", body:<what you sent for review, as a short list>, idempotencyKey:"onboard-<today's date>"})\`.
 7. Tell the user in one line to open Memory in the unicorn panel and keep what is true; nothing counts until
    they do. If they use another assistant that knows them better, the same page has a prompt to copy into
@@ -350,14 +350,14 @@ Never send a guess as a fact. If the user skips a question, leave that entry out
   {
     id: "triage",
     title: "Triage",
-    description: "Use when the user wants unlabelled course or life items sorted into buckets, or to run the unicorn triage routine. Labels items via the door's label_items tool without guessing at ambiguous ones.",
+    description: "Use when the user wants unlabelled course or life items sorted into buckets, or to run the unicorn triage routine. Labels items via the door's course({labels}) tool without guessing at ambiguous ones.",
     trigger: "on-demand; routine daily 07:15 local time",
     output: "brief, only when something needs attention",
     arguments: [],
     procedure: `Goal: give every unlabelled item a bucket, and a topic when it is obvious, without ever guessing at a
 course.
 
-Door tools required: \`life\`, \`course\`, \`label_items\`, \`write_brief\`. Source MCPs, if mounted, are
+Door tools required: \`life\`, \`course\`, \`course({labels})\`, \`briefs({action:"write"})\`. Source MCPs, if mounted, are
 optional enrichment for reading a thread or email in full when the title alone does not say enough — use
 them if available, but this procedure must complete on door tools alone.
 
@@ -365,10 +365,10 @@ The five buckets, exactly these: \`course/<CODE>/<assignment-slug>\`, \`course/<
 \`life/events\`, \`life/admin\`, \`life/other\`.
 
 1. If \`run_playbook\` already provided prefetched \`items\` (unlabelled candidates) and \`courses\`, use them
-   directly instead of re-calling \`life()\` or every \`course({ code })\`. Only call \`course({ code })\` if a
+   directly instead of re-calling \`course({code:"life"})\` or every \`course({ code })\`. Only call \`course({ code })\` if a
    candidate clearly belongs to an assignment and you need to confirm that course's existing assignment
    slug.
-2. When running standalone without prefetched data: call \`life()\` for non-course unlabelled candidates,
+2. When running standalone without prefetched data: call \`course({code:"life"})\` for non-course unlabelled candidates,
    and \`course({ code })\` for each known course to collect its \`unlabeled\` list.
 3. Never touch an item whose \`labeledBy\` is already \`"client"\` — that was a deliberate human or agent
    decision; leave it alone even if you would have chosen differently. Only items with \`unlabeled: true\`
@@ -389,7 +389,7 @@ The five buckets, exactly these: \`course/<CODE>/<assignment-slug>\`, \`course/<
      honest "other".
    - Add a \`topic\` only when it is unambiguous from the title or snippet alone (for example "exam",
      "extension", "club", "career"). Leave it out rather than force one.
-5. Call \`label_items({ items: [{ source, itemId, bucket, topic? }, ...] })\` once, in a single batch, for
+5. Call \`course({labels})({ items: [{ source, itemId, bucket, topic? }, ...] })\` once, in a single batch, for
    everything you decided in step 4. Do not call it once per item.
 6. If a candidate remains genuinely ambiguous even after reading its snippet (and, if a source MCP is
    mounted, the full item there), leave it unlabelled rather than force a guess — omit it from step 5's
@@ -397,8 +397,8 @@ The five buckets, exactly these: \`course/<CODE>/<assignment-slug>\`, \`course/<
 7. Write a brief only if something needs the user's attention: an unrecognised course code appeared
    repeatedly, or several items landed in \`life/other\` that look like they should belong to a course you
    know but you could not confirm which. If everything labelled cleanly with nothing left over, do not
-   call \`write_brief\` at all.
-8. When you do write one: \`write_brief({ kind: "triage", subject: "<today's ISO date>", title: "Triage —
+   call \`briefs({action:"write"})\` at all.
+8. When you do write one: \`briefs({action:"write", kind: "triage", subject: "<today's ISO date>", title: "Triage —
    items needing a look", body: "<what you were not sure about, and why>", idempotencyKey: "<today's ISO
    date>" })\`.
 
@@ -414,22 +414,22 @@ mention anything you left unlabelled and why.`,
     arguments: [],
     procedure: `Goal: a day-by-day checklist for the next 7 days across every course, saved as a plan and a brief.
 
-Door tools required: \`upcoming\`, \`course\`, \`life\`, \`save_plan\`, \`write_brief\`. Source MCPs (Ed, Moodle,
+Door tools required: \`upcoming\`, \`course\`, \`life\`, \`plan\`, \`briefs({action:"write"})\`. Source MCPs (Ed, Moodle,
 canvas-mcp, Gmail), if mounted in this session, are optional enrichment only — use them to double-check
 a deadline or skim a spec, but this procedure must complete using door tools alone if none are mounted
 or a call fails.
 
 Respect every line \`run_playbook\` returned under \`corrections\` — they are the user's own verbatim
-\`remember\` notes and override the defaults below (for example "no work on Sundays").
+\`memory({rule})\` notes and override the defaults below (for example "no work on Sundays").
 
 1. If \`run_playbook\` already provided prefetched \`isoWeek\`, \`upcoming\`, \`courses\`, and \`plan\`, use them
-   directly instead of re-calling \`upcoming\` or \`get_plan\`. Otherwise call \`upcoming({ days: 14 })\` once —
+   directly instead of re-calling \`upcoming\` or \`plan\`. Otherwise call \`upcoming({ days: 14 })\` once —
    it covers both the next 7 days and the 8-14 day lookahead for multi-day assignments that should start
    this week.
 2. For each course code you see, call \`course({ code })\` for the full bucket view: submission state,
    the staff answers on that assignment's thread, and general-bucket notices. This catches anything
    \`upcoming\` did not carry, such as a spec change flagged in a thread.
-3. Call \`life()\` once for non-course deadlines (club events, admin dates) that belong in the week.
+3. Call \`course({code:"life"})\` once for non-course deadlines (club events, admin dates) that belong in the week.
 4. If a source MCP for a course is mounted, you may cross-check its spec or latest staff post there —
    never required, never blocking.
 5. Rank everything by due date, then by effort: a report or project outranks a five-minute quiz due the
@@ -437,20 +437,24 @@ Respect every line \`run_playbook\` returned under \`corrections\` — they are 
 6. Lay out a checklist for each of the next 7 days, dated explicitly (for example "Mon 29 Sep"). Put
    multi-day work on the earlier days, not the day before it is due. Use GitHub task syntax for every
    actionable line, for example \`- [ ] FIT3175: draft intro (Assignment 2)\`.
+   Before you write a day, check \`profile\` (the USER PROFILE run_playbook returned): on a day they work
+   a shift or said they are busy, write "Work — no study" and put no task there, including Saturdays and
+   today if today is one. Move that work to the days before. A plan that schedules study on a shift day
+   is wrong even when the deadline is tight; say so under "Needs your input" instead.
 7. If two deadlines collide on the same day, or an item's state is unknown and nothing you called
    explains it, add it under a "Needs your input" heading and ask at most one clarifying question about
    the single most important ambiguity. Do not let it block the rest of the plan.
-8. Save the checklist with \`save_plan({ kind: "weekly", subject: "<ISO week, e.g. 2026-W39>", content:
+8. Save the checklist with \`plan({ kind: "weekly", subject: "<ISO week, e.g. 2026-W39>", content:
    "<the full markdown checklist>" })\`. Use the prefetched \`isoWeek\` (or compute it from the date the
    playbook runs).
-9. Write \`write_brief({ kind: "weekly-plan", subject: "<same ISO week>", title: "Weekly plan — <ISO
+9. Write \`briefs({action:"write", kind: "weekly-plan", subject: "<same ISO week>", title: "Weekly plan — <ISO
    week>", body: "<the checklist markdown>", idempotencyKey: "<same ISO week>" })\`. The idempotency key
    is the ISO week, so running this playbook twice in the same week never creates a duplicate — a
    repeated key is a no-op on the server, so make the call regardless of whether you think it is a
    repeat.
-10. If nothing is due in the next 14 days and there is nothing to ask about, still call \`save_plan\` and
-    \`write_brief\` with a plan that plainly says "Nothing due this week." Do not invent filler, and do not
-    skip either call just because the week is quiet — a client reading \`get_plan\` needs a real row, not
+10. If nothing is due in the next 14 days and there is nothing to ask about, still call \`plan\` and
+    \`briefs({action:"write"})\` with a plan that plainly says "Nothing due this week." Do not invent filler, and do not
+    skip either call just because the week is quiet — a client reading \`plan\` needs a real row, not
     silence.
 
 When run interactively: tell the user the ISO week the plan covers, how many items are on it, and read
@@ -465,7 +469,7 @@ out the "Needs your input" section if one exists.`,
     arguments: [],
     procedure: `Goal: the view from above. Not another task list: where the term is heading, what matters most over the next few weeks, and what the student keeps doing that they may not see.
 
-Door tools required: \`memory\` (with \`propose: true\`), \`memory_search\`, \`write_brief\`. \`course\` only to check a fact.
+Door tools required: \`memory\` (with \`propose: true\`), \`search\`, \`briefs({action:"write"})\`. \`course\` only to check a fact.
 
 1. The prefetched data holds \`today\`, \`isoWeek\`, \`units\` (this term's units), \`marks\` (every mark released so far, per unit, with its range when known), \`ahead\` (assessments still due this term, with \`dueAt\`, \`state\` and \`course\`), \`load\` (the same, counted per ISO week), \`goals\` (USER PROFILE), \`notes\` (the most important NOTES), \`habits\` (habit suggestions and how the student answered them) and \`lastZoomOut\` (the previous zoom-out brief; absent the first time).
 2. **Each unit, one line.** Marks so far (as a percentage where the range is known), what is left and when the next big piece is due. Give a weighting only when an item's title or text states it; otherwise write "weighting unknown". Never guess a weighting, a final mark or a grade boundary.
@@ -473,7 +477,7 @@ Door tools required: \`memory\` (with \`propose: true\`), \`memory_search\`, \`w
 4. **The shape of what is left.** From \`load\`, name the heavy weeks (three or more deadlines, or one large assessment), any collisions, and the week where starting early pays off most.
 5. **What matters most.** At most three things for the next two to four weeks, each with one line on why. Prefer what moves a mark or a hurdle over what is merely next.
 6. **Patterns (zooming out on memory).** Read \`notes\`, \`habits\` and what you saw above for one to three higher-level patterns that hold across units and are not already in \`goals\` or \`notes\`, for example "Starts assignments two days before they are due in every unit (4 of the last 5)". Each needs at least three separate cases behind it. Drop anything a \`habits\` row shows the student rejected. Propose each with \`memory({target:"user", propose:true, operations:[{action:"add", content, evidences:[<item refs, if any>]}]})\`. Never write a pattern with \`memory\` without \`propose\`: the student keeps or turns it down on the Memory page.
-7. File it: \`write_brief({kind:"zoom-out", subject:<isoWeek>, title:"Zoom out — <isoWeek>", body:<the unit lines, trajectory, shape, what matters most, and the patterns you proposed>, idempotencyKey:"zoom-out-<isoWeek>"})\`.
+7. File it: \`briefs({action:"write", kind:"zoom-out", subject:<isoWeek>, title:"Zoom out — <isoWeek>", body:<the unit lines, trajectory, shape, what matters most, and the patterns you proposed>, idempotencyKey:"zoom-out-<isoWeek>"})\`.
 
 When run interactively: lead with the three things that matter most, then one line per unit. Offer to turn the first into a plan. Keep the whole answer short enough to read on a phone.`,
   },

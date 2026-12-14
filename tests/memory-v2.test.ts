@@ -225,16 +225,14 @@ describe("door memory tools and instructions", () => {
     expect(briefsText.split("\n").at(-1)!.startsWith("Next:")).toBe(true);
   });
 
-  it("guides instructionless clients in tool descriptions (remember for rules, study partners OK, save unprompted)", async () => {
+  it("guides instructionless clients in tool descriptions (rule for rules, study partners OK, save unprompted)", async () => {
     const db = await createTestDb();
     const client = await connect(db);
     const { tools } = await client.listTools();
     const memTool = tools.find((t) => t.name === "memory")!;
-    const remTool = tools.find((t) => t.name === "remember")!;
-    expect(memTool.description).toContain("add new ones with remember");
+    expect(memTool.description).toContain('rule: save a standing rule or correction the student states ("remember:');
     expect(memTool.description).toContain("who they study with");
     expect(memTool.description).toContain("without being asked");
-    expect(remTool.description).toContain("Use this, not memory()");
     // Agents fill only what unicorn can check or the user can see: no importance, tags or supersede.
     const op = (memTool.inputSchema.properties as Record<string, { items?: { properties?: Record<string, { enum?: string[] }> } }>).operations!.items!;
     expect(Object.keys(op.properties!).sort()).toEqual(["action", "content", "course", "drop_ids", "evidence", "expires", "id", "old_text"]);

@@ -96,37 +96,31 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("unicorn door MCP server", () => {
-  it("exposes exactly the twenty-two door tools", async () => {
+  it("lists exactly the ten door tools, in order", async () => {
     const client = await connectClient(fakeDeps());
 
     const { tools } = await client.listTools();
 
-    expect(tools.map((tool) => tool.name).sort()).toEqual(
-      [
-        "ack_briefs",
-        "changes_since",
-        "course",
-        "get_briefs",
-        "get_memory",
-        "get_plan",
-        "get_settings",
-        "import_memory",
-        "label_items",
-        "life",
-        "memory",
-        "memory_search",
-        "notebook",
-        "remember",
-        "run_playbook",
-        "save_plan",
-        "search_items",
-        "status",
-        "upcoming",
-        "update_settings",
-        "write_brief",
-        "write_note",
-      ].sort(),
-    );
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "upcoming",
+      "changes_since",
+      "course",
+      "search",
+      "memory",
+      "plan",
+      "briefs",
+      "notes",
+      "settings",
+      "run_playbook",
+    ]);
+  });
+
+  it("keeps the old tools callable by name for widgets and hooks", async () => {
+    const client = await connectClient(fakeDeps());
+
+    const result = await client.callTool({ name: "get_plan", arguments: { kind: "weekly", subject: "2026-W39" } });
+
+    expect(result.isError).toBeFalsy();
   });
 
   it("attaches widget _meta to the tools door-contracts maps to a widget, and none to the rest", async () => {
@@ -135,20 +129,18 @@ describe("unicorn door MCP server", () => {
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
     const widgeted: Record<string, keyof typeof WIDGET_URIS> = {
-      get_briefs: "briefCard",
+      briefs: "briefCard",
       course: "courseView",
       changes_since: "changesFeed",
-      get_plan: "planChecklist",
-      save_plan: "planChecklist",
+      plan: "planChecklist",
       upcoming: "deadlineTimeline",
-      search_items: "deadlineTimeline",
-      status: "connectionStatus",
+      search: "deadlineTimeline",
     };
     for (const [name, widget] of Object.entries(widgeted)) {
       const meta = byName.get(name)?._meta as Record<string, unknown> | undefined;
       expect(meta?.ui).toMatchObject({ resourceUri: WIDGET_URIS[widget] });
     }
-    for (const name of ["ack_briefs", "write_brief", "life", "remember", "label_items", "run_playbook"]) {
+    for (const name of ["memory", "notes", "settings", "run_playbook"]) {
       expect(byName.get(name)?._meta).toBeUndefined();
     }
   });
@@ -334,7 +326,7 @@ describe("unicorn door MCP server", () => {
   });
 
   describe("course", () => {
-    it("reports no match plainly and suggests search_items", async () => {
+    it("reports no match plainly and suggests search", async () => {
       const view: CourseView = { query: "FIT9999", code: null, title: null, term: null, ambiguous: false, matches: [], sources: [], buckets: [], unlabeled: [] };
       const repo = fakeRepo({ course: vi.fn().mockResolvedValue(view) });
       const client = await connectClient(fakeDeps({ repo }));
@@ -342,7 +334,7 @@ describe("unicorn door MCP server", () => {
       const result = await client.callTool({ name: "course", arguments: { code: "FIT9999" } });
 
       expect(textOf(result)).toContain('No course matches "FIT9999"');
-      expect(textOf(result)).toContain("search_items");
+      expect(textOf(result)).toContain("search({");
     });
 
     it("lists every match without resolving, when ambiguous", async () => {
@@ -396,7 +388,7 @@ describe("unicorn door MCP server", () => {
       expect(text).toContain("2026-09-24");
       expect(text).toContain("09:55");
       expect(text).toContain("Unlabeled (1)");
-      expect(text).toContain("label_items(");
+      expect(text).toContain("course({labels:");
     });
   });
 
@@ -480,10 +472,10 @@ describe("unicorn door MCP server", () => {
       const expected: PlanResult = { plan: null };
       expect(result.structuredContent).toMatchObject(expected);
       expect(textOf(result)).toContain('No weekly plan for "2026-W39" yet.');
-      expect(textOf(result)).toContain("save_plan(");
+      expect(textOf(result)).toContain("plan({");
     });
 
-    it("save_plan returns a concise confirmation without echoing the full body and suggests get_plan", async () => {
+    it("save_plan returns a concise confirmation without echoing the full body and suggests plan", async () => {
       const savePlan = vi.fn().mockResolvedValue({ kind: "weekly", subject: "2026-W39", content: "- [ ] task", updatedAt: "2026-09-26T00:00:00.000Z" });
       const repo = fakeRepo({ savePlan });
       const client = await connectClient(fakeDeps({ repo }));
@@ -494,7 +486,7 @@ describe("unicorn door MCP server", () => {
       expect(textOf(result)).toContain('Saved weekly plan for "2026-W39" (10 chars, 1 line, updated 2026-09-26T00:00:00.000Z).');
       expect(textOf(result)).not.toContain("- [ ] task");
       expect((result.structuredContent as PlanResult).plan?.content).toBe("- [ ] task");
-      expect(textOf(result)).toContain("get_plan(");
+      expect(textOf(result)).toContain("plan({");
     });
   });
 
@@ -667,7 +659,7 @@ describe("unicorn door MCP server", () => {
       const structured = result.structuredContent as { data: { courses: string[]; items: unknown[] } };
       expect(structured.data.courses).toEqual(["FIT2004", "FIT3175"]);
       expect(structured.data.items).toHaveLength(1);
-      expect(textOf(result)).toContain("write_brief(");
+      expect(textOf(result)).toContain("briefs({action:\"write\"");
     });
 
     it("surfaces verbatim corrections as the corrections list", async () => {

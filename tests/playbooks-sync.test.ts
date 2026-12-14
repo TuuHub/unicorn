@@ -16,28 +16,10 @@ const FILES = readdirSync(PLAYBOOKS_DIR)
   .filter((file) => file.endsWith(".md"))
   .sort();
 
-// The door v2 tool list a playbook is allowed to call (src/mcp/door-contracts.ts).
-// Anything else — list_courses, get_course_overview, list_staff_posts,
-// list_upcoming, ask, get_item, list_changes, list_memory, ... — is a v1 name
-// that must not leak back into the harness-executed procedures.
-const DOOR_V2_TOOLS = [
-  "get_briefs",
-  "ack_briefs",
-  "write_brief",
-  "changes_since",
-  "course",
-  "life",
-  "search_items",
-  "upcoming",
-  "get_plan",
-  "save_plan",
-  "remember",
-  "run_playbook",
-  "label_items",
-  "status",
-  "get_memory",
-  "memory",
-];
+// The tools the door lists (src/mcp/door.ts LISTED_TOOL_NAMES): a playbook may call only these,
+// so a merged-away name (get_plan, save_plan, write_brief, ...) or a v1 name never leaks back into
+// a procedure an agent follows.
+const DOOR_V2_TOOLS = ["upcoming", "changes_since", "course", "search", "memory", "plan", "briefs", "notes", "settings", "run_playbook"];
 
 function parseArguments(lines: string[], start: number) {
   const args: { name: string; description: string; required: boolean }[] = [];

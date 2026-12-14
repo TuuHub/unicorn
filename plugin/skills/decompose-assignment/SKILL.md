@@ -4,28 +4,28 @@ description: Use when the user wants an assignment broken into a day-by-day task
 ---
 Goal: turn each assessment due soon into a concrete day-by-day task list, saved as a plan.
 
-Door tools required: `upcoming`, `search_items`, `course`, `get_plan`, `save_plan`, `write_brief`. Source
+Door tools required: `upcoming`, `search`, `course`, `plan`, `briefs({action:"write"})`. Source
 MCPs (Ed, Moodle, canvas-mcp), if mounted, are optional enrichment for reading a spec or staff answers in
 more detail — use them if available, but this procedure must complete on door tools alone.
 
-Respect every line `run_playbook` returned under `corrections` (verbatim `remember` notes) — for example a
+Respect every line `run_playbook` returned under `corrections` (verbatim `memory({rule})` notes) — for example a
 stated weekend-work preference overrides the default in step 6.
 
 1. Build the candidate list.
    - If the `assignment` argument was given, treat it as the one candidate. If it already looks like
-     `source:itemId`, use it directly. Otherwise call `search_items({ query: assignment, kind:
+     `source:itemId`, use it directly. Otherwise call `search({ query: assignment, kind:
      "assessment" })` and take the best match.
    - Else if `run_playbook` already provided prefetched `candidates` (unplanned, unsubmitted assessments due
      within 21 days), use them directly instead of re-calling `upcoming` or scanning every non-chosen candidate
-     with `get_plan` upfront — still verify each chosen candidate with `get_plan` in step 3 right before
-     calling `save_plan` so a human-authored plan saved in the meantime is never overwritten.
+     with `plan` upfront — still verify each chosen candidate with `plan` in step 3 right before
+     calling `plan` so a human-authored plan saved in the meantime is never overwritten.
    - Otherwise (running standalone) call `upcoming({ days: 21 })` and keep every item with a `dueAt` whose
      `state` is not a submitted or completed state.
 2. For each candidate, form its plan subject as exactly `"<source>:<itemId>"` (for example
-   `campus-moodle:assessment:123`). This must match character-for-character what `save_plan` and
-   `get_plan` use for the same item, or the plan will silently duplicate instead of updating.
+   `campus-moodle:assessment:123`). This must match character-for-character what `plan` reads and
+   saves under for the same item, or the plan will silently duplicate instead of updating.
 3. For each chosen candidate (including one from `run_playbook`'s prefetched `candidates`), call
-   `get_plan({ kind: "assignment", subject })` right before calling `save_plan`. If a plan already exists
+   `plan({ kind: "assignment", subject })` right before saving with `plan`. If a plan already exists
    (`plan` is not null), skip this candidate — it already has a plan; never overwrite one a human or an
    earlier run wrote.
 4. For each remaining candidate, call `course({ code })` for its course. Read the matching bucket
@@ -39,17 +39,17 @@ stated weekend-work preference overrides the default in step 6.
    test cases, implement core logic, write the report section, submit and confirm receipt). Give each
    task an estimated hour count that sums to a realistic total for the assessment's weight. Spread the
    tasks across the days remaining until `dueAt`, lighter on weekends unless a correction says otherwise.
-7. Only after confirming `get_plan` returned `null` for the chosen candidate, save with `save_plan({ kind:
+7. Only after confirming `plan` returned `null` for the chosen candidate, save with `plan({ kind:
    "assignment", subject, content: "<the day-by-day task list as markdown, GitHub task syntax for each
    task>", ifAbsent: true })`. Passing `ifAbsent: true` performs an atomic create-only insert so a
-   human-authored plan saved between step 3 and step 7 is never overwritten; if `save_plan` reports
+   human-authored plan saved between step 3 and step 7 is never overwritten; if `plan` reports
    `created: false`, skip step 8 for this candidate.
-8. Write `write_brief({ kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
+8. Write `briefs({action:"write", kind: "assignment-plan", subject, title: "<course code> — <assessment title>",
    body: "<the same task list>", idempotencyKey: subject })`.
 9. If there are no candidates at all (nothing due within 21 days lacks a plan, or the named `assignment`
-   was not found), do not call `save_plan` or `write_brief` for it — there is nothing to save. Say so
+   was not found), do not call `plan` or `briefs({action:"write"})` for it — there is nothing to save. Say so
    plainly instead.
 
 When run interactively: tell the user which assessment(s) got a new plan and read out the day-by-day list
 for each. For a named `assignment` argument that already had a plan, say so and show the existing plan
-(via `get_plan`) instead of silently doing nothing.
+(via `plan`) instead of silently doing nothing.

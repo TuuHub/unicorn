@@ -9,7 +9,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput, StoredItem } from "../src/kernel/types";
 import { D1MemoryStore } from "../src/memory";
-import { buildInstructions, COLD_START_LINE, createDoorMcpServer, PLAYBOOK_GUIDE, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
+import { buildInstructions, COLD_START_LINE, SOURCES_FIRST_LINE, createDoorMcpServer, PLAYBOOK_GUIDE, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
 import type { CourseView } from "../src/mcp/door-contracts";
 import { D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer, type McpRepository } from "../src/mcp/server";
@@ -243,7 +243,8 @@ describe("token efficiency optimizations", () => {
       for (const timeZone of ["UTC", "America/Argentina/ComodRivadavia", "Australia/Melbourne"]) {
         const head = buildInstructions(views, longDay, [], { timeZone, userInstructions: "x".repeat(2000) }).slice(0, 2048);
         expect(head).toMatch(/^Today is \w{3} 2026-09-(29|30) /);
-        expect(head).toContain("get_memory({snapshot:true})");
+        expect(head).toContain("memory({snapshot:true})");
+        expect(head).toContain(SOURCES_FIRST_LINE);
         expect(head).toContain(PLAYBOOK_GUIDE);
         if (views === cold) expect(head).toContain(COLD_START_LINE);
       }
@@ -262,7 +263,7 @@ describe("token efficiency optimizations", () => {
 
     const fastList = await callStateless(deps, "tools/list", {});
     const fastTools = fastList.result.tools as Array<{ name: string; inputSchema: Record<string, unknown> }>;
-    expect(fastTools.length).toBeGreaterThanOrEqual(17);
+    expect(fastTools.map((t) => t.name).slice(0, 10)).toEqual(["upcoming", "changes_since", "course", "search", "memory", "plan", "briefs", "notes", "settings", "run_playbook"]);
     expect(fastTools.every((t) => !("$schema" in t.inputSchema))).toBe(true);
 
     const doorServer = await createDoorMcpServer(deps);
@@ -1328,7 +1329,7 @@ describe("token efficiency optimizations", () => {
     expect(fitBriefs.map((b) => b.id)).toEqual(["fb-2004"]);
 
     const forumPlaybook = PLAYBOOKS.find((p) => p.id === "forum-brief")!;
-    expect(forumPlaybook.procedure).toContain('get_briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })');
+    expect(forumPlaybook.procedure).toContain('briefs({ unreadOnly: false, kind: "forum-brief", subject: scope, limit: 1 })');
     expect(forumPlaybook.procedure).toContain("do not re-filter or\n   drop returned events by comparing `event.course`");
     expect(forumPlaybook.procedure).not.toContain("(and matching `course` case-insensitively when");
   });
@@ -1887,10 +1888,10 @@ describe("token efficiency optimizations", () => {
     expect(canonical.events.map((e) => e.itemId)).toEqual(["thread:notice-2026"]);
   });
 
-  it("decompose-assignment playbook still requires a final get_plan check and atomic ifAbsent:true before save_plan", async () => {
+  it("decompose-assignment playbook still requires a final plan check and atomic ifAbsent:true before saving", async () => {
     const playbook = PLAYBOOKS.find((p) => p.id === "decompose-assignment")!;
     expect(playbook.procedure).not.toMatch(/skip step 3/i);
-    expect(playbook.procedure).toContain('call\n   `get_plan({ kind: "assignment", subject })` right before calling `save_plan`');
+    expect(playbook.procedure).toContain('call\n   `plan({ kind: "assignment", subject })` right before saving with `plan`');
     expect(playbook.procedure).toContain("ifAbsent: true");
 
     // Round-11 item #2: Reproduce the race where get_plan returns null, a human saves a plan,

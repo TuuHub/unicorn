@@ -105,7 +105,7 @@ describe("door", () => {
 
   it("lists the tools the agent cases rely on", async () => {
     const names = (await world.client.listTools()).tools.map((tool) => tool.name);
-    for (const name of ["changes_since", "upcoming", "course", "search_items", "memory", "remember", "run_playbook", "save_plan"]) {
+    for (const name of ["changes_since", "upcoming", "course", "search", "memory", "plan", "briefs", "notes", "settings", "run_playbook"]) {
       expect(names).toContain(name);
     }
   });

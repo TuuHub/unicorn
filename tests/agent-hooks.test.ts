@@ -91,8 +91,8 @@ describe("agent hooks: store and firing", () => {
     expect(calls[0].url).toBe(ROUTINE);
     expect(headers(calls[0])).toMatchObject({ authorization: `Bearer ${TOKEN}`, "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01" });
     const text = JSON.parse(String(calls[0].init.body)).text as string;
-    expect(text).toContain(`notebook({id:"${note.id}"})`);
-    expect(text).toContain(`write_note({action:"reply", id:"${note.id}"`);
+    expect(text).toContain(`notes({id:"${note.id}"})`);
+    expect(text).toContain(`notes({action:"reply", id:"${note.id}"`);
     expect(text).toContain("Plan my FIT2004 revision");
     expect((await hooks.list())[0]).toMatchObject({ lastOk: true, lastLink: "https://claude.ai/code/session_01" });
   });
@@ -126,7 +126,7 @@ describe("agent hooks: store and firing", () => {
     expect(h.authorization).toBe("Bearer abc");
     expect(h["webhook-signature"]).toBe(await signWebhook(secret!, h["webhook-id"], Number(h["webhook-timestamp"]), String(sent.init.body)));
     const payload = JSON.parse(String(sent.init.body));
-    expect(payload).toMatchObject({ type: "note.for_agent", data: { note: { id: note.id, body: "Summarise this week's Ed posts" }, reply: { tool: "write_note", arguments: { action: "reply", id: note.id } }, mcpUrl: "https://u.example/mcp" } });
+    expect(payload).toMatchObject({ type: "note.for_agent", data: { note: { id: note.id, body: "Summarise this week's Ed posts" }, reply: { tool: "notes", arguments: { action: "reply", id: note.id } }, mcpUrl: "https://u.example/mcp" } });
 
     const refused = fakeFetch([new Response("no", { status: 410 })]);
     const [gone] = await hooks.fire({ type: "test", mcpUrl: null, panelUrl: null }, { fetcher: refused.fetcher, sleep });

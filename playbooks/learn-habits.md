@@ -8,7 +8,7 @@ arguments: []
 ---
 Goal: notice what the user keeps doing, say it as one plain sentence, and let them decide whether it is true.
 
-Door tools required: `memory` (with `propose: true`), `memory_search`.
+Door tools required: `memory` (with `propose: true`), `search`.
 
 1. The prefetched data holds `actions` (the user's own panel actions for the last 60 days, oldest
    first, each with what they acted on), `suggestions` (every habit already proposed, with its

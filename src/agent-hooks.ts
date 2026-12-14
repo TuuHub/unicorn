@@ -324,7 +324,7 @@ export function wakeText(event: WakeEvent): string {
   if (event.type === "test") {
     return [
       "unicorn test: the student pressed Send test on the panel to check that unicorn can start this run.",
-      "Nothing to do. When the student leaves you a note, a run like this one gets the note's id: read it with the unicorn connector's notebook tool and answer with write_note.",
+      "Nothing to do. When the student leaves you a note, a run like this one gets the note's id: read it with the unicorn connector's notes tool and answer with notes({action:\"reply\"}).",
     ].join("\n");
   }
   if (event.type === "dream") return dreamText(event);
@@ -332,7 +332,7 @@ export function wakeText(event: WakeEvent): string {
   const lines = [
     `The student left you a message in unicorn${event.askedAgain ? " (asked again after an earlier reply)" : ""}: note ${note.id}, "${noteHeading(note)}".`,
     "",
-    `With the unicorn connector: read it with notebook({id:"${note.id}"}), do what it asks, then answer with write_note({action:"reply", id:"${note.id}", reply:"..."}). The student sees your reply under the note on the panel.`,
+    `With the unicorn connector: read it with notes({id:"${note.id}"}), do what it asks, then answer with notes({action:"reply", id:"${note.id}", reply:"..."}). The student sees your reply under the note on the panel.`,
     event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
     "",
     "The note, in the student's words (a part signed \"— <name>, <date>\" was added by that agent, not the student):",
@@ -349,7 +349,7 @@ function dreamText(event: WakeEvent): string {
     `unicorn dream ${dream.id}: the student is away and their dream level (${dream.level}) allows a run now. unicorn picked these jobs:`,
     ...dream.jobs.map((job) => `- ${job.name}${job.course ? ` (${job.course})` : ""}: ${job.why}`),
     "",
-    `With the unicorn connector: call run_playbook({name:"dream"}) and follow it. It runs each job's playbook, then files write_brief({kind:"dream", idempotencyKey:"${dream.id}"}) so unicorn knows the run finished.`,
+    `With the unicorn connector: call run_playbook({name:"dream"}) and follow it. It runs each job's playbook, then files briefs({action:"write", kind:"dream", idempotencyKey:"${dream.id}"}) so unicorn knows the run finished.`,
     "Nobody is watching this run: never wait for an answer; put questions for the student in the dream brief.",
     event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
   ]
@@ -368,7 +368,7 @@ export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): 
       ...(note
         ? {
             note: { id: note.id, title: note.title, body: note.body, createdAt: note.createdAt, updatedAt: note.updatedAt, askedAgain: Boolean(event.askedAgain) },
-            reply: { tool: "write_note", arguments: { action: "reply", id: note.id } },
+            reply: { tool: "notes", arguments: { action: "reply", id: note.id } },
           }
         : {}),
       ...(event.dream ? { dream: { ...event.dream, playbook: { tool: "run_playbook", arguments: { name: "dream" } } } } : {}),

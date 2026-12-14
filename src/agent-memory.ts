@@ -494,7 +494,7 @@ function locate(spec: MemoryTargetSpec, entries: MemoryDraft[], operation: Memor
   if (operation.id) {
     const index = entries.findIndex((entry) => entry.id === operation.id);
     if (index < 0) {
-      throw new MemoryOperationError("not_found", `No ${spec.target} entry has id ${operation.id}. Call get_memory to see the live entries and their ids.`);
+      throw new MemoryOperationError("not_found", `No ${spec.target} entry has id ${operation.id}. Call memory({}) to see the live entries and their ids.`);
     }
     return index;
   }
@@ -505,7 +505,7 @@ function locate(spec: MemoryTargetSpec, entries: MemoryDraft[], operation: Memor
   const exact = entries.flatMap((entry, index) => (entry.content === oldText ? [index] : []));
   const matches = exact.length === 1 ? exact : entries.flatMap((entry, index) => (entry.content.includes(oldText) ? [index] : []));
   if (matches.length === 0) {
-    throw new MemoryOperationError("not_found", `No ${spec.target} entry contains "${clip(oldText, 60)}". Call get_memory to see the live entries.`);
+    throw new MemoryOperationError("not_found", `No ${spec.target} entry contains "${clip(oldText, 60)}". Call memory({}) to see the live entries.`);
   }
   if (matches.length > 1) {
     throw new MemoryOperationError("ambiguous", `"${clip(oldText, 60)}" matches ${matches.length} ${spec.target} entries — patch or remove by id instead.`);
@@ -820,7 +820,7 @@ export function renderMemorySnapshot(views: MemoryView[], now: Date = new Date()
       const header = `${view.title} [${view.items.length} entr${view.items.length === 1 ? "y" : "ies"}${hidden ? `; the ${shown.length} most relevant shown` : ""}]`;
       if (view.items.length === 0) return `${header}\n(empty)`;
       const lines = shown.map((item) => renderEntry(item));
-      if (hidden) lines.push(`(${hidden} more not shown: memory_search({query}) finds them.)`);
+      if (hidden) lines.push(`(${hidden} more not shown: search({query}) finds them.)`);
       if (expired.length) {
         const preview = expired.slice(0, MAX_EXPIRED_IN_SNAPSHOT).map((item) => `${item.id} "${clip(item.content, 40)}"`).join(", ");
         const more = expired.length > MAX_EXPIRED_IN_SNAPSHOT ? ` (+${expired.length - MAX_EXPIRED_IN_SNAPSHOT} more)` : "";
@@ -1009,7 +1009,7 @@ export function findRejectedAdd(rejections: Rejection[], target: MemoryTarget, o
 export function panelEditNudge(feedback: MemoryFeedback, now: Date): string | null {
   const at = feedback.lastPanelEditAt;
   if (!at || now.getTime() - Date.parse(at) > PANEL_EDIT_WINDOW_MS) return null;
-  return `Memory: the user edited memory in the panel at ${at}. If your snapshot is older than that, call get_memory before relying on it.`;
+  return `Memory: the user edited memory in the panel at ${at}. If your snapshot is older than that, call memory({}) before relying on it.`;
 }
 
 function comparable(entry: string): string {

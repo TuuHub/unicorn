@@ -4,13 +4,13 @@ description: Use on the first session with unicorn, when the USER PROFILE in mem
 ---
 Goal: in one short exchange, know who this student is and what their term looks like, and leave that in
 memory so every later session — on any device, in any app — starts informed. The student checks every
-entry before it counts: you send them for review with `import_memory`, never straight into memory.
+entry before it counts: you send them for review with `memory({importFrom, entries})`, never straight into memory.
 
-Door tools required: `import_memory`, `status`, `upcoming`, `course`, `write_brief`. Source MCPs (Ed, Moodle,
+Door tools required: `memory({importFrom, entries})`, `settings({section:"status"})`, `upcoming`, `course`, `briefs({action:"write"})`. Source MCPs (Ed, Moodle,
 canvas-mcp), if mounted, are optional enrichment — this procedure must complete on door tools alone.
 
-1. Read the prefetched `status`, `term`, `upcoming`, `memoryEntries`, `importQuestions` and `staffSeen`, with the memory
-   snapshot in your instructions. If `status` shows no source has ever synced, say so, point the user to the
+1. Read the prefetched `settings({section:"status"})`, `term`, `upcoming`, `memoryEntries`, `importQuestions` and `staffSeen`, with the memory
+   snapshot in your instructions. If `settings({section:"status"})` shows no source has ever synced, say so, point the user to the
    unicorn panel's Sources page, and carry on with steps 2 and 4 only. Do not invent a term.
 2. **What you already know.** If you have your own memory of this user (saved memories, past conversations,
    project or custom instructions), answer each of `importQuestions` from it, silently. Use only what they
@@ -29,14 +29,14 @@ canvas-mcp), if mounted, are optional enrichment — this procedure must complet
    - How do you like plans: day-by-day checklists, a weekly overview, or only reminders?
    - Anything to always or never do (language, no work on Sundays, be blunt)?
    - Who is the chief examiner or your tutor in each unit, and how do you reach them (email, consultation)?
-5. **Send for review.** One `import_memory` call with everything from steps 2 and 4: `source` is your
+5. **Send for review.** One `memory({importFrom, entries})` call with everything from steps 2 and 4: `source` is your
    product name (use "the user" when every entry is their own answer). One fact per entry, one short
    sentence without their name, `kind` from profile, goal, preference (who they are), rule (their own
    always/never words, quoted), course, staff (one person or teaching-team channel each, with role and work
    email), project, followup (with `course` and `expires` where they apply). Leave out passwords, ID numbers,
    health, money and other people's private details; teaching staff's work contacts are wanted. If
    the result lists entries as left out or unreadable, fix what you can and send those again once.
-6. File one brief: `write_brief({kind:"onboard", subject:"<term or today's date>", title:"Getting to know
+6. File one brief: `briefs({action:"write", kind:"onboard", subject:"<term or today's date>", title:"Getting to know
    you", body:<what you sent for review, as a short list>, idempotencyKey:"onboard-<today's date>"})`.
 7. Tell the user in one line to open Memory in the unicorn panel and keep what is true; nothing counts until
    they do. If they use another assistant that knows them better, the same page has a prompt to copy into

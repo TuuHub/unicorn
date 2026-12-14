@@ -11,8 +11,8 @@ arguments:
 ---
 Goal: turn a pile of missed changes into "here is what matters, in order, and a plan to get back on track".
 
-Door tools required: `changes_since`, `upcoming`, `course`, `get_memory`, `memory`, `write_brief`,
-`save_plan`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
+Door tools required: `changes_since`, `upcoming`, `course`, `memory({})`, `memory`, `briefs({action:"write"})`,
+`plan`. Source MCPs, if mounted, are optional enrichment for reading a missed announcement in full.
 
 1. Use the prefetched `events` (changes since `since`), `overdue`, and `upcoming` items directly instead of
    re-calling `changes_since` or `upcoming`. Only page further if `hasMore` is true — call
@@ -33,9 +33,9 @@ Door tools required: `changes_since`, `upcoming`, `course`, `get_memory`, `memor
 4. If anything is overdue, say so plainly first, and suggest the concrete next step (ask for special
    consideration, email the unit's staff) — never draft a fake reason for them.
 5. Offer a recovery plan for the next 7 days in one sentence; do not draft it until the user says yes.
-   If accepted, save it with `save_plan({kind:"weekly", subject:<ISO week>, content:...})` using `- [ ]`
+   If accepted, save it with `plan({kind:"weekly", subject:<ISO week>, content:...})` using `- [ ]`
    lines, respecting CORRECTIONS (e.g. no-Sunday rules).
-6. File the summary: `write_brief({kind:"catch-up", subject:<since>, title:"While you were away",
+6. File the summary: `briefs({action:"write", kind:"catch-up", subject:<since>, title:"While you were away",
    body:..., idempotencyKey:"catch-up-<since>-<nextCursor>"})`, and end the body with `cursor: <nextCursor>`.
    Do this quietly: no need to tell the user, and never list stale notes or ISO-week details in the reply.
 7. Only if the user committed to a follow-up, add one dated entry to `notes` with `memory` naming it.
