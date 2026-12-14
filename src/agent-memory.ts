@@ -845,7 +845,8 @@ export function memoryNudge(views: MemoryView[], now: Date = new Date()): string
   const user = views.find((view) => view.target === "user");
   const notes = views.find((view) => view.target === "notes");
   if (!user || user.entries.length === 0) {
-    return 'Memory: the USER PROFILE is empty. Run the onboard playbook, or save what you learn about the user with memory({target:"user", operations:[{action:"add", content:"..."}]}).';
+    // One instruction, not a choice: "run onboard, or save what you learn" let agents do neither.
+    return 'Memory: the USER PROFILE is empty (first session). After answering, call run_playbook({name:"onboard"}) and ask its questions in this same reply.';
   }
   const staleEvidence = views.flatMap((view) => view.items).filter((item) => item.stale !== null);
   if (staleEvidence.length > 0) {

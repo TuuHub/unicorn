@@ -52,7 +52,7 @@ import {
   type SourceStatus,
   type StatusView,
 } from "./door-contracts";
-import type { DoorRepository, LabelItemInput } from "./door-repository";
+import { itemKey, type DoorRepository, type ItemText, type LabelItemInput } from "./door-repository";
 import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
 import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
@@ -159,7 +159,7 @@ export function buildInstructions(
   // The student's own instructions (ADR-0062) follow unicorn's rules and come before memory.
   const own = instructionsSection(options.userInstructions ?? "");
   return [
-    sessionHeader(now, timeZone),
+    sessionHeader(now, timeZone, isColdStart(views)),
     SOUL,
     ...(own ? ["---", own] : []),
     "---",
@@ -178,11 +178,24 @@ function lastMemoryEdit(views: MemoryView[], lastPanelEditAt?: string | null): s
 }
 
 /** The first lines of the instructions: the user's local date and where memory is. Stable all day. */
-export function sessionHeader(now: Date, timeZone: string): string {
+export function sessionHeader(now: Date, timeZone: string, coldStart = false): string {
   return [
     `Today is ${formatLocalDate(now, timeZone)} for this user. Use this, not your own idea of today, for "today", "this week" and "due in N days"; the last line of these instructions has the time.`,
     'This user\'s memory (profile, standing rules, units, notes) is the "# Memory snapshot" section near the end of these instructions. If that section is not in your context, call get_memory({snapshot:true}) before your first answer.',
+    // A cold start must survive clients that keep only the first 2,048 characters: SOUL.md's own
+    // session-start rule sits past that cut, and a rule phrased as "before anything that would
+    // benefit" let every agent answer a plain question and skip onboarding (0 of 26 eval runs).
+    ...(coldStart ? [COLD_START_LINE] : []),
   ].join("\n");
+}
+
+export const COLD_START_LINE =
+  'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
+
+/** No USER PROFILE entry yet: the student has never been onboarded. */
+export function isColdStart(views: MemoryView[]): boolean {
+  const user = views.find((view) => view.target === "user");
+  return Boolean(user) && user!.entries.length === 0;
 }
 
 /** The last line: what changes within a day, kept out of the cached prefix. */
@@ -261,6 +274,34 @@ function renderCompactCourseMemory(items: MemoryItem[], courses: string[], now: 
       ? `## Relevant memory (all ${allMatched.length}${scope})`
       : `## Relevant memory (top ${shown.length} of ${allMatched.length}${scope}; memory_search for rest)`;
   return [header, ...lines].join("\n");
+}
+
+// The student's standing rules about the units a result lists, next to the items they govern.
+// CORRECTIONS live in the snapshot, which Claude Code cuts off with the rest of the instructions
+// after 2,048 characters: there, agents listed the COMP1511 quiz the student had ruled out in about
+// a third of the eval runs, because nothing they read said otherwise.
+export function standingRules(items: MemoryItem[], courses: string[], now: Date): string[] {
+  if (courses.length === 0) return [];
+  const targets = courses.map((c) => c.toUpperCase());
+  const out: string[] = [];
+  let used = 0;
+  for (const item of items) {
+    if (item.store !== "corrections" || isExpired(item, now) || !targets.some((code) => matchesCourse(item, code))) continue;
+    const rule = item.content.replace(/^-\s*/, "").replace(/\n/g, " ");
+    // A short list the model reads, not the whole store: at most five rules, about 600 characters.
+    if (out.length >= RULES_MAX || (out.length > 0 && used + rule.length > RULES_MAX_CHARS)) break;
+    out.push(rule);
+    used += rule.length;
+  }
+  return out;
+}
+
+const RULES_MAX = 5;
+const RULES_MAX_CHARS = 600;
+export const RULES_HEADER = "## The student's own standing rules (apply them to the list above)";
+
+function renderRulesBlock(rules: string[]): string | null {
+  return rules.length ? [RULES_HEADER, ...rules.map((rule) => `- ${rule}`)].join("\n") : null;
 }
 
 // course() lists a unit's notes whole up to this many; a unit rarely has more.
@@ -417,14 +458,21 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       fullDiff: z.boolean().optional().describe("true to render full unclipped before/after text on content.changed events."),
     },
     _meta: widgetToolMeta("changesFeed"),
-    async execute({ cursor, limit, course, types, since, fullDiff }, { deps }) {
+    async execute({ cursor, limit, course, types, since, fullDiff }, { deps, now, getMemoryViews }) {
       const sinceIso = since ? parseSinceIso(since)! : undefined;
       const pageSize = limit ?? (cursor === undefined ? LATEST_CHANGES : 100);
-      const [page, tz] = await Promise.all([
+      const [page, tz, memoryViews] = await Promise.all([
         deps.repo.changesSince({ cursor, limit: pageSize, course, types, ...(sinceIso ? { since: sinceIso } : {}) }),
         timezoneOf(deps),
+        getMemoryViews(),
       ]);
-      return toolResult(page, renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) }));
+      let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
+      const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
+      const rules = standingRules(memoryViews.flatMap((v) => v.items), courses, now());
+      const block = renderRulesBlock(rules);
+      if (block) text = insertBeforeNext(text, `\n${block}`);
+      const events = page.events.map((event) => withLocalTimes(event, tz));
+      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -451,11 +499,16 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       // group meeting time went unanswered 3 times in 3). A unit with no synced data still shows
       // what the user told us about it.
       const unit = !view.ambiguous ? (view.code ?? (UNIT_CODE.test(code.trim()) ? code.trim().toUpperCase() : null)) : null;
+      let rules: string[] = [];
+      let memBlock: string | null = null;
       if (unit) {
-        const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
+        rules = standingRules(memoryViews.flatMap((v) => v.items), [unit], now());
+        const block = renderRulesBlock(rules);
+        if (block) text = insertBeforeNext(text, `\n${block}`);
+        memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
-      return toolResult(view, text);
+      return toolResult({ ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -525,9 +578,21 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         text = insertBeforeNext(text, `\n${view.hidden.length} more left out: marked "not a real deadline" ${how}. Do not remind about them; the user can bring them back on the panel's Deadlines page.`);
       }
       const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
-      const memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), courses, currentNow, { onlyFlagged: true, limit: 3 });
+      const memoryItems = memoryViews.flatMap((v) => v.items);
+      const rules = standingRules(memoryItems, courses, currentNow);
+      const block = renderRulesBlock(rules);
+      if (block) text = insertBeforeNext(text, `\n${block}`);
+      const memBlock = renderCompactCourseMemory(memoryItems, courses, currentNow, { onlyFlagged: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
-      return toolResult(list, text);
+      const structured = {
+        ...list,
+        items: list.items.map((item) => withLocalTimes(item, tz)),
+        timezone: tz,
+        ...(view?.hidden.length ? { hiddenNote: "Marked \"not a real deadline\" by the user; do not remind about them." } : {}),
+        ...(rules.length ? { studentRules: rules } : {}),
+        ...(memBlock ? { memory: memBlock.split("\n") } : {}),
+      };
+      return toolResult(structured, text);
     },
   }),
   defineBuiltinTool({
@@ -1298,6 +1363,8 @@ async function runInstrumentedTool(
     const first = nudge ? typed.content.find((entry) => entry.type === "text" && typeof entry.text === "string") : undefined;
     if (first) {
       first.text = insertBeforeNext(first.text!, nudge);
+      const structured = (typed as { structuredContent?: Record<string, unknown> }).structuredContent;
+      if (structured && typeof structured === "object") structured.memoryNote = nudge;
     }
   }
   return result;
@@ -1754,8 +1821,24 @@ function rejectedAddError(feedback: MemoryFeedback, target: MemoryTarget, operat
   );
 }
 
+// Claude Code hands the model only structuredContent when a result has one, and drops the text
+// (checked on claude 2.1.346). Anything the text says to steer the agent must also be in the
+// structured side: the trailing Next: line is copied here, the memory nudge in runInstrumentedTool,
+// and tools add their own (studentRules, memory, local times).
 function toolResult(structuredContent: unknown, text: string) {
-  return { content: [{ type: "text" as const, text }], structuredContent: structuredContent as Record<string, unknown> };
+  const structured = { ...(structuredContent as Record<string, unknown>) };
+  const next = /(?:^|\n)Next: ([^\n]*)\s*$/.exec(text)?.[1];
+  if (next && structured.next === undefined) structured.next = next;
+  return { content: [{ type: "text" as const, text }], structuredContent: structured };
+}
+
+/** Adds the user's local reading of an item's or event's times, which the ISO fields are not. */
+function withLocalTimes<T extends { dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
+  const local: Record<string, string> = {};
+  if (value.dueAt) local.dueLocal = withLocal(value.dueAt, tz);
+  if (value.at) local.atLocal = withLocal(value.at, tz);
+  if (value.postedAt) local.postedLocal = withLocal(value.postedAt, tz);
+  return { ...value, ...local };
 }
 
 function errorResult(code: string, message: string, hint: string) {
@@ -2335,6 +2418,14 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
     bits.push(event.course);
   }
   bits.push(withLocal(event.at, tz));
+  if (event.postedAt) {
+    bits.push(`posted ${withLocal(event.postedAt, tz)}`);
+  }
+  // Without these an agent read "Project 2 — 2026-03-12" as a Project 2 with no deadline (the date is
+  // when unicorn saw it) and a staff notice as its title alone.
+  if (event.dueAt && event.type !== "deadline.changed") {
+    bits.push(`due ${withLocal(event.dueAt, tz)}${event.state ? ` (now ${event.state})` : ""}`);
+  }
   if (event.field) {
     bits.push(`field: ${event.field}`);
   }
@@ -2342,6 +2433,9 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
     bits.push(event.url);
   }
   let line = `- ${bits.join(" — ")}`;
+  if (event.snippet) {
+    line += `\n  says: ${event.snippet}`;
+  }
   if (event.before !== null || event.after !== null) {
     if (event.type === "content.changed") {
       const diff = formatContentDiff(event.before, event.after, fullDiff);
@@ -2623,6 +2717,8 @@ const EXAM_PREP_OPEN_BUCKET_LIMIT = 4;
  * Pages an ascending change-event slice to stay inside a byte budget so large forums never
  * balloon a playbook response; callers continue from `nextCursor` whenever `hasMore` is true.
  */
+const FORUM_BRIEF_TEXT_CHARS = 700;
+
 function pagePlaybookEvents(
   events: ChangeEvent[],
   fallbackCursor: string,
@@ -2694,7 +2790,22 @@ async function playbookData(
         types: ["notice.posted", "content.changed"],
         ...(rawCourse ? { course: scope } : {}),
       });
-      const paged = pagePlaybookEvents(page.events, page.nextCursor, page.hasMore);
+      // A title alone ("Assignment 2: clarification on question 3") does not say what staff said, and
+      // agents rarely went on to read the thread (0 of 10 forum briefs reported the answer). Each
+      // posted thread carries the opening of its body; edits already carry their diff.
+      const texts = repo.itemTexts
+        ? await repo.itemTexts(
+            page.events.filter((event) => event.type === "notice.posted").map((event) => ({ source: event.source, itemId: event.itemId })),
+            FORUM_BRIEF_TEXT_CHARS,
+          )
+        : new Map<string, ItemText>();
+      const events = page.events.map((event) => {
+        const found = event.type === "notice.posted" ? texts.get(itemKey(event.source, event.itemId)) : undefined;
+        if (!found) return event;
+        const { snippet: _shorter, ...rest } = event;
+        return { ...rest, text: found.text, ...(found.staff ? { staff: true } : {}) };
+      });
+      const paged = pagePlaybookEvents(events, page.nextCursor, page.hasMore);
       return record({ scope, cursor, events: paged.events, nextCursor: paged.nextCursor, hasMore: paged.hasMore });
     }
     case "triage": {
