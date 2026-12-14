@@ -209,6 +209,7 @@ export interface PlaybookRun {
   instructions: string; // the playbook markdown, same text as prompts/get
   data: Record<string, JsonValue>; // what the procedure needs, pre-fetched
   corrections: string[]; // the user's verbatim `remember` notes, newest last
+  profile: string[]; // USER PROFILE entries, so a client that cut the snapshot still plans around them
 }
 
 // --- widgets -----------------------------------------------------------------

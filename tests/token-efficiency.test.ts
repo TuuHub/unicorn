@@ -9,7 +9,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput, StoredItem } from "../src/kernel/types";
 import { D1MemoryStore } from "../src/memory";
-import { buildInstructions, COLD_START_LINE, createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
+import { buildInstructions, COLD_START_LINE, createDoorMcpServer, PLAYBOOK_GUIDE, handleDoorStatelessRequest, type DoorDeps } from "../src/mcp/door";
 import type { CourseView } from "../src/mcp/door-contracts";
 import { D1DoorRepository } from "../src/mcp/door-repository";
 import { createAdminMcpServer, type McpRepository } from "../src/mcp/server";
@@ -231,6 +231,24 @@ describe("token efficiency optimizations", () => {
     const instructions = buildInstructions(cold, NOW);
     expect(instructions.slice(0, 2048)).toContain(COLD_START_LINE);
     expect(memoryNudge(cold, NOW)).toMatch(/run_playbook\(\{name:"onboard"\}\)/);
+  });
+
+  it("keeps the date, memory, cold-start rule and every playbook inside the 2,048 characters Claude Code keeps", async () => {
+    const { memory } = await seedRichWorld();
+    const known = await readAllMemory(memory);
+    const cold = known.map((view) => (view.target === "user" ? { ...view, entries: [], items: [] } : view));
+    // The longest header: a cold start and a long time zone name.
+    const longDay = new Date("2026-09-30T02:00:00Z");
+    for (const views of [known, cold]) {
+      for (const timeZone of ["UTC", "America/Argentina/ComodRivadavia", "Australia/Melbourne"]) {
+        const head = buildInstructions(views, longDay, [], { timeZone, userInstructions: "x".repeat(2000) }).slice(0, 2048);
+        expect(head).toMatch(/^Today is \w{3} 2026-09-(29|30) /);
+        expect(head).toContain("get_memory({snapshot:true})");
+        expect(head).toContain(PLAYBOOK_GUIDE);
+        if (views === cold) expect(head).toContain(COLD_START_LINE);
+      }
+    }
+    for (const playbook of PLAYBOOKS) expect(PLAYBOOK_GUIDE).toContain(`- ${playbook.id}: `);
   });
 
   it("strips $schema from inputSchema across Door fast path, Door McpServer, User Tools, and Admin MCP", async () => {
