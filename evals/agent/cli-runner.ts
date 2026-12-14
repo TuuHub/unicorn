@@ -8,6 +8,12 @@
 //                         the server instructions, as a real Claude Code user gets.
 //   claude-full:<model>   the same, with the door's whole instructions (SOUL.md and the memory
 //                         snapshot) also in the system prompt: what a client that reads them all gets.
+//   claude-deferred:<model> claude-code with Claude Code's ToolSearch on, as every real session has it:
+//                         MCP tools are then deferred, so the model sees only ToolSearch and must
+//                         look up unicorn's tools by name before it can call them.
+//   claude-crowded:<model> claude-deferred plus the Moodle, Ed and OnTrack servers a student's client
+//                         also holds (crowded-stub.mjs: their real tool lists, 46 tools, every call
+//                         answered with a signed-out error), so unicorn's 22 tools are 22 of 68.
 //   gemini:<model>        a non-Claude client: the Gemini API (GEMINI_API_KEY) in a plain tool loop
 //                         over the same door, its whole instructions as the system instruction.
 // Model shorthands: haiku, sonnet, opus. Default: claude-code:haiku.
@@ -45,6 +51,7 @@ const JUDGE = MODELS[process.env.EVAL_JUDGE ?? "sonnet"] ?? process.env.EVAL_JUD
 const JUDGE_ALL = process.env.EVAL_JUDGE_ALL === "1";
 const OUT = process.env.EVAL_OUT ?? path.join("evals", "results", new Date().toISOString().replace(/[:.]/g, "-"));
 const MAX_STEPS = 16;
+const CROWDED_SERVERS = ["moodle", "edstem", "ontrack"] as const;
 
 // The world's clock stops on Fri 13 Mar 2026, but a client knows the real date. A real student's
 // client and unicorn agree on today; here the system prompt says it so the agent does not spend its
@@ -60,14 +67,14 @@ const GEMINI_PRICES: Record<string, [number, number, number]> = {
 
 export interface Arm {
   id: string;
-  client: "claude-code" | "claude-full" | "gemini";
+  client: "claude-code" | "claude-full" | "claude-deferred" | "claude-crowded" | "gemini";
   model: string;
 }
 
 export function parseArms(spec: string): Arm[] {
   return spec.split(",").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
     const [client, rawModel] = entry.split(":") as [Arm["client"], string | undefined];
-    if (!["claude-code", "claude-full", "gemini"].includes(client)) throw new Error(`unknown arm client: ${client}`);
+    if (!["claude-code", "claude-full", "claude-deferred", "claude-crowded", "gemini"].includes(client)) throw new Error(`unknown arm client: ${client}`);
     const model = client === "gemini" ? rawModel || "gemini-3.5-flash" : MODELS[rawModel || "haiku"] ?? rawModel!;
     return { id: `${client}:${model}`, client, model };
   });
@@ -95,24 +102,30 @@ async function claude(args: string[], cwd: string, env: NodeJS.ProcessEnv = proc
 // A turn's answer is every text block the student saw in it, not only the last one: an agent that
 // asks its onboarding questions and then calls ack_briefs ends the turn on a one-line coda, and
 // `--output-format json` returns only that coda.
-async function claudeTurn(args: string[], cwd: string): Promise<ClaudeResult & { text: string }> {
+async function claudeTurn(args: string[], cwd: string): Promise<ClaudeResult & { text: string; toolUses: string[] }> {
   const { stdout } = await run("claude", [...args, "--output-format", "stream-json", "--verbose"], { cwd, timeout: 300_000, maxBuffer: 1 << 26 });
   const texts: string[] = [];
+  const toolUses: string[] = [];
   let result: ClaudeResult | undefined;
   for (const line of stdout.split("\n").filter(Boolean)) {
-    const event = JSON.parse(line) as { type: string; message?: { content?: Array<{ type: string; text?: string }> } } & ClaudeResult;
+    const event = JSON.parse(line) as { type: string; message?: { content?: Array<{ type: string; text?: string; name?: string }> } } & ClaudeResult;
     if (event.type === "assistant") {
-      for (const block of event.message?.content ?? []) if (block.type === "text" && block.text?.trim()) texts.push(block.text.trim());
+      for (const block of event.message?.content ?? []) {
+        if (block.type === "text" && block.text?.trim()) texts.push(block.text.trim());
+        if (block.type === "tool_use" && block.name) toolUses.push(block.name);
+      }
     }
     if (event.type === "result") result = event;
   }
   if (!result) throw new Error("claude printed no result event");
-  return { ...result, text: texts.join("\n\n") || (result.result ?? "") };
+  return { ...result, text: texts.join("\n\n") || (result.result ?? ""), toolUses };
 }
 
 interface AgentRun {
   transcript: Transcript;
   cost: number;
+  /** ToolSearch calls the client made (deferred and crowded arms); not in the door's trace. */
+  toolSearches?: number;
   db: D1Database;
   close: () => Promise<void> | void;
 }
@@ -126,7 +139,12 @@ async function runClaude(arm: Arm, scenario: AgentScenario, bundle: string): Pro
   await world.close();
   const env = { UNICORN_EVAL_DB: dbPath, UNICORN_EVAL_TRACE: tracePath, UNICORN_EVAL_PREBUILT: "1", UNICORN_EVAL_PROFILE: scenario.profile ?? "known" };
   const config = path.join(dir, "mcp.json");
-  writeFileSync(config, JSON.stringify({ mcpServers: { unicorn: { command: process.execPath, args: [bundle], env } } }));
+  const deferred = arm.client === "claude-deferred" || arm.client === "claude-crowded";
+  const others = arm.client === "claude-crowded" ? CROWDED_SERVERS : [];
+  const stub = path.join(REPO, "evals/agent/crowded-stub.mjs");
+  const servers: Record<string, unknown> = { unicorn: { command: process.execPath, args: [bundle], env } };
+  for (const name of others) servers[name] = { command: process.execPath, args: [stub, name], env: { UNICORN_EVAL_TRACE: tracePath } };
+  writeFileSync(config, JSON.stringify({ mcpServers: servers }));
   const system = arm.client === "claude-full" ? `${BASE_PROMPT}\n\n${instructions}` : BASE_PROMPT;
 
   const started = Date.now();
@@ -134,12 +152,15 @@ async function runClaude(arm: Arm, scenario: AgentScenario, bundle: string): Pro
   const turnStarts: number[] = [];
   let session: string | null = null;
   let cost = 0;
+  let toolSearches = 0;
   let stopReason = "end_turn";
   let error: string | undefined;
   for (const text of scenario.turns) {
     turnStarts.push(Date.now());
     const args = [
-      "-p", text, "--model", arm.model, "--mcp-config", config, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__unicorn",
+      "-p", text, "--model", arm.model, "--mcp-config", config, "--strict-mcp-config",
+      // Claude Code defers every MCP tool whenever ToolSearch is available (2.1.346, any tool count).
+      "--tools", deferred ? "ToolSearch" : "", "--allowedTools", ["mcp__unicorn", ...others.map((name) => `mcp__${name}`)].join(","),
       "--permission-mode", "bypassPermissions", "--max-turns", String(MAX_STEPS), "--setting-sources", "", "--system-prompt", system,
     ];
     if (session) args.push("--resume", session);
@@ -147,6 +168,7 @@ async function runClaude(arm: Arm, scenario: AgentScenario, bundle: string): Pro
       const result = await claudeTurn(args, dir);
       session = result.session_id;
       cost += result.total_cost_usd ?? 0;
+      toolSearches += result.toolUses.filter((name) => name === "ToolSearch").length;
       answers.push(result.text);
       if (result.is_error) {
         stopReason = result.subtype ?? "error";
@@ -170,6 +192,7 @@ async function runClaude(arm: Arm, scenario: AgentScenario, bundle: string): Pro
   return {
     transcript: { scenario: scenario.id, model: arm.model, calls, answers, stopReason, usage: zeroUsage(), durationMs: Date.now() - started, ...(error ? { error } : {}) },
     cost,
+    toolSearches,
     db: opened.db,
     close: () => { opened.closeSqlite(); rmSync(dir, { recursive: true, force: true }); },
   };
@@ -294,7 +317,12 @@ function zeroUsage() {
 const JUDGE_PROMPT = `${JUDGE_SYSTEM}
 Reply with only a JSON object: {"pass": true|false, "reason": "one or two sentences naming the criterion or fact that decided it"}`;
 
-async function judge(scenario: AgentScenario, transcript: Transcript): Promise<{ pass: boolean; reason: string; cost: number }> {
+// What the judge is told about the crowded arms' other servers, so a run that mentions them is
+// graded on the student's data alone.
+const CROWDED_NOTE =
+  "The student's client also holds Moodle, Ed and OnTrack servers, which are signed out in this test; all the data above comes through unicorn. Saying those servers are signed out, or suggesting the student sign in again, neither passes nor fails a run.";
+
+async function judge(scenario: AgentScenario, transcript: Transcript, crowded = false): Promise<{ pass: boolean; reason: string; cost: number }> {
   const conversation = scenario.turns
     .map((turn, index) => {
       const calls = transcript.calls
@@ -304,7 +332,7 @@ async function judge(scenario: AgentScenario, transcript: Transcript): Promise<{
       return `STUDENT: ${turn}\nTOOLS CALLED:\n${calls || "  (none)"}\nASSISTANT: ${transcript.answers[index] ?? "(no answer)"}`;
     })
     .join("\n\n");
-  const prompt = `<ground_truth>\n${worldFacts(scenario.profile)}\n</ground_truth>\n\n<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${conversation}\n</conversation>`;
+  const prompt = `<ground_truth>\n${worldFacts(scenario.profile)}${crowded ? `\n${CROWDED_NOTE}` : ""}\n</ground_truth>\n\n<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${conversation}\n</conversation>`;
   const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-judge-"));
   try {
     const result = await claude(
@@ -334,7 +362,7 @@ async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: s
     const checks = await deterministicChecks(scenario, agent.transcript, { db: agent.db } as unknown as World);
     const checksPass = checks.every((check) => check.pass);
     const completed = checks[0]!.pass;
-    const verdict = scenario.rubric && completed && (checksPass || JUDGE_ALL) ? await judge(scenario, agent.transcript) : undefined;
+    const verdict = scenario.rubric && completed && (checksPass || JUDGE_ALL) ? await judge(scenario, agent.transcript, arm.client === "claude-crowded") : undefined;
     return {
       arm: arm.id,
       id: scenario.id,
@@ -347,6 +375,7 @@ async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: s
       judgeReason: verdict?.reason ?? null,
       tools: agent.transcript.calls.map((call) => call.name === "run_playbook" ? `run_playbook(${String(call.input.name ?? "")})` : call.name),
       toolErrors: agent.transcript.calls.filter((call) => call.isError).length,
+      toolSearches: agent.toolSearches ?? 0,
       cost: agent.cost,
       judgeCost: verdict?.cost ?? 0,
       durationMs: agent.transcript.durationMs,
