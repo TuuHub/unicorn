@@ -141,6 +141,17 @@ describe("perceive", () => {
     expect(judge.calls.find((call) => call.input.includes("Which assignment"))!.input).toContain("Replies from teaching staff:\n- The deadline for Assignment 2 is now Friday.");
   });
 
+  it("leaves a thread for the next run when its staff replies cannot be read", async () => {
+    const db = await seeded();
+    await db.prepare("UPDATE facets SET data_json = json_set(data_json, '$.replies', 2) WHERE item_id = 'thread:12' AND type = 'engagement'").run();
+    const judge = new ScriptedJudge((input, questions) => answers(input, questions, {}));
+    const outcome = await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async ({ itemId }) => { if (itemId === "thread:12") throw new Error("ed 503"); return []; } });
+    expect(outcome.failed).toBeGreaterThanOrEqual(1);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM annotations WHERE item_id = 'thread:12'").first<{ n: number }>()).toEqual({ n: 0 });
+    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async () => ["Staff reply."] });
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM annotations WHERE item_id = 'thread:12'").first<{ n: number }>())!.n).toBeGreaterThan(0);
+  });
+
   it("never overwrites a student's correction", async () => {
     const db = await seeded();
     const judge = new ScriptedJudge((input, questions) => answers(input, questions, { assessment: ["Assignment 2", 0.95] }));

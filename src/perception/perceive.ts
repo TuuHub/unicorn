@@ -201,8 +201,10 @@ export async function perceive(
           upsert.bind(row.source, row.item_id, question, answer.answer, answer.probability, Object.keys(answer.distribution).length ? JSON.stringify(answer.distribution) : null, judge.name, judge.model, version, key, tokens, at, at);
         try {
           // Staff often change a requirement in a reply, so the replies are read when there are any.
+          // A failed read fails the item: judged without its replies, it would be stored as current
+          // and never retried, since the input key does not say whether the replies were seen.
           if (options.staffReplies && Number(row.replies ?? 0) > 0) {
-            item.staffReplies = (await options.staffReplies({ source: row.source, itemId: row.item_id, kind: row.kind }).catch(() => null)) ?? undefined;
+            item.staffReplies = (await options.staffReplies({ source: row.source, itemId: row.item_id, kind: row.kind })) ?? undefined;
           }
           const judgment = await judge.judge(renderItem(item), questions.map((q) => q.question));
           outcome.judged += 1;
