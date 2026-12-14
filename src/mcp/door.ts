@@ -1154,9 +1154,9 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         return errorResult("invalid_argument", `Invalid ISO date/timestamp for since: "${since}".`, 'Use YYYY-MM-DD or an ISO 8601 timestamp with timezone, e.g. "2026-10-28".');
       }
       const currentNow = now();
-      const [tz, corrections] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory)]);
+      const [tz, corrections, profile] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory), profileLines(deps.memory)]);
       const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory, db: deps.db });
-      const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections };
+      const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections, profile };
       return toolResult(run, renderPlaybookRun(run, playbook));
     },
   }),
@@ -2651,6 +2651,14 @@ function parseTrailingCursor(body: string | undefined | null): string | null {
   return match ? match[1]! : null;
 }
 
+// A playbook plans around who the student is (shifts, goals, how they like plans). Claude Code
+// cuts the snapshot out of the instructions, and a Haiku run that skipped get_memory planned
+// over the student's work shifts in 4 of 4 such runs, so every run carries the profile itself.
+async function profileLines(memory: MemoryStore): Promise<string[]> {
+  const views = await readAllMemory(memory).catch(() => [] as MemoryView[]);
+  return views.find((view) => view.target === "user")?.entries ?? [];
+}
+
 async function correctionLines(memory: MemoryStore): Promise<string[]> {
   const note = await memory.get(CORRECTIONS_DOMAIN);
   return note.content
@@ -3154,6 +3162,7 @@ function compactPlaybookData(value: unknown, insideBucketItems = false): unknown
 
 function renderPlaybookRun(run: PlaybookRun, playbook: Playbook): string {
   const lines = [`# Playbook: ${playbook.title}`, playbook.procedure, "## Prefetched data", "```json", JSON.stringify(compactPlaybookData(run.data)), "```"];
+  if (run.profile.length > 0) lines.push(`## User profile (plan around it)\n${run.profile.map((line) => `- ${line}`).join("\n")}`);
   lines.push(run.corrections.length > 0 ? `## Corrections\n${run.corrections.map((line) => `- ${line}`).join("\n")}` : "No corrections recorded.");
   lines.push(nextLine([`write_brief({kind:"${run.name}", subject:"...", title:"...", body:"...", idempotencyKey:"..."})`, `save_plan({kind:"weekly", subject:"...", content:"..."})`]));
   return lines.join("\n\n");
