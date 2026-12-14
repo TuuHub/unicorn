@@ -45,9 +45,9 @@ export interface ItemSummary {
  * It is a model's judgment, not a field of the source: readers must say so when they show it.
  */
 export interface Judged {
-  judge: string; // the model, e.g. "gemini-decision-1", or "student" for a correction
-  assessment?: { title: string; probability: number; uncertain: boolean }; // uncertain below 0.7
-  change?: { answer: "changed" | "clarification"; probability: number }; // does staff change what students must do
+  // Each judgment names its own source: the model (e.g. "gemini-decision-1") or "student" for a correction.
+  assessment?: { title: string; probability: number; uncertain: boolean; judge: string }; // uncertain below 0.7
+  change?: { answer: "changed" | "clarification"; probability: number; judge: string }; // does staff change what students must do
 }
 
 // --- changes_since -----------------------------------------------------------

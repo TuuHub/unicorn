@@ -778,22 +778,25 @@ interface AnnotationRow {
 }
 
 function judgedFrom(rows: AnnotationRow[]): Judged | undefined {
-  const judged: Judged = { judge: rows.find((row) => row.judge === "student") ? "student" : rows[0]?.model ?? "" };
+  const judged: Judged = {};
   for (const row of rows) {
     const probability = Number(row.probability ?? 0);
+    const judge = row.judge === "student" ? "student" : row.model;
     if (row.question === "assessment" && !NOT_AN_ASSESSMENT.has(row.answer)) {
-      judged.assessment = { title: row.answer, probability, uncertain: probability < JUDGED_LINK_THRESHOLD };
+      judged.assessment = { title: row.answer, probability, uncertain: judge !== "student" && probability < JUDGED_LINK_THRESHOLD, judge };
     } else if (row.question === "requirement_change" && (row.answer === "changed" || row.answer === "clarification")) {
-      judged.change = { answer: row.answer, probability };
+      judged.change = { answer: row.answer, probability, judge };
     }
   }
   return judged.assessment || judged.change ? judged : undefined;
 }
 
-/**
- * Sets `judged` on each thread or announcement that has an annotation. One query per 40 items;
- * a database without the annotations table (migration 0026 not applied yet) leaves them as they are.
- */
+/** A database that has not applied migration 0026 yet has no judgments; any other error surfaces. */
+function isMissingAnnotations(error: unknown): boolean {
+  return error instanceof Error && /no such table: annotations/i.test(error.message);
+}
+
+/** Sets `judged` on each thread or announcement that has an annotation. One query per 40 items. */
 export async function attachJudgments(db: D1Database, targets: Array<{ source: string; itemId: string; kind: string; judged?: Judged }>): Promise<void> {
   const wanted = targets.filter((target) => JUDGED_KINDS.has(target.kind));
   if (wanted.length === 0) return;
@@ -815,8 +818,9 @@ export async function attachJudgments(db: D1Database, targets: Array<{ source: s
         byKey.set(key, [...(byKey.get(key) ?? []), row]);
       }
     }
-  } catch {
-    return;
+  } catch (error) {
+    if (isMissingAnnotations(error)) return;
+    throw error;
   }
   for (const target of wanted) {
     const judged = judgedFrom(byKey.get(itemKey(target.source, target.itemId)) ?? []);
@@ -950,7 +954,10 @@ export class D1DoorRepository implements DoorRepository {
     return view;
   }
 
-  /** Threads and announcements of a unit judged to change a requirement, newest first. */
+  /**
+   * Threads and announcements of a unit judged to change a requirement, by when the change was
+   * posted: the newest post the judge read (a staff reply, often), not when the thread opened.
+   */
   private async judgedChanges(code: string): Promise<ItemSummary[]> {
     const since = new Date(this.now().getTime() - JUDGED_CHANGE_DAYS * 86_400_000).toISOString();
     try {
@@ -959,15 +966,16 @@ export class D1DoorRepository implements DoorRepository {
           `SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
            FROM items i JOIN annotations a ON a.source = i.source AND a.item_id = i.item_id
            WHERE a.question = 'requirement_change' AND a.answer = 'changed' AND a.probability >= ?
-             AND i.archived_at IS NULL AND i.course = ? AND i.kind IN ('thread', 'announcement') AND i.timestamp >= ?
-           ORDER BY i.timestamp DESC
+             AND i.archived_at IS NULL AND i.course = ? AND i.kind IN ('thread', 'announcement') AND a.observed_at >= ?
+           ORDER BY a.observed_at DESC
            LIMIT 5`,
         )
         .bind(JUDGED_CHANGE_THRESHOLD, code, since)
         .all<ItemSummaryRow>();
       return rows.results.map(parseItemSummary);
-    } catch {
-      return [];
+    } catch (error) {
+      if (isMissingAnnotations(error)) return [];
+      throw error;
     }
   }
 

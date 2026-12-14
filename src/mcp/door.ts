@@ -1944,16 +1944,25 @@ function withLocal(iso: string | null, tz: string): string {
  */
 export function judgedClause(judged: Judged | undefined): string | null {
   if (!judged) return null;
-  const parts: string[] = [];
+  // Each part names its own source, so a student's correction never vouches for the model's answer.
+  const parts: Array<{ judge: string; text: string }> = [];
   if (judged.assessment) {
-    const { title, probability, uncertain } = judged.assessment;
-    parts.push(`${uncertain ? "maybe about" : "about"} ${title} (${probability.toFixed(2)})`);
+    const { title, probability, uncertain, judge } = judged.assessment;
+    // The title is an assessment name staff wrote: quoted like every other source text (ADR-0066).
+    const about = `${uncertain ? "maybe about" : "about"} ${quoteSourceText(title, { singleLine: true })}`;
+    parts.push({ judge, text: judge === "student" ? about : `${about} (${probability.toFixed(2)})` });
   }
   if (judged.change) {
-    parts.push(`${judged.change.answer === "changed" ? "staff changed a requirement" : "staff clarified a requirement"} (${judged.change.probability.toFixed(2)})`);
+    const { answer, probability, judge } = judged.change;
+    const what = answer === "changed" ? "staff changed a requirement" : "staff clarified a requirement";
+    parts.push({ judge, text: judge === "student" ? what : `${what} (${probability.toFixed(2)})` });
   }
   if (parts.length === 0) return null;
-  return judged.judge === "student" ? `corrected by the student: ${parts.join("; ")}` : `judged by ${judged.judge}: ${parts.join("; ")}`;
+  const groups = new Map<string, string[]>();
+  for (const part of parts) groups.set(part.judge, [...(groups.get(part.judge) ?? []), part.text]);
+  return [...groups]
+    .map(([judge, texts]) => `${judge === "student" ? "corrected by the student" : `judged by ${judge}`}: ${texts.join("; ")}`)
+    .join("; ");
 }
 
 function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean } = {}): string {
