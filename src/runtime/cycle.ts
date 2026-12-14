@@ -24,11 +24,18 @@ import { refreshTimetableIfStale } from "../timetable";
 import { DEMO_SOURCES, reseedDemoIfStale, seedDemoVia, type DemoSeedResult } from "../demo/seed";
 import { scratchD1 } from "../demo/scratch-d1";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
+import { DEFAULT_LIMIT, judgeFor, perceive, perceivedLinks, perceptionMode } from "../perception/perceive";
 
 // ADR-0034: no model runtime. ADR-0055 brought notifications back as deterministic rules; their
 // channels are configured in the panel and stored in D1, so they need nothing here.
 export interface Env {
   ADMIN_TOKEN: string;
+  // Optional perception at ingest (ADR-0067): a Gemini Decision key turns on typed judgments about
+  // new forum posts, stored as annotations. PERCEPTION_MODE is off, shadow (default with a key:
+  // store only) or on (confident assessment links file threads). No key means off.
+  GEMINI_API_KEY?: string;
+  PERCEPTION_MODE?: string;
+  PERCEPTION_MAX_PER_CYCLE?: string;
   // Cloudflare's version metadata binding: which deployment is running (src/build-info.ts).
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
   DB: D1Database;
@@ -209,12 +216,30 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
       .then((row) => row !== null)
       .catch(() => true));
 
-  const { labeled } = needsLabel
-    ? await labelStructure(env.DB).catch((error): { labeled: number } => {
-        console.error(JSON.stringify({ event: "label_structure_failed", message: errorMessage(error) }));
-        return { labeled: 0 };
-      })
-    : { labeled: 0 };
+  const mode = perceptionMode(env);
+  const label = async (): Promise<{ labeled: number }> => {
+    const perceived = mode === "on" ? await perceivedLinks(env.DB).catch(() => undefined) : undefined;
+    return labelStructure(env.DB, { perceivedLinks: perceived }).catch((error): { labeled: number } => {
+      console.error(JSON.stringify({ event: "label_structure_failed", message: errorMessage(error) }));
+      return { labeled: 0 };
+    });
+  };
+  let { labeled } = needsLabel ? await label() : { labeled: 0 };
+
+  // ADR-0067: after labelling, because the questions need the item's unit and its assessments.
+  // Never fails the cycle; logs counts only.
+  const judge = judgeFor(env);
+  if (judge && mode !== "off") {
+    const limit = Number.parseInt(env.PERCEPTION_MAX_PER_CYCLE ?? "", 10);
+    const perceived = await perceive(env.DB, judge, { mode, limit: Number.isFinite(limit) ? limit : DEFAULT_LIMIT, now }).catch((error) => {
+      console.error(JSON.stringify({ event: "perceive_failed", message: errorMessage(error) }));
+      return null;
+    });
+    if (perceived && (perceived.judged || perceived.blocked || perceived.failed)) {
+      console.log(JSON.stringify({ event: "perceived", ...perceived }));
+      if (mode === "on" && perceived.judged > 0) labeled += (await label()).labeled;
+    }
+  }
 
   // ADR-0047: keep the TERM memory store in step with the units the user is enrolled in now.
   if (sources.length > 0) {
