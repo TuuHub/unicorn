@@ -41,7 +41,7 @@ export function judgeFor(env: PerceptionEnv): Judge | null {
 }
 
 /** Staff posts in a thread's answers and comments, fetched live; null when they can't be read. */
-export type StaffReplies = (item: { source: string; itemId: string; kind: string }) => Promise<string[] | null>;
+export type StaffReplies = (item: { source: string; itemId: string; kind: string }) => Promise<Array<{ at: string; body: string }> | null>;
 
 export interface PerceiveOutcome {
   mode: PerceptionMode;
@@ -58,6 +58,7 @@ export interface PerceiveOutcome {
 interface CandidateRow {
   source: string;
   item_id: string;
+  timestamp: string;
   kind: string;
   course: string;
   title: string;
@@ -114,7 +115,7 @@ export async function perceive(
   const linkVersions = JSON.stringify(Object.fromEntries([...links].map(([course, entry]) => [course, entry.version])));
   const candidates = await db
     .prepare(
-      `SELECT i.source, i.item_id, i.kind, i.course, i.title, i.body, i.is_staff, i.bucket, i.labeled_by,
+      `SELECT i.source, i.item_id, i.kind, i.course, i.title, i.timestamp, i.body, i.is_staff, i.bucket, i.labeled_by,
               json_extract(f.data_json, '$.category') AS category,
               json_extract(f.data_json, '$.subcategory') AS subcategory,
               json_extract(e.data_json, '$.replies') AS replies,
@@ -142,12 +143,12 @@ export async function perceive(
 
   const at = now().toISOString();
   const upsert = db.prepare(
-    `INSERT INTO annotations (source, item_id, question, answer, probability, distribution_json, judge, model, question_version, input_key, input_tokens, created_at, checked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO annotations (source, item_id, question, answer, probability, distribution_json, judge, model, question_version, input_key, input_tokens, observed_at, created_at, checked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, item_id, question) DO UPDATE SET
        answer = excluded.answer, probability = excluded.probability, distribution_json = excluded.distribution_json,
        judge = excluded.judge, model = excluded.model, question_version = excluded.question_version,
-       input_key = excluded.input_key, input_tokens = excluded.input_tokens, created_at = excluded.created_at, checked_at = excluded.checked_at
+       input_key = excluded.input_key, input_tokens = excluded.input_tokens, observed_at = excluded.observed_at, created_at = excluded.created_at, checked_at = excluded.checked_at
      WHERE annotations.judge != 'student'`,
   );
   const touch = db.prepare(`UPDATE annotations SET checked_at = ? WHERE source = ? AND item_id = ?`);
@@ -197,14 +198,19 @@ export async function perceive(
       while (!stop && next < work.length && next < limit) {
         const entry = work[next++]!;
         const { row, item, key, questions, titles } = entry;
+        let observedAt = row.timestamp;
         const bind = (question: string, version: string, answer: Answer, tokens: number | null) =>
-          upsert.bind(row.source, row.item_id, question, answer.answer, answer.probability, Object.keys(answer.distribution).length ? JSON.stringify(answer.distribution) : null, judge.name, judge.model, version, key, tokens, at, at);
+          upsert.bind(row.source, row.item_id, question, answer.answer, answer.probability, Object.keys(answer.distribution).length ? JSON.stringify(answer.distribution) : null, judge.name, judge.model, version, key, tokens, observedAt, at, at);
         try {
           // Staff often change a requirement in a reply, so the replies are read when there are any.
           // A failed read fails the item: judged without its replies, it would be stored as current
           // and never retried, since the input key does not say whether the replies were seen.
           if (options.staffReplies && Number(row.replies ?? 0) > 0) {
-            item.staffReplies = (await options.staffReplies({ source: row.source, itemId: row.item_id, kind: row.kind })) ?? undefined;
+            const replies = await options.staffReplies({ source: row.source, itemId: row.item_id, kind: row.kind });
+            if (replies) {
+              item.staffReplies = replies.map((reply) => reply.body);
+              for (const reply of replies) if (reply.at > observedAt) observedAt = reply.at;
+            }
           }
           const judgment = await judge.judge(renderItem(item), questions.map((q) => q.question));
           outcome.judged += 1;

@@ -136,10 +136,13 @@ describe("perceive", () => {
     await db.prepare("UPDATE facets SET data_json = json_set(data_json, '$.replies', 2) WHERE item_id = 'thread:12' AND type = 'engagement'").run();
     const asked: string[] = [];
     const judge = new ScriptedJudge((input, questions) => answers(input, questions, {}));
-    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async ({ itemId }) => (asked.push(itemId), ["The deadline for Assignment 2 is now Friday."]) });
+    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async ({ itemId }) => (asked.push(itemId), [{ at: "2026-03-11T02:00:00.000Z", body: "The deadline for Assignment 2 is now Friday." }]) });
     expect(asked).toContain("thread:12");
     expect(asked).not.toContain("thread:11");
     expect(judge.calls.find((call) => call.input.includes("Which assignment"))!.input).toContain("Replies from teaching staff:\n- The deadline for Assignment 2 is now Friday.");
+    // The newest post the judge read dates the judgment, not the thread's opening.
+    const observed = await db.prepare("SELECT DISTINCT observed_at FROM annotations WHERE item_id = 'thread:12'").all<{ observed_at: string }>();
+    expect(observed.results).toEqual([{ observed_at: "2026-03-11T02:00:00.000Z" }]);
   });
 
   it("leaves a thread for the next run when its staff replies cannot be read", async () => {
@@ -149,7 +152,7 @@ describe("perceive", () => {
     const outcome = await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async ({ itemId }) => { if (itemId === "thread:12") throw new Error("ed 503"); return []; } });
     expect(outcome.failed).toBeGreaterThanOrEqual(1);
     expect(await db.prepare("SELECT COUNT(*) AS n FROM annotations WHERE item_id = 'thread:12'").first<{ n: number }>()).toEqual({ n: 0 });
-    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async () => ["Staff reply."] });
+    await perceive(db, judge, { mode: "shadow", now: NOW, staffReplies: async () => [{ at: "2026-03-10T00:00:00.000Z", body: "Staff reply." }] });
     expect((await db.prepare("SELECT COUNT(*) AS n FROM annotations WHERE item_id = 'thread:12'").first<{ n: number }>())!.n).toBeGreaterThan(0);
   });
 
@@ -254,6 +257,6 @@ describe("staff replies", () => {
   it("keeps staff posts from answers, comments and nested replies, oldest first", () => {
     const post = (role: string | null, at: string, body: string, replies: EdPost[] = []): EdPost => ({ author: "x", role, at, body, endorsed: false, votes: 0, replies });
     const posts = [post("student", "2026-03-01", "q?", [post("tutor", "2026-03-03", "second")]), post("admin", "2026-03-02", "first")];
-    expect(staffPosts(posts)).toEqual(["first", "second"]);
+    expect(staffPosts(posts)).toEqual([{ at: "2026-03-02", body: "first" }, { at: "2026-03-03", body: "second" }]);
   });
 });

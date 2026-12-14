@@ -50,7 +50,7 @@ async function edStaffReplies(env: Env): Promise<StaffReplies | undefined> {
 }
 
 /** Staff posts in a thread's answers and comments, oldest first. */
-export function staffPosts(posts: EdPost[]): string[] {
+export function staffPosts(posts: EdPost[]): Array<{ at: string; body: string }> {
   const out: Array<{ at: string; body: string }> = [];
   const walk = (list: EdPost[]) => {
     for (const post of list) {
@@ -59,5 +59,5 @@ export function staffPosts(posts: EdPost[]): string[] {
     }
   };
   walk(posts);
-  return out.sort((a, b) => a.at.localeCompare(b.at)).map((post) => post.body);
+  return out.sort((a, b) => a.at.localeCompare(b.at));
 }
