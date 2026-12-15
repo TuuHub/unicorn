@@ -204,7 +204,7 @@ describe("adding sources", () => {
     const { runtime } = await setup({ sourceEnv: { MOODLE_BASE_URL: "" } });
     expect(await page(runtime)).toContain("No sources yet");
     const catalog = await page(runtime, "/settings/sources/add");
-    for (const name of ["Moodle", "Ed Discussion", "Gmail", "Canvas"]) expect(catalog).toContain(name);
+    for (const name of ["Moodle", "Ed Discussion", "OnTrack", "Gmail", "Canvas"]) expect(catalog).toContain(name);
     expect(catalog).toContain('action="/settings/sources/canvas/add"');
 
     const added = await post("/settings/sources/canvas/add", {}, runtime);
@@ -249,7 +249,7 @@ describe("adding sources", () => {
       gradeScales: Array<{ id: string }>;
     };
     expect(apiJson.csrf).toBeTruthy();
-    expect(apiJson.sources.map((s) => s.id)).toEqual(["moodle", "ed", "gmail", "canvas"]);
+    expect(apiJson.sources.map((s) => s.id)).toEqual(["moodle", "ed", "ontrack", "gmail", "canvas"]);
     expect(apiJson.gradeScales.length).toBeGreaterThanOrEqual(3);
 
     const body = new URLSearchParams({ csrf: apiJson.csrf, timezone: "Asia/Tokyo" });

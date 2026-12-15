@@ -469,6 +469,7 @@ export async function buildPanelRuntime(
             ED_API_TOKEN: Boolean(env.ED_API_TOKEN),
             MOODLE_SESSION: Boolean(env.MOODLE_SESSION),
             PLUGIN_SECRET_CANVAS_TOKEN: Boolean(env.PLUGIN_SECRET_CANVAS_TOKEN),
+            PLUGIN_SECRET_ONTRACK_TOKEN: Boolean(env.PLUGIN_SECRET_ONTRACK_TOKEN),
             PLUGIN_SECRET_GOOGLE_CLIENT_ID: Boolean(env.PLUGIN_SECRET_GOOGLE_CLIENT_ID && env.PLUGIN_SECRET_GOOGLE_CLIENT_SECRET),
             BROWSER: Boolean(env.BROWSER),
           },

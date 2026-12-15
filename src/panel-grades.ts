@@ -29,7 +29,7 @@ export async function loadGrades(db: D1Database): Promise<GradeRow[]> {
       `SELECT i.source, i.kind, i.item_id, i.title, i.url, i.course, i.updated_at, f.data_json
        FROM items i
        JOIN facets f ON f.source = i.source AND f.item_id = i.item_id AND f.type = 'grade'
-       WHERE i.archived_at IS NULL AND i.kind IN ('grade', 'assessment')`,
+       WHERE i.archived_at IS NULL AND i.kind IN ('grade', 'assessment', 'task')`,
     )
     .all<{ source: string; kind: string; item_id: string; title: string; url: string | null; course: string | null; updated_at: string; data_json: string }>();
   const gradebooks = new Set(rows.results.filter((row) => row.kind === "grade").map((row) => row.source));

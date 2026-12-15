@@ -50,6 +50,8 @@ export interface TenantCache {
   compiledUserTools?: { epoch: number; value: unknown };
   cjkOverflow?: { epoch: number; hasOverflow: boolean };
   deadlineSay?: { epoch: number; marks: unknown; rules: unknown };
+  syncFreshnessSources?: { epoch: number; sources: unknown[] };
+  failingSyncSources?: { epoch: number; sources: unknown[] };
   bootstrap?: CachedBootstrap;
   unitApis: Map<string, CachedJsonEntry>;
   panelPages: Map<string, CachedPanelPage>;

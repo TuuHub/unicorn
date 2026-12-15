@@ -12,12 +12,13 @@ import { bumpDataEpoch } from "./db-cache";
 import { CanvasPlugin, type CanvasPluginOptions } from "./plugins/campus/canvas-plugin";
 import { EdPlugin, type EdPluginOptions, type EdRegion } from "./plugins/campus/ed-plugin";
 import { MoodlePlugin, type MoodlePluginOptions } from "./plugins/campus/moodle-plugin";
+import { OnTrackPlugin, type OnTrackPluginOptions } from "./plugins/campus/ontrack-plugin";
 import type { Plugin } from "./plugins/plugin";
 import { oktaLogin, renewMoodleSession, type OktaEnv } from "./moodle-okta";
 
-export type SourceId = "ed" | "moodle" | "canvas" | "gmail";
+export type SourceId = "ed" | "moodle" | "canvas" | "ontrack" | "gmail";
 
-export const SOURCE_IDS: SourceId[] = ["ed", "moodle", "canvas", "gmail"];
+export const SOURCE_IDS: SourceId[] = ["ed", "moodle", "canvas", "ontrack", "gmail"];
 
 // The plugin id each source registers items under (kernel/items.source), used to
 // join source status against last_cycle results and item counts.
@@ -25,6 +26,7 @@ export const PLUGIN_ID: Record<SourceId, string> = {
   ed: "campus-ed",
   moodle: "campus-moodle",
   canvas: "campus-canvas",
+  ontrack: "campus-ontrack",
   gmail: "gmail",
 };
 
@@ -78,6 +80,17 @@ export const SOURCE_PRESETS: SourcePreset[] = [
     ],
     instructions: "Make one in Canvas under Account, then Settings.",
     instructionsUrl: "https://canvas.instructure.com/doc/api/file.oauth.html#manual-token-generation",
+  },
+  {
+    id: "ontrack",
+    label: "OnTrack",
+    fields: [
+      { key: "baseUrl", label: "Base URL", type: "text", placeholder: "https://ontrack.example.edu" },
+      { key: "username", label: "Username", type: "text", placeholder: "Your OnTrack username" },
+      { key: "token", label: "Auth token", type: "password" },
+    ],
+    instructions: "Paste your OnTrack address, username and Auth-Token from an authenticated browser session or ontrack CLI.",
+    instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources#ontrack",
   },
   {
     id: "gmail",
@@ -325,6 +338,9 @@ export interface SourceEnv extends OktaEnv {
   MOODLE_SESSION?: string;
   CANVAS_BASE_URL?: string;
   PLUGIN_SECRET_CANVAS_TOKEN?: string;
+  ONTRACK_BASE_URL?: string;
+  ONTRACK_USERNAME?: string;
+  PLUGIN_SECRET_ONTRACK_TOKEN?: string;
 }
 
 // Secret precedence: a Worker Secret set the ops way always wins over a value
@@ -406,6 +422,23 @@ export function resolveCanvasCredentials(env: SourceEnv, lookup: CredentialLooku
   return { baseUrl, token };
 }
 
+export function resolveOnTrackCredentials(env: SourceEnv, lookup: CredentialLookup): OnTrackPluginOptions | null {
+  const stored = fieldsOf(lookup);
+  const token = secretWins(env.PLUGIN_SECRET_ONTRACK_TOKEN, stored?.token)?.trim();
+  const username = secretWins(env.ONTRACK_USERNAME, stored?.username)?.trim();
+  const baseUrl = secretWins(env.ONTRACK_BASE_URL, stored?.baseUrl)?.trim();
+  if (!token || !username || !baseUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  } catch {
+    return null;
+  }
+  return { baseUrl, username, token };
+}
+
 // Non-secret field values only, for prefilling the /settings form — password
 // fields never round-trip (see resolve*Credentials for the full, secret-including
 // resolution used to actually build a plugin).
@@ -419,6 +452,12 @@ export function nonSecretPrefill(id: SourceId, env: SourceEnv, lookup: Credentia
   }
   if (id === "canvas") {
     return { baseUrl: secretWins(env.CANVAS_BASE_URL, stored?.baseUrl) ?? "" };
+  }
+  if (id === "ontrack") {
+    return {
+      baseUrl: secretWins(env.ONTRACK_BASE_URL, stored?.baseUrl) ?? "",
+      username: secretWins(env.ONTRACK_USERNAME, stored?.username) ?? "",
+    };
   }
   return {};
 }
@@ -445,6 +484,10 @@ function buildPluginFromLookup(
     const options = resolveCanvasCredentials(env, lookup);
     return options ? new CanvasPlugin(options) : null;
   }
+  if (id === "ontrack") {
+    const options = resolveOnTrackCredentials(env, lookup);
+    return options ? new OnTrackPlugin(options) : null;
+  }
   return null; // gmail is a declarative-plugin manifest, built by runtime/cycle.ts.
 }
 
@@ -455,12 +498,12 @@ async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCred
   return buildPluginFromLookup(id, env, await credentials.get(id), credentials);
 }
 
-// Builds every configured campus plugin (Ed, Moodle, Canvas) from env-or-D1
+// Builds every configured campus plugin (Ed, Moodle, Canvas, OnTrack) from env-or-D1
 // credentials, skipping any source with nothing configured on either side.
 // Gmail is not included: it is a manifest-driven DeclarativePlugin installed by
 // the OAuth connect flow, assembled by runtime/cycle.ts alongside the others.
 export async function buildSourcePlugins(env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin[]> {
-  const campusIds = ["ed", "moodle", "canvas"] as const;
+  const campusIds = ["ed", "moodle", "canvas", "ontrack"] as const;
   const lookups = credentials.getAll
     ? await credentials.getAll()
     : new Map(await Promise.all(campusIds.map(async (id) => [id, await credentials.get(id)] as const)));

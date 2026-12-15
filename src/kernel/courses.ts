@@ -313,7 +313,9 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
 
     let bucket: string;
     // A grade shares its assessment's bucket: both are named after the activity.
-    if (ASSESSMENT_KINDS.has(row.kind) || row.kind === "grade") {
+    // OnTrack portfolio tasks also get their own bucket per task without entering
+    // assessmentIndexByCourse (which matches Ed forum categories against LMS assignments).
+    if (ASSESSMENT_KINDS.has(row.kind) || row.kind === "grade" || row.kind === "task") {
       bucket = `course/${code}/${cachedSlug(row.title)}`;
     } else if (row.kind === "thread") {
       const categories = categoryByItem.get(key) ?? [];

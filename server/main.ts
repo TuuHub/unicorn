@@ -25,7 +25,7 @@
 //   UNICORN_DEMO_WRITES_PER_MIN 120         maximum /panel & /settings POST writes per tenant per minute
 //   UNICORN_BUILD_ID         optional short SHA / build tag shown on /health and sign-in footer
 //   UNICORN_BUILD_TIMESTAMP  optional ISO build timestamp shown on sign-in footer
-//   MOODLE_BASE_URL, CANVAS_BASE_URL            defaults for every tenant
+//   MOODLE_BASE_URL, CANVAS_BASE_URL, ONTRACK_BASE_URL   defaults for every tenant
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET      enable "Connect Gmail" for every tenant (disabled in demo)
 
 import { existsSync, mkdirSync } from "node:fs";
@@ -84,6 +84,7 @@ async function main(): Promise<void> {
       migrationsDir: resolve(env.UNICORN_MIGRATIONS ?? "./migrations"),
       moodleBaseUrl: env.MOODLE_BASE_URL?.trim() || undefined,
       canvasBaseUrl: env.CANVAS_BASE_URL,
+      ontrackBaseUrl: env.ONTRACK_BASE_URL?.trim() || undefined,
       googleClientId: demoEnabled ? undefined : env.GOOGLE_CLIENT_ID,
       googleClientSecret: demoEnabled ? undefined : env.GOOGLE_CLIENT_SECRET,
       maxOpenTenants,

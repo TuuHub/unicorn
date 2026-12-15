@@ -109,6 +109,7 @@
         moodle: '<path d="M2 5.5 8 2l6 3.5-6 3.5-6-3.5Z"/><path d="M4 7v4c0 1.1 1.8 2 4 2s4-.9 4-2V7"/>',
         ed: '<path d="M2 3.5h12v7H6l-2.5 2.5V10.5H2v-7Z"/>',
         canvas: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12"/>',
+        ontrack: '<rect x="3" y="2.5" width="10" height="11" rx="1.2"/><path d="M5.5 6.5 7 8l3-3"/><path d="M5.5 10.5h5"/>',
         mail: '<rect x="2" y="3.5" width="12" height="9" rx="1.2"/><path d="M2.5 4 8 8.5 13.5 4"/>',
         other: '<circle cx="8" cy="8" r="5"/>',
       };
@@ -126,9 +127,11 @@
             ? "ed"
             : s.includes("canvas")
               ? "canvas"
-              : s.includes("mail")
-                ? "mail"
-                : "other";
+              : s.includes("ontrack")
+                ? "ontrack"
+                : s.includes("mail")
+                  ? "mail"
+                  : "other";
         return svg("u-icon item-icon", 16, 1.3, ICONS[k]);
       }
 
@@ -136,11 +139,11 @@
         if (!state) return "";
         const l = state.toLowerCase();
         const mod =
-          l.includes("overdue") || l.includes("missing")
+          l.includes("overdue") || l.includes("missing") || l.includes("resubmit") || l.includes("redo") || l.includes("fail")
             ? " u-chip-danger"
-            : (l.includes("submit") && !l.includes("not")) || l.includes("grade")
+            : (l.includes("submit") && !l.includes("not")) || l.includes("grade") || l.includes("complete") || l.includes("ready_for_feedback")
               ? " u-chip-ok"
-              : l.includes("not")
+              : l.includes("not") || l.includes("working")
                 ? " u-chip-warn"
                 : "";
         return chip(mod, state);
@@ -161,7 +164,7 @@
         return `<details class="item-row" data-details-key="item-${esc(key)}"><summary>${itemSummary(item, now, suppressState)}${CHEVRON}</summary><div class="item-detail">${item.snippet ? `<p class="u-muted">${esc(item.snippet)}</p>` : ""}${href ? btn("u-quiet open-link", `data-url="${esc(href)}" data-focus-key="open-${esc(key)}" aria-label="Open ${esc(item.title)}"`, "Open") : ""}</div></details>`;
       }
 
-      const anchorItem = (b) => b.items?.find((i) => i.kind === "assessment") || b.items?.[0] || null;
+      const anchorItem = (b) => b.items?.find((i) => i.kind === "assessment" || i.kind === "task") || b.items?.[0] || null;
 
       function bucketSection(b, i, now) {
         const dueDate = b.dueAt ? formatDateTime(b.dueAt, undefined, DUE_OPTS) : null;
@@ -178,7 +181,7 @@
           b.omittedCount > 0
             ? `<div class="u-muted omitted-note">${b.omittedCount} older item${b.omittedCount === 1 ? "" : "s"} omitted</div>`
             : "";
-        return `<section class="bucket-section"><div class="u-between bucket-title-row"><h2>${esc(b.label)}</h2>${stateChip(b.state)}</div>${due}<div class="u-card item-card">${b.items.map((item) => itemRow(item, now, isAssign && item.kind === "assessment")).join("") || '<p class="u-muted">Nothing here yet.</p>'}${omitted}</div>${ask}</section>`;
+        return `<section class="bucket-section"><div class="u-between bucket-title-row"><h2>${esc(b.label)}</h2>${stateChip(b.state)}</div>${due}<div class="u-card item-card">${b.items.map((item) => itemRow(item, now, isAssign && (item.kind === "assessment" || item.kind === "task"))).join("") || '<p class="u-muted">Nothing here yet.</p>'}${omitted}</div>${ask}</section>`;
       }
 
       function matchesList(matches) {

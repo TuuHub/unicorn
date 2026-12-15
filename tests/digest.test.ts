@@ -35,6 +35,17 @@ describe("renderDigest", () => {
     expect(rendered?.body).toContain("due Tue, 6 Oct, 12:00 am");
   });
 
+  it("omits synthetic time-of-day for date-only OnTrack deadlines", () => {
+    const rendered = renderDigest(
+      { dueSoon: [{ title: "5.1P Exceptions", url: "https://ontrack.example.edu/#/projects/501/tasks/8806", dueAt: "2026-04-24T12:00:00.000Z", dateOnly: true }], notices: [], changes: [] },
+      "2026-04-22",
+      "Australia/Melbourne",
+    );
+
+    expect(rendered?.body).toContain("due Fri, 24 Apr");
+    expect(rendered?.body).not.toContain("10:00 pm");
+  });
+
   it("renders notices and changes as separate sections with plain titles when there is no url", () => {
     const rendered = renderDigest(
       {

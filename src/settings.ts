@@ -496,6 +496,23 @@ async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, ur
     }
     merged.baseUrl = baseUrl;
   }
+  if (id === "ontrack" && merged.baseUrl) {
+    let normalized: string | null = null;
+    try {
+      const parsed = new URL(merged.baseUrl);
+      if (parsed.protocol === "https:") {
+        normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+      }
+    } catch {
+      normalized = null;
+    }
+    if (!normalized) {
+      const error = "Enter your OnTrack address, starting with https://.";
+      if (jsonMode) return Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
+      return htmlResponse(await renderSettingsPage(await runtime.repository.get(), runtime, url, { error }), 400);
+    }
+    merged.baseUrl = normalized;
+  }
   // An Ed token works on exactly one regional host; find it now so a wrong token fails here, not at 3am.
   if (id === "ed" && merged.token && merged.token !== base.token) {
     const region = await detectEdRegion(merged.token, runtime.fetch ?? fetch);
@@ -1174,7 +1191,7 @@ export function describeSourceError(id: SourceId | string, raw: string): string 
   if (id === "moodle" && redirect) return "Moodle signed this session out. Sign in again, or let Okta do it for you.";
   if (code.startsWith("okta_")) return raw.includes(" ") ? raw : `Okta sign-in failed (${code.slice(5).replace(/_/g, " ")}).`;
   if (code === "rate_limited" || code === "http_429" || /rate\s*limit\s*exceeded/i.test(code)) return "The source rate-limited this sync. unicorn tries again next hour.";
-  if (code === "unauthorized" || /HTTP 40[13]/.test(code)) return "The source refused the saved credential. Replace it.";
+  if (code === "unauthorized" || code === "http_419" || /HTTP 4(01|03|19)/.test(code)) return "The source refused the saved credential. Replace it.";
   if (code === "timeout" || code === "network") return "The source didn't answer. unicorn tries again next hour.";
   if (code === "sesskey_missing") return "Moodle's page loaded without a session key, which usually means it signed you out.";
   if (/^http_5\d\d$/.test(code)) return `The source had a server error (${code.slice(5)}). unicorn tries again next hour.`;
@@ -1206,6 +1223,7 @@ async function renderSourcesSection(statuses: SourceStatus[], context: PageConte
 const CATALOG_COPY: Record<SourceId, string> = {
   moodle: "Your units, deadlines, submissions and grades.",
   ed: "Threads, answers and announcements from your units' forums.",
+  ontrack: "Portfolio tasks, target and due dates, statuses and tutor feedback.",
   gmail: "Mail from your university and people you allow, never the whole inbox.",
   canvas: "Only if your school runs Canvas, instead of or next to Moodle.",
 };
@@ -1218,7 +1236,7 @@ async function renderCatalogPage(settings: AppSettings, runtime: SettingsRuntime
     buildSourceStatuses(runtime.sourceEnv, runtime.credentials, runtime.lastCycle.byPlugin, runtime.itemCounts, runtime.connections.google === true),
   ]);
   const shown = new Set(shownSources(statuses, settings, runtime).map((status) => status.id));
-  const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
+  const order: SourceId[] = ["moodle", "ed", "ontrack", "gmail", "canvas"];
   const entries = order.map((id) => {
     const added = shown.has(id);
     const action = added
@@ -1948,7 +1966,7 @@ export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
   const shownIds = new Set(shownSources(statuses, settings, runtime).map((s) => s.id));
   const context: PageContext = { settings, runtime, csrf, now, hosted, manifests };
 
-  const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
+  const order: SourceId[] = ["moodle", "ed", "ontrack", "gmail", "canvas"];
   const sources = await Promise.all(
     order.map(async (id) => {
       const status = statuses.find((s) => s.id === id)!;

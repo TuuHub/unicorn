@@ -16,6 +16,7 @@ export interface TenantConfig {
   migrationsDir: string;
   moodleBaseUrl?: string;
   canvasBaseUrl?: string;
+  ontrackBaseUrl?: string;
   googleClientId?: string;
   googleClientSecret?: string;
   maxOpenTenants?: number;
@@ -224,6 +225,7 @@ export class TenantManager {
       MCP_TOKEN: this.control.personalToken(account),
       MOODLE_BASE_URL: this.config.moodleBaseUrl,
       CANVAS_BASE_URL: this.config.canvasBaseUrl,
+      ONTRACK_BASE_URL: this.config.ontrackBaseUrl,
       PLUGIN_SECRET_GOOGLE_CLIENT_ID: this.config.googleClientId,
       PLUGIN_SECRET_GOOGLE_CLIENT_SECRET: this.config.googleClientSecret,
       OAUTH_KV: this.kv,

@@ -8,6 +8,7 @@ export const SOURCE_NAMES: Record<string, string> = {
   "campus-moodle": "Moodle",
   "campus-ed": "Ed",
   "campus-canvas": "Canvas",
+  "campus-ontrack": "OnTrack",
   gmail: "Gmail",
 };
 

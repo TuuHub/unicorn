@@ -101,11 +101,11 @@
         if (!state) return "";
         const l = state.toLowerCase();
         const mod =
-          l.includes("overdue") || l.includes("missing")
+          l.includes("overdue") || l.includes("missing") || l.includes("resubmit") || l.includes("redo") || l.includes("fail")
             ? " u-chip-danger"
-            : (l.includes("submit") && !l.includes("not")) || l.includes("grade")
+            : (l.includes("submit") && !l.includes("not")) || l.includes("grade") || l.includes("complete") || l.includes("ready_for_feedback")
               ? " u-chip-ok"
-              : l.includes("not")
+              : l.includes("not") || l.includes("working")
                 ? " u-chip-warn"
                 : "";
         return chip(mod, state);

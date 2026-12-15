@@ -57,6 +57,15 @@ import {
   type StatusView,
 } from "./door-contracts";
 import { itemKey, type DoorRepository, type ItemText, type LabelItemInput } from "./door-repository";
+import {
+  detectAskedSources,
+  effectiveFailingSince,
+  effectiveLastOkAt,
+  formatFailingSourcesWarning,
+  formatLocalSyncTime,
+  formatSyncFreshnessLine,
+  type FreshnessSource,
+} from "./door-freshness";
 import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
 import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
@@ -99,7 +108,7 @@ export interface DoorDeps {
   repo: DoorRepository;
   settings: SettingsRepository;
   schedulerStatus: () => Promise<{ running: boolean }>;
-  // The built-in sources (Ed, Moodle, Canvas, Gmail) and whether each has usable
+  // The built-in sources (Ed, Moodle, Canvas, OnTrack, Gmail) and whether each has usable
   // credentials, so `status` can name a source that is set up but has not synced
   // yet. Optional: without it, every source seen in a cycle counts as configured.
   sourcePresets?: () => Promise<Array<{ id: string; label: string; configured: boolean }>>;
@@ -193,6 +202,7 @@ export function sessionHeader(now: Date, timeZone: string, coldStart = false): s
     // The playbooks too: SOUL.md's tool table and playbook list sit past the cut, and Haiku in
     // Claude Code answered "plan my week" from upcoming() instead of weekly-plan in 8 of 10 runs.
     PLAYBOOK_GUIDE,
+    FAILING_SOURCE_LINE,
   ].join("\n");
 }
 
@@ -217,6 +227,9 @@ export const PLAYBOOK_GUIDE = [
 
 export const COLD_START_LINE =
   'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
+
+export const FAILING_SOURCE_LINE =
+  "If a tool result starts with a failing-source warning (syncWarning), always pass it on in your answer: name the source, since when it has been failing, that its data is as of its last good sync and may be out of date, and ask the student to sign in again.";
 
 /** No USER PROFILE entry yet: the student has never been onboarded. */
 export function isColdStart(views: MemoryView[]): boolean {
@@ -423,8 +436,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       ]);
       const list: BriefList = { briefs, unread };
       const open = deps.db ? await new D1Notebook(deps.db).countOpenForAgent().catch(() => 0) : 0;
-      const text = renderBriefList(list, summaryOnly);
-      return toolResult(open ? { ...list, notesForYou: open } : list, open ? `${text}\n\nThe student left you ${open} note${open === 1 ? "" : "s"}: notebook({forAgent:true}), then write_note({action:"reply"}).` : text);
+      let syncWarning: string | null = null;
+      if (briefs.length > 0) {
+        const failing = await resolveFailingSources(deps).catch(() => []);
+        if (failing.length > 0) {
+          const tz = await timezoneOf(deps);
+          const scopedCourse = subject && UNIT_CODE.test(subject.trim()) ? subject.trim().toUpperCase() : null;
+          syncWarning = await failingSyncWarning(deps, tz, {
+            course: scopedCourse,
+            includeAllWhenUnscoped: !scopedCourse,
+          });
+        }
+      }
+      const rendered = prependSyncWarning(renderBriefList(list, summaryOnly), syncWarning);
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...list, ...(open ? { notesForYou: open } : {}) },
+        open ? `${rendered}\n\nThe student left you ${open} note${open === 1 ? "" : "s"}: notebook({forAgent:true}), then write_note({action:"reply"}).` : rendered,
+      );
     },
   }),
   defineBuiltinTool({
@@ -465,7 +493,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "changes_since",
     annotations: READ_ONLY,
     description:
-      "Latest changes (new items, deadline/state/grade/content changes, staff notices, judged staff replies, and linked assessment staff changes). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
+      "Latest changes (new items, deadline/state/grade/content changes including OnTrack status and feedback updates, staff notices, judged staff replies, and linked assessment staff changes). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
     inputShape: {
       cursor: z.string().trim().regex(/^\d+$/).optional().describe("nextCursor from a previous call."),
       limit: z.number().int().positive().max(500).optional().describe("Without cursor: how many of the newest (default 30). With cursor: page size (default 100)."),
@@ -493,19 +521,28 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, { sources: collectItemSources(page.events), course, includeAllWhenUnscoped: !course }),
+        page.events.length === 0 ? emptySyncNote(deps, tz, { course }) : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
+      if (syncNote) text = insertBeforeNext(text, syncNote);
       const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
       const rules = standingRules(memoryViews.flatMap((v) => v.items), courses, now());
       const block = renderRulesBlock(rules);
       if (block) text = insertBeforeNext(text, `\n${block}`);
       const events = page.events.map((event) => withLocalTimes(event, tz));
-      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}) }, text);
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(syncNote ? { syncNote } : {}) },
+        text,
+      );
     },
   }),
   defineBuiltinTool({
     name: "course",
     annotations: READ_ONLY,
     description:
-      "Get one course's assignment buckets (due dates, state, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
+      "Get one course's assignment and OnTrack task buckets (due dates, state, feedback, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
     inputShape: {
       code: z.string().trim().min(1).max(20).describe('Unit code, e.g. "FIT3175".'),
       detail: z.enum(["summary", "full"]).optional().describe('"summary" (default) caps noisy student threads per bucket while keeping all assessments & staff posts; "full" returns all items.'),
@@ -520,6 +557,32 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderCourseView(view, tz);
+      const hasCourseContent = (items: ItemSummary[]) => items.some((entry) => entry.kind !== "course");
+      const courseEmpty =
+        (!view.code && !view.ambiguous) ||
+        (Boolean(view.code) &&
+          !view.ambiguous &&
+          !view.buckets.some((group) => hasCourseContent(group.items)) &&
+          !hasCourseContent(view.unlabeled) &&
+          !(view.judgedChanges?.length));
+      const courseResultSources = new Set<string>(!view.ambiguous && view.code ? view.sources : []);
+      for (const group of view.buckets) collectItemSources(group.items, courseResultSources);
+      collectItemSources(view.unlabeled, courseResultSources);
+      if (view.judgedChanges) collectItemSources(view.judgedChanges, courseResultSources);
+      for (const match of view.matches ?? []) courseResultSources.add(match.source);
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: courseResultSources,
+          course: view.code ?? undefined,
+          knownCourseSources: view.sources.length > 0 ? view.sources : undefined,
+          includeAllWhenUnscoped: !view.code && !view.ambiguous,
+        }),
+        courseEmpty
+          ? emptySyncNote(deps, tz, { course: view.code ?? code, knownCourseSources: view.sources.length > 0 ? view.sources : undefined })
+          : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
+      if (syncNote) text = insertBeforeNext(text, syncNote);
       // Every note about the unit, not a top few: agents asking about a unit look here and stop,
       // so a note left out reads as "nothing known" (read-path A/B: unit conventions such as a
       // group meeting time went unanswered 3 times in 3). A unit with no synced data still shows
@@ -534,7 +597,17 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
-      return toolResult({ ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}) }, text);
+      return toolResult(
+        {
+          ...(syncWarning ? { syncWarning } : {}),
+          ...view,
+          timezone: tz,
+          ...(rules.length ? { studentRules: rules } : {}),
+          ...(memBlock ? { memory: memBlock.split("\n") } : {}),
+          ...(syncNote ? { syncNote } : {}),
+        },
+        text,
+      );
     },
   }),
   defineBuiltinTool({
@@ -551,17 +624,21 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         options ? deps.repo.life(options) : deps.repo.life(),
         timezoneOf(deps),
       ]);
-      return toolResult(view, renderLifeView(view, tz));
+      const lifeSources = new Set<string>();
+      for (const group of view.buckets) collectItemSources(group.items, lifeSources);
+      collectItemSources(view.unlabeled, lifeSources);
+      const syncWarning = await failingSyncWarning(deps, tz, { sources: lifeSources });
+      return toolResult({ ...(syncWarning ? { syncWarning } : {}), ...view }, prependSyncWarning(renderLifeView(view, tz), syncWarning));
     },
   }),
   defineBuiltinTool({
     name: "search_items",
     annotations: READ_ONLY,
     description:
-      "Full-text search item titles, bodies, and staff replies across every source, with cross-lingual expansion (Chinese/Japanese/Korean queries match English items). Use to find a specific item; use upcoming for deadlines.",
+      "Full-text search item titles, bodies (including OnTrack task feedback), and staff replies across every source, with cross-lingual expansion (Chinese/Japanese/Korean queries match English items). Use to find a specific item; use upcoming for deadlines.",
     inputShape: {
       query: z.string().trim().min(1).max(200),
-      kind: z.string().trim().min(1).optional().describe('e.g. "assessment" or "thread".'),
+      kind: z.string().trim().min(1).optional().describe('e.g. "assessment", "task", or "thread".'),
       course: z.string().trim().min(1).optional(),
       since: z.string().trim().min(1).optional().describe("ISO timestamp lower bound."),
       limit: z.number().int().positive().max(100).optional().default(20),
@@ -570,14 +647,33 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     async execute({ query, kind, course, since, limit }, { deps }) {
       const [items, tz] = await Promise.all([deps.repo.searchItems({ query, kind, course, since, limit }), timezoneOf(deps)]);
       const list: ItemList = { query, items };
-      return toolResult(list, renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query)));
+      let text = renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query));
+      const askedSources = detectAskedSources(query, kind);
+      const missingSources = items.length > 0 ? askedSources.filter((src) => !items.some((item) => item.source === src)) : [];
+      const searchSources = collectItemSources(items);
+      for (const id of askedSources) searchSources.add(id);
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: searchSources,
+          course,
+          includeAllWhenUnscoped: items.length === 0 && !course && askedSources.length === 0,
+        }),
+        items.length === 0
+          ? emptySyncNote(deps, tz, { course, askedSources })
+          : missingSources.length > 0
+            ? emptySyncNote(deps, tz, { course, askedSources, missingSources })
+            : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
+      if (syncNote) text = insertBeforeNext(text, syncNote);
+      return toolResult({ ...(syncWarning ? { syncWarning } : {}), ...list, ...(syncNote ? { syncNote } : {}) }, text);
     },
   }),
   defineBuiltinTool({
     name: "upcoming",
     annotations: READ_ONLY,
     description:
-      "List items with a deadline in the next N days ordered by due date, with any judged staff requirement changes linked to each assessment. Set includeOverdue:true for missed deadlines up to 90 days back.",
+      "List items with a deadline in the next N days (inclusive of the Nth local day: Moodle/Canvas assessments, OnTrack tasks, and open OnTrack resubmissions) ordered by due date, with linked judged staff requirement changes and recent unlinked staff notices that may announce tests or cutoffs. Set includeOverdue:true for other missed deadlines up to 90 days back.",
     inputShape: {
       days: z.number().int().positive().max(180).optional().default(14),
       course: z.string().trim().min(1).optional(),
@@ -587,8 +683,12 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     _meta: widgetToolMeta("deadlineTimeline"),
     async execute({ days, course, includeOverdue, limit }, { deps, now, getMemoryViews }) {
       const currentNow = now();
-      const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow };
-      const [synced, tz, memoryViews] = await Promise.all([deps.repo.upcoming(query), timezoneOf(deps), getMemoryViews()]);
+      const tz = await timezoneOf(deps);
+      const until = endOfLocalDay(currentNow, days, tz);
+      const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow, until, includeNotices: true };
+      const [fetched, memoryViews] = await Promise.all([deps.repo.upcoming(query), getMemoryViews()]);
+      const synced = fetched.filter((item) => item.dueAt !== null);
+      const rawNotices = fetched.filter((item) => item.dueAt === null);
       // The student's own word in the panel (hidden, done, a habit they kept) applies here as it
       // does there, so an agent never lists a deadline the student has said is not one.
       const view = deps.db ? await studentDeadlines(deps.db, synced, currentNow).catch(() => null) : null;
@@ -596,14 +696,45 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const items = (view ? view.shown : synced).filter(
         (item) => !includeOverdue || !item.dueAt || Date.parse(item.dueAt) >= currentNow.getTime() || !SUBMITTED_OR_COMPLETED_STATES.has((item.state ?? "").toLowerCase()),
       );
+      // Avoid repeating staff posts already shown in the list or attached as linked staff changes.
+      const shownNoticeKeys = new Set<string>();
+      for (const item of items) {
+        shownNoticeKeys.add(`${item.source}:${item.itemId}`);
+        for (const change of item.staffChanges ?? []) {
+          shownNoticeKeys.add(`${change.source}:${change.itemId}`);
+        }
+      }
+      const recentStaffNotices = rawNotices.filter((notice) => !shownNoticeKeys.has(`${notice.source}:${notice.itemId}`));
       const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: collectItemSources([...items, ...recentStaffNotices]),
+          course,
+          includeAllWhenUnscoped: !course,
+        }),
+        items.length === 0 ? emptySyncNote(deps, tz, { course }) : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
+      if (syncNote) text = insertBeforeNext(text, syncNote);
+      if (recentStaffNotices.length > 0) {
+        const noticeLines = [
+          "## Recent staff notices (not linked to a Moodle/Canvas/OnTrack deadline)",
+          ...recentStaffNotices.map((notice) => itemLine(notice, tz)),
+          ...(items.length === 0 ? [SOURCE_TEXT_LEGEND] : []),
+        ];
+        text = insertBeforeNext(text, `\n${noticeLines.join("\n")}`);
+      }
       if (view?.hidden.length) {
         const byHabit = view.hidden.filter((item) => item.hiddenBy === "habit").length;
         const how = byHabit === view.hidden.length ? "by a habit they kept" : byHabit === 0 ? "by the user in the panel" : `by the user in the panel (${byHabit} through a habit they kept)`;
         text = insertBeforeNext(text, `\n${view.hidden.length} more left out: marked "not a real deadline" ${how}. Do not remind about them; the user can bring them back on the panel's Deadlines page.`);
       }
-      const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
+      const courses = [
+        ...new Set(
+          [...items, ...recentStaffNotices].map((item) => item.course).filter((c): c is string => Boolean(c)),
+        ),
+      ];
       const memoryItems = memoryViews.flatMap((v) => v.items);
       const rules = standingRules(memoryItems, courses, currentNow);
       const block = renderRulesBlock(rules);
@@ -611,10 +742,13 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const memBlock = renderCompactCourseMemory(memoryItems, courses, currentNow, { onlyFlagged: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       const structured = {
+        ...(syncWarning ? { syncWarning } : {}),
         ...list,
         items: list.items.map((item) => withLocalTimes(item, tz)),
         timezone: tz,
+        ...(recentStaffNotices.length ? { recentStaffNotices: recentStaffNotices.map((notice) => withLocalTimes(notice, tz)) } : {}),
         ...(view?.hidden.length ? { hiddenNote: "Marked \"not a real deadline\" by the user; do not remind about them." } : {}),
+        ...(syncNote ? { syncNote } : {}),
         ...(rules.length ? { studentRules: rules } : {}),
         ...(memBlock ? { memory: memBlock.split("\n") } : {}),
       };
@@ -726,26 +860,33 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         deps.sourcePresets ? deps.sourcePresets() : Promise.resolve([]),
       ]);
       const presetById = new Map(presets.map((preset) => [preset.id, preset]));
-      const sources: SourceStatus[] = repoStatus.sources.map((source) => ({
-        id: source.id,
-        label: source.label,
-        configured: presetById.get(source.id)?.configured ?? true,
-        lastSyncAt: source.lastSyncAt,
-        lastError: source.lastError,
-        items: source.items,
-      }));
+      const sources: SourceStatus[] = repoStatus.sources.map((source) => {
+        const lastOkAt = effectiveLastOkAt(source);
+        const failingSince = effectiveFailingSince(source);
+        return {
+          id: source.id,
+          label: source.label,
+          configured: presetById.get(source.id)?.configured ?? true,
+          lastSyncAt: source.lastSyncAt,
+          ...(source.lastError ? { lastOkAt, failingSince } : {}),
+          lastError: source.lastError,
+          items: source.items,
+        };
+      });
       for (const preset of presets) {
         if (preset.configured && !sources.some((source) => source.id === preset.id)) {
           sources.push({ id: preset.id, label: preset.label, configured: true, lastSyncAt: null, lastError: null, items: 0 });
         }
       }
+      const lastOkById = new Map(repoStatus.sources.map((source) => [source.id, effectiveLastOkAt(source)]));
+      const failingSinceById = new Map(repoStatus.sources.map((source) => [source.id, effectiveFailingSince(source)]));
       const view: StatusView = {
         sources,
         scheduler: { running: scheduler.running, lastCycleAt: repoStatus.lastCycleAt },
         latestCursor: repoStatus.latestCursor,
         timezone: settings.timezone,
       };
-      return toolResult(view, renderStatusView(view));
+      return toolResult(view, renderStatusView(view, lastOkById, failingSinceById));
     },
   }),
   defineBuiltinTool({
@@ -1174,7 +1315,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const [tz, corrections, profile] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory), profileLines(deps.memory)]);
       const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory, db: deps.db });
       const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections, profile };
-      return toolResult(run, renderPlaybookRun(run, playbook));
+      const crossSourcePlaybook =
+        name === "weekly-plan" ||
+        name === "decompose-assignment" ||
+        name === "forum-brief" ||
+        name === "triage" ||
+        name === "catch-up" ||
+        name === "zoom-out" ||
+        name === "onboard";
+      const syncWarning = await failingSyncWarning(deps, tz, {
+        sources: collectPlaybookSources(data),
+        course: course ? (normalizeCourseCode(course) ?? course) : undefined,
+        includeAllWhenUnscoped: crossSourcePlaybook && !course,
+      });
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...run },
+        prependSyncWarning(renderPlaybookRun(run, playbook), syncWarning),
+      );
     },
   }),
 ];
@@ -1872,9 +2029,9 @@ function toolResult(structuredContent: unknown, text: string) {
 }
 
 /** Adds the user's local reading of an item's or event's times, which the ISO fields are not. */
-function withLocalTimes<T extends { dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
+function withLocalTimes<T extends { source?: string; dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
   const local: Record<string, string> = {};
-  if (value.dueAt) local.dueLocal = withLocal(value.dueAt, tz);
+  if (value.dueAt) local.dueLocal = withLocalDue(value.dueAt, tz, value.source);
   if (value.at) local.atLocal = withLocal(value.at, tz);
   if (value.postedAt) local.postedLocal = withLocal(value.postedAt, tz);
   return { ...value, ...local };
@@ -1898,6 +2055,51 @@ function nextLine(suggestions: string[]): string {
 
 async function timezoneOf(deps: DoorDeps): Promise<string> {
   return (await deps.settings.get()).timezone;
+}
+
+const offsetPartFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function utcOffsetMsAt(instantMs: number, timeZone: string): number {
+  let formatter = offsetPartFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    if (offsetPartFormatters.size < 128) offsetPartFormatters.set(timeZone, formatter);
+  }
+  const map: Record<string, number> = {};
+  for (const part of formatter.formatToParts(new Date(instantMs))) {
+    if (part.type !== "literal") map[part.type] = Number(part.value);
+  }
+  const hour = (map.hour ?? 0) % 24;
+  return Date.UTC(map.year!, map.month! - 1, map.day!, hour, map.minute ?? 0, map.second ?? 0) - instantMs;
+}
+
+/**
+ * End of the Nth local calendar day (23:59:59.999 in `timeZone`) from `now`,
+ * never shorter than `now + days * 24h`. So asking for "next 7 days" at 09:00
+ * on Wednesday includes everything due through Wednesday 23:59 next week.
+ */
+function endOfLocalDay(now: Date, days: number, timeZone: string): Date {
+  const minEndMs = now.getTime() + days * 24 * 60 * 60 * 1000;
+  try {
+    const today = localDateParts(now, timeZone).date;
+    const [year, month, day] = today.split("-").map(Number);
+    if (!year || !month || !day) return new Date(minEndMs);
+    const nextMidnightWallMs = Date.UTC(year, month - 1, day + days + 1, 0, 0, 0);
+    let utcMs = nextMidnightWallMs - utcOffsetMsAt(nextMidnightWallMs, timeZone);
+    utcMs = nextMidnightWallMs - utcOffsetMsAt(utcMs, timeZone);
+    return new Date(Math.max(minEndMs, utcMs - 1));
+  } catch {
+    return new Date(minEndMs);
+  }
 }
 
 const localPartFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -2025,10 +2227,28 @@ function renderStaffChangeLines(
   return lines;
 }
 
+function isDateOnlyDue(iso: string, source?: string | null): boolean {
+  return source === "campus-ontrack" && iso.endsWith("T12:00:00.000Z");
+}
+
+/** Formats a due timestamp, omitting time-of-day for civil date-only sources like OnTrack. */
+function withLocalDue(iso: string | null, tz: string, source?: string | null): string {
+  if (!iso) return "none";
+  if (!isDateOnlyDue(iso, source)) return withLocal(iso, tz);
+  try {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    const weekday = new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short" }).format(date);
+    return `${iso.slice(0, 10)} (${weekday})`;
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean } = {}): string {
   const bits = [`[${item.source}:${item.itemId}] ${quoteSourceText(item.title, { singleLine: true })}`];
   if (item.dueAt) {
-    bits.push(`due ${withLocal(item.dueAt, tz)}`);
+    bits.push(`due ${withLocalDue(item.dueAt, tz, item.source)}`);
   }
   if (item.state) {
     bits.push(`state: ${item.state}`);
@@ -2087,14 +2307,15 @@ function upcomingNextSuggestions(items: ItemSummary[]): string[] {
   if (items.length === 0) {
     return [`upcoming({days:30})`];
   }
-  const due = items.find((item) => item.kind && ASSESSMENT_KINDS.has(item.kind));
+  const due = items.find((item) => item.kind && (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task"));
   return due ? [`run_playbook({name:"decompose-assignment"})`, `course({code:"${due.course ?? ""}"})`].filter((s) => !s.includes('""')) : [`course({code:"${items[0]!.course ?? ""}"})`];
 }
 
 function renderBucketGroup(group: BucketGroup, tz: string, courseCode?: string | null): string[] {
+  const owner = group.items.find((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task");
   const header = [`## ${group.label}`];
   if (group.dueAt) {
-    header.push(`due ${withLocal(group.dueAt, tz)}`);
+    header.push(`due ${withLocalDue(group.dueAt, tz, owner?.source)}`);
   }
   if (group.state) {
     header.push(`(${group.state})`);
@@ -2564,7 +2785,7 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   // Without these an agent read "Project 2 — 2026-03-12" as a Project 2 with no deadline (the date is
   // when unicorn saw it) and a staff notice as its title alone.
   if (event.dueAt && event.type !== "deadline.changed") {
-    bits.push(`due ${withLocal(event.dueAt, tz)}${event.state ? ` (now ${event.state})` : ""}`);
+    bits.push(`due ${withLocalDue(event.dueAt, tz, event.source)}${event.state ? ` (now ${event.state})` : ""}`);
   }
   if (event.field) {
     bits.push(`field: ${event.field}`);
@@ -2706,19 +2927,185 @@ function renderLabelItemsResult(result: { updated: number; unknownItems: string[
   return lines.join("\n");
 }
 
+async function resolveFreshnessSources(deps: DoorDeps): Promise<FreshnessSource[]> {
+  const cache = deps.db && canCacheAcrossRequests(deps.db) ? getTenantCache(deps.db) : null;
+  if (cache?.syncFreshnessSources && cache.syncFreshnessSources.epoch === cache.dataEpoch) {
+    return cache.syncFreshnessSources.sources as FreshnessSource[];
+  }
+  const startEpoch = cache ? cache.dataEpoch : 0;
+  const [repoStatus, presets] = await Promise.all([
+    deps.repo.sourceStatus(),
+    deps.sourcePresets ? deps.sourcePresets().catch(() => []) : Promise.resolve([]),
+  ]);
+  const presetById = new Map(presets.map((preset) => [preset.id, preset]));
+  const sources: FreshnessSource[] = repoStatus.sources.map((source) => ({
+    id: source.id,
+    label: source.label,
+    configured: presetById.get(source.id)?.configured ?? true,
+    lastOkAt: effectiveLastOkAt(source),
+    failingSince: effectiveFailingSince(source),
+    lastError: source.lastError,
+    items: source.items,
+  }));
+  for (const preset of presets) {
+    if (preset.configured && !sources.some((source) => source.id === preset.id)) {
+      sources.push({ id: preset.id, label: preset.label, configured: true, lastOkAt: null, failingSince: null, lastError: null, items: 0 });
+    }
+  }
+  if (cache && cache.dataEpoch === startEpoch) {
+    cache.syncFreshnessSources = { epoch: startEpoch, sources };
+  }
+  return sources;
+}
+
+async function resolveFailingSources(deps: DoorDeps): Promise<FreshnessSource[]> {
+  const cache = deps.db && canCacheAcrossRequests(deps.db) ? getTenantCache(deps.db) : null;
+  if (cache?.failingSyncSources && cache.failingSyncSources.epoch === cache.dataEpoch) {
+    return cache.failingSyncSources.sources as FreshnessSource[];
+  }
+  const startEpoch = cache ? cache.dataEpoch : 0;
+  const raw = deps.repo.failingSources
+    ? await deps.repo.failingSources()
+    : (await deps.repo.sourceStatus()).sources.filter((source) => Boolean(source.lastError));
+  const sources: FreshnessSource[] = raw
+    .filter((source) => Boolean(source.lastError))
+    .map((source) => ({
+      id: source.id,
+      label: source.label,
+      configured: true,
+      lastOkAt: effectiveLastOkAt(source),
+      failingSince: effectiveFailingSince(source),
+      lastError: source.lastError,
+      items: source.items,
+    }));
+  if (cache && cache.dataEpoch === startEpoch) {
+    cache.failingSyncSources = { epoch: startEpoch, sources };
+  }
+  return sources;
+}
+
+function collectItemSources(
+  items: Iterable<{ source: string; staffChanges?: Array<{ source: string }> }>,
+  out = new Set<string>(),
+): Set<string> {
+  for (const item of items) {
+    out.add(item.source);
+    for (const change of item.staffChanges ?? []) {
+      out.add(change.source);
+    }
+  }
+  return out;
+}
+
+function collectPlaybookSources(value: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectPlaybookSources(entry, out);
+    return out;
+  }
+  if (!isPlainObject(value)) return out;
+  if (typeof value.source === "string" && value.source.length > 0) out.add(value.source);
+  if (typeof value.ref === "string") {
+    const colon = value.ref.indexOf(":");
+    if (colon > 0) out.add(value.ref.slice(0, colon));
+  }
+  if (Array.isArray(value.sources)) {
+    for (const entry of value.sources) {
+      if (typeof entry === "string" && entry.length > 0) out.add(entry);
+    }
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "status") continue;
+    collectPlaybookSources(entry, out);
+  }
+  return out;
+}
+
+function prependSyncWarning(text: string, warning: string | null): string {
+  return warning ? `${warning}\n\n${text}` : text;
+}
+
+async function failingSyncWarning(
+  deps: DoorDeps,
+  tz: string,
+  options: {
+    sources?: Iterable<string>;
+    course?: string | null;
+    knownCourseSources?: string[];
+    includeAllWhenUnscoped?: boolean;
+  } = {},
+): Promise<string | null> {
+  try {
+    const failing = await resolveFailingSources(deps);
+    if (failing.length === 0) return null;
+    if (options.includeAllWhenUnscoped && !options.course) {
+      return formatFailingSourcesWarning(failing, tz);
+    }
+    const relevant = new Set<string>(options.sources ?? []);
+    if (options.knownCourseSources) {
+      for (const id of options.knownCourseSources) relevant.add(id);
+    } else if (options.course && deps.repo.courseSources) {
+      const courseIds = await deps.repo.courseSources(options.course).catch(() => []);
+      for (const id of courseIds) relevant.add(id);
+    }
+    return formatFailingSourcesWarning(failing, tz, relevant);
+  } catch {
+    return null;
+  }
+}
+
+async function emptySyncNote(
+  deps: DoorDeps,
+  tz: string,
+  options: { course?: string | null; knownCourseSources?: string[]; askedSources?: string[]; missingSources?: string[] } = {},
+): Promise<string | null> {
+  try {
+    const [sources, courseSources] = await Promise.all([
+      resolveFreshnessSources(deps),
+      options.knownCourseSources
+        ? Promise.resolve(options.knownCourseSources)
+        : options.course && deps.repo.courseSources
+          ? deps.repo.courseSources(options.course).catch(() => [])
+          : Promise.resolve([]),
+    ]);
+    return formatSyncFreshnessLine(sources, tz, {
+      askedSources: options.askedSources,
+      missingSources: options.missingSources,
+      courseSources,
+    });
+  } catch {
+    return null;
+  }
+}
+
 // --- status rendering ----------------------------------------------------------
 
-function renderStatusView(view: StatusView): string {
+function renderStatusView(
+  view: StatusView,
+  lastOkById?: Map<string, string | null>,
+  failingSinceById?: Map<string, string | null>,
+): string {
   const lines = ["# Status"];
   if (view.sources.length === 0) {
     lines.push("No sources are configured. The user adds them in /settings on their unicorn Worker.");
   }
   for (const source of view.sources) {
     const bits = [`${source.label} (${source.id})`, `${source.items} item${source.items === 1 ? "" : "s"}`];
+    const lastOkAt = lastOkById ? (lastOkById.get(source.id) ?? null) : (source.lastError ? null : source.lastSyncAt);
+    const failingSince = failingSinceById ? (failingSinceById.get(source.id) ?? null) : (source.failingSince ?? null);
     if (!source.configured) {
       bits.push("not configured");
+    } else if (source.lastError) {
+      if (lastOkAt) {
+        bits.push(`last successful sync ${formatLocalSyncTime(lastOkAt, view.timezone)}`);
+      }
+      if (source.lastSyncAt) {
+        bits.push(`last attempt ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
+      }
+      if (failingSince && failingSince !== source.lastSyncAt) {
+        bits.push(`failing since ${formatLocalSyncTime(failingSince, view.timezone)}`);
+      }
     } else if (source.lastSyncAt) {
-      bits.push(`last sync ${source.lastSyncAt}`);
+      bits.push(`last sync ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
     } else {
       bits.push("configured, waiting for its first sync");
     }
@@ -2727,7 +3114,9 @@ function renderStatusView(view: StatusView): string {
     }
     lines.push(`- ${bits.join(" — ")}`);
   }
-  lines.push(`Scheduler: ${view.scheduler.running ? "running" : "stopped"}${view.scheduler.lastCycleAt ? `, last cycle ${view.scheduler.lastCycleAt}` : ""}.`);
+  lines.push(
+    `Scheduler: ${view.scheduler.running ? "running" : "stopped"}${view.scheduler.lastCycleAt ? `, last cycle ${formatLocalSyncTime(view.scheduler.lastCycleAt, view.timezone)}` : ""}.`,
+  );
   lines.push(`Latest cursor: ${view.latestCursor}. Timezone: ${view.timezone}.`);
   lines.push(nextLine([`changes_since({})`]));
   return lines.join("\n");
@@ -2816,6 +3205,10 @@ const SUBMITTED_OR_COMPLETED_STATES = new Set([
   "exempt",
   "turned_in",
   "handed_in",
+  "fail",
+  "time_exceeded",
+  "feedback_exceeded",
+  "assess_in_portfolio",
 ]);
 
 function isSubmittedOrCompletedState(state: string | null): boolean {
@@ -2969,7 +3362,7 @@ async function playbookData(
     }
     case "decompose-assignment": {
       const items = (await repo.upcoming({ days: 21, includeOverdue: false, now })).filter(
-        (item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state),
+        (item) => (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task") && item.dueAt !== null && !isSubmittedOrCompletedState(item.state),
       );
       const planned = await repo.plannedSubjects("assignment", items.map(subjectOf));
       const candidates = items.filter((item) => !planned.has(subjectOf(item)));
@@ -3117,15 +3510,15 @@ async function playbookData(
             ...rawCourse,
             buckets: rawCourse.buckets.map((group) => {
               if (isSubmittedOrCompletedState(group.state) && group.items.length > 2) {
-                const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
+                const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task" || item.kind === "grade");
                 const finalItems = kept.length > 0 ? kept : group.items.slice(0, 1);
                 const dropped = group.items.length - finalItems.length;
                 if (dropped <= 0) return group;
                 return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
               }
               if (!group.bucket.endsWith("/general") && group.items.length > EXAM_PREP_OPEN_BUCKET_LIMIT) {
-                const core = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
-                const rest = group.items.filter((item) => !ASSESSMENT_KINDS.has(item.kind) && item.kind !== "grade");
+                const core = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task" || item.kind === "grade");
+                const rest = group.items.filter((item) => !ASSESSMENT_KINDS.has(item.kind) && item.kind !== "task" && item.kind !== "grade");
                 const extraSlots = Math.max(0, EXAM_PREP_OPEN_BUCKET_LIMIT - core.length);
                 const finalItems = [...core, ...rest.slice(0, extraSlots)];
                 const dropped = group.items.length - finalItems.length;
@@ -3175,7 +3568,7 @@ async function playbookData(
         extra.db ? listCandidates(extra.db).catch(() => []) : Promise.resolve([]),
       ]);
       const ahead = upcoming
-        .filter((item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state))
+        .filter((item) => (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task") && item.dueAt !== null && !isSubmittedOrCompletedState(item.state))
         .map((item) => ({ ref: subjectOf(item), course: item.course, title: item.title, dueAt: item.dueAt, state: item.state }));
       const load: Record<string, { count: number; items: string[] }> = {};
       for (const item of ahead) {

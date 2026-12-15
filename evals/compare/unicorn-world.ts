@@ -1,11 +1,11 @@
 // unicorn's side of the comparison: a D1 database filled the way production fills it. Through
-// the semester, once a day at 09:00 Melbourne, the real EdPlugin and MoodlePlugin pull from the
-// same fake Ed and Moodle APIs the source servers read, the kernel ingests what they return, and
-// the cycle's own steps follow (archive, label, TERM memory, daily digest, the last-cycle record
-// that status() reads). After each cycle perception judges new items as it does in production,
-// reading staff replies through the plugin. Nothing is injected, so unicorn's real gaps show:
-// it has no OnTrack plugin, it reads Moodle's timeline and gradebook but not activity pages or
-// announcements, and an Ed reply reaches it only through perception.
+// the semester, once a day at 09:00 Melbourne, the real EdPlugin, MoodlePlugin and OnTrackPlugin
+// pull from the same fake Ed, Moodle and OnTrack APIs the source servers read, the kernel ingests
+// what they return, and the cycle's own steps follow (archive, label, TERM memory, daily digest,
+// the last-cycle record that status() reads). After each cycle perception judges new items as it
+// does in production, reading staff replies through the plugin. Nothing is injected, so unicorn's
+// real gaps show: it reads Moodle's timeline, assignment intros/attachments and gradebook, OnTrack
+// projects/tasks/comments, and Ed threads (with replies reaching it through perception).
 //
 // Perception calls Gemini Decision. Its answers are cached in evals/compare/judgments.json, keyed
 // by input and questions, so fixtures rebuild the same everywhere without a key; a cache miss
@@ -25,12 +25,14 @@ import { perceive, perceivedLinks } from "../../src/perception/perceive";
 import { staffReplyPosts } from "../../src/perception/run";
 import { EdPlugin } from "../../src/plugins/campus/ed-plugin";
 import { MoodlePlugin } from "../../src/plugins/campus/moodle-plugin";
+import { OnTrackPlugin } from "../../src/plugins/campus/ontrack-plugin";
 import { archiveMissing } from "../../src/retention";
 import { D1SettingsRepository } from "../../src/settings";
 import { refreshTermMemory } from "../../src/term";
 import { openMigratedFileDb } from "../support/world";
 import { ED_API, fakeEdFetch } from "./fake-ed";
 import { courseGrades, fakeMoodleFetch, MOODLE_BASE } from "./fake-moodle";
+import { fakeOnTrackFetch, ONTRACK_BASE } from "./fake-ontrack";
 import { generateWorld, LAST_SYNC, mel, type SemesterWorld, syncTimes, ZONE } from "./semester";
 import type { Variant } from "./variants";
 
@@ -97,14 +99,21 @@ export class UnicornSyncer {
       now: this.now,
       readGrades: async (ids) => ids.map((id) => courseGrades(world, world.units.find((unit) => unit.moodleId === id)!, at())),
     });
-    this.plugins = [this.ed, moodle];
+    const ontrack = new OnTrackPlugin({
+      baseUrl: ONTRACK_BASE,
+      username: "srivera",
+      token: "eval-token",
+      fetch: fakeOnTrackFetch(world, { at, expired: this.expiredSince("ontrack") }),
+      now: this.now,
+    });
+    this.plugins = [this.ed, moodle, ontrack];
     this.kernel = new Kernel(new D1ItemStore(db), this.now);
     this.memory = new D1MemoryStore(db, this.now);
     this.briefs = new D1BriefStore(db, this.now);
     this.perceptionOn = variant.perception !== false && judge !== null;
   }
 
-  private expiredSince(source: "moodle" | "edstem") {
+  private expiredSince(source: "moodle" | "edstem" | "ontrack") {
     return () => {
       const since = this.variant.expired?.[source];
       return since !== undefined && this.at() >= since;

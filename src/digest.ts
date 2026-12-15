@@ -11,6 +11,7 @@ export interface DueSoonRow {
   title: string;
   url: string | null;
   dueAt: string;
+  dateOnly?: boolean;
 }
 
 export interface ChangeRow {
@@ -53,7 +54,7 @@ export function renderDigest(
   if (dueSoon.length > 0) {
     parts.push(
       "## Due soon",
-      ...dueSoon.map((row) => `- ${link(row.title, row.url)} — due ${formatDue(row.dueAt, timeZone)}`),
+      ...dueSoon.map((row) => `- ${link(row.title, row.url)} — due ${formatDue(row.dueAt, timeZone, row.dateOnly)}`),
     );
   }
   if (notices.length > 0) {
@@ -70,9 +71,19 @@ export function renderDigest(
 }
 
 // Deadlines in the user's own timezone: a Melbourne-midnight deadline is 13:00Z the
-// previous day, so the UTC date would name the wrong day.
+// previous day, so the UTC date would name the wrong day. Civil date-only OnTrack
+// tasks are stored at noon UTC and omit time-of-day so we never invent a fake hour.
 const dueFormatters = new Map<string, Intl.DateTimeFormat>();
-function formatDue(iso: string, timeZone: string): string {
+const dateOnlyDueFormatter = new Intl.DateTimeFormat("en-AU", {
+  timeZone: "UTC",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+function formatDue(iso: string, timeZone: string, dateOnly?: boolean): string {
+  if (dateOnly) {
+    return dateOnlyDueFormatter.format(new Date(iso));
+  }
   let formatter = dueFormatters.get(timeZone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat("en-AU", {
@@ -93,6 +104,7 @@ function link(title: string, url: string | null): string {
 }
 
 interface UpcomingDbRow {
+  source: string;
   title: string;
   url: string | null;
   due_at: string;
@@ -117,8 +129,8 @@ export async function loadDigestSections(db: D1Database, since: string, now: Dat
     db
       .prepare(
         `WITH bounds(ws, we) AS (SELECT ?, ?)
-         SELECT DISTINCT title, url, due_at FROM (
-           SELECT i.title, i.url, i.due_at
+         SELECT DISTINCT source, title, url, due_at FROM (
+           SELECT i.source, i.title, i.url, i.due_at
            FROM bounds
            CROSS JOIN items i
            WHERE i.archived_at IS NULL
@@ -127,7 +139,7 @@ export async function loadDigestSections(db: D1Database, since: string, now: Dat
              AND i.content_hash IS NOT NULL
              AND i.due_at >= bounds.ws AND i.due_at <= bounds.we
            UNION ALL
-           SELECT i.title, i.url,
+           SELECT i.source, i.title, i.url,
              IIF(
                strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))) IS NOT NULL,
                strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(binding.value, '$.field'))),
@@ -163,7 +175,12 @@ export async function loadDigestSections(db: D1Database, since: string, now: Dat
   ]);
 
   return {
-    dueSoon: dueSoon.results.map((row) => ({ title: row.title, url: row.url, dueAt: row.due_at })),
+    dueSoon: dueSoon.results.map((row) => ({
+      title: row.title,
+      url: row.url,
+      dueAt: row.due_at,
+      ...(row.source === "campus-ontrack" && row.due_at.endsWith("T12:00:00.000Z") ? { dateOnly: true } : {}),
+    })),
     notices: notices.results.map((row) => ({ title: row.title, type: row.type, url: row.url })),
     changes: changes.results.map((row) => ({ title: row.title, type: row.type, url: row.url })),
   };

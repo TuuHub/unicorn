@@ -101,7 +101,7 @@ describe("resolveTimezone", () => {
 });
 
 describe("KNOWN_SOURCES", () => {
-  it("is exactly the four ADR-0038 sources", () => {
-    expect(KNOWN_SOURCES).toEqual(["ed", "moodle", "canvas", "gmail"]);
+  it("lists all built-in sources including OnTrack", () => {
+    expect(KNOWN_SOURCES).toEqual(["ed", "moodle", "canvas", "ontrack", "gmail"]);
   });
 });
