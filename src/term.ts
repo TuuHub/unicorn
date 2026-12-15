@@ -24,6 +24,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "campus-moodle": "Moodle",
   "campus-ed": "Ed",
   "campus-canvas": "Canvas",
+  "campus-ontrack": "OnTrack",
   gmail: "Gmail",
 };
 

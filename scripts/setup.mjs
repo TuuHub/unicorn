@@ -11,7 +11,7 @@ import { env as processEnv, stdin, stdout } from "node:process";
 // ADR-0038 sources this installer onboards. Ed/Moodle/Canvas ask for a credential at
 // the terminal (or take it from an env var, for a non-interactive agent run) and
 // `wrangler secret put` it; Gmail is Google OAuth, finished from /settings after deploy.
-export const KNOWN_SOURCES = ["ed", "moodle", "canvas", "gmail"];
+export const KNOWN_SOURCES = ["ed", "moodle", "canvas", "ontrack", "gmail"];
 
 // Pure: comma/whitespace-separated source list -> a deduped, validated array, in
 // KNOWN_SOURCES order. Throws with every invalid entry named at once, not just the
@@ -91,6 +91,11 @@ const SOURCE_SECRETS = {
     { envVar: "CANVAS_BASE_URL", prompt: "Canvas base URL (e.g. https://school.instructure.com)" },
     { envVar: "PLUGIN_SECRET_CANVAS_TOKEN", prompt: "Paste the Canvas personal access token" },
   ],
+  ontrack: [
+    { envVar: "ONTRACK_BASE_URL", prompt: "OnTrack base URL (e.g. https://ontrack.example.edu)" },
+    { envVar: "ONTRACK_USERNAME", prompt: "OnTrack username" },
+    { envVar: "PLUGIN_SECRET_ONTRACK_TOKEN", prompt: "Paste the OnTrack auth token" },
+  ],
   gmail: [
     { envVar: "PLUGIN_SECRET_GOOGLE_CLIENT_ID", prompt: "Paste the Google OAuth client id" },
     { envVar: "PLUGIN_SECRET_GOOGLE_CLIENT_SECRET", prompt: "Paste the Google OAuth client secret" },
@@ -168,7 +173,7 @@ async function selectSources(rl, options) {
 }
 
 function label(source) {
-  return { ed: "Ed Discussion", moodle: "Moodle", canvas: "Canvas", gmail: "Gmail" }[source];
+  return { ed: "Ed Discussion", moodle: "Moodle", canvas: "Canvas", ontrack: "OnTrack", gmail: "Gmail" }[source];
 }
 
 // Configures one non-Moodle source: for each secret it needs, prefer an env var

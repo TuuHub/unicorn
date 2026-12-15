@@ -102,6 +102,7 @@ const BINDINGS: Array<{ name: string; purpose: string; required: boolean }> = [
   { name: "ED_API_TOKEN", purpose: "Ed, instead of Sources", required: false },
   { name: "MOODLE_SESSION", purpose: "Moodle, instead of Sources", required: false },
   { name: "PLUGIN_SECRET_CANVAS_TOKEN", purpose: "Canvas, instead of Sources", required: false },
+  { name: "PLUGIN_SECRET_ONTRACK_TOKEN", purpose: "OnTrack, instead of Sources", required: false },
 ];
 
 export async function renderDeployment(runtime: PanelRuntime, url: URL): Promise<string | null> {

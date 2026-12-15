@@ -86,6 +86,12 @@ const SOURCE_MARKS: Record<string, SourceMark> = {
     hue: "#5fd47a",
     paths: ["M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z", "M12 7.5v.01M12 16.5v.01M7.5 12h.01M16.5 12h.01", "M8.8 8.8h.01M15.2 15.2h.01M15.2 8.8h.01M8.8 15.2h.01"],
   },
+  ontrack: {
+    id: "ontrack",
+    name: "OnTrack",
+    hue: "#2ec4b6",
+    paths: ["M5 4.5h14v15H5z", "M8.5 9.5l1.5 1.5 3-3", "M8.5 14.5h7"],
+  },
   gmail: { id: "gmail", name: "Gmail", hue: "#4aa8ff", paths: ["M3.5 6h17v12.5h-17z", "M3.5 6.5 12 13l8.5-6.5"] },
   feeds: { id: "feeds", name: "Feeds", hue: "#a77bff", paths: ["M5 19a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z", "M4.5 11.5a8 8 0 0 1 8 8", "M4.5 5a14.5 14.5 0 0 1 14.5 14.5"] },
 };
@@ -94,6 +100,7 @@ const SOURCE_ALIASES: Record<string, string> = {
   "campus-moodle": "moodle",
   "campus-ed": "ed",
   "campus-canvas": "canvas",
+  "campus-ontrack": "ontrack",
   edstem: "ed",
   "ed discussion": "ed",
   gmail: "gmail",

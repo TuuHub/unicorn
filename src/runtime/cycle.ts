@@ -56,6 +56,9 @@ export interface Env {
   OKTA_TOTP_SECRET?: string;
   CANVAS_BASE_URL?: string;
   PLUGIN_SECRET_CANVAS_TOKEN?: string;
+  ONTRACK_BASE_URL?: string;
+  ONTRACK_USERNAME?: string;
+  PLUGIN_SECRET_ONTRACK_TOKEN?: string;
   SCHEDULER: DurableObjectNamespace;
   PLUGIN_SECRET_GOOGLE_CLIENT_ID?: string;
   PLUGIN_SECRET_GOOGLE_CLIENT_SECRET?: string;
@@ -232,7 +235,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
                 SELECT 1 FROM items a
                 WHERE a.archived_at IS NULL
                   AND a.bucket = i.bucket
-                  AND a.kind IN ('assessment', 'assignment', 'quiz')
+                  AND a.kind IN ('assessment', 'assignment', 'quiz', 'task')
               )
             LIMIT 1
           )`,
@@ -368,7 +371,7 @@ async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<strin
 }
 
 async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycleResult[]> {
-  // Ed, Moodle, Canvas: built from env-or-D1 credentials (ADR-0038 onboarding by
+  // Ed, Moodle, Canvas, OnTrack: built from env-or-D1 credentials (ADR-0038 onboarding by
   // source) — see src/sources.ts for the precedence rule.
   const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
   // A paused source keeps its credential; the cycle just leaves it out.
@@ -384,7 +387,7 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
   const hasGmail = manifests.some(({ manifest }) => manifest.id === "gmail");
   const knownCourseCodes = hasGmail ? await loadKnownCourseCodes(env.DB) : [];
   const gmailDomains =
-    settings.gmailDomains.length > 0 ? settings.gmailDomains : defaultUniversityDomains([env.MOODLE_BASE_URL, env.CANVAS_BASE_URL]);
+    settings.gmailDomains.length > 0 ? settings.gmailDomains : defaultUniversityDomains([env.MOODLE_BASE_URL, env.CANVAS_BASE_URL, env.ONTRACK_BASE_URL]);
   // OAuth-backed MCP sources (ADR-0033) resolve their access token from D1 at pull time.
   plugins.push(
     ...manifests.map(({ manifest }) => {
@@ -484,7 +487,7 @@ export function syncErrorCode(error: unknown): string {
     return (error as InvalidItemError).code;
   }
   if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
-    return error.status === 401 || error.status === 403 ? "unauthorized" : `http_${error.status}`;
+    return error.status === 401 || error.status === 403 || error.status === 419 ? "unauthorized" : `http_${error.status}`;
   }
   if (error instanceof TypeError) {
     return "network";
