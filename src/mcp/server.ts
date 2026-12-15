@@ -89,7 +89,7 @@ export function createAdminMcpServer(repository: McpRepository, deps?: AdminMcpD
     {
       annotations: READ_ONLY,
       description:
-        "List normalized items from every enabled source, newest first. Returns summaries without the raw source payload — use get_item for the full record. Built-in sources: 'campus-moodle' (kinds: course, assessment), 'campus-ed' (kinds: course, thread); declarative plugins use their manifest id. An unknown source or kind returns an empty list.",
+        "List normalized items from every enabled source, newest first. Returns summaries without the raw source payload — use get_item for the full record. Built-in sources: 'campus-moodle' (kinds: course, assessment, grade), 'campus-ed' (kinds: course, thread), 'campus-canvas' (kinds: course, assessment, announcement, thread), 'campus-ontrack' (kinds: course, task); declarative plugins use their manifest id. An unknown source or kind returns an empty list.",
       inputSchema: {
         source: z.string().trim().min(1).optional(),
         kind: z.string().trim().min(1).optional(),

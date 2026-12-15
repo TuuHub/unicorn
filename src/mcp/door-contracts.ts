@@ -21,9 +21,9 @@ export const LIFE_BUCKETS = ["life/events", "life/admin", "life/other"] as const
 // The projection every door tool uses for an Item. Never carries `raw`; `body` is
 // only present where the tool says so (course/search clip it to `snippet`).
 export interface ItemSummary {
-  source: string; // "campus-moodle" | "campus-ed" | "campus-canvas" | "gmail" | manifest id
+  source: string; // "campus-moodle" | "campus-ed" | "campus-canvas" | "campus-ontrack" | "gmail" | manifest id
   itemId: string;
-  kind: string; // "course" | "assessment" | "thread" | "announcement" | "email" | …
+  kind: string; // "course" | "assessment" | "task" | "thread" | "announcement" | "email" | …
   title: string;
   url: string | null;
   timestamp: string; // ISO; creation/post time
@@ -209,7 +209,7 @@ export interface PlanResult {
 
 export interface SourceStatus {
   id: string; // plugin id
-  label: string; // "Moodle", "Ed", "Canvas", "Gmail", manifest name
+  label: string; // "Moodle", "Ed", "Canvas", "OnTrack", "Gmail", manifest name
   configured: boolean;
   lastSyncAt: string | null;
   lastError: string | null; // stable error code/message, never a secret

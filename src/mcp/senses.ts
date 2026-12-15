@@ -13,7 +13,7 @@ import { attachJudgments, D1DoorRepository, JUDGED_CHANGE_THRESHOLD, JUDGED_LINK
 const READ_ONLY = { destructiveHint: false, readOnlyHint: true } as const;
 
 export const SENSES_INSTRUCTIONS = [
-  "Read-only senses over synced university sources (Moodle, Ed), their change ledger, and perception flags on forum posts.",
+  "Read-only senses over synced university sources (Moodle, Ed, OnTrack), their change ledger, and perception flags on forum posts.",
   "Tools:",
   "- now: clock, latest cursor, and source freshness/errors.",
   "- changes(cursor?): ledger events since cursor (or recent changes), with next cursor.",
@@ -49,6 +49,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "campus-moodle": "Moodle",
   "campus-ed": "Ed",
   "campus-canvas": "Canvas",
+  "campus-ontrack": "OnTrack",
   gmail: "Gmail",
 };
 
@@ -317,7 +318,7 @@ function parseGradeFeedback(gradeJson: string | null): { status: string | null; 
 }
 
 async function loadLogicalAssessments(db: D1Database): Promise<LogicalAssessment[]> {
-  const kindsSql = [...ASSESSMENT_KINDS, "grade"].map((kind) => `'${kind}'`).join(", ");
+  const kindsSql = [...ASSESSMENT_KINDS, "task", "grade"].map((kind) => `'${kind}'`).join(", ");
   const rows = await db
     .prepare(
       `SELECT i.source, i.item_id, i.kind, i.title, i.url, i.body, i.timestamp, i.created_at, i.updated_at, i.archived_at,
@@ -329,7 +330,7 @@ async function loadLogicalAssessments(db: D1Database): Promise<LogicalAssessment
     )
     .all<AssessmentItemRow>();
 
-  const primaryRows = rows.results.filter((row) => ASSESSMENT_KINDS.has(row.kind));
+  const primaryRows = rows.results.filter((row) => ASSESSMENT_KINDS.has(row.kind) || row.kind === "task");
   const gradeRows = rows.results.filter((row) => row.kind === "grade");
 
   const gradesByCmid = new Map<string, AssessmentItemRow>();

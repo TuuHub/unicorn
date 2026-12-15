@@ -99,7 +99,7 @@ export interface DoorDeps {
   repo: DoorRepository;
   settings: SettingsRepository;
   schedulerStatus: () => Promise<{ running: boolean }>;
-  // The built-in sources (Ed, Moodle, Canvas, Gmail) and whether each has usable
+  // The built-in sources (Ed, Moodle, Canvas, OnTrack, Gmail) and whether each has usable
   // credentials, so `status` can name a source that is set up but has not synced
   // yet. Optional: without it, every source seen in a cycle counts as configured.
   sourcePresets?: () => Promise<Array<{ id: string; label: string; configured: boolean }>>;
@@ -465,7 +465,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "changes_since",
     annotations: READ_ONLY,
     description:
-      "Latest changes (new items, deadline/state/grade/content changes, staff notices, judged staff replies, and linked assessment staff changes). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
+      "Latest changes (new items, deadline/state/grade/content changes including OnTrack status and feedback updates, staff notices, judged staff replies, and linked assessment staff changes). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
     inputShape: {
       cursor: z.string().trim().regex(/^\d+$/).optional().describe("nextCursor from a previous call."),
       limit: z.number().int().positive().max(500).optional().describe("Without cursor: how many of the newest (default 30). With cursor: page size (default 100)."),
@@ -505,7 +505,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "course",
     annotations: READ_ONLY,
     description:
-      "Get one course's assignment buckets (due dates, state, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
+      "Get one course's assignment and OnTrack task buckets (due dates, state, feedback, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
     inputShape: {
       code: z.string().trim().min(1).max(20).describe('Unit code, e.g. "FIT3175".'),
       detail: z.enum(["summary", "full"]).optional().describe('"summary" (default) caps noisy student threads per bucket while keeping all assessments & staff posts; "full" returns all items.'),
@@ -558,10 +558,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "search_items",
     annotations: READ_ONLY,
     description:
-      "Full-text search item titles, bodies, and staff replies across every source, with cross-lingual expansion (Chinese/Japanese/Korean queries match English items). Use to find a specific item; use upcoming for deadlines.",
+      "Full-text search item titles, bodies (including OnTrack task feedback), and staff replies across every source, with cross-lingual expansion (Chinese/Japanese/Korean queries match English items). Use to find a specific item; use upcoming for deadlines.",
     inputShape: {
       query: z.string().trim().min(1).max(200),
-      kind: z.string().trim().min(1).optional().describe('e.g. "assessment" or "thread".'),
+      kind: z.string().trim().min(1).optional().describe('e.g. "assessment", "task", or "thread".'),
       course: z.string().trim().min(1).optional(),
       since: z.string().trim().min(1).optional().describe("ISO timestamp lower bound."),
       limit: z.number().int().positive().max(100).optional().default(20),
@@ -577,7 +577,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "upcoming",
     annotations: READ_ONLY,
     description:
-      "List items with a deadline in the next N days ordered by due date, with any judged staff requirement changes linked to each assessment. Set includeOverdue:true for missed deadlines up to 90 days back.",
+      "List items with a deadline in the next N days (inclusive of the Nth local day: Moodle/Canvas assessments, OnTrack tasks, and open OnTrack resubmissions) ordered by due date, with linked judged staff requirement changes and recent unlinked staff notices that may announce tests or cutoffs. Set includeOverdue:true for other missed deadlines up to 90 days back.",
     inputShape: {
       days: z.number().int().positive().max(180).optional().default(14),
       course: z.string().trim().min(1).optional(),
@@ -587,8 +587,12 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     _meta: widgetToolMeta("deadlineTimeline"),
     async execute({ days, course, includeOverdue, limit }, { deps, now, getMemoryViews }) {
       const currentNow = now();
-      const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow };
-      const [synced, tz, memoryViews] = await Promise.all([deps.repo.upcoming(query), timezoneOf(deps), getMemoryViews()]);
+      const tz = await timezoneOf(deps);
+      const until = endOfLocalDay(currentNow, days, tz);
+      const query = { days, course, includeOverdue, ...(limit !== undefined ? { limit } : {}), now: currentNow, until, includeNotices: true };
+      const [fetched, memoryViews] = await Promise.all([deps.repo.upcoming(query), getMemoryViews()]);
+      const synced = fetched.filter((item) => item.dueAt !== null);
+      const rawNotices = fetched.filter((item) => item.dueAt === null);
       // The student's own word in the panel (hidden, done, a habit they kept) applies here as it
       // does there, so an agent never lists a deadline the student has said is not one.
       const view = deps.db ? await studentDeadlines(deps.db, synced, currentNow).catch(() => null) : null;
@@ -596,14 +600,35 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const items = (view ? view.shown : synced).filter(
         (item) => !includeOverdue || !item.dueAt || Date.parse(item.dueAt) >= currentNow.getTime() || !SUBMITTED_OR_COMPLETED_STATES.has((item.state ?? "").toLowerCase()),
       );
+      // Avoid repeating staff posts already shown in the list or attached as linked staff changes.
+      const shownNoticeKeys = new Set<string>();
+      for (const item of items) {
+        shownNoticeKeys.add(`${item.source}:${item.itemId}`);
+        for (const change of item.staffChanges ?? []) {
+          shownNoticeKeys.add(`${change.source}:${change.itemId}`);
+        }
+      }
+      const recentStaffNotices = rawNotices.filter((notice) => !shownNoticeKeys.has(`${notice.source}:${notice.itemId}`));
       const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
+      if (recentStaffNotices.length > 0) {
+        const noticeLines = [
+          "## Recent staff notices (not linked to a Moodle/Canvas/OnTrack deadline)",
+          ...recentStaffNotices.map((notice) => itemLine(notice, tz)),
+          ...(items.length === 0 ? [SOURCE_TEXT_LEGEND] : []),
+        ];
+        text = insertBeforeNext(text, `\n${noticeLines.join("\n")}`);
+      }
       if (view?.hidden.length) {
         const byHabit = view.hidden.filter((item) => item.hiddenBy === "habit").length;
         const how = byHabit === view.hidden.length ? "by a habit they kept" : byHabit === 0 ? "by the user in the panel" : `by the user in the panel (${byHabit} through a habit they kept)`;
         text = insertBeforeNext(text, `\n${view.hidden.length} more left out: marked "not a real deadline" ${how}. Do not remind about them; the user can bring them back on the panel's Deadlines page.`);
       }
-      const courses = [...new Set(items.map((item) => item.course).filter((c): c is string => Boolean(c)))];
+      const courses = [
+        ...new Set(
+          [...items, ...recentStaffNotices].map((item) => item.course).filter((c): c is string => Boolean(c)),
+        ),
+      ];
       const memoryItems = memoryViews.flatMap((v) => v.items);
       const rules = standingRules(memoryItems, courses, currentNow);
       const block = renderRulesBlock(rules);
@@ -614,6 +639,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         ...list,
         items: list.items.map((item) => withLocalTimes(item, tz)),
         timezone: tz,
+        ...(recentStaffNotices.length ? { recentStaffNotices: recentStaffNotices.map((notice) => withLocalTimes(notice, tz)) } : {}),
         ...(view?.hidden.length ? { hiddenNote: "Marked \"not a real deadline\" by the user; do not remind about them." } : {}),
         ...(rules.length ? { studentRules: rules } : {}),
         ...(memBlock ? { memory: memBlock.split("\n") } : {}),
@@ -1872,9 +1898,9 @@ function toolResult(structuredContent: unknown, text: string) {
 }
 
 /** Adds the user's local reading of an item's or event's times, which the ISO fields are not. */
-function withLocalTimes<T extends { dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
+function withLocalTimes<T extends { source?: string; dueAt?: string | null; at?: string; postedAt?: string | null }>(value: T, tz: string): T & Record<string, string> {
   const local: Record<string, string> = {};
-  if (value.dueAt) local.dueLocal = withLocal(value.dueAt, tz);
+  if (value.dueAt) local.dueLocal = withLocalDue(value.dueAt, tz, value.source);
   if (value.at) local.atLocal = withLocal(value.at, tz);
   if (value.postedAt) local.postedLocal = withLocal(value.postedAt, tz);
   return { ...value, ...local };
@@ -1898,6 +1924,51 @@ function nextLine(suggestions: string[]): string {
 
 async function timezoneOf(deps: DoorDeps): Promise<string> {
   return (await deps.settings.get()).timezone;
+}
+
+const offsetPartFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function utcOffsetMsAt(instantMs: number, timeZone: string): number {
+  let formatter = offsetPartFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    if (offsetPartFormatters.size < 128) offsetPartFormatters.set(timeZone, formatter);
+  }
+  const map: Record<string, number> = {};
+  for (const part of formatter.formatToParts(new Date(instantMs))) {
+    if (part.type !== "literal") map[part.type] = Number(part.value);
+  }
+  const hour = (map.hour ?? 0) % 24;
+  return Date.UTC(map.year!, map.month! - 1, map.day!, hour, map.minute ?? 0, map.second ?? 0) - instantMs;
+}
+
+/**
+ * End of the Nth local calendar day (23:59:59.999 in `timeZone`) from `now`,
+ * never shorter than `now + days * 24h`. So asking for "next 7 days" at 09:00
+ * on Wednesday includes everything due through Wednesday 23:59 next week.
+ */
+function endOfLocalDay(now: Date, days: number, timeZone: string): Date {
+  const minEndMs = now.getTime() + days * 24 * 60 * 60 * 1000;
+  try {
+    const today = localDateParts(now, timeZone).date;
+    const [year, month, day] = today.split("-").map(Number);
+    if (!year || !month || !day) return new Date(minEndMs);
+    const nextMidnightWallMs = Date.UTC(year, month - 1, day + days + 1, 0, 0, 0);
+    let utcMs = nextMidnightWallMs - utcOffsetMsAt(nextMidnightWallMs, timeZone);
+    utcMs = nextMidnightWallMs - utcOffsetMsAt(utcMs, timeZone);
+    return new Date(Math.max(minEndMs, utcMs - 1));
+  } catch {
+    return new Date(minEndMs);
+  }
 }
 
 const localPartFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -2025,10 +2096,28 @@ function renderStaffChangeLines(
   return lines;
 }
 
+function isDateOnlyDue(iso: string, source?: string | null): boolean {
+  return source === "campus-ontrack" && iso.endsWith("T12:00:00.000Z");
+}
+
+/** Formats a due timestamp, omitting time-of-day for civil date-only sources like OnTrack. */
+function withLocalDue(iso: string | null, tz: string, source?: string | null): string {
+  if (!iso) return "none";
+  if (!isDateOnlyDue(iso, source)) return withLocal(iso, tz);
+  try {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    const weekday = new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short" }).format(date);
+    return `${iso.slice(0, 10)} (${weekday})`;
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean } = {}): string {
   const bits = [`[${item.source}:${item.itemId}] ${quoteSourceText(item.title, { singleLine: true })}`];
   if (item.dueAt) {
-    bits.push(`due ${withLocal(item.dueAt, tz)}`);
+    bits.push(`due ${withLocalDue(item.dueAt, tz, item.source)}`);
   }
   if (item.state) {
     bits.push(`state: ${item.state}`);
@@ -2087,14 +2176,15 @@ function upcomingNextSuggestions(items: ItemSummary[]): string[] {
   if (items.length === 0) {
     return [`upcoming({days:30})`];
   }
-  const due = items.find((item) => item.kind && ASSESSMENT_KINDS.has(item.kind));
+  const due = items.find((item) => item.kind && (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task"));
   return due ? [`run_playbook({name:"decompose-assignment"})`, `course({code:"${due.course ?? ""}"})`].filter((s) => !s.includes('""')) : [`course({code:"${items[0]!.course ?? ""}"})`];
 }
 
 function renderBucketGroup(group: BucketGroup, tz: string, courseCode?: string | null): string[] {
+  const owner = group.items.find((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task");
   const header = [`## ${group.label}`];
   if (group.dueAt) {
-    header.push(`due ${withLocal(group.dueAt, tz)}`);
+    header.push(`due ${withLocalDue(group.dueAt, tz, owner?.source)}`);
   }
   if (group.state) {
     header.push(`(${group.state})`);
@@ -2564,7 +2654,7 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
   // Without these an agent read "Project 2 — 2026-03-12" as a Project 2 with no deadline (the date is
   // when unicorn saw it) and a staff notice as its title alone.
   if (event.dueAt && event.type !== "deadline.changed") {
-    bits.push(`due ${withLocal(event.dueAt, tz)}${event.state ? ` (now ${event.state})` : ""}`);
+    bits.push(`due ${withLocalDue(event.dueAt, tz, event.source)}${event.state ? ` (now ${event.state})` : ""}`);
   }
   if (event.field) {
     bits.push(`field: ${event.field}`);
@@ -2816,6 +2906,10 @@ const SUBMITTED_OR_COMPLETED_STATES = new Set([
   "exempt",
   "turned_in",
   "handed_in",
+  "fail",
+  "time_exceeded",
+  "feedback_exceeded",
+  "assess_in_portfolio",
 ]);
 
 function isSubmittedOrCompletedState(state: string | null): boolean {
@@ -2969,7 +3063,7 @@ async function playbookData(
     }
     case "decompose-assignment": {
       const items = (await repo.upcoming({ days: 21, includeOverdue: false, now })).filter(
-        (item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state),
+        (item) => (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task") && item.dueAt !== null && !isSubmittedOrCompletedState(item.state),
       );
       const planned = await repo.plannedSubjects("assignment", items.map(subjectOf));
       const candidates = items.filter((item) => !planned.has(subjectOf(item)));
@@ -3117,15 +3211,15 @@ async function playbookData(
             ...rawCourse,
             buckets: rawCourse.buckets.map((group) => {
               if (isSubmittedOrCompletedState(group.state) && group.items.length > 2) {
-                const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
+                const kept = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task" || item.kind === "grade");
                 const finalItems = kept.length > 0 ? kept : group.items.slice(0, 1);
                 const dropped = group.items.length - finalItems.length;
                 if (dropped <= 0) return group;
                 return { ...group, items: finalItems, omittedCount: (group.omittedCount ?? 0) + dropped };
               }
               if (!group.bucket.endsWith("/general") && group.items.length > EXAM_PREP_OPEN_BUCKET_LIMIT) {
-                const core = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade");
-                const rest = group.items.filter((item) => !ASSESSMENT_KINDS.has(item.kind) && item.kind !== "grade");
+                const core = group.items.filter((item) => ASSESSMENT_KINDS.has(item.kind) || item.kind === "task" || item.kind === "grade");
+                const rest = group.items.filter((item) => !ASSESSMENT_KINDS.has(item.kind) && item.kind !== "task" && item.kind !== "grade");
                 const extraSlots = Math.max(0, EXAM_PREP_OPEN_BUCKET_LIMIT - core.length);
                 const finalItems = [...core, ...rest.slice(0, extraSlots)];
                 const dropped = group.items.length - finalItems.length;
@@ -3175,7 +3269,7 @@ async function playbookData(
         extra.db ? listCandidates(extra.db).catch(() => []) : Promise.resolve([]),
       ]);
       const ahead = upcoming
-        .filter((item) => ASSESSMENT_KINDS.has(item.kind) && item.dueAt !== null && !isSubmittedOrCompletedState(item.state))
+        .filter((item) => (ASSESSMENT_KINDS.has(item.kind) || item.kind === "task") && item.dueAt !== null && !isSubmittedOrCompletedState(item.state))
         .map((item) => ({ ref: subjectOf(item), course: item.course, title: item.title, dueAt: item.dueAt, state: item.state }));
       const load: Record<string, { count: number; items: string[] }> = {};
       for (const item of ahead) {

@@ -62,6 +62,11 @@ export interface UpcomingInput {
   // clock so existing callers/tests that don't care about determinism keep
   // working, but production and tests that need a fixed "now" always pass it.
   now?: Date;
+  // Optional explicit end-of-window timestamp (e.g. end of the Nth local day).
+  until?: Date;
+  // When true, also returns up to 8 recent unlinked staff notices (dueAt === null)
+  // in the same query so upcoming() stays a single blocking DB read.
+  includeNotices?: boolean;
 }
 
 export interface LabelItemInput {
@@ -132,7 +137,11 @@ const ITEM_BASE_COLUMNS = `
   i.course, i.bucket, i.topic, i.labeled_by
 `;
 
-const GRADE_KINDS_SQL = [...ASSESSMENT_KINDS, "grade"].map((kind) => `'${kind}'`).join(", ");
+const GRADE_KINDS_SQL = [...ASSESSMENT_KINDS, "task", "grade"].map((kind) => `'${kind}'`).join(", ");
+
+function isWorkItemKind(kind: string): boolean {
+  return ASSESSMENT_KINDS.has(kind) || kind === "task";
+}
 
 const ITEM_GRADE_COLUMN = `
   IIF(
@@ -356,7 +365,7 @@ function resolveBucketLimits(options?: BucketListOptions, defaultSummaryLimit = 
 }
 
 function isCorePriorityItem(item: ItemSummary): boolean {
-  return ASSESSMENT_KINDS.has(item.kind) || item.kind === "grade" || item.dueAt !== null;
+  return isWorkItemKind(item.kind) || item.kind === "grade" || item.dueAt !== null;
 }
 
 function isPriorityItem(item: ItemSummary): boolean {
@@ -368,7 +377,7 @@ function orderBucketItems(bucketItems: ItemSummary[]): ItemSummary[] {
   const otherPriority: ItemSummary[] = [];
   const regular: ItemSummary[] = [];
   for (const item of bucketItems) {
-    if (ASSESSMENT_KINDS.has(item.kind)) {
+    if (isWorkItemKind(item.kind)) {
       assessments.push(item);
     } else if (isPriorityItem(item)) {
       otherPriority.push(item);
@@ -428,7 +437,24 @@ function applyBucketBounds(
 // buckets first by dueAt (nulls last), then the general bucket, then the ones
 // already handed in, most recent first. In week 10 a unit has a dozen marked
 // quizzes behind it; they belong after what is still due, not before it.
-const HANDED_IN_STATES = new Set(["submitted", "graded", "marked", "complete", "completed", "done", "pending_review", "passed", "excused", "exempt", "turned_in", "handed_in"]);
+const HANDED_IN_STATES = new Set([
+  "submitted",
+  "graded",
+  "marked",
+  "complete",
+  "completed",
+  "done",
+  "pending_review",
+  "passed",
+  "excused",
+  "exempt",
+  "turned_in",
+  "handed_in",
+  "fail",
+  "time_exceeded",
+  "feedback_exceeded",
+  "assess_in_portfolio",
+]);
 function groupBuckets(
   items: ItemSummary[],
   options?: BucketListOptions,
@@ -445,7 +471,7 @@ function groupBuckets(
   }
   const groups: BucketGroup[] = [];
   for (const [bucket, bucketItems] of byBucket) {
-    const assessment = bucketItems.find((item) => ASSESSMENT_KINDS.has(item.kind)) ?? null;
+    const assessment = bucketItems.find((item) => isWorkItemKind(item.kind)) ?? null;
     const state = assessment?.state ?? null;
     const handedIn = Boolean(state && HANDED_IN_STATES.has(state.toLowerCase()));
     const ordered = orderBucketItems(bucketItems);
@@ -641,6 +667,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "campus-moodle": "Moodle",
   "campus-ed": "Ed",
   "campus-canvas": "Canvas",
+  "campus-ontrack": "OnTrack",
   gmail: "Gmail",
 };
 
@@ -1486,7 +1513,18 @@ export class D1DoorRepository implements DoorRepository {
     let resolved: CourseCandidate[] | null = groups.length === 1 ? groups[0]! : null;
     if (!resolved) {
       const active = groups.filter((group) => group.some((candidate) => candidate.status === "active"));
-      resolved = active.length === 1 ? active[0]! : null;
+      if (active.length === 1) {
+        resolved = active[0]!;
+      } else if (active.length > 1) {
+        // A source without a term label (such as OnTrack) joins the active offering from other
+        // sources when every active candidate comes from a distinct source and they name at most one term.
+        const activeCandidates = active.flat();
+        const distinctTerms = new Set(activeCandidates.map((c) => c.term).filter((t): t is string => t !== null));
+        const distinctSources = new Set(activeCandidates.map((c) => c.source));
+        if (distinctTerms.size <= 1 && distinctSources.size === activeCandidates.length) {
+          resolved = activeCandidates;
+        }
+      }
     }
     if (!resolved) {
       const allMatches: CourseMatch[] = candidates.map((candidate) => ({
@@ -1525,7 +1563,7 @@ export class D1DoorRepository implements DoorRepository {
           `WITH ranked AS (
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
                CASE
-                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'grade', 'announcement')
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'task', 'grade', 'announcement')
                    OR i.is_staff != 0
                    OR i.due_at IS NOT NULL
                  THEN 1 ELSE 0
@@ -1534,7 +1572,7 @@ export class D1DoorRepository implements DoorRepository {
                  PARTITION BY i.bucket
                  ORDER BY
                    CASE
-                     WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
+                     WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'task') THEN 0
                      WHEN i.kind = 'grade' OR i.due_at IS NOT NULL THEN 1
                      WHEN i.kind = 'announcement' OR i.is_staff != 0 THEN 2
                      ELSE 3
@@ -1607,7 +1645,7 @@ export class D1DoorRepository implements DoorRepository {
           `WITH ranked AS (
              SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS},
                CASE
-                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'grade', 'announcement')
+                 WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'task', 'grade', 'announcement')
                    OR i.is_staff != 0
                    OR i.due_at IS NOT NULL
                  THEN 1 ELSE 0
@@ -1616,7 +1654,7 @@ export class D1DoorRepository implements DoorRepository {
                  PARTITION BY i.bucket
                  ORDER BY
                    CASE
-                     WHEN i.kind IN ('assessment', 'assignment', 'quiz') THEN 0
+                     WHEN i.kind IN ('assessment', 'assignment', 'quiz', 'task') THEN 0
                      WHEN i.kind = 'grade' OR i.due_at IS NOT NULL THEN 1
                      WHEN i.kind = 'announcement' OR i.is_staff != 0 THEN 2
                      ELSE 3
@@ -1947,7 +1985,8 @@ export class D1DoorRepository implements DoorRepository {
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
     const items = await this.upcomingRaw(input);
-    await attachDoorContext(this.db, items, { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
+    const dated = input.includeNotices ? items.filter((item) => item.dueAt !== null) : items;
+    await attachDoorContext(this.db, dated, { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
     return items;
   }
 
@@ -1966,52 +2005,110 @@ export class D1DoorRepository implements DoorRepository {
     // unmaterialized rows are never omitted.
     const now = input.now ?? new Date();
     const windowStart = input.includeOverdue ? new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000) : now;
-    const windowEnd = new Date(now.getTime() + input.days * 24 * 60 * 60 * 1000);
+    const windowEnd = input.until ?? new Date(now.getTime() + input.days * 24 * 60 * 60 * 1000);
     const limit = Math.max(1, Math.min(200, Math.trunc(input.limit ?? 200)));
+    const includeNotices = Boolean(input.includeNotices);
+    const noticeSince = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const noticeUntil = now.toISOString();
     const courseFilter = normalizedCourse ? " AND i.course = bounds.course_code" : "";
-    const boundsCte = normalizedCourse
-      ? "WITH bounds(course_code, ws, we) AS (SELECT ?, ?, ?)"
-      : "WITH bounds(ws, we) AS (SELECT ?, ?)";
-    const bindValues = normalizedCourse
-      ? [normalizedCourse, windowStart.toISOString(), windowEnd.toISOString()]
-      : [windowStart.toISOString(), windowEnd.toISOString()];
-    const rows = await this.db
-      .prepare(
-        `${boundsCte}
-         SELECT * FROM (
-           SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
-           FROM bounds
-           CROSS JOIN items i
-           WHERE i.archived_at IS NULL
-             AND i.due_at IS NOT NULL
-             AND i.multi_temporal = 0
-             AND i.content_hash IS NOT NULL
-             AND i.due_at >= bounds.ws AND i.due_at <= bounds.we${courseFilter}
+    const boundsCte = includeNotices
+      ? normalizedCourse
+        ? "WITH bounds(course_code, ws, we, ns, nu) AS (SELECT ?, ?, ?, ?, ?)"
+        : "WITH bounds(ws, we, ns, nu) AS (SELECT ?, ?, ?, ?)"
+      : normalizedCourse
+        ? "WITH bounds(course_code, ws, we) AS (SELECT ?, ?, ?)"
+        : "WITH bounds(ws, we) AS (SELECT ?, ?)";
+    const bindValues = includeNotices
+      ? normalizedCourse
+        ? [normalizedCourse, windowStart.toISOString(), windowEnd.toISOString(), noticeSince, noticeUntil]
+        : [windowStart.toISOString(), windowEnd.toISOString(), noticeSince, noticeUntil]
+      : normalizedCourse
+        ? [normalizedCourse, windowStart.toISOString(), windowEnd.toISOString()]
+        : [windowStart.toISOString(), windowEnd.toISOString()];
+    const noticeUnionArm = includeNotices
+      ? `
            UNION ALL
-           SELECT ${ITEM_BASE_COLUMNS},
-             IIF(
-               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) IS NOT NULL,
-               strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))),
-               json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
-             ) AS due_at,
-             i.state, i.is_staff, i.snippet,
-             IIF(i.content_hash IS NULL, i.body, NULL) AS body,
-             ${ITEM_GRADE_COLUMN}
-           FROM items i
-           CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
-           CROSS JOIN json_each(f.capabilities_json) b
-           CROSS JOIN bounds
-           WHERE i.archived_at IS NULL
-             AND (i.multi_temporal = 1 OR i.content_hash IS NULL)${courseFilter}
-             AND json_extract(b.value, '$.primitive') = 'temporal'
-             AND julianday(json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) BETWEEN julianday(bounds.ws) AND julianday(bounds.we)
+           SELECT * FROM (
+             SELECT ${ITEM_BASE_COLUMNS}, NULL AS due_at, i.state, i.is_staff, i.snippet,
+               IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+               ${ITEM_GRADE_COLUMN}
+             FROM bounds
+             CROSS JOIN items i
+             WHERE i.archived_at IS NULL
+               AND i.is_staff > 0
+               AND i.kind IN ('thread', 'announcement')
+               AND i.timestamp >= bounds.ns AND i.timestamp <= bounds.nu
+               AND EXISTS (
+                 SELECT 1 FROM annotations rc
+                 WHERE rc.source = i.source AND rc.item_id = i.item_id
+                   AND rc.question = 'requirement_change'
+                   AND rc.answer IN ('changed', 'clarification')
+                   AND (rc.judge = 'student' OR rc.probability >= ${JUDGED_CHANGE_THRESHOLD})
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM annotations ass
+                 WHERE ass.source = i.source AND ass.item_id = i.item_id
+                   AND ass.question = 'assessment'
+                   AND LOWER(TRIM(ass.answer)) NOT IN ('', 'none', 'not_applicable', 'general')
+               )${courseFilter}
+             ORDER BY i.timestamp DESC
+             LIMIT 8
+           )`
+      : "";
+    // OnTrack resubmission states (fix_and_resubmit, redo, discuss) keep their
+    // original past due_date while still requiring student action now, so they
+    // stay visible in upcoming() for up to 90 days even without includeOverdue.
+    const sql = `${boundsCte}
+         SELECT * FROM (
+           SELECT * FROM (
+             SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+             FROM bounds
+             CROSS JOIN items i
+             WHERE i.archived_at IS NULL
+               AND i.due_at IS NOT NULL
+               AND i.multi_temporal = 0
+               AND i.content_hash IS NOT NULL
+               AND (
+                 (i.due_at >= bounds.ws AND i.due_at <= bounds.we)
+                 OR (
+                   i.source = 'campus-ontrack'
+                   AND i.state IN ('fix_and_resubmit', 'redo', 'discuss')
+                   AND i.due_at >= strftime('%Y-%m-%dT%H:%M:%fZ', bounds.ws, '-90 days')
+                   AND i.due_at <= bounds.we
+                 )
+               )${courseFilter}
+             UNION ALL
+             SELECT ${ITEM_BASE_COLUMNS},
+               IIF(
+                 strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) IS NOT NULL,
+                 strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))),
+                 json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))
+               ) AS due_at,
+               i.state, i.is_staff, i.snippet,
+               IIF(i.content_hash IS NULL, i.body, NULL) AS body,
+               ${ITEM_GRADE_COLUMN}
+             FROM items i
+             CROSS JOIN facets f ON f.source = i.source AND f.item_id = i.item_id
+             CROSS JOIN json_each(f.capabilities_json) b
+             CROSS JOIN bounds
+             WHERE i.archived_at IS NULL
+               AND (i.multi_temporal = 1 OR i.content_hash IS NULL)${courseFilter}
+               AND json_extract(b.value, '$.primitive') = 'temporal'
+               AND julianday(json_extract(f.data_json, '$.' || json_extract(b.value, '$.field'))) BETWEEN julianday(bounds.ws) AND julianday(bounds.we)
+             ORDER BY due_at ASC
+             LIMIT ${limit}
+           )${noticeUnionArm}
          )
-         ORDER BY due_at ASC
-         LIMIT ${limit}`,
-      )
-      .bind(...bindValues)
-      .all<ItemSummaryRow>();
-    return rows.results.map(parseItemSummary);
+         ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END ASC, due_at ASC, timestamp DESC`;
+    try {
+      const rows = await this.db.prepare(sql).bind(...bindValues).all<ItemSummaryRow>();
+      return rows.results.map(parseItemSummary);
+    } catch (error) {
+      if (includeNotices && isMissingAnnotations(error)) {
+        return this.upcomingRaw({ ...input, includeNotices: false });
+      }
+      throw error;
+    }
   }
 
   async getPlan(kind: PlanKind, subject: string): Promise<Plan | null> {
