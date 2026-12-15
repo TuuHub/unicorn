@@ -38,6 +38,18 @@ export interface ItemSummary {
   staff: boolean; // authored by teaching staff
   snippet: string | null; // first ~240 chars of body, whitespace-collapsed
   judged?: Judged; // a model's reading of a thread or announcement (ADR-0067); absent when not judged
+  staffReplies?: StaffReplySummary[]; // teaching-staff replies on a thread, newest relevant first; absent when none
+  staffRepliesOmitted?: number; // older staff replies left out past the per-thread cap
+}
+
+/** A teaching-staff reply on a forum thread (e.g. an Ed answer or comment). */
+export interface StaffReplySummary {
+  author: string | null;
+  role: string | null;
+  at: string; // ISO timestamp when staff posted the reply
+  text: string; // whitespace-collapsed, clipped to keep door responses compact
+  endorsed?: boolean;
+  judgedChange?: "changed" | "clarification"; // set when perception's requirement_change judgment points to this reply
 }
 
 /**
@@ -64,6 +76,8 @@ export type ChangeType =
 
 export interface ChangeEvent {
   judged?: Judged; // see ItemSummary.judged
+  staffReplies?: StaffReplySummary[]; // see ItemSummary.staffReplies
+  staffRepliesOmitted?: number;
   cursor: string; // monotonic integer as a string; pass back as `cursor`
   type: ChangeType | string; // legacy v1 rows keep their old type names
   at: string; // ISO

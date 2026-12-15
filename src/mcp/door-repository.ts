@@ -9,6 +9,7 @@ import { ASSESSMENT_KINDS, extractCourseCodes, normalizeCourseCode, normalizeTer
 import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, extractCjkBigrams, hasCjkChars, hasCjkOverflowRows, isCjkCharCode, snippetOf } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import { detectCourses } from "../memory";
+import { loadStaffReplies, staffReplyKey } from "../perception/staff-replies";
 import type {
   Bucket,
   BucketGroup,
@@ -21,6 +22,7 @@ import type {
   LabeledBy,
   LifeView,
   Plan,
+  StaffReplySummary,
 } from "./door-contracts";
 import { LIFE_BUCKETS } from "./door-contracts";
 
@@ -594,6 +596,7 @@ interface ChangeRow {
   state?: string | null;
   snippet?: string | null;
   posted_at?: string | null;
+  is_staff?: number | boolean | null;
 }
 
 // Kinds whose timestamp is when someone wrote them (an assessment's is its deadline).
@@ -766,6 +769,10 @@ export const JUDGED_LINK_THRESHOLD = 0.7;
 /** The course view lists judged changes at or above this probability. */
 export const JUDGED_CHANGE_THRESHOLD = 0.5;
 const JUDGED_CHANGE_DAYS = 30;
+/** Max characters of each staff reply shown in door results. */
+export const STAFF_REPLY_MAX_CHARS = 600;
+/** Max staff replies attached per thread to keep door responses compact. */
+export const MAX_STAFF_REPLIES_PER_THREAD = 3;
 
 interface AnnotationRow {
   source: string;
@@ -775,6 +782,7 @@ interface AnnotationRow {
   probability: number | null;
   judge: string;
   model: string;
+  observed_at?: string | null;
 }
 
 function judgedFrom(rows: AnnotationRow[]): Judged | undefined {
@@ -796,10 +804,32 @@ function isMissingAnnotations(error: unknown): boolean {
   return error instanceof Error && /no such table: annotations/i.test(error.message);
 }
 
-/** Sets `judged` on each thread or announcement that has an annotation. One query per 40 items. */
-export async function attachJudgments(db: D1Database, targets: Array<{ source: string; itemId: string; kind: string; judged?: Judged }>): Promise<void> {
+/** A database that has not applied migration 0028 yet has no stored staff replies. */
+function isMissingStaffReplies(error: unknown): boolean {
+  return error instanceof Error && /no such table: staff_replies/i.test(error.message);
+}
+
+function clipReplyText(raw: string, maxChars = STAFF_REPLY_MAX_CHARS): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  let cut = maxChars - 1;
+  if (cut > 0 && cut < clean.length) {
+    const prev = clean.charCodeAt(cut - 1);
+    const next = clean.charCodeAt(cut);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      cut -= 1;
+    }
+  }
+  return `${clean.slice(0, cut).trimEnd()}…`;
+}
+
+async function attachJudgmentsInternal(
+  db: D1Database,
+  targets: Array<{ source: string; itemId: string; kind: string; judged?: Judged }>,
+): Promise<Map<string, string>> {
+  const observedByKey = new Map<string, string>();
   const wanted = targets.filter((target) => JUDGED_KINDS.has(target.kind));
-  if (wanted.length === 0) return;
+  if (wanted.length === 0) return observedByKey;
   const keys = [...new Map(wanted.map((target) => [itemKey(target.source, target.itemId), target])).values()];
   const byKey = new Map<string, AnnotationRow[]>();
   try {
@@ -807,7 +837,7 @@ export async function attachJudgments(db: D1Database, targets: Array<{ source: s
       const chunk = keys.slice(offset, offset + 40);
       const rows = await db
         .prepare(
-          `SELECT source, item_id, question, answer, probability, judge, model FROM annotations
+          `SELECT source, item_id, question, answer, probability, judge, model, observed_at FROM annotations
            WHERE question IN ('assessment', 'requirement_change')
              AND (${chunk.map(() => "(source = ? AND item_id = ?)").join(" OR ")})`,
         )
@@ -816,16 +846,108 @@ export async function attachJudgments(db: D1Database, targets: Array<{ source: s
       for (const row of rows.results) {
         const key = itemKey(row.source, row.item_id);
         byKey.set(key, [...(byKey.get(key) ?? []), row]);
+        if (row.question === "requirement_change" && row.observed_at) {
+          observedByKey.set(key, row.observed_at);
+        }
       }
     }
   } catch (error) {
-    if (isMissingAnnotations(error)) return;
+    if (isMissingAnnotations(error)) return observedByKey;
     throw error;
   }
   for (const target of wanted) {
     const judged = judgedFrom(byKey.get(itemKey(target.source, target.itemId)) ?? []);
     if (judged) target.judged = judged;
   }
+  return observedByKey;
+}
+
+/** Sets `judged` on each thread or announcement that has an annotation. One query per 40 items. */
+export async function attachJudgments(db: D1Database, targets: Array<{ source: string; itemId: string; kind: string; judged?: Judged }>): Promise<void> {
+  await attachJudgmentsInternal(db, targets);
+}
+
+interface StaffReplyTarget {
+  source: string;
+  itemId: string;
+  kind: string;
+  staff?: boolean;
+  type?: string;
+  judged?: Judged;
+  staffReplies?: StaffReplySummary[];
+  staffRepliesOmitted?: number;
+}
+
+/**
+ * Attaches stored teaching-staff replies (newest relevant first, truncated to STAFF_REPLY_MAX_CHARS)
+ * to threads and announcements. Marks the reply that perception judged as a requirement change when
+ * it can be identified (a student-opened thread whose reply matches `annotations.observed_at`, or its
+ * sole staff reply).
+ */
+export async function attachStaffReplies(
+  db: D1Database,
+  targets: StaffReplyTarget[],
+  options: { observedByKey?: Map<string, string>; staffKeys?: Set<string> } = {},
+): Promise<void> {
+  const wanted = targets.filter((target) => JUDGED_KINDS.has(target.kind));
+  if (wanted.length === 0) return;
+  const repliesByKey = await loadStaffReplies(
+    db,
+    wanted.map((target) => ({ source: target.source, itemId: target.itemId })),
+  );
+  if (repliesByKey.size === 0) return;
+
+  for (const target of wanted) {
+    const key = staffReplyKey(target.source, target.itemId);
+    const raw = (repliesByKey.get(key) ?? []).filter((reply) => reply.body.trim().length > 0);
+    if (raw.length === 0) continue;
+
+    const change = target.judged?.change;
+    const confidentChange = Boolean(change && (change.judge === "student" || change.probability >= JUDGED_CHANGE_THRESHOLD));
+    const staffAuthored = target.staff === true || target.type === "notice.posted" || Boolean(options.staffKeys?.has(key));
+    let judgedReplyIndex: number | null = null;
+    if (confidentChange && !staffAuthored) {
+      const observedAt = options.observedByKey?.get(key) ?? null;
+      if (observedAt) {
+        for (const reply of raw) {
+          if (reply.at === observedAt) judgedReplyIndex = reply.replyIndex;
+        }
+      }
+      if (judgedReplyIndex === null && raw.length === 1 && (!observedAt || raw[0]!.at <= observedAt)) {
+        judgedReplyIndex = raw[0]!.replyIndex;
+      }
+    }
+
+    const ranked = raw
+      .map((reply) => ({
+        replyIndex: reply.replyIndex,
+        summary: {
+          author: reply.author,
+          role: reply.role,
+          at: reply.at,
+          text: clipReplyText(reply.body),
+          ...(reply.endorsed ? { endorsed: true } : {}),
+          ...(judgedReplyIndex === reply.replyIndex && change ? { judgedChange: change.answer } : {}),
+        } satisfies StaffReplySummary,
+      }))
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.summary.judgedChange)) - Number(Boolean(a.summary.judgedChange)) ||
+          Number(Boolean(b.summary.endorsed)) - Number(Boolean(a.summary.endorsed)) ||
+          b.summary.at.localeCompare(a.summary.at) ||
+          b.replyIndex - a.replyIndex,
+      );
+
+    target.staffReplies = ranked.slice(0, MAX_STAFF_REPLIES_PER_THREAD).map((entry) => entry.summary);
+    if (ranked.length > MAX_STAFF_REPLIES_PER_THREAD) {
+      target.staffRepliesOmitted = ranked.length - MAX_STAFF_REPLIES_PER_THREAD;
+    }
+  }
+}
+
+async function attachThreadContext(db: D1Database, targets: StaffReplyTarget[], staffKeys?: Set<string>): Promise<void> {
+  const observedByKey = await attachJudgmentsInternal(db, targets);
+  await attachStaffReplies(db, targets, { observedByKey, staffKeys });
 }
 
 function allItems(view: { buckets: BucketGroup[]; unlabeled: ItemSummary[]; judgedChanges?: ItemSummary[] }): ItemSummary[] {
@@ -839,12 +961,12 @@ export class D1DoorRepository implements DoorRepository {
   ) {}
 
   async changesSince(input: ChangesSinceInput): Promise<ChangesPage> {
-    const page = await this.changesSinceRaw(input);
-    await attachJudgments(this.db, page.events);
+    const { page, staffKeys } = await this.changesSinceRaw(input);
+    await attachThreadContext(this.db, page.events, staffKeys);
     return page;
   }
 
-  private async changesSinceRaw(input: ChangesSinceInput): Promise<ChangesPage> {
+  private async changesSinceRaw(input: ChangesSinceInput): Promise<{ page: ChangesPage; staffKeys: Set<string> }> {
     // No cursor means "the latest": the newest `limit` changes (in the `since` window when given),
     // never a page of the oldest ones. Paging forward from the start of a busy week took an agent
     // several calls to reach today, and each call drew its own card.
@@ -903,7 +1025,7 @@ export class D1DoorRepository implements DoorRepository {
     const rows = await this.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.topic, c.created_at,
-           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at
+           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at, i.is_staff
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          ${where}
@@ -917,6 +1039,13 @@ export class D1DoorRepository implements DoorRepository {
     const hasMore = pageRows.length > limit;
     if (hasMore) {
       pageRows = noCursor ? pageRows.slice(1) : pageRows.slice(0, limit);
+    }
+
+    const staffKeys = new Set<string>();
+    for (const row of pageRows) {
+      if (row.is_staff !== undefined && row.is_staff !== null && Boolean(row.is_staff)) {
+        staffKeys.add(staffReplyKey(row.source, row.item_id));
+      }
     }
 
     const events = pageRows.map(parseChangeEvent);
@@ -936,11 +1065,14 @@ export class D1DoorRepository implements DoorRepository {
     }
 
     return {
-      events,
-      nextCursor,
-      hasMore: noCursor ? false : hasMore,
-      counts: counts as ChangesPage["counts"],
-      ...(older > 0 ? { older } : {}),
+      page: {
+        events,
+        nextCursor,
+        hasMore: noCursor ? false : hasMore,
+        counts: counts as ChangesPage["counts"],
+        ...(older > 0 ? { older } : {}),
+      },
+      staffKeys,
     };
   }
 
@@ -950,7 +1082,7 @@ export class D1DoorRepository implements DoorRepository {
       const changes = await this.judgedChanges(view.code);
       if (changes.length) view.judgedChanges = changes;
     }
-    await attachJudgments(this.db, allItems(view));
+    await attachThreadContext(this.db, allItems(view));
     return view;
   }
 
@@ -1133,7 +1265,7 @@ export class D1DoorRepository implements DoorRepository {
 
   async life(options?: BucketListOptions): Promise<LifeView> {
     const view = await this.lifeRaw(options);
-    await attachJudgments(this.db, allItems(view));
+    await attachThreadContext(this.db, allItems(view));
     return view;
   }
 
@@ -1215,8 +1347,71 @@ export class D1DoorRepository implements DoorRepository {
 
   async searchItems(input: SearchItemsInput): Promise<ItemSummary[]> {
     const items = await this.searchItemsRaw(input);
-    await attachJudgments(this.db, items);
+    await attachThreadContext(this.db, items);
     return items;
+  }
+
+  /** Finds threads whose stored staff replies help match the query (e.g. terms that appear only in a tutor's answer). */
+  private async searchStaffReplyItems(
+    input: SearchItemsInput,
+    conditions: string[],
+    values: unknown[],
+    seen: Set<string>,
+    remainingLimit: number,
+  ): Promise<ItemSummary[]> {
+    if (remainingLimit <= 0) return [];
+    if (input.kind && !JUDGED_KINDS.has(input.kind)) return [];
+    const rawTerms = (input.anyOf && input.anyOf.length > 0 ? input.anyOf : [input.query]).slice(0, 4);
+    const haystack = "(i.title || ' ' || COALESCE(i.body, '') || ' ' || COALESCE(i.course, '') || ' ' || replace(COALESCE(i.bucket, ''), '-', ' ') || ' ' || r.body)";
+    const termClauses: string[] = [];
+    const termValues: unknown[] = [];
+    for (const raw of rawTerms) {
+      const tokens = raw
+        .trim()
+        .split(/\s+/)
+        .map((token) => token.replace(/^[?,!:;"'()]+|[?,!:;"'()]+$/g, ""))
+        .filter((token) => token.length > 0)
+        .slice(0, 6);
+      if (tokens.length === 0) continue;
+      const allInHaystack = tokens.map(() => `${haystack} LIKE ? ESCAPE '\\'`).join(" AND ");
+      const anyInReply = tokens.map(() => `r.body LIKE ? ESCAPE '\\'`).join(" OR ");
+      termClauses.push(`(${allInHaystack} AND (${anyInReply}))`);
+      for (const token of tokens) termValues.push(`%${escapeLike(token)}%`);
+      for (const token of tokens) termValues.push(`%${escapeLike(token)}%`);
+    }
+    if (termClauses.length === 0) return [];
+    try {
+      const rows = await this.db
+        .prepare(
+          `WITH reply_hits AS (
+             SELECT r.source, r.item_id, MAX(r.at) AS latest_reply_at
+             FROM staff_replies r
+             JOIN items i ON i.source = r.source AND i.item_id = r.item_id
+             WHERE (${termClauses.join(" OR ")}) AND ${conditions.join(" AND ")}
+             GROUP BY r.source, r.item_id
+             ORDER BY latest_reply_at DESC
+             LIMIT ?
+           )
+           SELECT ${ITEM_BASE_COLUMNS}, ${ITEM_EXTRA_COLUMNS}
+           FROM reply_hits h
+           JOIN items i ON i.source = h.source AND i.item_id = h.item_id
+           ORDER BY h.latest_reply_at DESC`,
+        )
+        .bind(...termValues, ...values, input.limit)
+        .all<ItemSummaryRow>();
+      const hits: ItemSummary[] = [];
+      for (const row of rows.results) {
+        if (hits.length >= remainingLimit) break;
+        const key = `${row.source}\u0000${row.item_id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        hits.push(parseItemSummary(row));
+      }
+      return hits;
+    } catch (error) {
+      if (isMissingStaffReplies(error)) return [];
+      throw error;
+    }
   }
 
   private async searchItemsRaw(input: SearchItemsInput): Promise<ItemSummary[]> {
@@ -1301,6 +1496,10 @@ export class D1DoorRepository implements DoorRepository {
               // Tolerate minimal mock D1 handles that only route FTS queries.
             }
           }
+          if (merged.length < input.limit) {
+            const seen = new Set(merged.map((item) => `${item.source}\u0000${item.itemId}`));
+            merged.push(...(await this.searchStaffReplyItems(input, conditions, values, seen, input.limit - merged.length)));
+          }
           return merged;
         }
       } catch (error) {
@@ -1333,7 +1532,17 @@ export class D1DoorRepository implements DoorRepository {
       .bind(...likeValues, ...values, input.limit)
       .all<ItemSummaryRow>();
     if (likeRows.results.length > 0) {
-      return likeRows.results.map(parseItemSummary);
+      const merged = likeRows.results.map(parseItemSummary);
+      if (merged.length < input.limit) {
+        const seen = new Set(merged.map((item) => `${item.source}\u0000${item.itemId}`));
+        merged.push(...(await this.searchStaffReplyItems(input, conditions, values, seen, input.limit - merged.length)));
+      }
+      return merged;
+    }
+
+    const replyHits = await this.searchStaffReplyItems(input, conditions, values, new Set(), input.limit);
+    if (replyHits.length > 0) {
+      return replyHits;
     }
 
     // Cross-lingual & inline-course FTS5 fallback: bridges non-English user queries
@@ -1409,7 +1618,7 @@ export class D1DoorRepository implements DoorRepository {
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
     const items = await this.upcomingRaw(input);
-    await attachJudgments(this.db, items);
+    await attachThreadContext(this.db, items);
     return items;
   }
 
@@ -1666,7 +1875,9 @@ export class D1DoorRepository implements DoorRepository {
       )
       .bind(limit)
       .all<ItemSummaryRow>();
-    return rows.results.map(parseItemSummary);
+    const items = rows.results.map(parseItemSummary);
+    await attachThreadContext(this.db, items);
+    return items;
   }
 
   async itemTexts(refs: Array<{ source: string; itemId: string }>, maxChars: number): Promise<Map<string, ItemText>> {
