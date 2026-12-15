@@ -39,7 +39,7 @@ export interface AgyRunOptions {
   repoRoot: string;
   /** Timeout per turn in milliseconds (default 120_000). */
   turnTimeoutMs?: number;
-  /** Clean up saved `agy` conversation after run (default true). */
+  /** Delete the saved `agy` conversation after the run (default false: `tokens` reads usage from it). */
   cleanConversation?: boolean;
   /** Text put before the instructions in the injected rules (the eval's base system prompt). */
   systemPrefix?: string;
@@ -427,7 +427,7 @@ export async function runScenarioWithAgy(options: AgyRunOptions): Promise<AgyRun
       workspace: tmpDir,
     };
   } finally {
-    if (options.cleanConversation !== false) {
+    if (options.cleanConversation === true) {
       cleanAgyConversation(conversationId);
     }
     if (!options.keepWorkspace) {
@@ -468,7 +468,7 @@ export async function judgeWithAgy(
   judgeModel: string,
   systemPrompt: string,
   userPrompt: string,
-  cleanConversation = true,
+  cleanConversation = false,
 ): Promise<JudgeVerdict> {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), `unicorn-judge-${randomUUID().slice(0, 8)}-`));
   let conversationId: string | null = null;
