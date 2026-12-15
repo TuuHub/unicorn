@@ -14,13 +14,16 @@
 //   claude-crowded:<model> claude-deferred plus the Moodle, Ed and OnTrack servers a student's client
 //                         also holds (crowded-stub.mjs: their real tool lists, 46 tools, every call
 //                         answered with a signed-out error), so unicorn's 22 tools are 22 of 68.
+//   agy:<model>           the local Antigravity CLI (`agy -p`, the local sign-in, default
+//                         gemini-4-neon-high) over the same door: MCP stdio plus the whole
+//                         instructions and BASE_PROMPT as a plugin rule (agy-driver.ts). Free to run.
 //   gemini:<model>        a non-Claude client: the Gemini API (GEMINI_API_KEY) in a plain tool loop
 //                         over the same door, its whole instructions as the system instruction.
 // Model shorthands: haiku, sonnet, opus. Default: claude-code:haiku.
 //
 // Grading is the scenario checks (agent/grade.ts) and, where a scenario has a rubric and its checks
 // passed, a judge on `claude -p` (EVAL_JUDGE, default sonnet) that reads worldFacts() for the
-// scenario's student. EVAL_JUDGE_ALL=1 judges failed runs too, for their reasons.
+// scenario's student. EVAL_JUDGE=agy (or agy:<model>) judges on the local `agy` instead. EVAL_JUDGE_ALL=1 judges failed runs too, for their reasons.
 //
 // Other env: EVAL_ANNOTATIONS (1 seeds the forum judge's annotations), EVAL_TRIALS (10), EVAL_CONC (6), EVAL_ONLY (ids or categories), EVAL_OUT
 // (evals/results/<time>), EVAL_BASELINE (an earlier report.json to compare with),
@@ -37,7 +40,7 @@ import { buildWorld, openMigratedFileDb, type World } from "../support/world";
 import { AGENT_SCENARIOS, worldFacts, type AgentScenario } from "../cases/agent";
 import { JUDGE_CALIBRATION } from "../cases/judge-calibration";
 import { MEMORY_V3_AGENT_SCENARIOS } from "../cases/memory-agent";
-import { ensureDoorStdioBundle } from "./agy-driver";
+import { ensureDoorStdioBundle, judgeWithAgy, runScenarioWithAgy } from "./agy-driver";
 import { deterministicChecks, JUDGE_SYSTEM } from "./grade";
 import type { ToolCallRecord, Transcript } from "./runner";
 import { renderStatsReport, summarise, type Row } from "./stats";
@@ -47,7 +50,10 @@ const REPO = process.cwd();
 const MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 const TRIALS = Math.max(1, Number(process.env.EVAL_TRIALS ?? 10));
 const CONC = Math.max(1, Number(process.env.EVAL_CONC ?? 6));
-const JUDGE = MODELS[process.env.EVAL_JUDGE ?? "sonnet"] ?? process.env.EVAL_JUDGE!;
+const AGY_DEFAULT = "gemini-4-neon-high";
+const JUDGE_SPEC = process.env.EVAL_JUDGE ?? "sonnet";
+const AGY_JUDGE = JUDGE_SPEC === "agy" || JUDGE_SPEC.startsWith("agy:") ? JUDGE_SPEC.slice(4) || AGY_DEFAULT : null;
+const JUDGE = AGY_JUDGE ? `agy:${AGY_JUDGE}` : MODELS[JUDGE_SPEC] ?? JUDGE_SPEC;
 const JUDGE_ALL = process.env.EVAL_JUDGE_ALL === "1";
 // EVAL_ANNOTATIONS=1 seeds the forum judge's annotations (WORLD_JUDGMENTS) into every world.
 const ANNOTATIONS = process.env.EVAL_ANNOTATIONS === "1";
@@ -69,15 +75,15 @@ const GEMINI_PRICES: Record<string, [number, number, number]> = {
 
 export interface Arm {
   id: string;
-  client: "claude-code" | "claude-full" | "claude-deferred" | "claude-crowded" | "gemini";
+  client: "claude-code" | "claude-full" | "claude-deferred" | "claude-crowded" | "gemini" | "agy";
   model: string;
 }
 
 export function parseArms(spec: string): Arm[] {
   return spec.split(",").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
     const [client, rawModel] = entry.split(":") as [Arm["client"], string | undefined];
-    if (!["claude-code", "claude-full", "claude-deferred", "claude-crowded", "gemini"].includes(client)) throw new Error(`unknown arm client: ${client}`);
-    const model = client === "gemini" ? rawModel || "gemini-3.5-flash" : MODELS[rawModel || "haiku"] ?? rawModel!;
+    if (!["claude-code", "claude-full", "claude-deferred", "claude-crowded", "gemini", "agy"].includes(client)) throw new Error(`unknown arm client: ${client}`);
+    const model = client === "gemini" ? rawModel || "gemini-3.5-flash" : client === "agy" ? rawModel || AGY_DEFAULT : MODELS[rawModel || "haiku"] ?? rawModel!;
     return { id: `${client}:${model}`, client, model };
   });
 }
@@ -330,6 +336,29 @@ async function runGemini(arm: Arm, scenario: AgentScenario): Promise<AgentRun> {
   };
 }
 
+// agy keeps a saved conversation per run; the driver cleans it and the temp workspace afterwards.
+// A failed run (agy now and then answers "User location is not supported" or drops the stream)
+// starts again in a fresh world, up to five tries.
+async function runAgy(arm: Arm, scenario: AgentScenario): Promise<AgentRun> {
+  let result: Awaited<ReturnType<typeof runScenarioWithAgy>>;
+  for (let attempt = 0; ; attempt += 1) {
+    result = await runScenarioWithAgy({
+      scenarioId: scenario.id, turns: scenario.turns, model: arm.model, condition: "C0", profile: scenario.profile ?? "known",
+      repoRoot: REPO, turnTimeoutMs: 300_000, systemPrefix: BASE_PROMPT, keepWorkspace: true,
+    });
+    if (!result.transcript.error || attempt >= 4) break;
+    rmSync(result.workspace, { recursive: true, force: true });
+    await new Promise((resolve) => setTimeout(resolve, 15_000 * 2 ** attempt));
+  }
+  const opened = await openMigratedFileDb(result.dbPath, false);
+  return {
+    transcript: result.transcript,
+    cost: 0,
+    db: opened.db,
+    close: () => { opened.closeSqlite(); rmSync(result.workspace, { recursive: true, force: true }); },
+  };
+}
+
 function zeroUsage() {
   return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 }
@@ -347,12 +376,16 @@ async function judge(scenario: AgentScenario, transcript: Transcript, crowded = 
     .map((turn, index) => {
       const calls = transcript.calls
         .filter((call) => call.turn === index)
-        .map((call) => `  - ${call.name}(${JSON.stringify(call.input)})${call.isError ? " → error" : ""}`)
+        .map((call) => `  - ${call.name}${Object.keys(call.input).length ? `(${JSON.stringify(call.input)})` : ""}${call.isError ? " → error" : ""}`)
         .join("\n");
       return `STUDENT: ${turn}\nTOOLS CALLED:\n${calls || "  (none)"}\nASSISTANT: ${transcript.answers[index] ?? "(no answer)"}`;
     })
     .join("\n\n");
   const prompt = `<ground_truth>\n${worldFacts(scenario.profile)}${crowded ? `\n${CROWDED_NOTE}` : ""}\n</ground_truth>\n\n<rubric>\n${scenario.rubric}\n</rubric>\n\n<conversation>\n${conversation}\n</conversation>`;
+  if (AGY_JUDGE) {
+    const verdict = await withRetry(() => judgeWithAgy(AGY_JUDGE, JUDGE_SYSTEM, prompt));
+    return { ...verdict, cost: 0 };
+  }
   const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-judge-"));
   try {
     const result = await claude(
@@ -376,8 +409,22 @@ async function judge(scenario: AgentScenario, transcript: Transcript, crowded = 
   }
 }
 
+// agy fails now and then before any verdict; five tries cover it.
+async function withRetry<T extends { pass: boolean; reason: string }>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const verdict = await work();
+      // A verdict without structured output is agy failing, not the judge deciding.
+      if (!verdict.reason.startsWith("judge returned no structured_output") || attempt >= 4) return verdict;
+    } catch (caught) {
+      if (attempt >= 4) throw caught;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15_000 * 2 ** attempt));
+  }
+}
+
 async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: string): Promise<Row> {
-  const agent = arm.client === "gemini" ? await runGemini(arm, scenario) : await runClaude(arm, scenario, bundle);
+  const agent = arm.client === "gemini" ? await runGemini(arm, scenario) : arm.client === "agy" ? await runAgy(arm, scenario) : await runClaude(arm, scenario, bundle);
   try {
     const checks = await deterministicChecks(scenario, agent.transcript, { db: agent.db } as unknown as World);
     const checksPass = checks.every((check) => check.pass);
@@ -400,7 +447,8 @@ async function trial(arm: Arm, scenario: AgentScenario, index: number, bundle: s
       judgeCost: verdict?.cost ?? 0,
       durationMs: agent.transcript.durationMs,
       answer: agent.transcript.answers.at(-1)?.slice(0, 1500) ?? "",
-      error: agent.transcript.error ?? null,
+      // A judge that never answered is a harness error, not a failed run.
+      error: agent.transcript.error ?? (verdict?.reason.startsWith("judge returned no structured_output") ? verdict.reason.slice(0, 300) : null),
     };
   } finally {
     await agent.close();
