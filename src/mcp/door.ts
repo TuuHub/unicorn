@@ -57,7 +57,15 @@ import {
   type StatusView,
 } from "./door-contracts";
 import { itemKey, type DoorRepository, type ItemText, type LabelItemInput } from "./door-repository";
-import { detectAskedSources, effectiveLastOkAt, formatLocalSyncTime, formatSyncFreshnessLine, type FreshnessSource } from "./door-freshness";
+import {
+  detectAskedSources,
+  effectiveFailingSince,
+  effectiveLastOkAt,
+  formatFailingSourcesWarning,
+  formatLocalSyncTime,
+  formatSyncFreshnessLine,
+  type FreshnessSource,
+} from "./door-freshness";
 import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
 import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
@@ -194,6 +202,7 @@ export function sessionHeader(now: Date, timeZone: string, coldStart = false): s
     // The playbooks too: SOUL.md's tool table and playbook list sit past the cut, and Haiku in
     // Claude Code answered "plan my week" from upcoming() instead of weekly-plan in 8 of 10 runs.
     PLAYBOOK_GUIDE,
+    FAILING_SOURCE_LINE,
   ].join("\n");
 }
 
@@ -218,6 +227,9 @@ export const PLAYBOOK_GUIDE = [
 
 export const COLD_START_LINE =
   'This is your first session with this user: their USER PROFILE is empty. Answer their question briefly, then in the same reply call run_playbook({name:"onboard"}) and ask its questions.';
+
+export const FAILING_SOURCE_LINE =
+  "If a tool result starts with a failing-source warning (syncWarning), always pass it on in your answer: name the source, since when it has been failing, that its data is as of its last good sync and may be out of date, and ask the student to sign in again.";
 
 /** No USER PROFILE entry yet: the student has never been onboarded. */
 export function isColdStart(views: MemoryView[]): boolean {
@@ -424,8 +436,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       ]);
       const list: BriefList = { briefs, unread };
       const open = deps.db ? await new D1Notebook(deps.db).countOpenForAgent().catch(() => 0) : 0;
-      const text = renderBriefList(list, summaryOnly);
-      return toolResult(open ? { ...list, notesForYou: open } : list, open ? `${text}\n\nThe student left you ${open} note${open === 1 ? "" : "s"}: notebook({forAgent:true}), then write_note({action:"reply"}).` : text);
+      let syncWarning: string | null = null;
+      if (briefs.length > 0) {
+        const failing = await resolveFailingSources(deps).catch(() => []);
+        if (failing.length > 0) {
+          const tz = await timezoneOf(deps);
+          const scopedCourse = subject && UNIT_CODE.test(subject.trim()) ? subject.trim().toUpperCase() : null;
+          syncWarning = await failingSyncWarning(deps, tz, {
+            course: scopedCourse,
+            includeAllWhenUnscoped: !scopedCourse,
+          });
+        }
+      }
+      const rendered = prependSyncWarning(renderBriefList(list, summaryOnly), syncWarning);
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...list, ...(open ? { notesForYou: open } : {}) },
+        open ? `${rendered}\n\nThe student left you ${open} note${open === 1 ? "" : "s"}: notebook({forAgent:true}), then write_note({action:"reply"}).` : rendered,
+      );
     },
   }),
   defineBuiltinTool({
@@ -494,14 +521,21 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
-      const syncNote = page.events.length === 0 ? await emptySyncNote(deps, tz, { course }) : null;
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, { sources: collectItemSources(page.events), course, includeAllWhenUnscoped: !course }),
+        page.events.length === 0 ? emptySyncNote(deps, tz, { course }) : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
       if (syncNote) text = insertBeforeNext(text, syncNote);
       const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
       const rules = standingRules(memoryViews.flatMap((v) => v.items), courses, now());
       const block = renderRulesBlock(rules);
       if (block) text = insertBeforeNext(text, `\n${block}`);
       const events = page.events.map((event) => withLocalTimes(event, tz));
-      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(syncNote ? { syncNote } : {}) }, text);
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(syncNote ? { syncNote } : {}) },
+        text,
+      );
     },
   }),
   defineBuiltinTool({
@@ -531,9 +565,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
           !view.buckets.some((group) => hasCourseContent(group.items)) &&
           !hasCourseContent(view.unlabeled) &&
           !(view.judgedChanges?.length));
-      const syncNote = courseEmpty
-        ? await emptySyncNote(deps, tz, { course: view.code ?? code, knownCourseSources: view.sources.length > 0 ? view.sources : undefined })
-        : null;
+      const courseResultSources = new Set<string>(!view.ambiguous && view.code ? view.sources : []);
+      for (const group of view.buckets) collectItemSources(group.items, courseResultSources);
+      collectItemSources(view.unlabeled, courseResultSources);
+      if (view.judgedChanges) collectItemSources(view.judgedChanges, courseResultSources);
+      for (const match of view.matches ?? []) courseResultSources.add(match.source);
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: courseResultSources,
+          course: view.code ?? undefined,
+          knownCourseSources: view.sources.length > 0 ? view.sources : undefined,
+          includeAllWhenUnscoped: !view.code && !view.ambiguous,
+        }),
+        courseEmpty
+          ? emptySyncNote(deps, tz, { course: view.code ?? code, knownCourseSources: view.sources.length > 0 ? view.sources : undefined })
+          : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
       if (syncNote) text = insertBeforeNext(text, syncNote);
       // Every note about the unit, not a top few: agents asking about a unit look here and stop,
       // so a note left out reads as "nothing known" (read-path A/B: unit conventions such as a
@@ -550,7 +598,14 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
       return toolResult(
-        { ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}), ...(syncNote ? { syncNote } : {}) },
+        {
+          ...(syncWarning ? { syncWarning } : {}),
+          ...view,
+          timezone: tz,
+          ...(rules.length ? { studentRules: rules } : {}),
+          ...(memBlock ? { memory: memBlock.split("\n") } : {}),
+          ...(syncNote ? { syncNote } : {}),
+        },
         text,
       );
     },
@@ -569,7 +624,11 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         options ? deps.repo.life(options) : deps.repo.life(),
         timezoneOf(deps),
       ]);
-      return toolResult(view, renderLifeView(view, tz));
+      const lifeSources = new Set<string>();
+      for (const group of view.buckets) collectItemSources(group.items, lifeSources);
+      collectItemSources(view.unlabeled, lifeSources);
+      const syncWarning = await failingSyncWarning(deps, tz, { sources: lifeSources });
+      return toolResult({ ...(syncWarning ? { syncWarning } : {}), ...view }, prependSyncWarning(renderLifeView(view, tz), syncWarning));
     },
   }),
   defineBuiltinTool({
@@ -591,14 +650,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       let text = renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query));
       const askedSources = detectAskedSources(query, kind);
       const missingSources = items.length > 0 ? askedSources.filter((src) => !items.some((item) => item.source === src)) : [];
-      const syncNote =
+      const searchSources = collectItemSources(items);
+      for (const id of askedSources) searchSources.add(id);
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: searchSources,
+          course,
+          includeAllWhenUnscoped: items.length === 0 && !course && askedSources.length === 0,
+        }),
         items.length === 0
-          ? await emptySyncNote(deps, tz, { course, askedSources })
+          ? emptySyncNote(deps, tz, { course, askedSources })
           : missingSources.length > 0
-            ? await emptySyncNote(deps, tz, { course, askedSources, missingSources })
-            : null;
+            ? emptySyncNote(deps, tz, { course, askedSources, missingSources })
+            : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
       if (syncNote) text = insertBeforeNext(text, syncNote);
-      return toolResult({ ...list, ...(syncNote ? { syncNote } : {}) }, text);
+      return toolResult({ ...(syncWarning ? { syncWarning } : {}), ...list, ...(syncNote ? { syncNote } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -639,7 +707,15 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const recentStaffNotices = rawNotices.filter((notice) => !shownNoticeKeys.has(`${notice.source}:${notice.itemId}`));
       const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
-      const syncNote = items.length === 0 ? await emptySyncNote(deps, tz, { course }) : null;
+      const [syncWarning, syncNote] = await Promise.all([
+        failingSyncWarning(deps, tz, {
+          sources: collectItemSources([...items, ...recentStaffNotices]),
+          course,
+          includeAllWhenUnscoped: !course,
+        }),
+        items.length === 0 ? emptySyncNote(deps, tz, { course }) : Promise.resolve(null),
+      ]);
+      if (syncWarning) text = prependSyncWarning(text, syncWarning);
       if (syncNote) text = insertBeforeNext(text, syncNote);
       if (recentStaffNotices.length > 0) {
         const noticeLines = [
@@ -666,6 +742,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const memBlock = renderCompactCourseMemory(memoryItems, courses, currentNow, { onlyFlagged: true, limit: 3 });
       if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       const structured = {
+        ...(syncWarning ? { syncWarning } : {}),
         ...list,
         items: list.items.map((item) => withLocalTimes(item, tz)),
         timezone: tz,
@@ -783,27 +860,33 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         deps.sourcePresets ? deps.sourcePresets() : Promise.resolve([]),
       ]);
       const presetById = new Map(presets.map((preset) => [preset.id, preset]));
-      const sources: SourceStatus[] = repoStatus.sources.map((source) => ({
-        id: source.id,
-        label: source.label,
-        configured: presetById.get(source.id)?.configured ?? true,
-        lastSyncAt: source.lastSyncAt,
-        lastError: source.lastError,
-        items: source.items,
-      }));
+      const sources: SourceStatus[] = repoStatus.sources.map((source) => {
+        const lastOkAt = effectiveLastOkAt(source);
+        const failingSince = effectiveFailingSince(source);
+        return {
+          id: source.id,
+          label: source.label,
+          configured: presetById.get(source.id)?.configured ?? true,
+          lastSyncAt: source.lastSyncAt,
+          ...(source.lastError ? { lastOkAt, failingSince } : {}),
+          lastError: source.lastError,
+          items: source.items,
+        };
+      });
       for (const preset of presets) {
         if (preset.configured && !sources.some((source) => source.id === preset.id)) {
           sources.push({ id: preset.id, label: preset.label, configured: true, lastSyncAt: null, lastError: null, items: 0 });
         }
       }
       const lastOkById = new Map(repoStatus.sources.map((source) => [source.id, effectiveLastOkAt(source)]));
+      const failingSinceById = new Map(repoStatus.sources.map((source) => [source.id, effectiveFailingSince(source)]));
       const view: StatusView = {
         sources,
         scheduler: { running: scheduler.running, lastCycleAt: repoStatus.lastCycleAt },
         latestCursor: repoStatus.latestCursor,
         timezone: settings.timezone,
       };
-      return toolResult(view, renderStatusView(view, lastOkById));
+      return toolResult(view, renderStatusView(view, lastOkById, failingSinceById));
     },
   }),
   defineBuiltinTool({
@@ -1232,7 +1315,23 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const [tz, corrections, profile] = await Promise.all([timezoneOf(deps), correctionLines(deps.memory), profileLines(deps.memory)]);
       const data = await playbookData(name, deps.repo, deps.briefs, currentNow, tz, { course, since, memory: deps.memory, db: deps.db });
       const run: PlaybookRun = { name, instructions: playbook.procedure, data, corrections, profile };
-      return toolResult(run, renderPlaybookRun(run, playbook));
+      const crossSourcePlaybook =
+        name === "weekly-plan" ||
+        name === "decompose-assignment" ||
+        name === "forum-brief" ||
+        name === "triage" ||
+        name === "catch-up" ||
+        name === "zoom-out" ||
+        name === "onboard";
+      const syncWarning = await failingSyncWarning(deps, tz, {
+        sources: collectPlaybookSources(data),
+        course: course ? (normalizeCourseCode(course) ?? course) : undefined,
+        includeAllWhenUnscoped: crossSourcePlaybook && !course,
+      });
+      return toolResult(
+        { ...(syncWarning ? { syncWarning } : {}), ...run },
+        prependSyncWarning(renderPlaybookRun(run, playbook), syncWarning),
+      );
     },
   }),
 ];
@@ -2844,18 +2943,114 @@ async function resolveFreshnessSources(deps: DoorDeps): Promise<FreshnessSource[
     label: source.label,
     configured: presetById.get(source.id)?.configured ?? true,
     lastOkAt: effectiveLastOkAt(source),
+    failingSince: effectiveFailingSince(source),
     lastError: source.lastError,
     items: source.items,
   }));
   for (const preset of presets) {
     if (preset.configured && !sources.some((source) => source.id === preset.id)) {
-      sources.push({ id: preset.id, label: preset.label, configured: true, lastOkAt: null, lastError: null, items: 0 });
+      sources.push({ id: preset.id, label: preset.label, configured: true, lastOkAt: null, failingSince: null, lastError: null, items: 0 });
     }
   }
   if (cache && cache.dataEpoch === startEpoch) {
     cache.syncFreshnessSources = { epoch: startEpoch, sources };
   }
   return sources;
+}
+
+async function resolveFailingSources(deps: DoorDeps): Promise<FreshnessSource[]> {
+  const cache = deps.db && canCacheAcrossRequests(deps.db) ? getTenantCache(deps.db) : null;
+  if (cache?.failingSyncSources && cache.failingSyncSources.epoch === cache.dataEpoch) {
+    return cache.failingSyncSources.sources as FreshnessSource[];
+  }
+  const startEpoch = cache ? cache.dataEpoch : 0;
+  const raw = deps.repo.failingSources
+    ? await deps.repo.failingSources()
+    : (await deps.repo.sourceStatus()).sources.filter((source) => Boolean(source.lastError));
+  const sources: FreshnessSource[] = raw
+    .filter((source) => Boolean(source.lastError))
+    .map((source) => ({
+      id: source.id,
+      label: source.label,
+      configured: true,
+      lastOkAt: effectiveLastOkAt(source),
+      failingSince: effectiveFailingSince(source),
+      lastError: source.lastError,
+      items: source.items,
+    }));
+  if (cache && cache.dataEpoch === startEpoch) {
+    cache.failingSyncSources = { epoch: startEpoch, sources };
+  }
+  return sources;
+}
+
+function collectItemSources(
+  items: Iterable<{ source: string; staffChanges?: Array<{ source: string }> }>,
+  out = new Set<string>(),
+): Set<string> {
+  for (const item of items) {
+    out.add(item.source);
+    for (const change of item.staffChanges ?? []) {
+      out.add(change.source);
+    }
+  }
+  return out;
+}
+
+function collectPlaybookSources(value: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectPlaybookSources(entry, out);
+    return out;
+  }
+  if (!isPlainObject(value)) return out;
+  if (typeof value.source === "string" && value.source.length > 0) out.add(value.source);
+  if (typeof value.ref === "string") {
+    const colon = value.ref.indexOf(":");
+    if (colon > 0) out.add(value.ref.slice(0, colon));
+  }
+  if (Array.isArray(value.sources)) {
+    for (const entry of value.sources) {
+      if (typeof entry === "string" && entry.length > 0) out.add(entry);
+    }
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "status") continue;
+    collectPlaybookSources(entry, out);
+  }
+  return out;
+}
+
+function prependSyncWarning(text: string, warning: string | null): string {
+  return warning ? `${warning}\n\n${text}` : text;
+}
+
+async function failingSyncWarning(
+  deps: DoorDeps,
+  tz: string,
+  options: {
+    sources?: Iterable<string>;
+    course?: string | null;
+    knownCourseSources?: string[];
+    includeAllWhenUnscoped?: boolean;
+  } = {},
+): Promise<string | null> {
+  try {
+    const failing = await resolveFailingSources(deps);
+    if (failing.length === 0) return null;
+    if (options.includeAllWhenUnscoped && !options.course) {
+      return formatFailingSourcesWarning(failing, tz);
+    }
+    const relevant = new Set<string>(options.sources ?? []);
+    if (options.knownCourseSources) {
+      for (const id of options.knownCourseSources) relevant.add(id);
+    } else if (options.course && deps.repo.courseSources) {
+      const courseIds = await deps.repo.courseSources(options.course).catch(() => []);
+      for (const id of courseIds) relevant.add(id);
+    }
+    return formatFailingSourcesWarning(failing, tz, relevant);
+  } catch {
+    return null;
+  }
 }
 
 async function emptySyncNote(
@@ -2884,7 +3079,11 @@ async function emptySyncNote(
 
 // --- status rendering ----------------------------------------------------------
 
-function renderStatusView(view: StatusView, lastOkById?: Map<string, string | null>): string {
+function renderStatusView(
+  view: StatusView,
+  lastOkById?: Map<string, string | null>,
+  failingSinceById?: Map<string, string | null>,
+): string {
   const lines = ["# Status"];
   if (view.sources.length === 0) {
     lines.push("No sources are configured. The user adds them in /settings on their unicorn Worker.");
@@ -2892,6 +3091,7 @@ function renderStatusView(view: StatusView, lastOkById?: Map<string, string | nu
   for (const source of view.sources) {
     const bits = [`${source.label} (${source.id})`, `${source.items} item${source.items === 1 ? "" : "s"}`];
     const lastOkAt = lastOkById ? (lastOkById.get(source.id) ?? null) : (source.lastError ? null : source.lastSyncAt);
+    const failingSince = failingSinceById ? (failingSinceById.get(source.id) ?? null) : (source.failingSince ?? null);
     if (!source.configured) {
       bits.push("not configured");
     } else if (source.lastError) {
@@ -2900,6 +3100,9 @@ function renderStatusView(view: StatusView, lastOkById?: Map<string, string | nu
       }
       if (source.lastSyncAt) {
         bits.push(`last attempt ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
+      }
+      if (failingSince && failingSince !== source.lastSyncAt) {
+        bits.push(`failing since ${formatLocalSyncTime(failingSince, view.timezone)}`);
       }
     } else if (source.lastSyncAt) {
       bits.push(`last sync ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
