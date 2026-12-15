@@ -479,7 +479,6 @@ async function sessionAgy(specs: ServerSpec[], session: SessionPlan, context: Pr
     run.error ??= caught instanceof Error ? caught.message.slice(0, 300) : String(caught);
   } finally {
     if (conversationId) {
-      try { execFileSync("agy", ["conversations", "clean", "--yes", conversationId], { stdio: "ignore", timeout: 15_000, env: agyEnv() }); } catch { /* best effort */ }
     }
     rmSync(dir, { recursive: true, force: true });
     for (const spec of specs) rmSync(path.join(os.homedir(), ".gemini", "antigravity-cli", "mcp", `${pluginName}_${spec.name}`), { recursive: true, force: true });
@@ -550,9 +549,6 @@ async function judge(prompt: string): Promise<{ outcome: Outcome | "judge_error"
           execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "ignore" });
           const out = execFileSync("agy", ["--model", JUDGE_MODEL, "--output-format", "json", "--disable-slash-commands", "--dangerously-skip-permissions", "--json-schema", JSON.stringify(JUDGE_SCHEMA), `-p=${JUDGE_SYSTEM}\n\n---\n\n${prompt}\n\nDo not call any tools.`], { cwd: dir, env: agyEnv(), encoding: "utf8", timeout: 180_000, maxBuffer: 16 << 20 });
           const parsed = JSON.parse(out.trim()) as { conversation_id?: string; structured_output?: unknown; response?: string; usage?: { input_tokens?: number; output_tokens?: number } };
-          if (parsed.conversation_id) {
-            try { execFileSync("agy", ["conversations", "clean", "--yes", parsed.conversation_id], { stdio: "ignore", timeout: 15_000, env: agyEnv() }); } catch { /* best effort */ }
-          }
           const verdict = parseVerdict(parsed.structured_output ?? parsed.response);
           if (verdict) return { ...verdict, cost: cost(JUDGE_MODEL, parsed.usage?.input_tokens ?? 0, parsed.usage?.output_tokens ?? 0) };
         } finally {
