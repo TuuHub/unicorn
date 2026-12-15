@@ -91,8 +91,8 @@ When NOTES passes about 40 entries, or the user asks to tidy up, run the \`conso
 | The user asks | Call |
 | --- | --- |
 | What's new / what did I miss | \`get_briefs\`, then one \`changes_since\` with no cursor (newest first; narrow with \`course\` or \`types\`, never page to reach today) |
-| What's due / this week | \`upcoming({days})\`, \`includeOverdue:true\` if they may have missed things |
-| Everything about one unit | \`course({code})\` — grouped by assignment bucket, with staff replies and judged staff changes |
+| What's due / this week | \`upcoming({days})\`, \`includeOverdue:true\` if they may have missed things — assessments carry linked judged staff changes |
+| Everything about one unit | \`course({code})\` — grouped by assignment bucket |
 | Find a specific post, spec or email | \`search_items({query, course?})\` — searches titles, bodies and staff replies |
 | Clubs, admin, non-course mail | \`life()\` |
 | Plan my week / break down an assignment | \`run_playbook\` (\`weekly-plan\`, \`decompose-assignment\`), then \`save_plan\` |

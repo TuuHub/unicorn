@@ -35,6 +35,7 @@ import type { SettingsRepository } from "../settings";
 import { renderPlan, renderSettings, SettingsError, type SettingsRegistry } from "../agent-settings";
 import { D1Notebook, NotebookError, noteHeading, YOU, type AgentNoteEvent, type Note } from "../notebook";
 import {
+  type AssessmentStaffChange,
   type Brief,
   type BriefList,
   type Bucket,
@@ -464,7 +465,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "changes_since",
     annotations: READ_ONLY,
     description:
-      "Latest changes (new items, deadline/state/grade/content changes, staff notices and replies). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
+      "Latest changes (new items, deadline/state/grade/content changes, staff notices, judged staff replies, and linked assessment staff changes). Without cursor: the newest 30, or `limit`, in the `since` window, plus how many older ones were left out; one call answers \"what's new\", so don't page to reach the latest. Narrow with course/types instead. cursor: page forward from a nextCursor you saved earlier. Use course/life/upcoming for current state.",
     inputShape: {
       cursor: z.string().trim().regex(/^\d+$/).optional().describe("nextCursor from a previous call."),
       limit: z.number().int().positive().max(500).optional().describe("Without cursor: how many of the newest (default 30). With cursor: page size (default 100)."),
@@ -504,7 +505,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "course",
     annotations: READ_ONLY,
     description:
-      "Get one course's assignment buckets (due dates, state, staff posts and replies, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
+      "Get one course's assignment buckets (due dates, state, judged staff changes) and general notices from a unit code. Returns ambiguous:true with matches when offerings conflict. Use life() for non-course items.",
     inputShape: {
       code: z.string().trim().min(1).max(20).describe('Unit code, e.g. "FIT3175".'),
       detail: z.enum(["summary", "full"]).optional().describe('"summary" (default) caps noisy student threads per bucket while keeping all assessments & staff posts; "full" returns all items.'),
@@ -576,7 +577,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     name: "upcoming",
     annotations: READ_ONLY,
     description:
-      "List items with a deadline in the next N days ordered by due date. Set includeOverdue:true for missed deadlines up to 90 days back.",
+      "List items with a deadline in the next N days ordered by due date, with any judged staff requirement changes linked to each assessment. Set includeOverdue:true for missed deadlines up to 90 days back.",
     inputShape: {
       days: z.number().int().positive().max(180).optional().default(14),
       course: z.string().trim().min(1).optional(),
@@ -1970,8 +1971,11 @@ function renderStaffReplyLines(
   replies: StaffReplySummary[] | undefined,
   omitted: number | undefined,
   tz: string,
+  shownElsewhere?: boolean,
 ): string[] {
-  if (!replies?.length) return [];
+  if (!replies?.length) {
+    return shownElsewhere ? ["  staff replies: shown elsewhere in this response"] : [];
+  }
   const lines: string[] = [];
   for (const reply of replies) {
     const whoParts = [reply.author, reply.role]
@@ -1986,6 +1990,37 @@ function renderStaffReplyLines(
   }
   if (omitted && omitted > 0) {
     lines.push(`  … ${omitted} older staff repl${omitted === 1 ? "y" : "ies"} omitted`);
+  }
+  return lines;
+}
+
+function renderStaffChangeLines(
+  changes: AssessmentStaffChange[] | undefined,
+  omitted: number | undefined,
+  tz: string,
+): string[] {
+  if (!changes?.length) return [];
+  const lines: string[] = [];
+  for (const change of changes) {
+    const attribution = change.judge === "student" ? "corrected by the student" : `judged by ${change.judge}`;
+    const whoParts = [change.author, change.role]
+      .map((part) => (part ? stripHiddenText(part).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean);
+    const meta = [attribution];
+    if (whoParts.length > 0) meta.push(whoParts.join(", "));
+    meta.push(withLocal(change.at, tz));
+    meta.push(`[${change.source}:${change.itemId}] ${quoteSourceText(change.title, { singleLine: true })}`);
+    if (!change.shownElsewhere && change.url) meta.push(change.url);
+    if (change.shownElsewhere) {
+      lines.push(`  staff change overriding spec (${meta.join(", ")} — shown in this response)`);
+    } else if (change.text) {
+      lines.push(`  staff change overriding spec (${meta.join(", ")}): ${quoteSourceText(change.text, { singleLine: true })}`);
+    } else {
+      lines.push(`  staff change overriding spec (${meta.join(", ")})`);
+    }
+  }
+  if (omitted && omitted > 0) {
+    lines.push(`  … ${omitted} older judged staff change${omitted === 1 ? "" : "s"} omitted`);
   }
   return lines;
 }
@@ -2020,7 +2055,8 @@ function itemLine(item: ItemSummary, tz: string, options: { hideBucket?: boolean
   if (item.snippet) {
     out.push(`  ${quoteSourceText(item.snippet, { singleLine: true })}`);
   }
-  out.push(...renderStaffReplyLines(item.staffReplies, item.staffRepliesOmitted, tz));
+  out.push(...renderStaffChangeLines(item.staffChanges, item.staffChangesOmitted, tz));
+  out.push(...renderStaffReplyLines(item.staffReplies, item.staffRepliesOmitted, tz, item.staffRepliesShownElsewhere));
   return out.join("\n");
 }
 
@@ -2556,7 +2592,11 @@ function changeLine(event: ChangeEvent, tz: string, fullDiff = false): string {
       line += `\n  before: ${JSON.stringify(event.before)} → after: ${JSON.stringify(event.after)}`;
     }
   }
-  const replyLines = renderStaffReplyLines(event.staffReplies, event.staffRepliesOmitted, tz);
+  const changeLines = renderStaffChangeLines(event.staffChanges, event.staffChangesOmitted, tz);
+  if (changeLines.length > 0) {
+    line += `\n${changeLines.join("\n")}`;
+  }
+  const replyLines = renderStaffReplyLines(event.staffReplies, event.staffRepliesOmitted, tz, event.staffRepliesShownElsewhere);
   if (replyLines.length > 0) {
     line += `\n${replyLines.join("\n")}`;
   }
