@@ -89,6 +89,7 @@ describe("sourceLabel", () => {
     expect(sourceLabel("campus-moodle")).toBe("Moodle");
     expect(sourceLabel("campus-ed")).toBe("Ed");
     expect(sourceLabel("campus-canvas")).toBe("Canvas");
+    expect(sourceLabel("campus-ontrack")).toBe("OnTrack");
     expect(sourceLabel("gmail")).toBe("Gmail");
   });
 

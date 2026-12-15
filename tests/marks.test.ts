@@ -24,5 +24,6 @@ describe("client marks", () => {
     expect(sourceMark("campus-moodle")?.hue).toBe("#ff5a4f");
     expect(sourceMark("Ed")?.name).toBe("Ed");
     expect(sourceTile("campus-canvas")).toContain("--hue:#5fd47a");
+    expect(sourceMark("campus-ontrack")?.name).toBe("OnTrack");
   });
 });

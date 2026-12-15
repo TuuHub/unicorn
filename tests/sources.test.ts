@@ -13,6 +13,7 @@ import {
   resolveCanvasCredentials,
   resolveEdCredentials,
   resolveMoodleCredentials,
+  resolveOnTrackCredentials,
   SOURCE_IDS,
   testSource,
   type CredentialLookup,
@@ -30,8 +31,9 @@ describe("presetFor / isSourceId", () => {
     expect(() => presetFor("not-a-source" as never)).toThrow(/Unknown source id/);
   });
 
-  it("isSourceId accepts only the four registered ids", () => {
+  it("isSourceId accepts only the registered ids", () => {
     expect(isSourceId("ed")).toBe(true);
+    expect(isSourceId("ontrack")).toBe(true);
     expect(isSourceId("gmail")).toBe(true);
     expect(isSourceId("dropbox")).toBe(false);
     expect(isSourceId("")).toBe(false);
@@ -234,6 +236,33 @@ describe("credential resolution precedence", () => {
       expect(resolveCanvasCredentials(sourceEnv(), none())).toBeNull();
     });
   });
+
+  describe("resolveOnTrackCredentials", () => {
+    it("prefers env secrets over stored values", () => {
+      const options = resolveOnTrackCredentials(
+        sourceEnv({
+          ONTRACK_BASE_URL: "https://env.ontrack.edu",
+          ONTRACK_USERNAME: "envuser",
+          PLUGIN_SECRET_ONTRACK_TOKEN: "env-token",
+        }),
+        ok({ baseUrl: "https://stored.ontrack.edu", username: "storeduser", token: "stored-token" }),
+      );
+
+      expect(options).toEqual({ baseUrl: "https://env.ontrack.edu", username: "envuser", token: "env-token" });
+    });
+
+    it("falls back to stored fields and requires baseUrl, username and token", () => {
+      expect(
+        resolveOnTrackCredentials(
+          sourceEnv(),
+          ok({ baseUrl: "https://ontrack.example.edu", username: "srivera", token: "stored-token" }),
+        ),
+      ).toEqual({ baseUrl: "https://ontrack.example.edu", username: "srivera", token: "stored-token" });
+      expect(resolveOnTrackCredentials(sourceEnv(), ok({ baseUrl: "https://ontrack.example.edu", username: "srivera" }))).toBeNull();
+      expect(resolveOnTrackCredentials(sourceEnv(), ok({ baseUrl: "https://ontrack.example.edu", token: "t" }))).toBeNull();
+      expect(resolveOnTrackCredentials(sourceEnv(), none())).toBeNull();
+    });
+  });
 });
 
 describe("nonSecretPrefill", () => {
@@ -249,6 +278,10 @@ describe("nonSecretPrefill", () => {
     const canvasFields = nonSecretPrefill("canvas", sourceEnv(), ok({ token: "super-secret", baseUrl: "https://school.instructure.com" }));
     expect(canvasFields).toEqual({ baseUrl: "https://school.instructure.com" });
     expect(JSON.stringify(canvasFields)).not.toContain("super-secret");
+
+    const ontrackFields = nonSecretPrefill("ontrack", sourceEnv(), ok({ token: "super-secret", username: "srivera", baseUrl: "https://ontrack.example.edu" }));
+    expect(ontrackFields).toEqual({ baseUrl: "https://ontrack.example.edu", username: "srivera" });
+    expect(JSON.stringify(ontrackFields)).not.toContain("super-secret");
   });
 
   it("returns nothing for gmail (Connect-flow only, no pasted fields)", () => {
@@ -279,10 +312,11 @@ describe("buildSourcePlugins", () => {
     await store.save("ed", { token: "t" });
     await store.save("moodle", { session: "s" });
     await store.save("canvas", { token: "t", baseUrl: "https://school.instructure.com" });
+    await store.save("ontrack", { token: "t", username: "srivera", baseUrl: "https://ontrack.example.edu" });
 
     const plugins = await buildSourcePlugins(sourceEnv({ MOODLE_SESSION: undefined }), store);
 
-    expect(plugins.map((plugin) => plugin.id).sort()).toEqual(["campus-canvas", "campus-ed", "campus-moodle"]);
+    expect(plugins.map((plugin) => plugin.id).sort()).toEqual(["campus-canvas", "campus-ed", "campus-moodle", "campus-ontrack"]);
   });
 });
 
