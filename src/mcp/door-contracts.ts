@@ -38,6 +38,36 @@ export interface ItemSummary {
   staff: boolean; // authored by teaching staff
   snippet: string | null; // first ~240 chars of body, whitespace-collapsed
   judged?: Judged; // a model's reading of a thread or announcement (ADR-0067); absent when not judged
+  staffReplies?: StaffReplySummary[]; // teaching-staff replies on a thread, newest relevant first; absent when none
+  staffRepliesOmitted?: number; // older staff replies left out past the per-thread cap
+  staffRepliesShownElsewhere?: boolean; // true when this thread's staff replies are already shown elsewhere in the same response
+  staffChanges?: AssessmentStaffChange[]; // judged staff requirement changes linked to an assessment, newest first; absent when none
+  staffChangesOmitted?: number; // older judged staff changes left out past the per-assessment cap
+}
+
+/** A teaching-staff reply on a forum thread (e.g. an Ed answer or comment). */
+export interface StaffReplySummary {
+  author: string | null;
+  role: string | null;
+  at: string; // ISO timestamp when staff posted the reply
+  text: string; // whitespace-collapsed, clipped to keep door responses compact
+  endorsed?: boolean;
+  judgedChange?: "changed" | "clarification"; // set when perception's requirement_change judgment points to this reply
+}
+
+/** A judged staff requirement change linked to an assessment, overriding the spec. */
+export interface AssessmentStaffChange {
+  source: string;
+  itemId: string;
+  title: string;
+  url: string | null;
+  at: string; // ISO timestamp when staff posted the change
+  author?: string | null;
+  role?: string | null;
+  text?: string | null; // whitespace-collapsed, clipped; omitted when shownElsewhere is true
+  judge: string; // e.g. "gemini-decision-1" or "student"
+  probability: number;
+  shownElsewhere?: boolean; // true when the full post or reply text is already shown elsewhere in the same response
 }
 
 /**
@@ -64,6 +94,11 @@ export type ChangeType =
 
 export interface ChangeEvent {
   judged?: Judged; // see ItemSummary.judged
+  staffReplies?: StaffReplySummary[]; // see ItemSummary.staffReplies
+  staffRepliesOmitted?: number;
+  staffRepliesShownElsewhere?: boolean;
+  staffChanges?: AssessmentStaffChange[]; // see ItemSummary.staffChanges
+  staffChangesOmitted?: number;
   cursor: string; // monotonic integer as a string; pass back as `cursor`
   type: ChangeType | string; // legacy v1 rows keep their old type names
   at: string; // ISO
