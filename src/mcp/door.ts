@@ -57,6 +57,7 @@ import {
   type StatusView,
 } from "./door-contracts";
 import { itemKey, type DoorRepository, type ItemText, type LabelItemInput } from "./door-repository";
+import { detectAskedSources, effectiveLastOkAt, formatLocalSyncTime, formatSyncFreshnessLine, type FreshnessSource } from "./door-freshness";
 import { registerWidgetResources, WIDGET_RESOURCE_MIME_TYPE, WIDGETS, widgetToolMeta, type WidgetName } from "../widgets";
 import { getCompiledUserTools, registerUserTools } from "../tools/user-tools";
 import {
@@ -493,12 +494,14 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderChangesPage(page, tz, { course, types, since: sinceIso, fullDiff: Boolean(fullDiff) });
+      const syncNote = page.events.length === 0 ? await emptySyncNote(deps, tz, { course }) : null;
+      if (syncNote) text = insertBeforeNext(text, syncNote);
       const courses = [...new Set(page.events.map((event) => event.course).filter((c): c is string => Boolean(c)))];
       const rules = standingRules(memoryViews.flatMap((v) => v.items), courses, now());
       const block = renderRulesBlock(rules);
       if (block) text = insertBeforeNext(text, `\n${block}`);
       const events = page.events.map((event) => withLocalTimes(event, tz));
-      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}) }, text);
+      return toolResult({ ...page, events, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(syncNote ? { syncNote } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -520,6 +523,18 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         getMemoryViews(),
       ]);
       let text = renderCourseView(view, tz);
+      const hasCourseContent = (items: ItemSummary[]) => items.some((entry) => entry.kind !== "course");
+      const courseEmpty =
+        (!view.code && !view.ambiguous) ||
+        (Boolean(view.code) &&
+          !view.ambiguous &&
+          !view.buckets.some((group) => hasCourseContent(group.items)) &&
+          !hasCourseContent(view.unlabeled) &&
+          !(view.judgedChanges?.length));
+      const syncNote = courseEmpty
+        ? await emptySyncNote(deps, tz, { course: view.code ?? code, knownCourseSources: view.sources.length > 0 ? view.sources : undefined })
+        : null;
+      if (syncNote) text = insertBeforeNext(text, syncNote);
       // Every note about the unit, not a top few: agents asking about a unit look here and stop,
       // so a note left out reads as "nothing known" (read-path A/B: unit conventions such as a
       // group meeting time went unanswered 3 times in 3). A unit with no synced data still shows
@@ -534,7 +549,10 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         memBlock = renderCompactCourseMemory(memoryViews.flatMap((v) => v.items), [unit], now(), { limit: COURSE_MEMORY_LIMIT });
         if (memBlock) text = insertBeforeNext(text, `\n${memBlock}`);
       }
-      return toolResult({ ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}) }, text);
+      return toolResult(
+        { ...view, timezone: tz, ...(rules.length ? { studentRules: rules } : {}), ...(memBlock ? { memory: memBlock.split("\n") } : {}), ...(syncNote ? { syncNote } : {}) },
+        text,
+      );
     },
   }),
   defineBuiltinTool({
@@ -570,7 +588,17 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
     async execute({ query, kind, course, since, limit }, { deps }) {
       const [items, tz] = await Promise.all([deps.repo.searchItems({ query, kind, course, since, limit }), timezoneOf(deps)]);
       const list: ItemList = { query, items };
-      return toolResult(list, renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query)));
+      let text = renderItemList(items, tz, `No items match "${query}".`, searchNextSuggestions(items, query));
+      const askedSources = detectAskedSources(query, kind);
+      const missingSources = items.length > 0 ? askedSources.filter((src) => !items.some((item) => item.source === src)) : [];
+      const syncNote =
+        items.length === 0
+          ? await emptySyncNote(deps, tz, { course, askedSources })
+          : missingSources.length > 0
+            ? await emptySyncNote(deps, tz, { course, askedSources, missingSources })
+            : null;
+      if (syncNote) text = insertBeforeNext(text, syncNote);
+      return toolResult({ ...list, ...(syncNote ? { syncNote } : {}) }, text);
     },
   }),
   defineBuiltinTool({
@@ -611,6 +639,8 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
       const recentStaffNotices = rawNotices.filter((notice) => !shownNoticeKeys.has(`${notice.source}:${notice.itemId}`));
       const list: ItemList & { hiddenByUser?: number } = { query: null, items, ...(view?.hidden.length ? { hiddenByUser: view.hidden.length } : {}) };
       let text = renderItemList(items, tz, `Nothing due in the next ${days} days.`, upcomingNextSuggestions(items));
+      const syncNote = items.length === 0 ? await emptySyncNote(deps, tz, { course }) : null;
+      if (syncNote) text = insertBeforeNext(text, syncNote);
       if (recentStaffNotices.length > 0) {
         const noticeLines = [
           "## Recent staff notices (not linked to a Moodle/Canvas/OnTrack deadline)",
@@ -641,6 +671,7 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
         timezone: tz,
         ...(recentStaffNotices.length ? { recentStaffNotices: recentStaffNotices.map((notice) => withLocalTimes(notice, tz)) } : {}),
         ...(view?.hidden.length ? { hiddenNote: "Marked \"not a real deadline\" by the user; do not remind about them." } : {}),
+        ...(syncNote ? { syncNote } : {}),
         ...(rules.length ? { studentRules: rules } : {}),
         ...(memBlock ? { memory: memBlock.split("\n") } : {}),
       };
@@ -765,13 +796,14 @@ const BUILTIN_TOOL_SPECS: readonly BuiltinToolSpec[] = [
           sources.push({ id: preset.id, label: preset.label, configured: true, lastSyncAt: null, lastError: null, items: 0 });
         }
       }
+      const lastOkById = new Map(repoStatus.sources.map((source) => [source.id, effectiveLastOkAt(source)]));
       const view: StatusView = {
         sources,
         scheduler: { running: scheduler.running, lastCycleAt: repoStatus.lastCycleAt },
         latestCursor: repoStatus.latestCursor,
         timezone: settings.timezone,
       };
-      return toolResult(view, renderStatusView(view));
+      return toolResult(view, renderStatusView(view, lastOkById));
     },
   }),
   defineBuiltinTool({
@@ -2796,19 +2828,81 @@ function renderLabelItemsResult(result: { updated: number; unknownItems: string[
   return lines.join("\n");
 }
 
+async function resolveFreshnessSources(deps: DoorDeps): Promise<FreshnessSource[]> {
+  const cache = deps.db && canCacheAcrossRequests(deps.db) ? getTenantCache(deps.db) : null;
+  if (cache?.syncFreshnessSources && cache.syncFreshnessSources.epoch === cache.dataEpoch) {
+    return cache.syncFreshnessSources.sources as FreshnessSource[];
+  }
+  const startEpoch = cache ? cache.dataEpoch : 0;
+  const [repoStatus, presets] = await Promise.all([
+    deps.repo.sourceStatus(),
+    deps.sourcePresets ? deps.sourcePresets().catch(() => []) : Promise.resolve([]),
+  ]);
+  const presetById = new Map(presets.map((preset) => [preset.id, preset]));
+  const sources: FreshnessSource[] = repoStatus.sources.map((source) => ({
+    id: source.id,
+    label: source.label,
+    configured: presetById.get(source.id)?.configured ?? true,
+    lastOkAt: effectiveLastOkAt(source),
+    lastError: source.lastError,
+    items: source.items,
+  }));
+  for (const preset of presets) {
+    if (preset.configured && !sources.some((source) => source.id === preset.id)) {
+      sources.push({ id: preset.id, label: preset.label, configured: true, lastOkAt: null, lastError: null, items: 0 });
+    }
+  }
+  if (cache && cache.dataEpoch === startEpoch) {
+    cache.syncFreshnessSources = { epoch: startEpoch, sources };
+  }
+  return sources;
+}
+
+async function emptySyncNote(
+  deps: DoorDeps,
+  tz: string,
+  options: { course?: string | null; knownCourseSources?: string[]; askedSources?: string[]; missingSources?: string[] } = {},
+): Promise<string | null> {
+  try {
+    const [sources, courseSources] = await Promise.all([
+      resolveFreshnessSources(deps),
+      options.knownCourseSources
+        ? Promise.resolve(options.knownCourseSources)
+        : options.course && deps.repo.courseSources
+          ? deps.repo.courseSources(options.course).catch(() => [])
+          : Promise.resolve([]),
+    ]);
+    return formatSyncFreshnessLine(sources, tz, {
+      askedSources: options.askedSources,
+      missingSources: options.missingSources,
+      courseSources,
+    });
+  } catch {
+    return null;
+  }
+}
+
 // --- status rendering ----------------------------------------------------------
 
-function renderStatusView(view: StatusView): string {
+function renderStatusView(view: StatusView, lastOkById?: Map<string, string | null>): string {
   const lines = ["# Status"];
   if (view.sources.length === 0) {
     lines.push("No sources are configured. The user adds them in /settings on their unicorn Worker.");
   }
   for (const source of view.sources) {
     const bits = [`${source.label} (${source.id})`, `${source.items} item${source.items === 1 ? "" : "s"}`];
+    const lastOkAt = lastOkById ? (lastOkById.get(source.id) ?? null) : (source.lastError ? null : source.lastSyncAt);
     if (!source.configured) {
       bits.push("not configured");
+    } else if (source.lastError) {
+      if (lastOkAt) {
+        bits.push(`last successful sync ${formatLocalSyncTime(lastOkAt, view.timezone)}`);
+      }
+      if (source.lastSyncAt) {
+        bits.push(`last attempt ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
+      }
     } else if (source.lastSyncAt) {
-      bits.push(`last sync ${source.lastSyncAt}`);
+      bits.push(`last sync ${formatLocalSyncTime(source.lastSyncAt, view.timezone)}`);
     } else {
       bits.push("configured, waiting for its first sync");
     }
@@ -2817,7 +2911,9 @@ function renderStatusView(view: StatusView): string {
     }
     lines.push(`- ${bits.join(" — ")}`);
   }
-  lines.push(`Scheduler: ${view.scheduler.running ? "running" : "stopped"}${view.scheduler.lastCycleAt ? `, last cycle ${view.scheduler.lastCycleAt}` : ""}.`);
+  lines.push(
+    `Scheduler: ${view.scheduler.running ? "running" : "stopped"}${view.scheduler.lastCycleAt ? `, last cycle ${formatLocalSyncTime(view.scheduler.lastCycleAt, view.timezone)}` : ""}.`,
+  );
   lines.push(`Latest cursor: ${view.latestCursor}. Timezone: ${view.timezone}.`);
   lines.push(nextLine([`changes_since({})`]));
   return lines.join("\n");
