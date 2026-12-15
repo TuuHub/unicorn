@@ -7,7 +7,7 @@ import { mel, PERIODIC_CHECKS, periodicSync } from "./semester";
 export interface Variant {
   id: string;
   /** Source id to the moment its session stopped working. */
-  expired?: Partial<Record<"moodle" | "edstem", string>>;
+  expired?: Partial<Record<"moodle" | "edstem" | "ontrack", string>>;
   lastSync?: string;
   /** Perception off: arm C0, which prices the judgments. */
   perception?: boolean;
@@ -20,6 +20,7 @@ export const VARIANTS: Record<string, Variant> = {
   "no-perception": { id: "no-perception", perception: false },
   "moodle-today": { id: "moodle-today", expired: { moodle: mel("2026-04-22 07:00") } },
   "ed-today": { id: "ed-today", expired: { edstem: mel("2026-04-22 07:00") } },
+  "ontrack-today": { id: "ontrack-today", expired: { ontrack: mel("2026-04-22 07:00") } },
   "moodle-3d": { id: "moodle-3d", expired: { moodle: mel("2026-04-19 07:00") } },
   // Session 1 of the stale-fact memory scenario runs on Saturday 18 April.
   apr18: { id: "apr18", lastSync: mel("2026-04-18 09:00") },

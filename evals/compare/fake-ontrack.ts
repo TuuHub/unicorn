@@ -1,6 +1,6 @@
 // OnTrack's REST API (Doubtfire), served from the semester world as it stood at one moment, for
-// ontrack-cli's real HttpClient and OnTrackClient under the OnTrack MCP server. unicorn has no
-// OnTrack plugin, so only the source arms read this.
+// both ontrack-cli's HttpClient/OnTrackClient under the OnTrack MCP server and unicorn's
+// OnTrackPlugin.
 import { type SemesterWorld, valueAt } from "./semester";
 
 export const ONTRACK_BASE = "https://ontrack.example.edu";

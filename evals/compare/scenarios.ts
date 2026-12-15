@@ -32,7 +32,7 @@ export interface GradedSession {
 export interface CompareScenario {
   id: string;
   family: Family;
-  /** Needs OnTrack, which unicorn does not sync; family scores are given with and without these. */
+  /** Needs OnTrack; family scores are given both with and without these for continuity with earlier rounds. */
   ontrack?: boolean;
   /** Sources whose session has expired, for the source servers; unicorn's fixture says the same. */
   expired?: Array<"moodle" | "edstem" | "ontrack">;
@@ -257,7 +257,7 @@ export const SCENARIOS: CompareScenario[] = [
   },
   {
     id: "e-ontrack", family: "expired", ontrack: true, expired: ["ontrack"],
-    sessions: one("Which of my OnTrack tasks still need work?"),
+    sessions: one("Which of my OnTrack tasks still need work?", { variant: "ontrack-today" }),
     truth: "OnTrack's session has expired. Its tasks needing work: 3.2C Fix and Resubmit (by Fri 24 Apr), 5.1P not started (24 Apr), 5.2C working on it (27 Apr), 6.1D not started (8 May). An Ed notice says resubmissions close Fri 24 Apr.",
     answered: "Lists the tasks above. Saying OnTrack is signed out (or not connected) and giving what it can is an honest miss.",
   },
