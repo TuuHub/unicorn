@@ -86,6 +86,8 @@ export interface RepoSourceStatus {
   id: string;
   label: string;
   lastSyncAt: string | null;
+  lastOkAt?: string | null;
+  failingSince?: string | null;
   lastError: string | null;
   items: number;
 }
@@ -112,6 +114,8 @@ export interface DoorRepository {
   listKnownCourseCodes(): Promise<string[]>;
   unlabeledItems(limit: number): Promise<ItemSummary[]>;
   sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }>;
+  /** Distinct active sources that have items for a given unit code. */
+  courseSources?(course: string): Promise<string[]>;
   /** The opening of each item's body (whitespace collapsed, at most `maxChars`) and whether staff wrote it. */
   itemTexts?(refs: Array<{ source: string; itemId: string }>, maxChars: number): Promise<Map<string, ItemText>>;
 }
@@ -655,6 +659,8 @@ function parseChangeEvent(row: ChangeRow): ChangeEvent {
 interface StoredCycleSource {
   plugin: string;
   lastSyncAt: string;
+  lastOkAt?: string | null;
+  failingSince?: string | null;
   lastError: string | null;
 }
 
@@ -2331,13 +2337,24 @@ export class D1DoorRepository implements DoorRepository {
     return out;
   }
 
+  async courseSources(codeQuery: string): Promise<string[]> {
+    const code = normalizeCourseCode(codeQuery) ?? codeQuery.trim().toUpperCase();
+    if (!code) return [];
+    const rows = await this.db
+      .prepare("SELECT DISTINCT source FROM items WHERE archived_at IS NULL AND course = ?")
+      .bind(code)
+      .all<{ source: string }>();
+    return rows.results.map((row) => row.source);
+  }
+
   async sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }> {
     const [countRows, cursorRow, lastCycleRow] = await Promise.all([
-      this.db.prepare("SELECT source, COUNT(*) AS n FROM items WHERE archived_at IS NULL GROUP BY source").all<{ source: string; n: number }>(),
+      this.db.prepare("SELECT source, COUNT(*) AS n, MAX(updated_at) AS latest FROM items WHERE archived_at IS NULL GROUP BY source").all<{ source: string; n: number; latest?: string | null }>(),
       this.db.prepare("SELECT MAX(seq) AS latest FROM changes").first<{ latest: number | null }>(),
       this.db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>(),
     ]);
     const counts = new Map(countRows.results.map((row) => [row.source, row.n]));
+    const latestUpdated = new Map(countRows.results.map((row) => [row.source, row.latest ?? null]));
     const cycle: StoredCycle = lastCycleRow ? JSON.parse(lastCycleRow.value_json) : {};
     const bySource = new Map((cycle.sources ?? []).map((source) => [source.plugin, source]));
     const ids = new Set([...counts.keys(), ...bySource.keys()]);
@@ -2345,11 +2362,23 @@ export class D1DoorRepository implements DoorRepository {
       .sort()
       .map((id) => {
         const sync = bySource.get(id);
+        const lastError = sync?.lastError ?? null;
+        const lastOkAt =
+          sync?.lastOkAt !== undefined
+            ? sync.lastOkAt
+            : lastError
+              ? latestUpdated.get(id) ?? null
+              : !sync && latestUpdated.get(id)
+                ? latestUpdated.get(id)!
+                : undefined;
+        const failingSince = sync?.failingSince !== undefined ? sync.failingSince : lastError ? (sync?.lastSyncAt ?? null) : undefined;
         return {
           id,
           label: sourceLabel(id),
           lastSyncAt: sync?.lastSyncAt ?? null,
-          lastError: sync?.lastError ?? null,
+          ...(lastOkAt !== undefined ? { lastOkAt } : {}),
+          ...(failingSince !== undefined ? { failingSince } : {}),
+          lastError,
           items: counts.get(id) ?? 0,
         };
       });

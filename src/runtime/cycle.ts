@@ -87,6 +87,8 @@ export interface Env {
 export interface SourceCycleResult {
   plugin: string;
   lastSyncAt: string;
+  lastOkAt?: string | null;
+  failingSince?: string | null;
   lastError: string | null;
   pulled: number;
   created: number;
@@ -198,7 +200,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   ]);
   const previousErrors = previousCycle.errors;
   const skipped = !forceSync && !settings.syncEnabled;
-  const sources = skipped ? [] : await syncSources(env, settings);
+  const sources = skipped ? [] : await syncSources(env, settings, previousCycle.sources);
 
   const activity = new D1ActivityLog(env.DB, now);
   // ADR-0048: one activity row per source sync, batched into a single write.
@@ -328,7 +330,7 @@ async function runDemoCycle(env: Env, now: () => Date): Promise<CycleResult> {
   // 100,000 row writes a day across all its databases.
   const seeded = await reseedDemoIfStale(env.DB, now(), seed);
   const at = now().toISOString();
-  const sources: SourceCycleResult[] = DEMO_SOURCES.map((plugin) => ({ plugin, lastSyncAt: at, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
+  const sources: SourceCycleResult[] = DEMO_SOURCES.map((plugin) => ({ plugin, lastSyncAt: at, lastOkAt: at, failingSince: null, lastError: null, pulled: plugin === "campus-ed" ? 26 : 45, created: 0, updated: 0, unchanged: 0, events: 0 }));
   const cycle: CycleResult = { at, skipped: false, sources, labeled: 0, digest: { status: "skipped", reason: "empty" }, archived: 0 };
   if (seeded) console.log(JSON.stringify({ event: "demo_seeded", ...seeded }));
   await recordCycle(env.DB, cycle);
@@ -355,22 +357,36 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
   }
 }
 
-// Each source's error + archived count from the last cycle, so a notification fires when a
-// source starts failing and retention-archived assessments trigger relabeling next cycle.
-async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; archived: number }> {
+interface PreviousSourceSync {
+  lastOkAt: string | null;
+  failingSince: string | null;
+}
+
+// Each source's error, last successful sync, and archived count from the last cycle, so
+// notifications fire on new failures, stale sources report when their data was last refreshed,
+// and retention-archived assessments trigger relabeling next cycle.
+async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; sources: Map<string, PreviousSourceSync>; archived: number }> {
   try {
     const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
     const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
+    const sources = new Map<string, PreviousSourceSync>();
+    for (const source of previous?.sources ?? []) {
+      sources.set(source.plugin, {
+        lastOkAt: source.lastOkAt !== undefined ? source.lastOkAt : (source.lastError ? null : source.lastSyncAt ?? null),
+        failingSince: source.failingSince !== undefined ? source.failingSince : (source.lastError ? source.lastSyncAt ?? null : null),
+      });
+    }
     return {
       errors: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError])),
+      sources,
       archived: typeof previous?.archived === "number" ? previous.archived : 0,
     };
   } catch {
-    return { errors: {}, archived: 0 };
+    return { errors: {}, sources: new Map(), archived: 0 };
   }
 }
 
-async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycleResult[]> {
+async function syncSources(env: Env, settings: AppSettings, previousSources: Map<string, PreviousSourceSync>): Promise<SourceCycleResult[]> {
   // Ed, Moodle, Canvas, OnTrack: built from env-or-D1 credentials (ADR-0038 onboarding by
   // source) — see src/sources.ts for the precedence rule.
   const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
@@ -416,12 +432,16 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
   for (let index = 0; index < plugins.length; index++) {
     const plugin = plugins[index]!;
     const outcome = pulled[index]!;
+    const prev = previousSources.get(plugin.id);
     if (outcome.status === "rejected") {
       const code = syncErrorCode(outcome.reason);
+      const failedAt = new Date().toISOString();
       console.error(JSON.stringify({ event: "plugin_sync_failed", plugin: plugin.id, stage: "pull", code }));
       results.push({
         plugin: plugin.id,
-        lastSyncAt: new Date().toISOString(),
+        lastSyncAt: failedAt,
+        lastOkAt: prev?.lastOkAt ?? null,
+        failingSince: prev?.failingSince ?? failedAt,
         lastError: `pull:${code}`,
         pulled: 0,
         created: 0,
@@ -452,6 +472,8 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
       results.push({
         plugin: plugin.id,
         lastSyncAt,
+        lastOkAt: lastSyncAt,
+        failingSince: null,
         lastError: null,
         pulled: items.length,
         created: result.created,
@@ -463,7 +485,18 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
     } catch (error) {
       const code = syncErrorCode(error);
       console.error(JSON.stringify({ event: "plugin_sync_failed", plugin: plugin.id, stage: "ingest", code }));
-      results.push({ plugin: plugin.id, lastSyncAt, lastError: `ingest:${code}`, pulled: items.length, created: 0, updated: 0, unchanged: 0, events: 0 });
+      results.push({
+        plugin: plugin.id,
+        lastSyncAt,
+        lastOkAt: prev?.lastOkAt ?? null,
+        failingSince: prev?.failingSince ?? lastSyncAt,
+        lastError: `ingest:${code}`,
+        pulled: items.length,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        events: 0,
+      });
     }
   }
   return results;
