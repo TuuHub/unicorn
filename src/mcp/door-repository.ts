@@ -5,12 +5,13 @@
 
 import { buildCrossLingualFtsQueries } from "../cross-lingual";
 import { bumpDataEpoch, canCacheAcrossRequests, getTenantCache } from "../db-cache";
-import { ASSESSMENT_KINDS, extractCourseCodes, normalizeCourseCode, normalizeTerm, parseTerm } from "../kernel/courses";
+import { ASSESSMENT_KINDS, bucketSlug, extractCourseCodes, normalizeCourseCode, normalizeTerm, parseTerm } from "../kernel/courses";
 import { CJK_OVERFLOW_MIN_LEN, ensureCjkBackfilled, extractCjkBigrams, hasCjkChars, hasCjkOverflowRows, isCjkCharCode, snippetOf } from "../kernel/item-fields";
 import { STAFF_ROLES } from "../kernel/staff-roles";
 import { detectCourses } from "../memory";
 import { loadStaffReplies, staffReplyKey } from "../perception/staff-replies";
 import type {
+  AssessmentStaffChange,
   Bucket,
   BucketGroup,
   ChangeEvent,
@@ -597,6 +598,7 @@ interface ChangeRow {
   snippet?: string | null;
   posted_at?: string | null;
   is_staff?: number | boolean | null;
+  item_title?: string | null;
 }
 
 // Kinds whose timestamp is when someone wrote them (an assessment's is its deadline).
@@ -773,6 +775,10 @@ const JUDGED_CHANGE_DAYS = 30;
 export const STAFF_REPLY_MAX_CHARS = 600;
 /** Max staff replies attached per thread to keep door responses compact. */
 export const MAX_STAFF_REPLIES_PER_THREAD = 3;
+/** Max judged staff requirement changes attached per assessment. */
+export const MAX_STAFF_CHANGES_PER_ASSESSMENT = 3;
+/** Max characters of each compact overriding staff change attached to an assessment. */
+export const STAFF_CHANGE_MAX_CHARS = 320;
 
 interface AnnotationRow {
   source: string;
@@ -876,6 +882,21 @@ interface StaffReplyTarget {
   judged?: Judged;
   staffReplies?: StaffReplySummary[];
   staffRepliesOmitted?: number;
+  staffRepliesShownElsewhere?: boolean;
+}
+
+interface DoorContextTarget extends StaffReplyTarget {
+  title: string;
+  course: string | null;
+  bucket: Bucket | null;
+  snippet?: string | null;
+  staffChanges?: AssessmentStaffChange[];
+  staffChangesOmitted?: number;
+}
+
+function hasConfidentJudgedChange(judged: Judged | undefined): boolean {
+  const change = judged?.change;
+  return Boolean(change && change.answer === "changed" && (change.judge === "student" || change.probability >= JUDGED_CHANGE_THRESHOLD));
 }
 
 /**
@@ -887,9 +908,16 @@ interface StaffReplyTarget {
 export async function attachStaffReplies(
   db: D1Database,
   targets: StaffReplyTarget[],
-  options: { observedByKey?: Map<string, string>; staffKeys?: Set<string> } = {},
+  options: {
+    observedByKey?: Map<string, string>;
+    staffKeys?: Set<string>;
+    onlyJudgedChanges?: boolean;
+    dedupeAcrossTargets?: boolean;
+  } = {},
 ): Promise<void> {
-  const wanted = targets.filter((target) => JUDGED_KINDS.has(target.kind));
+  const wanted = targets.filter(
+    (target) => JUDGED_KINDS.has(target.kind) && (!options.onlyJudgedChanges || hasConfidentJudgedChange(target.judged)),
+  );
   if (wanted.length === 0) return;
   const repliesByKey = await loadStaffReplies(
     db,
@@ -897,10 +925,15 @@ export async function attachStaffReplies(
   );
   if (repliesByKey.size === 0) return;
 
+  const emittedReplyKeys = new Set<string>();
   for (const target of wanted) {
     const key = staffReplyKey(target.source, target.itemId);
     const raw = (repliesByKey.get(key) ?? []).filter((reply) => reply.body.trim().length > 0);
     if (raw.length === 0) continue;
+    if (options.dedupeAcrossTargets && emittedReplyKeys.has(key)) {
+      target.staffRepliesShownElsewhere = true;
+      continue;
+    }
 
     const change = target.judged?.change;
     const confidentChange = Boolean(change && (change.judge === "student" || change.probability >= JUDGED_CHANGE_THRESHOLD));
@@ -942,16 +975,299 @@ export async function attachStaffReplies(
     if (ranked.length > MAX_STAFF_REPLIES_PER_THREAD) {
       target.staffRepliesOmitted = ranked.length - MAX_STAFF_REPLIES_PER_THREAD;
     }
+    emittedReplyKeys.add(key);
   }
 }
 
-async function attachThreadContext(db: D1Database, targets: StaffReplyTarget[], staffKeys?: Set<string>): Promise<void> {
+interface JudgedChangeCandidateRow {
+  source: string;
+  item_id: string;
+  kind: string;
+  title: string;
+  url: string | null;
+  course: string | null;
+  bucket: string | null;
+  timestamp: string;
+  is_staff: number | null;
+  snippet: string | null;
+  body: string | null;
+  probability: number | null;
+  judge: string;
+  model: string;
+  observed_at: string;
+  asm_answer: string | null;
+  asm_probability: number | null;
+  asm_judge: string | null;
+}
+
+const GENERIC_LIFE_BUCKETS = new Set<string>(LIFE_BUCKETS);
+
+function isSpecificAssessmentBucket(bucket: string | null): boolean {
+  if (!bucket || GENERIC_LIFE_BUCKETS.has(bucket)) return false;
+  return !/^course\/[^/]+\/general$/i.test(bucket);
+}
+
+function matchesAssessmentTitle(answer: string, titles: string[]): boolean {
+  const normAnswer = answer.trim().toLowerCase();
+  const answerSlug = bucketSlug(answer);
+  for (const title of titles) {
+    if (title.trim().toLowerCase() === normAnswer) return true;
+    if (answerSlug && bucketSlug(title) === answerSlug) return true;
+  }
+  return false;
+}
+
+function changeLinksToAssessment(
+  cand: JudgedChangeCandidateRow,
+  target: DoorContextTarget,
+  targetTitles: string[],
+): boolean {
+  if ((cand.course ?? null) !== (target.course ?? null)) return false;
+  const hasAnswer = Boolean(cand.asm_answer && !NOT_AN_ASSESSMENT.has(cand.asm_answer));
+  const asmProb = Number(cand.asm_probability ?? 0);
+  if (cand.asm_judge === "student") {
+    return hasAnswer && matchesAssessmentTitle(cand.asm_answer!, targetTitles);
+  }
+  if (hasAnswer && asmProb >= JUDGED_LINK_THRESHOLD) {
+    return matchesAssessmentTitle(cand.asm_answer!, targetTitles);
+  }
+  return isSpecificAssessmentBucket(cand.bucket) && cand.bucket === target.bucket;
+}
+
+/**
+ * Attaches judged staff requirement changes (from any time, newest first, capped) to each
+ * assessment target so stale spec snippets never win when an older Ed ruling falls out of the
+ * changes window. Avoids repeating full text already shown elsewhere in the same response.
+ */
+export async function attachAssessmentStaffChanges(
+  db: D1Database,
+  targets: DoorContextTarget[],
+  options: { itemTitleByKey?: Map<string, string> } = {},
+): Promise<void> {
+  const assessments = targets.filter((target) => ASSESSMENT_KINDS.has(target.kind));
+  if (assessments.length === 0) return;
+
+  const courses = [...new Set(assessments.map((target) => target.course).filter((course): course is string => Boolean(course)))];
+  const hasNullCourse = assessments.some((target) => !target.course);
+
+  const candidates: JudgedChangeCandidateRow[] = [];
+  const seenCandidateKeys = new Set<string>();
+  const runCourseQuery = async (predicate: string, binds: unknown[]) => {
+    const rows = await db
+      .prepare(
+        `SELECT i.source, i.item_id, i.kind, i.title, i.url, i.course, i.bucket, i.timestamp, i.is_staff, i.snippet, i.body,
+                rc.probability, rc.judge, rc.model, rc.observed_at,
+                asm.answer AS asm_answer, asm.probability AS asm_probability, asm.judge AS asm_judge
+         FROM annotations rc
+         JOIN items i ON i.source = rc.source AND i.item_id = rc.item_id
+         LEFT JOIN annotations asm ON asm.source = rc.source AND asm.item_id = rc.item_id AND asm.question = 'assessment'
+         WHERE rc.question = 'requirement_change'
+           AND rc.answer = 'changed'
+           AND (rc.judge = 'student' OR rc.probability >= ?)
+           AND i.archived_at IS NULL
+           AND i.kind IN ('thread', 'announcement')
+           AND (${predicate})
+         ORDER BY rc.observed_at DESC, i.timestamp DESC`,
+      )
+      .bind(JUDGED_CHANGE_THRESHOLD, ...binds)
+      .all<JudgedChangeCandidateRow>();
+    for (const row of rows.results) {
+      const key = staffReplyKey(row.source, row.item_id);
+      if (seenCandidateKeys.has(key)) continue;
+      seenCandidateKeys.add(key);
+      candidates.push(row);
+    }
+  };
+
+  try {
+    if (courses.length > 0) {
+      for (let offset = 0; offset < courses.length; offset += 40) {
+        const chunk = courses.slice(offset, offset + 40);
+        const includeNull = hasNullCourse && offset === 0;
+        const placeholders = chunk.map(() => "?").join(", ");
+        const predicate = includeNull ? `i.course IN (${placeholders}) OR i.course IS NULL` : `i.course IN (${placeholders})`;
+        await runCourseQuery(predicate, chunk);
+      }
+    } else if (hasNullCourse) {
+      await runCourseQuery("i.course IS NULL", []);
+    }
+  } catch (error) {
+    if (isMissingAnnotations(error)) return;
+    throw error;
+  }
+  if (candidates.length === 0) return;
+
+  const matchedByAssessment = new Map<DoorContextTarget, JudgedChangeCandidateRow[]>();
+  const matchedCandidates = new Map<string, JudgedChangeCandidateRow>();
+  for (const target of assessments) {
+    const key = staffReplyKey(target.source, target.itemId);
+    const currentTitle = options.itemTitleByKey?.get(key);
+    const titles = currentTitle && currentTitle !== target.title ? [target.title, currentTitle] : [target.title];
+    const linked = candidates.filter((cand) => changeLinksToAssessment(cand, target, titles));
+    if (linked.length > 0) {
+      matchedByAssessment.set(target, linked);
+      for (const cand of linked) matchedCandidates.set(staffReplyKey(cand.source, cand.item_id), cand);
+    }
+  }
+  if (matchedCandidates.size === 0) return;
+
+  const repliesByKey = await loadStaffReplies(
+    db,
+    [...matchedCandidates.values()].map((cand) => ({ source: cand.source, itemId: cand.item_id })),
+  );
+
+  // Track which threads already display their change text elsewhere in this same response.
+  const shownBodyKeys = new Set<string>();
+  const shownReplyKeys = new Set<string>();
+  for (const target of targets) {
+    if (!JUDGED_KINDS.has(target.kind)) continue;
+    const key = staffReplyKey(target.source, target.itemId);
+    if (target.snippet && target.snippet.trim().length > 0) shownBodyKeys.add(key);
+    if (target.staffReplies && target.staffReplies.length > 0) shownReplyKeys.add(key);
+  }
+
+  interface PreparedChange {
+    key: string;
+    source: string;
+    itemId: string;
+    title: string;
+    url: string | null;
+    at: string;
+    author: string | null;
+    role: string | null;
+    text: string | null;
+    judge: string;
+    probability: number;
+    usedReplyText: boolean;
+  }
+
+  const preparedByKey = new Map<string, PreparedChange>();
+  for (const [key, cand] of matchedCandidates) {
+    const staffAuthored = ((cand.is_staff ?? 0) & 1) === 1 || cand.kind === "announcement";
+    const rawReplies = (repliesByKey.get(key) ?? []).filter((reply) => reply.body.trim().length > 0);
+    let text: string | null = null;
+    let author: string | null = null;
+    let role: string | null = null;
+    let usedReplyText = false;
+    let at = cand.observed_at || cand.timestamp;
+
+    if (!staffAuthored && rawReplies.length > 0) {
+      const ranked = [...rawReplies].sort(
+        (a, b) =>
+          Number(b.at === cand.observed_at) - Number(a.at === cand.observed_at) ||
+          Number(b.endorsed) - Number(a.endorsed) ||
+          b.at.localeCompare(a.at) ||
+          b.replyIndex - a.replyIndex,
+      );
+      const primary = ranked[0]!;
+      const combined = ranked
+        .slice(0, 2)
+        .map((reply) => reply.body.replace(/\s+/g, " ").trim())
+        .join(" / ");
+      text = clipReplyText(combined, STAFF_CHANGE_MAX_CHARS);
+      author = primary.author;
+      role = primary.role;
+      usedReplyText = true;
+      if (!cand.observed_at) at = primary.at;
+    } else if (staffAuthored) {
+      const newerReply = rawReplies.find((reply) => reply.at === cand.observed_at && reply.at > cand.timestamp);
+      if (newerReply) {
+        text = clipReplyText(newerReply.body, STAFF_CHANGE_MAX_CHARS);
+        author = newerReply.author;
+        role = newerReply.role;
+        usedReplyText = true;
+      } else {
+        const bodyText = (cand.body ?? cand.snippet ?? "").trim();
+        text = bodyText ? clipReplyText(bodyText, STAFF_CHANGE_MAX_CHARS) : null;
+      }
+    } else {
+      const bodyText = (cand.snippet ?? "").trim();
+      text = bodyText ? clipReplyText(bodyText, STAFF_CHANGE_MAX_CHARS) : null;
+    }
+
+    preparedByKey.set(key, {
+      key,
+      source: cand.source,
+      itemId: cand.item_id,
+      title: cand.title,
+      url: cand.url,
+      at,
+      author,
+      role,
+      text,
+      judge: cand.judge === "student" ? "student" : cand.model,
+      probability: Number(cand.probability ?? 0),
+      usedReplyText,
+    });
+  }
+
+  const emittedChangeKeys = new Set<string>();
+  for (const target of assessments) {
+    const linked = matchedByAssessment.get(target);
+    if (!linked?.length) continue;
+    const ordered = linked
+      .map((cand) => preparedByKey.get(staffReplyKey(cand.source, cand.item_id))!)
+      .sort((a, b) => b.at.localeCompare(a.at) || a.source.localeCompare(b.source) || a.itemId.localeCompare(b.itemId));
+    const shown = ordered.slice(0, MAX_STAFF_CHANGES_PER_ASSESSMENT);
+    const omitted = ordered.length - shown.length;
+    target.staffChanges = shown.map((entry) => {
+      const alreadyShown =
+        emittedChangeKeys.has(entry.key) ||
+        (entry.usedReplyText ? shownReplyKeys.has(entry.key) : shownBodyKeys.has(entry.key));
+      if (alreadyShown) {
+        return {
+          source: entry.source,
+          itemId: entry.itemId,
+          title: entry.title,
+          url: entry.url,
+          at: entry.at,
+          judge: entry.judge,
+          probability: entry.probability,
+          shownElsewhere: true,
+        };
+      }
+      emittedChangeKeys.add(entry.key);
+      return {
+        source: entry.source,
+        itemId: entry.itemId,
+        title: entry.title,
+        url: entry.url,
+        at: entry.at,
+        ...(entry.author ? { author: entry.author } : {}),
+        ...(entry.role ? { role: entry.role } : {}),
+        ...(entry.text ? { text: entry.text } : {}),
+        judge: entry.judge,
+        probability: entry.probability,
+      };
+    });
+    if (omitted > 0) {
+      target.staffChangesOmitted = omitted;
+    }
+  }
+}
+
+async function attachDoorContext(
+  db: D1Database,
+  targets: DoorContextTarget[],
+  options: {
+    staffKeys?: Set<string>;
+    onlyJudgedReplyChanges?: boolean;
+    dedupeAcrossTargets?: boolean;
+    itemTitleByKey?: Map<string, string>;
+  } = {},
+): Promise<void> {
   const observedByKey = await attachJudgmentsInternal(db, targets);
-  await attachStaffReplies(db, targets, { observedByKey, staffKeys });
+  await attachStaffReplies(db, targets, {
+    observedByKey,
+    staffKeys: options.staffKeys,
+    onlyJudgedChanges: options.onlyJudgedReplyChanges,
+    dedupeAcrossTargets: options.dedupeAcrossTargets,
+  });
+  await attachAssessmentStaffChanges(db, targets, { itemTitleByKey: options.itemTitleByKey });
 }
 
 function allItems(view: { buckets: BucketGroup[]; unlabeled: ItemSummary[]; judgedChanges?: ItemSummary[] }): ItemSummary[] {
-  return [...view.buckets.flatMap((group) => group.items), ...view.unlabeled, ...(view.judgedChanges ?? [])];
+  return [...(view.judgedChanges ?? []), ...view.buckets.flatMap((group) => group.items), ...view.unlabeled];
 }
 
 export class D1DoorRepository implements DoorRepository {
@@ -961,12 +1277,19 @@ export class D1DoorRepository implements DoorRepository {
   ) {}
 
   async changesSince(input: ChangesSinceInput): Promise<ChangesPage> {
-    const { page, staffKeys } = await this.changesSinceRaw(input);
-    await attachThreadContext(this.db, page.events, staffKeys);
+    const { page, staffKeys, itemTitleByKey } = await this.changesSinceRaw(input);
+    await attachDoorContext(this.db, page.events, {
+      staffKeys,
+      onlyJudgedReplyChanges: true,
+      dedupeAcrossTargets: true,
+      itemTitleByKey,
+    });
     return page;
   }
 
-  private async changesSinceRaw(input: ChangesSinceInput): Promise<{ page: ChangesPage; staffKeys: Set<string> }> {
+  private async changesSinceRaw(
+    input: ChangesSinceInput,
+  ): Promise<{ page: ChangesPage; staffKeys: Set<string>; itemTitleByKey: Map<string, string> }> {
     // No cursor means "the latest": the newest `limit` changes (in the `since` window when given),
     // never a page of the oldest ones. Paging forward from the start of a busy week took an agent
     // several calls to reach today, and each call drew its own card.
@@ -1025,7 +1348,7 @@ export class D1DoorRepository implements DoorRepository {
     const rows = await this.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.topic, c.created_at,
-           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at, i.is_staff
+           i.course, i.bucket, i.due_at, i.state, i.snippet, i.timestamp AS posted_at, i.is_staff, i.title AS item_title
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          ${where}
@@ -1042,9 +1365,14 @@ export class D1DoorRepository implements DoorRepository {
     }
 
     const staffKeys = new Set<string>();
+    const itemTitleByKey = new Map<string, string>();
     for (const row of pageRows) {
+      const key = staffReplyKey(row.source, row.item_id);
       if (row.is_staff !== undefined && row.is_staff !== null && Boolean(row.is_staff)) {
-        staffKeys.add(staffReplyKey(row.source, row.item_id));
+        staffKeys.add(key);
+      }
+      if (row.item_title) {
+        itemTitleByKey.set(key, row.item_title);
       }
     }
 
@@ -1073,6 +1401,7 @@ export class D1DoorRepository implements DoorRepository {
         ...(older > 0 ? { older } : {}),
       },
       staffKeys,
+      itemTitleByKey,
     };
   }
 
@@ -1082,7 +1411,7 @@ export class D1DoorRepository implements DoorRepository {
       const changes = await this.judgedChanges(view.code);
       if (changes.length) view.judgedChanges = changes;
     }
-    await attachThreadContext(this.db, allItems(view));
+    await attachDoorContext(this.db, allItems(view), { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
     return view;
   }
 
@@ -1265,7 +1594,7 @@ export class D1DoorRepository implements DoorRepository {
 
   async life(options?: BucketListOptions): Promise<LifeView> {
     const view = await this.lifeRaw(options);
-    await attachThreadContext(this.db, allItems(view));
+    await attachDoorContext(this.db, allItems(view), { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
     return view;
   }
 
@@ -1347,7 +1676,7 @@ export class D1DoorRepository implements DoorRepository {
 
   async searchItems(input: SearchItemsInput): Promise<ItemSummary[]> {
     const items = await this.searchItemsRaw(input);
-    await attachThreadContext(this.db, items);
+    await attachDoorContext(this.db, items, { onlyJudgedReplyChanges: false, dedupeAcrossTargets: true });
     return items;
   }
 
@@ -1618,7 +1947,7 @@ export class D1DoorRepository implements DoorRepository {
 
   async upcoming(input: UpcomingInput): Promise<ItemSummary[]> {
     const items = await this.upcomingRaw(input);
-    await attachThreadContext(this.db, items);
+    await attachDoorContext(this.db, items, { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
     return items;
   }
 
@@ -1876,7 +2205,7 @@ export class D1DoorRepository implements DoorRepository {
       .bind(limit)
       .all<ItemSummaryRow>();
     const items = rows.results.map(parseItemSummary);
-    await attachThreadContext(this.db, items);
+    await attachDoorContext(this.db, items, { onlyJudgedReplyChanges: true, dedupeAcrossTargets: true });
     return items;
   }
 
