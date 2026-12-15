@@ -1,6 +1,6 @@
-// Sync freshness caveats for empty or no-match door tool results.
-// Emits one short local-time line only when a result is empty or misses an asked source,
-// so normal tool responses do not grow.
+// Sync freshness caveats and failing-source warnings for door tool results.
+// Emits a top-of-result warning only when a relevant source's sync is failing,
+// and an empty/no-match freshness line only when a result is empty or misses an asked source.
 
 import type { RepoSourceStatus } from "./door-repository";
 
@@ -9,6 +9,7 @@ export interface FreshnessSource {
   label: string;
   configured: boolean;
   lastOkAt: string | null;
+  failingSince?: string | null;
   lastError: string | null;
   items: number;
 }
@@ -62,6 +63,31 @@ export function detectAskedSources(query?: string, kind?: string): string[] {
 export function effectiveLastOkAt(source: Pick<RepoSourceStatus, "lastSyncAt" | "lastOkAt" | "lastError">): string | null {
   if (source.lastOkAt !== undefined) return source.lastOkAt;
   return source.lastError ? null : source.lastSyncAt;
+}
+
+/** Resolves when a failing source started failing, falling back to lastSyncAt for legacy cycle rows. */
+export function effectiveFailingSince(source: Pick<RepoSourceStatus, "lastSyncAt" | "failingSince" | "lastError">): string | null {
+  if (!source.lastError) return null;
+  if (source.failingSince !== undefined) return source.failingSince;
+  return source.lastSyncAt;
+}
+
+/** True when a sync error indicates an expired sign-in, session redirect, or refused token. */
+export function isAuthSyncError(sourceId: string, lastError: string): boolean {
+  const code = lastError.replace(/^(pull|ingest):/, "").toLowerCase();
+  if (
+    code === "unauthorized" ||
+    code === "session_expired" ||
+    code === "sesskey_missing" ||
+    code === "http_401" ||
+    code === "http_403" ||
+    code === "http_419" ||
+    code.startsWith("okta_") ||
+    /token.*expired|expired.*token|invalid.*token|reauth|sign.?in/i.test(code)
+  ) {
+    return true;
+  }
+  return sourceId === "campus-moodle" && /^http_30\d$/.test(code);
 }
 
 function getSyncFormatter(timeZone: string): { formatter: Intl.DateTimeFormat; zone: string } {
@@ -181,4 +207,46 @@ export function formatSyncFreshnessLine(
     return `${parts.join(", ")} (not connected to unicorn).`;
   }
   return `Last successful sync (${zone}): ${parts.join(", ")} — anything posted after that is not in unicorn yet.`;
+}
+
+function formatFailingSourceClause(source: FreshnessSource, zone: string): string {
+  const auth = source.lastError ? isAuthSyncError(source.id, source.lastError) : false;
+  const since = source.failingSince ? ` since ${formatLocalSyncTime(source.failingSince, zone)}` : "";
+  const status = auth
+    ? `sign-in expired (sync failing${since})`
+    : `sync failing${since}${source.lastError ? ` (${source.lastError})` : ""}`;
+  const asOf = source.lastOkAt
+    ? `data from it is as of ${formatLocalSyncTime(source.lastOkAt, zone)} and may be out of date`
+    : "no successful sync recorded, so data from it may be out of date or missing";
+  return `${source.label} ${status} — ${asOf}`;
+}
+
+/**
+ * Formats one short top-of-result warning line when one or more relevant sources are failing.
+ * Returns null when no relevant source is failing.
+ */
+export function formatFailingSourcesWarning(
+  sources: FreshnessSource[],
+  timeZone: string,
+  relevantSourceIds?: Iterable<string>,
+): string | null {
+  const failing = sources.filter((source) => Boolean(source.lastError));
+  if (failing.length === 0) return null;
+  let selected: FreshnessSource[];
+  if (relevantSourceIds !== undefined) {
+    const relevant = new Set(relevantSourceIds);
+    if (relevant.size === 0) return null;
+    selected = failing.filter((source) => relevant.has(source.id));
+  } else {
+    selected = failing;
+  }
+  if (selected.length === 0) return null;
+
+  const { zone } = getSyncFormatter(timeZone);
+  const clauses = selected.map((source) => formatFailingSourceClause(source, zone));
+  const anyAuth = selected.some((source) => source.lastError && isAuthSyncError(source.id, source.lastError));
+  const action = anyAuth
+    ? "ask the student to sign in again on the unicorn panel's Sources page"
+    : "ask the student to check or sign in again on the unicorn panel's Sources page";
+  return `Warning (${zone}): ${clauses.join("; ")}; ${action}.`;
 }

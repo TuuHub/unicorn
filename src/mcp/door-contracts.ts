@@ -212,6 +212,8 @@ export interface SourceStatus {
   label: string; // "Moodle", "Ed", "Canvas", "OnTrack", "Gmail", manifest name
   configured: boolean;
   lastSyncAt: string | null;
+  lastOkAt?: string | null;
+  failingSince?: string | null;
   lastError: string | null; // stable error code/message, never a secret
   items: number; // active item count
 }

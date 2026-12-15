@@ -114,6 +114,8 @@ export interface DoorRepository {
   listKnownCourseCodes(): Promise<string[]>;
   unlabeledItems(limit: number): Promise<ItemSummary[]>;
   sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }>;
+  /** Sources whose latest sync failed, without scanning the full items/changes tables. */
+  failingSources?(): Promise<RepoSourceStatus[]>;
   /** Distinct active sources that have items for a given unit code. */
   courseSources?(course: string): Promise<string[]>;
   /** The opening of each item's body (whitespace collapsed, at most `maxChars`) and whether staff wrote it. */
@@ -2345,6 +2347,40 @@ export class D1DoorRepository implements DoorRepository {
       .bind(code)
       .all<{ source: string }>();
     return rows.results.map((row) => row.source);
+  }
+
+  async failingSources(): Promise<RepoSourceStatus[]> {
+    const lastCycleRow = await this.db
+      .prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'")
+      .first<{ value_json: string }>();
+    if (!lastCycleRow) return [];
+    const cycle: StoredCycle = JSON.parse(lastCycleRow.value_json);
+    const failed = (cycle.sources ?? []).filter((source) => Boolean(source.lastError));
+    if (failed.length === 0) return [];
+    const out: RepoSourceStatus[] = [];
+    for (const sync of failed) {
+      let lastOkAt: string | null;
+      if (sync.lastOkAt !== undefined) {
+        lastOkAt = sync.lastOkAt;
+      } else {
+        const row = await this.db
+          .prepare("SELECT MAX(updated_at) AS latest FROM items WHERE archived_at IS NULL AND source = ?")
+          .bind(sync.plugin)
+          .first<{ latest: string | null }>();
+        lastOkAt = row?.latest ?? null;
+      }
+      const failingSince = sync.failingSince !== undefined ? sync.failingSince : (sync.lastSyncAt ?? null);
+      out.push({
+        id: sync.plugin,
+        label: sourceLabel(sync.plugin),
+        lastSyncAt: sync.lastSyncAt ?? null,
+        lastOkAt,
+        failingSince,
+        lastError: sync.lastError,
+        items: 0,
+      });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
   }
 
   async sourceStatus(): Promise<{ sources: RepoSourceStatus[]; latestCursor: string; lastCycleAt: string | null }> {
