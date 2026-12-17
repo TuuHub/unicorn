@@ -43,6 +43,14 @@ describe("demo seed", () => {
     expect(await reseedDemoIfStale(db, new Date(NOW.getTime() + 86_400_000))).not.toBeNull();
   });
 
+  it("reseeds at most once per Melbourne day", async () => {
+    const db = await createTestDb();
+    // 00:30 and 23:30 on 16 October in Melbourne (AEDT, UTC+11), then 00:30 the next day.
+    expect(await reseedDemoIfStale(db, new Date("2026-10-15T13:30:00.000Z"))).not.toBeNull();
+    expect(await reseedDemoIfStale(db, new Date("2026-10-16T12:30:00.000Z"))).toBeNull();
+    expect(await reseedDemoIfStale(db, new Date("2026-10-16T13:30:00.000Z"))).not.toBeNull();
+  });
+
   it("builds in a scratch database and copies to the target in one batch of few queries", async () => {
     const target = await createTestDb();
     await target.prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('sync_enabled', 'true', ?)").bind(NOW.toISOString()).run();
