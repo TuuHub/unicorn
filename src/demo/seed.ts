@@ -475,7 +475,7 @@ export async function reseedDemoIfStale(
 ): Promise<DemoSeedResult | null> {
   const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'demo_seeded_at'").first<{ value_json: string }>();
   const seededAt = row ? (JSON.parse(row.value_json) as string) : null;
-  if (seededAt && now.getTime() - Date.parse(seededAt) < 20 * HOUR) return null;
+  if (seededAt && localDay(seededAt, DEMO_ZONE) === localDay(now.toISOString(), DEMO_ZONE)) return null;
   return seed(now);
 }
 
@@ -491,17 +491,20 @@ export async function seedDemoVia(target: D1Database, scratch: D1Database, now: 
   return result;
 }
 
-/** Creates `target`'s tables, indexes, FTS tables and triggers in the empty `scratch`. */
+/**
+ * Creates `target`'s plain tables and views in the empty `scratch`. Indexes, FTS tables and their
+ * triggers are left out: the copy rebuilds FTS through `target`'s own triggers, and on a Durable
+ * Object every index entry counts as a written row (the free plan allows 100,000 a day).
+ */
 export async function cloneSchema(target: D1Database, scratch: D1Database): Promise<void> {
   const { results } = await target
-    .prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, rowid")
+    .prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND type IN ('table', 'view') ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, rowid")
     .all<{ type: string; name: string; sql: string }>();
   const virtuals = results.filter((row) => row.type === "table" && /^CREATE VIRTUAL TABLE/i.test(row.sql)).map((row) => row.name);
   for (const row of results) {
-    // SQLite and Cloudflare internals, wrangler's migration ledger, and FTS shadow tables (an FTS
-    // table creates its own).
+    // SQLite and Cloudflare internals, wrangler's migration ledger, FTS tables and their shadow tables.
     if (/^(sqlite_|_cf_|d1_)/i.test(row.name)) continue;
-    if (virtuals.some((name) => row.name.startsWith(`${name}_`))) continue;
+    if (virtuals.some((name) => row.name === name || row.name.startsWith(`${name}_`))) continue;
     await scratch.prepare(row.sql).run();
   }
 }
