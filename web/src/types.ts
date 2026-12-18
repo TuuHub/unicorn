@@ -631,3 +631,47 @@ export interface InstructionsView {
   text: string;
   updatedAt: string | null;
 }
+
+/** One line of the agent log (src/pass/agent-log.ts). */
+export interface AgentLogEntry {
+  id: string;
+  at: string;
+  kind: "read" | "act" | "wake";
+  tool: string;
+  action: string | null;
+  path: string | null;
+  source: string | null;
+  unit: string | null;
+  args: Record<string, unknown> | null;
+  status: "ok" | "error" | "preview" | "pending" | "approved" | "rejected" | "blocked" | "failed";
+  resultText: string | null;
+  actor: string | null;
+  via: string | null;
+  decidedAt: string | null;
+}
+
+export type AgentActMode = "allow" | "approve" | "block";
+export type AgentAction = "submit" | "post" | "reply" | "comment" | "set_status" | "answer" | "mark_read";
+
+export interface AgentRule {
+  action: AgentAction;
+  source: string | null;
+  unit: string | null;
+  mode: AgentActMode;
+}
+
+export interface AgentPolicies {
+  defaults: Record<AgentAction, AgentActMode>;
+  rules: AgentRule[];
+}
+
+export interface AgentPayload {
+  ok: boolean;
+  csrf: string;
+  demo: boolean;
+  pending: AgentLogEntry[];
+  entries: AgentLogEntry[];
+  policies: AgentPolicies;
+  actions: AgentAction[];
+  more: boolean;
+}

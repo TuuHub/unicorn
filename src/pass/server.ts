@@ -13,7 +13,8 @@ import type { ActivityInput } from "../activity";
 import { VERSION } from "../version";
 import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./catalog-tools";
 import { ownTools, type OwnTool } from "./own-tools";
-import { act, fetchPath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
+import { AgentLog, loadPolicies, modeFor, type ActPolicies, type LogStatus } from "./agent-log";
+import { act, fetchPath, locate, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL } from "./skill.generated";
 import { PASS_SOURCE_LABEL, PASS_SOURCES, Upstream, type PassSource, type UpstreamDeps } from "./upstream";
 
@@ -72,9 +73,8 @@ export function passTools(deps: PassDeps, upstream: Upstream): ListedTool[] {
     }));
   if (deps.shape === "catalog") return [...own, ...live];
 
-  const active = PASS_SOURCES.filter((source) => deps.configuredSources.includes(source) && !deps.disabledSources.includes(source));
   const file = own.find((tool) => tool.name === "file")!;
-  const tree: TreeDeps = { upstream, active, readStoredFile: (id) => file.run({ id }) };
+  const tree = passTreeDeps(deps, upstream, (id) => file.run({ id }));
   const changes = own.find((tool) => tool.name === "changes")!;
   const definition = (key: keyof typeof TREE_TOOL_DEFINITIONS) => TREE_TOOL_DEFINITIONS[key] as unknown as Record<string, unknown>;
   return [
@@ -83,6 +83,35 @@ export function passTools(deps: PassDeps, upstream: Upstream): ListedTool[] {
     { name: "search", run: (args) => searchAll(args as { query: string; unit?: string; limit?: number }, tree), definition: definition("search"), write: false },
     { name: "act", run: (args) => act(args as { action: string; path: string; fields?: Record<string, unknown>; confirm?: boolean }, tree), definition: definition("act"), write: true },
   ];
+}
+
+/** The tree's dependencies, shared by the MCP server and the panel's approvals. */
+export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile: TreeDeps["readStoredFile"]): TreeDeps {
+  const active = PASS_SOURCES.filter((source) => deps.configuredSources.includes(source) && !deps.disabledSources.includes(source));
+  const log = new AgentLog(deps.db, deps.now);
+  let policies: Promise<ActPolicies> | null = null;
+  return {
+    upstream,
+    active,
+    readStoredFile,
+    approvalsUrl: new URL("/panel/agent/", deps.origin).toString(),
+    policy: async (action, source, unit) => modeFor(await (policies ??= loadPolicies(deps.db)), action, source, unit),
+    hold: (held) =>
+      log.record({
+        kind: "act",
+        tool: "act",
+        action: held.action,
+        path: held.path,
+        source: held.source,
+        unit: held.unit,
+        args: held.args,
+        status: "pending",
+        resultText: null,
+        actor: deps.caller.actor,
+        via: deps.caller.via,
+        payload: { source: held.source, op: held.op, args: held.args },
+      }),
+  };
 }
 
 function ownDefinition(tool: OwnTool): Record<string, unknown> {
@@ -132,6 +161,7 @@ export function createPassServer(deps: PassDeps): Server {
       errorResult(error instanceof Error ? error.message : String(error)),
     );
     const code = (result.structuredContent?.error as { code?: string } | undefined)?.code ?? null;
+    await logCall(deps, tool, (request.params.arguments ?? {}) as Record<string, unknown>, result, code).catch(() => undefined);
     await deps
       .recordActivity?.({
         kind: tool.write ? "action" : "tool",
@@ -146,6 +176,34 @@ export function createPassServer(deps: PassDeps): Server {
     return result as never;
   });
   return server;
+}
+
+const RESULT_TEXT = (result: ToolResult) =>
+  result.content.map((entry) => (entry.type === "text" ? String(entry.text) : `[${String(entry.type)}]`)).join("\n");
+
+/** One line in the student's agent log for every call: what was read or done, and what came back. */
+async function logCall(deps: PassDeps, tool: ListedTool, args: Record<string, unknown>, result: ToolResult, code: string | null): Promise<void> {
+  const structured = result.structuredContent ?? {};
+  if (structured.held) return; // the held action already has its row
+  const isAct = tool.name === "act" || tool.write;
+  const action = tool.name === "act" ? String(args.action ?? "") : isAct ? tool.name : null;
+  const target = typeof args.path === "string" ? locate(args.path, tool.name === "act" ? action ?? undefined : undefined) : { path: null, source: null, unit: null };
+  const status: LogStatus = code === "BLOCKED_BY_STUDENT" ? "blocked" : result.isError ? "error" : structured.preview ? "preview" : "ok";
+  const { attachments, ...rest } = args;
+  const shown = tool.name === "act" ? { ...((args.fields as Record<string, unknown>) ?? {}), ...(args.confirm ? { confirm: true } : {}) } : rest;
+  await new AgentLog(deps.db, deps.now).record({
+    kind: isAct ? "act" : "read",
+    tool: tool.name,
+    action,
+    path: target.path,
+    source: target.source,
+    unit: target.unit,
+    args: attachments ? { ...shown, attachments } : shown,
+    status,
+    resultText: RESULT_TEXT(result),
+    actor: deps.caller.actor,
+    via: deps.caller.via,
+  });
 }
 
 /** Serves one POST /mcp request. Auth happened before this (OAuth provider or MCP_TOKEN). */

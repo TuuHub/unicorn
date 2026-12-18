@@ -83,6 +83,8 @@ import { PLAYBOOKS } from "./playbooks";
 import { handleWidgetsPost, loadWidgetState, resolveTerm, saveWidgetState } from "./panel-widgets";
 import { handleTimetablePost, loadTimetable } from "./timetable";
 import { checklistProgress, listChecklistItems } from "./widgets/checklist.js";
+import { handleAgentApi, handleAgentDecide, handleAgentPendingApi, handleAgentRules } from "./panel-agent";
+import type { ToolResult } from "./pass/catalog-tools";
 import { computeSessionScope, escapeHtml, extractPanelFragment, htmlResponse, panelHtmlResponse, renderPage } from "./ui";
 
 export { relative } from "./panel-kit";
@@ -127,6 +129,8 @@ export interface PanelRuntime {
   startBootstrapEpoch?: string;
   startDataEpoch?: number;
   now?: () => Date;
+  /** Runs an agent action the student approved on the panel (campus pass). */
+  runPassAction?: (payload: Record<string, unknown>) => Promise<ToolResult>;
 }
 
 
@@ -149,6 +153,8 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
       const msg = "Invalid form token. Reload the page and try again.";
       return ajax ? Response.json({ ok: false, error: msg }, { status: 403 }) : new Response(msg, { status: 403 });
     }
+    if (path === "/panel/agent/decide") return handleAgentDecide(runtime, form);
+    if (path === "/panel/agent/rules") return handleAgentRules(runtime, form);
     if (path === "/panel/memory/undo") return undoMemoryChange(runtime, form, url, ajax);
     if (path === "/panel/memory/import") return handleImportPost(runtime, form);
     if (path === "/panel/memory/import/decide") return handleImportDecide(runtime, form);
@@ -223,6 +229,8 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
   if (path === "/panel/api/bootstrap") {
     return handlePanelBootstrap(runtime, url, request);
   }
+  if (path === "/panel/api/agent") return handleAgentApi(runtime, url);
+  if (path === "/panel/api/agent/pending") return handleAgentPendingApi(runtime);
   if (path === "/panel/api/connect") {
     return handlePanelConnectApi(runtime, url);
   }

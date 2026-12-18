@@ -1,3 +1,4 @@
+import { AgentLog } from "../pass/agent-log";
 import { wakeForAssignments } from "../pass/wake";
 import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
@@ -313,6 +314,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (woke?.status === "woke") console.log(JSON.stringify({ event: "assignment_wake", type: woke.event, items: woke.items, ok: woke.outcomes.filter((o) => o.ok).length }));
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
+  await new AgentLog(env.DB, now).prune().catch(() => undefined);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
   await detectHabits(env.DB, now(), settings.timezone);
   // A linked class timetable is fetched again twice a day; a failure keeps the last copy.

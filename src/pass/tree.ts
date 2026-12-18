@@ -15,6 +15,7 @@
 
 import type { Operation } from "@bunizao/cli-kit/operations";
 import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
+import type { ActMode } from "./agent-log";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
 type Params = Record<string, string>;
@@ -285,6 +286,43 @@ export interface TreeDeps {
   upstream: Upstream;
   active: readonly PassSource[];
   readStoredFile(id: string): Promise<ToolResult>;
+  /** The student's rule for an action (agent-log.ts); absent means allow. */
+  policy?: (action: string, source: PassSource, unit: string | null) => Promise<ActMode>;
+  /** Holds a confirmed action for the student's approval on the panel; returns its id. */
+  hold?: (held: HeldAction) => Promise<string>;
+  /** Where the student approves held actions. */
+  approvalsUrl?: string;
+}
+
+export interface HeldAction {
+  action: string;
+  path: string;
+  source: PassSource;
+  unit: string | null;
+  op: string;
+  args: Fields;
+}
+
+/** Runs an action the student approved on the panel, exactly as the agent confirmed it. */
+export async function runHeld(held: Pick<HeldAction, "source" | "op" | "args">, deps: TreeDeps): Promise<ToolResult> {
+  return runCall({ source: held.source, op: held.op, args: held.args }, deps);
+}
+
+/** Which site and unit a path or an action on it touches, for the log. */
+export function locate(path: string, action?: string): { path: string | null; source: PassSource | null; unit: string | null } {
+  const normalized = normalizePath(path);
+  if (!normalized) return { path: null, source: null, unit: null };
+  if (action) {
+    for (const route of ACTS.filter((candidate) => candidate.action === action)) {
+      const params = match(route.pattern, normalized);
+      if (params) return { path: normalized, source: route.call(params, {}, false).source, unit: params.unit ?? null };
+    }
+  }
+  const segments = normalized.split("/").filter(Boolean);
+  const unit = segments[0] && UNIT.test(segments[0]) ? segments[0] : null;
+  const site = (unit ? segments[1] : segments[0]) as string | undefined;
+  const source = site === "moodle" || site === "ed" || site === "ontrack" ? (site as PassSource) : null;
+  return { path: normalized, source, unit };
 }
 
 function tool(source: PassSource, op: string): CatalogTool | undefined {
@@ -374,6 +412,17 @@ export async function act(input: { action: string; path: string; fields?: Fields
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   const args = stripUndefined(call.args);
+  const unit = hit.params.unit ?? null;
+  const mode = deps.policy ? await deps.policy(input.action, call.source, unit) : "allow";
+  const where = `${PASS_SOURCE_LABEL[call.source]}${unit ? ` in ${unit}` : ""}`;
+  if (mode === "block") {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `The student has turned off ${input.action} on ${where} for agents. Tell them what you would have done, so they can do it themselves.` }],
+      structuredContent: { error: { code: "BLOCKED_BY_STUDENT", action: input.action, source: call.source, unit } },
+    };
+  }
+  const waits = mode === "approve" && deps.hold;
   if (!confirm) {
     const problem = await invalid(found.operation, args);
     if (problem) return errorResult(`${hit.route.what} ${problem}. Fields: ${hit.route.fields}.`);
@@ -387,11 +436,20 @@ export async function act(input: { action: string; path: string; fields?: Fields
           text: [
             `Preview only: nothing was sent. ${hit.route.what} On ${PASS_SOURCE_LABEL[call.source]}, as the student:`,
             preview ? textOf(preview) : sent,
-            "Show the student exactly this and ask. Call act again with the same arguments and confirm: true only after they say yes.",
+            waits
+              ? `Show the student exactly this. The student wants to approve ${input.action} on ${where} themselves: once they say yes, call act again with confirm: true and it waits for their approval on the panel${deps.approvalsUrl ? ` (${deps.approvalsUrl})` : ""}.`
+              : "Show the student exactly this and ask. Call act again with the same arguments and confirm: true only after they say yes.",
           ].join("\n\n"),
         },
       ],
       structuredContent: { preview: true, action: input.action, path, source: call.source, arguments: withoutBytes(args), ...(preview?.structuredContent ? { dryRun: preview.structuredContent } : {}) },
+    };
+  }
+  if (waits) {
+    const id = await deps.hold!({ action: input.action, path: path!, source: call.source, unit, op: call.op, args });
+    return {
+      content: [{ type: "text", text: `Waiting for the student's approval on the panel${deps.approvalsUrl ? ` (${deps.approvalsUrl})` : ""}. Nothing was sent yet; it is sent when they approve. Tell them it is waiting there.` }],
+      structuredContent: { held: true, id, action: input.action, source: call.source, unit },
     };
   }
   return runCall({ ...call, args }, deps);
