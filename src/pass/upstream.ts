@@ -48,7 +48,7 @@ function signInMessage(source: PassSource, problem: SignInProblem, url: string, 
       : problem === "expired"
         ? `${label}'s sign-in has expired and unicorn could not renew it.`
         : `${label}'s sign-in is stopped${detail ? `: ${detail}` : "."}`;
-  return `${what} Ask the student to sign in again at ${url}. Nothing was read from ${label}.`;
+  return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}. Nothing was read from ${label}.`;
 }
 
 /** Uploads a cloud submit carries inline, by file name. */

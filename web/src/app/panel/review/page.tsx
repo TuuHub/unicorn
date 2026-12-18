@@ -114,7 +114,7 @@ function FactRow({ fact, csrf, onDone, decidable }: { fact: Fact; csrf: string; 
   const [error, setError] = useState<string | null>(null);
   const act = (action: "confirm" | "reject", value?: string) =>
     post(csrf, { action, id: fact.id ?? "", ...(value ? { value } : {}) }).then((res) => (res.ok ? onDone() : setError(res.error ?? "That didn't save.")));
-  const who = fact.origin === "agent" ? fact.author || "An agent" : fact.origin === "student" ? "You" : fact.origin === "handbook" ? "The handbook" : "unicorn";
+  const who = fact.origin === "agent" ? fact.author || null : fact.origin === "handbook" ? "from the handbook" : null;
   return (
     <div {...stylex.props(s.row)}>
       <div {...stylex.props(s.field)}>
@@ -128,7 +128,8 @@ function FactRow({ fact, csrf, onDone, decidable }: { fact: Fact; csrf: string; 
         )}
         {fact.quote ? <div {...stylex.props(s.quote)}>“{fact.quote}”</div> : null}
         <div {...stylex.props(s.meta)}>
-          {STATUS_TEXT[fact.status]} · {who}
+          {STATUS_TEXT[fact.status]}
+          {who ? ` · ${who}` : ""}
           {fact.at ? ` · ${relativeTime(fact.at, Date.now())}` : ""}
           {fact.sourceUrl ? (
             <>

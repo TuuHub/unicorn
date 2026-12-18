@@ -110,7 +110,7 @@ export function createPassServer(deps: PassDeps): Server {
     const tool = byName.get(request.params.name);
     if (!tool) {
       const source = PASS_SOURCES.find((candidate) => request.params.name.startsWith(`${candidate}_`));
-      if (source) return errorResult(`${PASS_SOURCE_LABEL[source]} is not connected. ${upstream.fail(source, "not_set_up").message}`) as never;
+      if (source) return errorResult(upstream.fail(source, "not_set_up").message) as never;
       return errorResult(`Unknown tool ${request.params.name}.`) as never;
     }
     const started = Date.now();
