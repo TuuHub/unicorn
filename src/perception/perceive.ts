@@ -9,6 +9,9 @@ import { ASSESSMENT_KINDS, bucketSlug } from "../kernel/courses";
 import { GeminiDecisionJudge } from "./gemini-decision";
 import { JudgeBlockedError, JudgeUnavailableError, type Answer, type Judge, type Question } from "./judge";
 import { assessmentOptionId, assessmentQuestion, INSTRUCTS_AI, questionVersion, renderItem, REQUIREMENT_CHANGE, sha16, type PerceptionItem } from "./questions";
+import { staffReplyWriteStatements, type StaffReply } from "./staff-replies";
+
+export type { StaffReply } from "./staff-replies";
 
 export type PerceptionMode = "off" | "shadow" | "on";
 
@@ -41,7 +44,7 @@ export function judgeFor(env: PerceptionEnv): Judge | null {
 }
 
 /** Staff posts in a thread's answers and comments, fetched live; null when they can't be read. */
-export type StaffReplies = (item: { source: string; itemId: string; kind: string }) => Promise<Array<{ at: string; body: string }> | null>;
+export type StaffReplies = (item: { source: string; itemId: string; kind: string }) => Promise<StaffReply[] | null>;
 
 export interface PerceiveOutcome {
   mode: PerceptionMode;
@@ -205,9 +208,11 @@ export async function perceive(
           // Staff often change a requirement in a reply, so the replies are read when there are any.
           // A failed read fails the item: judged without its replies, it would be stored as current
           // and never retried, since the input key does not say whether the replies were seen.
+          let fetchedReplies: StaffReply[] | null = null;
           if (options.staffReplies && Number(row.replies ?? 0) > 0) {
             const replies = await options.staffReplies({ source: row.source, itemId: row.item_id, kind: row.kind });
             if (replies) {
+              fetchedReplies = replies;
               item.staffReplies = replies.map((reply) => reply.body);
               for (const reply of replies) if (reply.at > observedAt) observedAt = reply.at;
             }
@@ -224,6 +229,10 @@ export async function perceive(
             statements.push(bind(question.id, version, named, first ? judgment.inputTokens : null));
             first = false;
             if (question.id === "assessment" && disagrees(row, named)) outcome.disagreements += 1;
+          }
+          if (fetchedReplies !== null) {
+            const { statements: replyStmts } = await staffReplyWriteStatements(db, row.source, row.item_id, fetchedReplies, at);
+            statements.push(...replyStmts);
           }
           statements.push(touch.bind(at, row.source, row.item_id));
         } catch (error) {
