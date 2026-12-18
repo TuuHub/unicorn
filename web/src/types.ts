@@ -360,6 +360,8 @@ export interface PanelBootstrap {
     gradeScale: string;
     gradeScaleName: string;
     demo: boolean;
+    /** /mcp serves the campus pass: memory, briefs and playbooks are not on the agent's side. */
+    pass?: boolean;
     demoExpiresAt?: string | null;
     demoSessionId?: string | null;
     hosted: boolean;
@@ -646,6 +648,8 @@ export interface AgentLogEntry {
   status: "ok" | "error" | "preview" | "pending" | "approved" | "rejected" | "blocked" | "failed";
   resultText: string | null;
   actor: string | null;
+  /** The app's logo key (marks.ts), for ClientBadge. */
+  actorId: string;
   via: string | null;
   decidedAt: string | null;
 }
@@ -674,4 +678,5 @@ export interface AgentPayload {
   policies: AgentPolicies;
   actions: AgentAction[];
   more: boolean;
+  stats: { reads24h: number; acts24h: number; failed24h: number; wakes24h: number; agents7d: Array<{ name: string; actorId: string }> };
 }

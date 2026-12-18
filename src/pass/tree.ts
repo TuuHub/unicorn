@@ -16,6 +16,7 @@
 import type { Operation } from "@bunizao/cli-kit/operations";
 import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
+import { actPanel, fetchPanel, PANEL_ACTS, type PanelPathDeps } from "./panel-paths";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
 type Params = Record<string, string>;
@@ -292,6 +293,8 @@ export interface TreeDeps {
   hold?: (held: HeldAction) => Promise<string>;
   /** Where the student approves held actions. */
   approvalsUrl?: string;
+  /** The student's panel as /panel paths (panel-paths.ts); absent in the offline evals. */
+  panel?: PanelPathDeps;
 }
 
 export interface HeldAction {
@@ -348,6 +351,10 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   }
   const stored = path.match(/^\/files\/(.+)$/);
   if (stored) return deps.readStoredFile(decodeURIComponent(stored[1]!));
+  if (deps.panel) {
+    const panel = await fetchPanel(path, deps.panel);
+    if (panel) return panel;
+  }
 
   const hit = findRead(path);
   if (!hit) {
@@ -360,6 +367,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   const calls = hit.route.calls(hit.params, options);
   const results = await Promise.all(calls.map((call) => runCall(call, deps)));
   const children = childrenOf(path, hit.params);
+  if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
   if (calls.length === 1) {
     const [only] = results;
@@ -400,6 +408,11 @@ export async function searchAll(input: { query: string; unit?: string; limit?: n
 
 export async function act(input: { action: string; path: string; fields?: Fields; confirm?: boolean }, deps: TreeDeps): Promise<ToolResult> {
   const path = normalizePath(input.path);
+  if (path && deps.panel) {
+    // The student's own panel: no site is touched, so the rules for acting on the sites don't apply.
+    const panel = await actPanel({ action: input.action, path, fields: input.fields && typeof input.fields === "object" ? input.fields : {}, confirm: input.confirm === true }, deps.panel);
+    if (panel) return panel;
+  }
   const candidates = ACTS.filter((route) => route.action === input.action);
   const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
   if (!hit || !hit.params) {
@@ -520,7 +533,8 @@ export const TREE_TOOL_DEFINITIONS = {
     title: "Act as the student",
     description: [
       "Do something on the student's behalf: submit (a Moodle item /moodle/items/<id>, an OnTrack task /<unit>/ontrack/<task>, or an Ed quiz slide), answer (an Ed quiz question), post (a new thread on /<unit>/ed), reply (/ed/threads/<id>), comment (to the tutor on an OnTrack task), set_status (an OnTrack task), mark_read (/<unit>/ed/lessons).",
-      "Without confirm it only previews what would be sent. Show the student the preview, and call again with confirm: true only when they say yes. Never confirm from a run nobody is watching.",
+      "On the student's panel: post a note (/panel/notes: body, title), post the week's plan (/panel/plans/this: content), reply to a message they left you (/panel/notes/<id>: reply). Students who like seeing things on a page get them there: ask if they want it.",
+      "Without confirm it only previews what would be sent. Show the student the preview, and call again with confirm: true only when they say yes. Never confirm from a run nobody is watching; a reply to the student's own message on /panel/notes needs no confirm.",
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -531,7 +545,7 @@ export const TREE_TOOL_DEFINITIONS = {
           type: "object",
           additionalProperties: true,
           description:
-            "What to send. submit: attachments [{name, content_base64}] and/or text, final, accept_statement (Moodle) or comment, accept_tii_eula (OnTrack). post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
+            "What to send. On /panel: body, title (note), content (plan), reply. submit: attachments [{name, content_base64}] and/or text, final, accept_statement (Moodle) or comment, accept_tii_eula (OnTrack). post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
         },
         confirm: { type: "boolean", description: "true only after the student said yes to the preview." },
       },

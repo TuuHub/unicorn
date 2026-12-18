@@ -137,3 +137,38 @@ describe("the student's rules for their agent", () => {
     expect(submit.args).toMatchObject({ attachments: [{ name: "a.pdf", bytes: 3 }] });
   });
 });
+
+describe("the agent writes to the student's panel", () => {
+  it("previews a note and a plan, writes them once confirmed, and answers a message without a second yes", async () => {
+    const db = await createTestDb();
+    const d = deps(db, { now: () => new Date("2026-12-16T01:00:00Z") });
+    const root = await call(d, "fetch", { path: "/panel" });
+    expect(root.content[0].text).toContain("/panel/notes");
+
+    const draft = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" } });
+    expect(draft.structuredContent).toMatchObject({ preview: true, source: "panel" });
+    expect((await call(d, "fetch", { path: "/panel/notes" })).content[0].text).toBe("No notes on the panel yet.");
+    const written = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" }, confirm: true });
+    expect(written.structuredContent.written).toBe(true);
+    const list = (await call(d, "fetch", { path: "/panel/notes" })).content[0].text as string;
+    expect(list).toContain("A2 checklist");
+    expect(list).toContain("by Claude");
+
+    await call(d, "act", { action: "post", path: "/panel/plans/this", fields: { content: "- [ ] FIT2004 A2 tests" }, confirm: true });
+    const plan = await call(d, "fetch", { path: "/panel/plans/2026-W51" });
+    expect(plan.content[0].text).toContain("FIT2004 A2 tests");
+
+    const { D1Notebook } = await import("../src/notebook");
+    const ask = await new D1Notebook(db).create({ body: "Summarise this week's Ed posts", forAgent: true });
+    const answered = await call(d, "act", { action: "reply", path: `/panel/notes/${ask.id}`, fields: { reply: "Three posts on A2." } });
+    expect(answered.structuredContent.written).toBe(true);
+    expect((await new D1Notebook(db).get(ask.id))?.reply).toBe("Three posts on A2.");
+  });
+
+  it("does not hold or block panel writes under the rules for the sites", async () => {
+    const db = await createTestDb();
+    await savePolicies(db, parsePolicies({ defaults: { post: "block" } }));
+    const result = await call(deps(db), "act", { action: "post", path: "/panel/notes", fields: { body: "hi" }, confirm: true });
+    expect(result.structuredContent.written).toBe(true);
+  });
+});

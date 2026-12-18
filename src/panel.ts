@@ -129,6 +129,8 @@ export interface PanelRuntime {
   startBootstrapEpoch?: string;
   startDataEpoch?: number;
   now?: () => Date;
+  /** /mcp serves the campus pass (ADR-0069): the panel speaks its tools and leaves memory out. */
+  pass?: boolean;
   /** Runs an agent action the student approved on the panel (campus pass). */
   runPassAction?: (payload: Record<string, unknown>) => Promise<ToolResult>;
 }

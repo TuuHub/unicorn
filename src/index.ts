@@ -368,7 +368,7 @@ export async function buildPanelRuntime(
   if (options?.method === "POST") {
     return {
       db: env.DB,
-      ...(env.UNICORN_DOOR === "legacy" || env.HOSTED || demo ? {} : { runPassAction: passActionRunner(env, origin) }),
+      ...(env.UNICORN_DOOR === "legacy" || env.HOSTED || demo ? {} : { pass: true, runPassAction: passActionRunner(env, origin) }),
       adminToken: env.ADMIN_TOKEN,
       memory: new D1MemoryStore(env.DB),
       activity: new D1ActivityLog(env.DB),
@@ -480,6 +480,7 @@ export async function buildPanelRuntime(
 
   return {
     db: env.DB,
+    pass: env.UNICORN_DOOR !== "legacy" && !env.HOSTED && !demo,
     // The demo has no Ed: its threads' conversations come with the seeded data.
     ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : demo ? { edThread: (threadId: number) => demoEdThread(env.DB, threadId) } : {}),
     adminToken: env.ADMIN_TOKEN,

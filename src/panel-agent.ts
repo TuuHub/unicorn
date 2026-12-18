@@ -4,6 +4,7 @@
 
 import { AgentLog, ACT_ACTIONS, loadPolicies, parsePolicies, savePolicies, type LogKind } from "./pass/agent-log";
 import type { ToolResult } from "./pass/catalog-tools";
+import { clientMark } from "./marks";
 import { computeCsrfToken } from "./settings";
 
 export interface AgentPanelDeps {
@@ -27,14 +28,27 @@ export async function handleAgentApi(deps: AgentPanelDeps, url: URL): Promise<Re
   const kindParam = url.searchParams.get("kind");
   const kind = kindParam && KINDS.has(kindParam as LogKind) ? (kindParam as LogKind) : undefined;
   const before = url.searchParams.get("before") ?? undefined;
-  const [pending, entries, policies, csrf] = await Promise.all([
+  const [pending, entries, policies, csrf, stats] = await Promise.all([
     log.pending().catch(() => []),
     log.list({ kind, before, limit: 50 }).catch(() => []),
     loadPolicies(deps.db).catch(() => parsePolicies(null)),
     computeCsrfToken(deps.adminToken),
+    log.stats().catch(() => ({ reads24h: 0, acts24h: 0, failed24h: 0, wakes24h: 0, agents7d: [] as string[] })),
   ]);
+  // The logo the rest of the panel shows for each app (marks.ts); a wake-up is Unicorn's own doing.
+  const withMark = <T extends { actor: string | null; kind: string }>(entry: T) => ({ ...entry, actorId: entry.kind === "wake" ? "unicorn" : clientMark(entry.actor).id });
   return Response.json(
-    { ok: true, csrf, demo: Boolean(deps.demo), pending, entries, policies, actions: ACT_ACTIONS, more: entries.length === 50 },
+    {
+      ok: true,
+      csrf,
+      demo: Boolean(deps.demo),
+      pending: pending.map(withMark),
+      entries: entries.map(withMark),
+      policies,
+      actions: ACT_ACTIONS,
+      more: entries.length === 50,
+      stats: { ...stats, agents7d: stats.agents7d.map((actor) => ({ name: actor, actorId: clientMark(actor).id })) },
+    },
     { headers: { "cache-control": "no-store" } },
   );
 }

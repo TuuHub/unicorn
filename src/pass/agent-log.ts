@@ -167,6 +167,31 @@ export class AgentLog {
       .run();
   }
 
+  /** Counts for the page's summary line: the last 24 hours, and the agents seen this week. */
+  async stats(): Promise<{ reads24h: number; acts24h: number; failed24h: number; wakes24h: number; agents7d: string[] }> {
+    const now = this.now().getTime();
+    const day = new Date(now - 86_400_000).toISOString();
+    const week = new Date(now - 7 * 86_400_000).toISOString();
+    const [counts, agents] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT SUM(kind = 'read') AS reads, SUM(kind = 'act' AND status NOT IN ('preview', 'pending')) AS acts,
+                  SUM(status IN ('error', 'failed', 'blocked')) AS failed, SUM(kind = 'wake') AS wakes
+           FROM agent_log WHERE at >= ?`,
+        )
+        .bind(day)
+        .first<{ reads: number | null; acts: number | null; failed: number | null; wakes: number | null }>(),
+      this.db.prepare("SELECT DISTINCT actor FROM agent_log WHERE at >= ? AND kind != 'wake' AND actor IS NOT NULL LIMIT 8").bind(week).all<{ actor: string }>(),
+    ]);
+    return {
+      reads24h: counts?.reads ?? 0,
+      acts24h: counts?.acts ?? 0,
+      failed24h: counts?.failed ?? 0,
+      wakes24h: counts?.wakes ?? 0,
+      agents7d: agents.results.map((row) => row.actor),
+    };
+  }
+
   async prune(days = RETENTION_DAYS): Promise<void> {
     const cutoff = new Date(this.now().getTime() - days * 86_400_000).toISOString();
     await this.db.prepare("DELETE FROM agent_log WHERE at < ? AND status != 'pending'").bind(cutoff).run();

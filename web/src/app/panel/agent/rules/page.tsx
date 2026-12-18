@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, Plus, X } from "lucide-react";
+import { Collapse } from "@/components/Collapse";
 import { Select } from "@/components/Select";
 import { PageFrame } from "@/components/Shell";
 import { ACTION_COPY, MODE_OPTIONS, postAgent, SITE_NAMES } from "@/lib/agent";
@@ -33,7 +34,7 @@ const s = stylex.create({
   intro: { margin: 0, paddingTop: 12, paddingBottom: 4, fontSize: text.small, lineHeight: leading.small, color: colors.fg2, maxWidth: 620 },
   add: {
     display: "grid",
-    gridTemplateColumns: { default: "repeat(4, minmax(0, 1fr)) auto", "@media (max-width: 780px)": "minmax(0, 1fr)" },
+    gridTemplateColumns: { default: "repeat(4, minmax(0, 1fr)) auto auto", "@media (max-width: 780px)": "minmax(0, 1fr)" },
     alignItems: "center",
     gap: 8,
     paddingTop: 14,
@@ -58,6 +59,7 @@ export default function AgentRulesPage() {
   const [payload, setPayload] = useState<AgentPayload | null>(null);
   const [policies, setPolicies] = useState<AgentPolicies | null>(null);
   const [state, setState] = useState<{ ok: boolean; text: string } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<{ action: AgentAction; site: Site; unit: string; mode: AgentActMode }>({ action: "submit", site: "any", unit: "any", mode: "approve" });
 
   useEffect(() => {
@@ -106,7 +108,7 @@ export default function AgentRulesPage() {
       actions={
         <Link href="/panel/agent/" {...stylex.props(ui.btn, ui.btnGhost)}>
           <ArrowLeft size={14} aria-hidden="true" />
-          Agent activity
+          Activity
         </Link>
       }
     >
@@ -164,6 +166,15 @@ export default function AgentRulesPage() {
             </button>
           </div>
         ))}
+        {policies && !adding ? (
+          <div style={{ paddingTop: policies.rules.length ? 12 : 4 }}>
+            <button type="button" disabled={demo} onClick={() => setAdding(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+              <Plus size={13} aria-hidden="true" />
+              Add an exception
+            </button>
+          </div>
+        ) : null}
+        <Collapse open={Boolean(policies) && adding}>
         {policies ? (
           <div {...stylex.props(s.add)}>
             <Select
@@ -200,18 +211,23 @@ export default function AgentRulesPage() {
               type="button"
               disabled={demo || (draft.unit === "any" && draft.site === "any")}
               title={draft.unit === "any" && draft.site === "any" ? "Pick a unit or a site; for everywhere, use the list above." : undefined}
-              onClick={() =>
+              onClick={() => {
+                setAdding(false);
                 void save({
                   ...policies,
                   rules: [...policies.rules, { action: draft.action, source: draft.site === "any" ? null : draft.site, unit: draft.unit === "any" ? null : draft.unit, mode: draft.mode }],
-                })
-              }
+                });
+              }}
               {...stylex.props(ui.btn, ui.btnSm)}
             >
-              Add exception
+              Add
+            </button>
+            <button type="button" onClick={() => setAdding(false)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Cancel
             </button>
           </div>
         ) : null}
+        </Collapse>
       </section>
     </PageFrame>
   );

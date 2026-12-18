@@ -52,7 +52,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/panel/activity": "Activity",
   "/panel/playbooks": "Playbooks",
   "/panel/connect": "Connect",
-  "/panel/agent": "Your agent",
+  "/panel/agent": "Activity",
   "/panel/agent/rules": "Permissions",
   "/panel/settings": "Settings",
   "/panel/notifications": "Notifications",

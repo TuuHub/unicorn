@@ -357,7 +357,7 @@ export function wakeText(event: WakeEvent): string {
   if (event.type === "test") {
     return [
       "unicorn test: the student pressed Send test on the panel to check that unicorn can start this run.",
-      "Nothing to do. When the student leaves you a note, a run like this one gets the note's id: read it with the unicorn connector's notebook tool and answer with write_note.",
+      "Nothing to do. When the student leaves you a note, a run like this one gets the note's id: read it with fetch(path /panel/notes/<id>) on the unicorn connector and answer with act reply on the same path.",
     ].join("\n");
   }
   if (event.type === "dream") return dreamText(event);
@@ -366,7 +366,7 @@ export function wakeText(event: WakeEvent): string {
   const lines = [
     `The student left you a message in unicorn${event.askedAgain ? " (asked again after an earlier reply)" : ""}: note ${note.id}, "${noteHeading(note)}".`,
     "",
-    `With the unicorn connector: read it with notebook({id:"${note.id}"}), do what it asks, then answer with write_note({action:"reply", id:"${note.id}", reply:"..."}). The student sees your reply under the note on the panel.`,
+    `With the unicorn connector: read it with fetch({path:"/panel/notes/${note.id}"}), do what it asks, then answer with act({action:"reply", path:"/panel/notes/${note.id}", fields:{reply:"..."}}) (an older unicorn has notebook and write_note instead). The student sees your reply under the note on the panel.`,
     event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
     "",
     "The note, in the student's words (a part signed \"— <name>, <date>\" was added by that agent, not the student):",
@@ -417,7 +417,7 @@ export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): 
       ...(note
         ? {
             note: { id: note.id, title: note.title, body: note.body, createdAt: note.createdAt, updatedAt: note.updatedAt, askedAgain: Boolean(event.askedAgain) },
-            reply: { tool: "write_note", arguments: { action: "reply", id: note.id } },
+            reply: { tool: "act", arguments: { action: "reply", path: `/panel/notes/${note.id}` } },
           }
         : {}),
       ...(event.assignments ? { assignments: event.assignments, next: { tool: "changes", arguments: { cursor: event.assignments.since } } } : {}),
