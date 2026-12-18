@@ -808,7 +808,7 @@ function SettingsContent() {
                     const resBanner = cardResults[src.id];
                     const confirming = confirmRemove === src.id;
                     return (
-                      <article key={src.id} {...stylex.props(s.srcCard, !src.enabled && src.configured && s.srcCardPaused)} data-source-card={src.id}>
+                      <article key={src.id} id={`source-${src.id}`} {...stylex.props(s.srcCard, !src.enabled && src.configured && s.srcCardPaused)} data-source-card={src.id}>
                         <div {...stylex.props(s.srcHead)}>
                           <div {...stylex.props(s.srcIconBox)}>
                             <SourceDot hue={src.hue} size={8} />

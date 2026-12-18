@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { ClientBadge } from "@/components/ClientLogo";
-import { Dreams } from "@/components/connect/Dreams";
 import { WakeHooks } from "@/components/connect/WakeHooks";
 import { formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -201,7 +200,7 @@ export default function ConnectPage() {
                   <>
                     <li>In Claude, open Settings, then Connectors, then Add custom connector.</li>
                     <li>Paste this address and select Connect.</li>
-                    <li>Sign in once on the screen that opens. Claude finds every tool and playbook by itself.</li>
+                    <li>Sign in once on the screen that opens. Claude finds every tool by itself.</li>
                   </>
                 ) : (
                   <>
@@ -302,7 +301,7 @@ export default function ConnectPage() {
       <section id="wake" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
         <div {...stylex.props(ui.cardHead)}>
           <h2 {...stylex.props(ui.cardTitle)}>4. Wake it up (optional)</h2>
-          <p {...stylex.props(ui.cardSub)}>A note “For my agent” starts it right away.</p>
+          <p {...stylex.props(ui.cardSub)}>When an assessment appears, moves or its spec changes, unicorn starts your agent once.</p>
         </div>
         <div {...stylex.props(ui.cardBody)}>
           {info ? (
@@ -317,17 +316,6 @@ export default function ConnectPage() {
         </div>
       </section>
 
-      {info && !info.demo && info.dreams ? (
-        <section id="dreams" {...stylex.props(ui.card)} style={{ marginTop: 28 }}>
-          <div {...stylex.props(ui.cardHead)}>
-            <h2 {...stylex.props(ui.cardTitle)}>5. Let it dream (optional)</h2>
-            <p {...stylex.props(ui.cardSub)}>While you&apos;re away, your agent tidies its memory and gets briefs ready.</p>
-          </div>
-          <div {...stylex.props(ui.cardBody)}>
-            <Dreams csrf={info.csrf} initial={info.dreams} hasHook={(info.hooks ?? []).some((h) => h.enabled && !h.invalid)} nowMs={nowMs} />
-          </div>
-        </section>
-      ) : null}
     </PageFrame>
   );
 }

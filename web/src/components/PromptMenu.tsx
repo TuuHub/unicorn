@@ -134,14 +134,18 @@ const s = stylex.create({
 const itemClass = (state: { highlighted: boolean }) => stylex.props(s.item, state.highlighted && s.itemOn).className ?? "";
 
 /** A line with no prompt of its own still goes out naming the connector, so the app uses it. */
-function wrapLine(line: string): string {
-  return `${line}\n\nUse my Unicorn connector (it has my synced units, deadlines, forum posts, plans and memory). Use only what Unicorn shows; if something is missing or unclear, say so instead of guessing.`;
+function wrapLine(line: string, pass: boolean): string {
+  const connector = pass
+    ? "Use my Unicorn connector (Moodle, Ed and OnTrack in one place: changes, fetch, search, act)."
+    : "Use my Unicorn connector (it has my synced units, deadlines, forum posts, plans and memory).";
+  return `${line}\n\n${connector} Use only what Unicorn shows; if something is missing or unclear, say so instead of guessing.`;
 }
 
 /** The whole prompt behind a chip's line, from the panel's prompt library. */
 export function usePromptFor(line: string, prompt?: string): string {
   const libraryPrompt = usePanelSelector((st) => st.data?.meta.prompts?.[line]);
-  return prompt ?? libraryPrompt ?? wrapLine(line);
+  const pass = usePanelSelector((st) => Boolean(st.data?.meta.pass));
+  return prompt ?? libraryPrompt ?? wrapLine(line, pass);
 }
 
 export function PromptButton({

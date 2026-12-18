@@ -230,6 +230,9 @@ export class TenantManager {
       SCHEDULER: schedulerShim(account.lastCycleAt, d1, demo, this.config.publicUrl) as unknown as DurableObjectNamespace,
       DOOR_USER_ID: account.id,
       HOSTED: "1",
+      // ADR-0070: the campus pass is single-user (it holds one student's sign-ins); hosted tenants
+      // keep the door until ADR-0056's tenant storage exists.
+      UNICORN_DOOR: "legacy",
       ...(this.config.assets ? { ASSETS: this.config.assets } : {}),
       ...(demo ? { UNICORN_DEMO: "1", DEMO_SESSION_ID: this.control.publicSessionHandle(account.id) } : {}),
       ...(demoExpiresAt ? { DEMO_EXPIRES_AT: demoExpiresAt } : {}),

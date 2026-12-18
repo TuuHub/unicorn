@@ -14,16 +14,21 @@ import { EdPlugin, type EdPluginOptions, type EdRegion } from "./plugins/campus/
 import { MoodlePlugin, type MoodlePluginOptions } from "./plugins/campus/moodle-plugin";
 import type { Plugin } from "./plugins/plugin";
 import { oktaLogin, renewMoodleSession, type OktaEnv } from "./moodle-okta";
+import { createOnTrackService, ONTRACK_DEFAULT_URL } from "./pass/ontrack-session";
+import { OnTrackPlugin } from "./plugins/campus/ontrack-plugin";
 
-export type SourceId = "ed" | "moodle" | "canvas" | "gmail";
+export { ONTRACK_DEFAULT_URL };
 
-export const SOURCE_IDS: SourceId[] = ["ed", "moodle", "canvas", "gmail"];
+export type SourceId = "ed" | "moodle" | "ontrack" | "canvas" | "gmail";
+
+export const SOURCE_IDS: SourceId[] = ["ed", "moodle", "ontrack", "canvas", "gmail"];
 
 // The plugin id each source registers items under (kernel/items.source), used to
 // join source status against last_cycle results and item counts.
 export const PLUGIN_ID: Record<SourceId, string> = {
   ed: "campus-ed",
   moodle: "campus-moodle",
+  ontrack: "campus-ontrack",
   canvas: "campus-canvas",
   gmail: "gmail",
 };
@@ -68,6 +73,13 @@ export const SOURCE_PRESETS: SourcePreset[] = [
     hostedInstructions:
       "After `okta login`, run `npm run moodle:push -- --hosted <this site> --token <your token from Connect> <Moodle URL>` from a clone of unicorn — or paste your MoodleSession cookie below.",
     instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources#moodle",
+  },
+  {
+    id: "ontrack",
+    label: "OnTrack",
+    fields: [{ key: "baseUrl", label: "OnTrack address", type: "text", placeholder: ONTRACK_DEFAULT_URL }],
+    instructions: "OnTrack signs in with the same Okta login as Moodle. Save the Okta login on the Moodle card, then save OnTrack's address here.",
+    instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources",
   },
   {
     id: "canvas",
@@ -417,6 +429,9 @@ export function nonSecretPrefill(id: SourceId, env: SourceEnv, lookup: Credentia
   if (id === "moodle") {
     return { baseUrl: moodleUrl(stored?.baseUrl, env.MOODLE_BASE_URL) };
   }
+  if (id === "ontrack") {
+    return { baseUrl: stored?.baseUrl || ONTRACK_DEFAULT_URL };
+  }
   if (id === "canvas") {
     return { baseUrl: secretWins(env.CANVAS_BASE_URL, stored?.baseUrl) ?? "" };
   }
@@ -441,6 +456,12 @@ function buildPluginFromLookup(
     const renew = () => renewMoodleSession({ baseUrl: options.baseUrl.replace(/\/$/, ""), env, credentials });
     return new MoodlePlugin({ ...options, renew });
   }
+  if (id === "ontrack") {
+    if (lookup.status !== "ok") return null;
+    const baseUrl = (lookup.fields.baseUrl?.trim() || ONTRACK_DEFAULT_URL).replace(/\/$/, "");
+    // Sync dates OnTrack's due days in Melbourne time; the panel shows them in the student's zone.
+    return new OnTrackPlugin({ baseUrl, service: () => createOnTrackService({ env, credentials, timeZone: "Australia/Melbourne" }) });
+  }
   if (id === "canvas") {
     const options = resolveCanvasCredentials(env, lookup);
     return options ? new CanvasPlugin(options) : null;
@@ -460,7 +481,7 @@ async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCred
 // Gmail is not included: it is a manifest-driven DeclarativePlugin installed by
 // the OAuth connect flow, assembled by runtime/cycle.ts alongside the others.
 export async function buildSourcePlugins(env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin[]> {
-  const campusIds = ["ed", "moodle", "canvas"] as const;
+  const campusIds = ["ed", "moodle", "ontrack", "canvas"] as const;
   const lookups = credentials.getAll
     ? await credentials.getAll()
     : new Map(await Promise.all(campusIds.map(async (id) => [id, await credentials.get(id)] as const)));

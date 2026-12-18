@@ -9,6 +9,10 @@ import { D1McpRepository } from "./mcp/d1-repository";
 import { createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "./mcp/door";
 import { D1DoorRepository } from "./mcp/door-repository";
 import { createAdminMcpServer } from "./mcp/server";
+import { handlePassRequest, passTreeDeps } from "./pass/server";
+import { runHeld } from "./pass/tree";
+import { Upstream, type PassSource } from "./pass/upstream";
+import { passConfiguredSources } from "./pass/sources";
 import { MoodleProbeError, probeMoodle } from "./moodle-probe";
 import { D1OAuthTokenStore, handleCallback, OAuthError, startAuthorization, type OAuthEnv } from "./oauth";
 import { createOAuthProvider, DOOR_USER_ID, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
@@ -201,6 +205,12 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     // Pass the raw text back to the MCP transport below so it emits its standard JSON-RPC parse error.
   }
 
+  // ADR-0069: /mcp is the campus pass. UNICORN_DOOR=legacy brings back the door it replaced, whose
+  // code and tables are kept until the student decides about memory.
+  if (env.UNICORN_DOOR !== "legacy") {
+    return handlePass(request, env, ctx, hasParsedBody ? parsedBody : undefined, rawBody);
+  }
+
   const deps: DoorDeps = {
     briefs: new D1BriefStore(env.DB),
     memory: new D1MemoryStore(env.DB),
@@ -253,6 +263,46 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     return transport.handleRequest(request, { parsedBody });
   }
   return transport.handleRequest(new Request(request.url, { method: request.method, headers: request.headers, body: rawBody }));
+}
+
+async function handlePass(request: Request, env: Env, ctx: ExecutionContext, parsedBody: unknown, rawBody: string): Promise<Response> {
+  const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
+  const [settings, configuredSources] = await Promise.all([new D1SettingsRepository(env.DB).get(), passConfiguredSources(env, credentials)]);
+  const caller = callerOf(request, ctx);
+  const activity = new D1ActivityLog(env.DB);
+  const forwarded = parsedBody === undefined ? new Request(request.url, { method: request.method, headers: request.headers, body: rawBody }) : request;
+  return handlePassRequest(forwarded, parsedBody, {
+    db: env.DB,
+    env,
+    credentials,
+    origin: new URL(request.url).origin,
+    timeZone: settings.timezone || "Australia/Melbourne",
+    disabledSources: settings.disabledSources,
+    configuredSources,
+    shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
+    caller: { actor: caller.actor, via: caller.via },
+    recordActivity: (input) => activity.record(input),
+  });
+}
+
+/** Runs an agent action the student approved on the panel, with the sign-ins saved now. */
+function passActionRunner(env: Env, origin: string) {
+  return async (payload: Record<string, unknown>) => {
+    const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
+    const [settings, configuredSources] = await Promise.all([new D1SettingsRepository(env.DB).get(), passConfiguredSources(env, credentials)]);
+    const deps = {
+      db: env.DB,
+      env,
+      credentials,
+      origin,
+      timeZone: settings.timezone || "Australia/Melbourne",
+      disabledSources: settings.disabledSources,
+      configuredSources,
+      caller: { actor: "You, on the panel", via: null },
+    };
+    const tree = passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true }));
+    return runHeld({ source: payload.source as PassSource, op: String(payload.op ?? ""), args: (payload.args ?? {}) as Record<string, unknown> }, tree);
+  };
 }
 
 function callerOf(request: Request, ctx: ExecutionContext) {
@@ -318,6 +368,7 @@ export async function buildPanelRuntime(
   if (options?.method === "POST") {
     return {
       db: env.DB,
+      ...(env.UNICORN_DOOR === "legacy" || env.HOSTED || demo ? {} : { pass: true, runPassAction: passActionRunner(env, origin) }),
       adminToken: env.ADMIN_TOKEN,
       memory: new D1MemoryStore(env.DB),
       activity: new D1ActivityLog(env.DB),
@@ -429,6 +480,7 @@ export async function buildPanelRuntime(
 
   return {
     db: env.DB,
+    pass: env.UNICORN_DOOR !== "legacy" && !env.HOSTED && !demo,
     // The demo has no Ed: its threads' conversations come with the seeded data.
     ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : demo ? { edThread: (threadId: number) => demoEdThread(env.DB, threadId) } : {}),
     adminToken: env.ADMIN_TOKEN,

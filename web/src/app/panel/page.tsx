@@ -1170,16 +1170,18 @@ export default function OverviewPage() {
       <>
         <div {...stylex.props(w.head)}>
           <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.changes}</h2>
+          {data.meta.pass ? null : (
           <SegmentedControl
-            layoutKey="ov-inbox"
-            value={inboxTab}
-            onChange={setInboxTab}
-            ariaLabel="Inbox feed"
-            options={[
-              { value: "updates", label: "Updates" },
-              { value: "briefs", label: "Briefs", count: unreadBriefs.length || undefined },
-            ]}
-          />
+              layoutKey="ov-inbox"
+              value={inboxTab}
+              onChange={setInboxTab}
+              ariaLabel="Inbox feed"
+              options={[
+                { value: "updates", label: "Updates" },
+                { value: "briefs", label: "Briefs", count: unreadBriefs.length || undefined },
+              ]}
+            />
+          )}
         </div>
 
         <div {...stylex.props(w.body)}>
@@ -1578,7 +1580,7 @@ export default function OverviewPage() {
         )
       }
     >
-      {editing || profileCount > 0 ? null : <Onboarding />}
+      {editing || profileCount > 0 || data.meta.pass ? null : <Onboarding />}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />

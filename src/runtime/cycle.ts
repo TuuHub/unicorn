@@ -1,7 +1,10 @@
+import { AgentLog } from "../pass/agent-log";
+import { wakeForAssignments } from "../pass/wake";
 import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
 import { runDailyDigest, type DigestOutcome } from "../digest";
 import { D1ItemStore } from "../kernel/d1-item-store";
+import { ingestFiles } from "../kernel/item-files";
 import { labelStructure } from "../kernel/courses";
 import { Kernel, type InvalidItemError } from "../kernel/kernel";
 import { DeclarativePlugin, pluginBindings } from "../plugins/declarative/plugin";
@@ -78,6 +81,10 @@ export interface Env {
   DEMO_SESSION_ID?: string;
   // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
   ASSETS?: Fetcher;
+  // "legacy" serves the pre-ADR-0069 door at /mcp instead of the campus pass.
+  UNICORN_DOOR?: string;
+  /** "catalog" lists every source Operation as its own tool instead of the tree (src/pass/tree.ts). */
+  PASS_SHAPE?: string;
 }
 
 export interface SourceCycleResult {
@@ -298,8 +305,16 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (dreamed.status === "woke" || (dreamed.status === "failed" && dreamed.run)) {
     console.log(JSON.stringify({ event: "dream", status: dreamed.status, jobs: dreamed.run?.jobs.length ?? 0, tokens: dreamed.run?.tokens ?? 0 }));
   }
+  // An assessment that appeared or changed wakes the student's agent once (src/pass/wake.ts).
+  const importedSources = new Set(sources.filter((source) => source.pulled > 0 && source.created === source.pulled).map((source) => source.plugin));
+  const woke = await wakeForAssignments({ db: env.DB, adminToken: env.ADMIN_TOKEN, now: now(), importedSources }).catch((error) => {
+    console.error(JSON.stringify({ event: "assignment_wake_failed", message: errorMessage(error) }));
+    return null;
+  });
+  if (woke?.status === "woke") console.log(JSON.stringify({ event: "assignment_wake", type: woke.event, items: woke.items, ok: woke.outcomes.filter((o) => o.ok).length }));
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
+  await new AgentLog(env.DB, now).prune().catch(() => undefined);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
   await detectHabits(env.DB, now(), settings.timezone);
   // A linked class timetable is fetched again twice a day; a failure keeps the last copy.
@@ -431,6 +446,12 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
     const { lastSyncAt, items } = outcome.value;
     try {
       const result = await kernel.ingest(items);
+      const pulledFiles = plugin.files?.() ?? [];
+      if (pulledFiles.length > 0) {
+        await ingestFiles(env.DB, pulledFiles, lastSyncAt).catch((error) => {
+          console.error(JSON.stringify({ event: "ingest_files_failed", plugin: plugin.id, message: errorMessage(error) }));
+        });
+      }
       const complete = plugin.complete?.() ?? [];
       let archived = 0;
       if (complete.length > 0) {

@@ -7,7 +7,7 @@ import { EdPlugin } from "../plugins/campus/ed-plugin";
 import type { Env } from "../runtime/cycle";
 import { D1SourceCredentialStore, resolveEdCredentials } from "../sources";
 import { STAFF_ROLES } from "../kernel/staff-roles";
-import { DEFAULT_LIMIT, judgeFor, perceive, perceivedLinks, perceptionMode, type PerceiveOutcome, type StaffReplies } from "./perceive";
+import { DEFAULT_LIMIT, judgeFor, perceive, perceivedLinks, perceptionMode, type PerceiveOutcome, type StaffReplies, type StaffReply } from "./perceive";
 import type { EdPost } from "../plugins/campus/ed-plugin";
 import { withJudgeKey } from "./judge-key";
 
@@ -47,19 +47,26 @@ async function edStaffReplies(env: Env): Promise<StaffReplies | undefined> {
     const id = Number(itemId.replace(/^thread:/, ""));
     if (source !== ed.id || kind !== "thread" || !Number.isInteger(id)) return null;
     const view = await ed.thread(id);
-    return staffPosts([...view.answers, ...view.comments]);
+    return staffReplyPosts([...view.answers, ...view.comments]);
   };
 }
 
-/** Staff posts in a thread's answers and comments, oldest first. */
-export function staffPosts(posts: EdPost[]): Array<{ at: string; body: string }> {
-  const out: Array<{ at: string; body: string }> = [];
+/** Staff posts in a thread's answers and comments, oldest first, with author and role. */
+export function staffReplyPosts(posts: EdPost[]): StaffReply[] {
+  const out: StaffReply[] = [];
   const walk = (list: EdPost[]) => {
     for (const post of list) {
-      if (post.role && STAFF_ROLES.has(post.role.toLowerCase())) out.push({ at: post.at, body: post.body });
+      if (post.role && STAFF_ROLES.has(post.role.toLowerCase())) {
+        out.push({ at: post.at, body: post.body, author: post.author, role: post.role, endorsed: post.endorsed });
+      }
       walk(post.replies);
     }
   };
   walk(posts);
   return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** Staff posts in a thread's answers and comments, oldest first. */
+export function staffPosts(posts: EdPost[]): Array<{ at: string; body: string }> {
+  return staffReplyPosts(posts).map(({ at, body }) => ({ at, body }));
 }

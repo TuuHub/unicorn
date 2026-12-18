@@ -249,7 +249,7 @@ describe("adding sources", () => {
       gradeScales: Array<{ id: string }>;
     };
     expect(apiJson.csrf).toBeTruthy();
-    expect(apiJson.sources.map((s) => s.id)).toEqual(["moodle", "ed", "gmail", "canvas"]);
+    expect(apiJson.sources.map((s) => s.id)).toEqual(["moodle", "ed", "ontrack", "gmail", "canvas"]);
     expect(apiJson.gradeScales.length).toBeGreaterThanOrEqual(3);
 
     const body = new URLSearchParams({ csrf: apiJson.csrf, timezone: "Asia/Tokyo" });
