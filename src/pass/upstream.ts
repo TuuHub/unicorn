@@ -63,6 +63,12 @@ export interface UpstreamDeps {
   origin: string;
   timeZone: string;
   fetch?: typeof fetch;
+  /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
+  contexts?: {
+    moodle?: (files?: InlineFiles) => Promise<MoodleGateway>;
+    ed?: () => Promise<EdClient>;
+    ontrack?: (files?: InlineFiles) => Promise<OnTrackService>;
+  };
 }
 
 /** Builds the context each catalog runs on. One instance per MCP request. */
@@ -84,6 +90,7 @@ export class Upstream {
   // --- Moodle ---------------------------------------------------------------------------------
 
   async moodle(files?: InlineFiles): Promise<MoodleGateway> {
+    if (this.deps.contexts?.moodle) return this.deps.contexts.moodle(files);
     const lookup = await this.deps.credentials.get("moodle");
     const options = resolveMoodleCredentials(this.deps.env, lookup);
     if (!options) throw this.fail("moodle", "not_set_up");
@@ -140,6 +147,7 @@ export class Upstream {
   // --- Ed -------------------------------------------------------------------------------------
 
   async ed(): Promise<EdClient> {
+    if (this.deps.contexts?.ed) return this.deps.contexts.ed();
     const options = resolveEdCredentials(this.deps.env, await this.deps.credentials.get("ed"));
     if (!options) throw this.fail("ed", "not_set_up");
     return new EdClient({ token: options.token, apiBaseUrl: options.apiBaseUrl, fetch: this.fetcher, maxRetries: 1 });
@@ -148,6 +156,7 @@ export class Upstream {
   // --- OnTrack --------------------------------------------------------------------------------
 
   async ontrack(files?: InlineFiles): Promise<OnTrackService> {
+    if (this.deps.contexts?.ontrack) return this.deps.contexts.ontrack(files);
     try {
       return await createOnTrackService(
         { env: this.deps.env, credentials: this.deps.credentials, timeZone: this.deps.timeZone, fetch: this.fetcher },
