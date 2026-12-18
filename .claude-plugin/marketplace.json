@@ -4,12 +4,12 @@
     "name": "bunizao",
     "url": "https://github.com/TuuHub/unicorn"
   },
-  "description": "The unicorn Claude Code plugin: door MCP tools, playbooks as skills, and a briefs SessionStart hook for your self-deployed unicorn Worker.",
+  "description": "The unicorn Claude Code plugin: your unicorn Worker's campus tools and a skill on studying at Monash.",
   "plugins": [
     {
       "name": "unicorn",
       "source": "./plugin",
-      "description": "Door MCP tools, the four playbooks as skills, and a SessionStart hook that pulls unread briefs from your self-deployed unicorn Worker."
+      "description": "Moodle, Ed and OnTrack tools from your unicorn Worker, plus a skill on studying at Monash."
     }
   ]
 }

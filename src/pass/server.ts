@@ -7,12 +7,13 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { ActivityInput } from "../activity";
 import { VERSION } from "../version";
 import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./catalog-tools";
 import { ownTools, type OwnTool } from "./own-tools";
+import { CAMPUS_SKILL } from "./skill.generated";
 import { PASS_SOURCE_LABEL, PASS_SOURCES, Upstream, type PassSource, type UpstreamDeps } from "./upstream";
 
 export interface PassDeps extends UpstreamDeps {
@@ -95,8 +96,15 @@ export function createPassServer(deps: PassDeps): Server {
   const inactive = PASS_SOURCES.filter((source) => !active.includes(source));
   const server = new Server(
     { name: "unicorn", title: "unicorn", version: VERSION },
-    { capabilities: { tools: {} }, instructions: passInstructions(active, inactive, new URL("/panel/settings/", deps.origin).toString()) },
+    { capabilities: { tools: {}, prompts: {} }, instructions: passInstructions(active, inactive, new URL("/panel/settings/", deps.origin).toString()) },
   );
+  // The campus skill (plugin/skills/campus/SKILL.md), for clients that don't install the plugin.
+  const campusPrompt = { name: "campus", title: "Studying at Monash", description: "Goals and background for helping with Monash units, assessments and the three sites." };
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [campusPrompt] }));
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    if (request.params.name !== campusPrompt.name) throw new Error(`No prompt named ${request.params.name}.`);
+    return { description: campusPrompt.description, messages: [{ role: "user" as const, content: { type: "text" as const, text: CAMPUS_SKILL } }] };
+  });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map((tool) => tool.definition) as never }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const tool = byName.get(request.params.name);
