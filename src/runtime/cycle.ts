@@ -82,6 +82,8 @@ export interface Env {
   ASSETS?: Fetcher;
   // "legacy" serves the pre-ADR-0069 door at /mcp instead of the campus pass.
   UNICORN_DOOR?: string;
+  /** "catalog" lists every source Operation as its own tool instead of the tree (src/pass/tree.ts). */
+  PASS_SHAPE?: string;
 }
 
 export interface SourceCycleResult {

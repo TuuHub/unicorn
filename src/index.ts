@@ -277,6 +277,7 @@ async function handlePass(request: Request, env: Env, ctx: ExecutionContext, par
     timeZone: settings.timezone || "Australia/Melbourne",
     disabledSources: settings.disabledSources,
     configuredSources,
+    shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
     caller: { actor: caller.actor, via: caller.via },
     recordActivity: (input) => activity.record(input),
   });
