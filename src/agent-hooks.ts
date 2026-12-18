@@ -268,6 +268,29 @@ export class AgentHooks {
     return (result.meta?.changes ?? 0) > 0;
   }
 
+  /** The panel's origin when a hook was added, so a wake from the cycle can name the MCP URL. */
+  async rememberOrigin(origin: string): Promise<void> {
+    if (!/^https:\/\/[^/\s]+$/.test(origin)) return;
+    await this.db
+      .prepare(
+        `INSERT INTO settings (key, value_json, updated_at) VALUES ('agent_hooks_origin', ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .bind(JSON.stringify(origin), this.now().toISOString())
+      .run();
+  }
+
+  async origin(): Promise<string | null> {
+    const row = await this.db.prepare("SELECT value_json FROM settings WHERE key = 'agent_hooks_origin'").first<{ value_json: string }>();
+    const value = row ? JSON.parse(row.value_json) : null;
+    return typeof value === "string" ? value : null;
+  }
+
+  /** Whether any hook is switched on, without decrypting one. */
+  async anyEnabled(): Promise<boolean> {
+    return (await this.rows()).some((row) => row.enabled === 1);
+  }
+
   private async record(outcome: HookOutcome, at: string): Promise<void> {
     await this.db
       .prepare("UPDATE agent_hooks SET last_at = ?, last_status = ?, last_link = ? WHERE id = ?")
@@ -293,14 +316,24 @@ export class AgentHooks {
 // --- firing --------------------------------------------------------------------------------------
 
 export interface WakeEvent {
-  type: "note.for_agent" | "test" | "dream";
+  type: "note.for_agent" | "test" | "dream" | "assignment.new" | "assignment.changed";
   note?: Note;
+  /** assignment.new / assignment.changed (src/pass/wake.ts): what changed, and the changes cursor before it. */
+  assignments?: { since: number; items: AssignmentChange[] };
   /** A dream (src/dreams.ts): the run's id and the jobs unicorn picked for it. */
   dream?: { id: string; level: string; jobs: Array<{ name: string; course?: string; why: string }> };
   askedAgain?: boolean;
   /** The door's URL, so a receiver knows which unicorn to connect to. */
   mcpUrl: string | null;
   panelUrl: string | null;
+}
+
+export interface AssignmentChange {
+  change: "new" | "due date" | "spec" | "file";
+  title: string;
+  course: string | null;
+  url: string | null;
+  detail?: string;
 }
 
 export interface HookOutcome {
@@ -328,6 +361,7 @@ export function wakeText(event: WakeEvent): string {
     ].join("\n");
   }
   if (event.type === "dream") return dreamText(event);
+  if (event.assignments) return assignmentText(event);
   const note = event.note!;
   const lines = [
     `The student left you a message in unicorn${event.askedAgain ? " (asked again after an earlier reply)" : ""}: note ${note.id}, "${noteHeading(note)}".`,
@@ -358,6 +392,21 @@ function dreamText(event: WakeEvent): string {
     .slice(0, ROUTINE_TEXT_LIMIT);
 }
 
+/** An assignment wake: unicorn saw an assessment appear or change; the run works out what to do. */
+function assignmentText(event: WakeEvent): string {
+  const { since, items } = event.assignments!;
+  return [
+    event.type === "assignment.new" ? "unicorn saw a new assessment for the student:" : "unicorn saw an assessment change for the student:",
+    ...items.map((item) => `- ${item.course ? `${item.course}: ` : ""}${item.title} (${item.change}${item.detail ? `: ${item.detail}` : ""})`),
+    "",
+    `With the unicorn connector: call changes({cursor:${since}}) for the details, then assignment({query:"<title>"}) for the spec, the unit's rules and its files. Work out what the student needs to do and by when, check the unit's AI policy before helping, and break the work down for them. Submitting or posting needs the student's yes in a chat: never do it from this run.`,
+    event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
+  ]
+    .filter((line, index, all) => line !== "" || all[index - 1] !== "")
+    .join("\n")
+    .slice(0, ROUTINE_TEXT_LIMIT);
+}
+
 export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): Record<string, unknown> {
   const note = event.note;
   return {
@@ -371,6 +420,7 @@ export function webhookPayload(event: WakeEvent, deliveryId: string, at: Date): 
             reply: { tool: "write_note", arguments: { action: "reply", id: note.id } },
           }
         : {}),
+      ...(event.assignments ? { assignments: event.assignments, next: { tool: "changes", arguments: { cursor: event.assignments.since } } } : {}),
       ...(event.dream ? { dream: { ...event.dream, playbook: { tool: "run_playbook", arguments: { name: "dream" } } } } : {}),
       mcpUrl: event.mcpUrl,
       panelUrl: event.panelUrl,
@@ -529,6 +579,7 @@ export async function handleAgentHooksPost(
     switch (text("action")) {
       case "add": {
         const kind = text("kind") as HookKind;
+        if (context.panelUrl) await hooks.rememberOrigin(context.panelUrl).catch(() => undefined);
         const added = await hooks.add(kind, { name: text("name"), url: text("url"), token: text("token"), authorization: text("authorization") });
         return json({ ok: true, hooks: await hooks.list(), secret: added.secret, added: added.hook.id });
       }

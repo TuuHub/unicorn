@@ -1,3 +1,4 @@
+import { wakeForAssignments } from "../pass/wake";
 import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
 import { runDailyDigest, type DigestOutcome } from "../digest";
@@ -301,6 +302,13 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (dreamed.status === "woke" || (dreamed.status === "failed" && dreamed.run)) {
     console.log(JSON.stringify({ event: "dream", status: dreamed.status, jobs: dreamed.run?.jobs.length ?? 0, tokens: dreamed.run?.tokens ?? 0 }));
   }
+  // An assessment that appeared or changed wakes the student's agent once (src/pass/wake.ts).
+  const importedSources = new Set(sources.filter((source) => source.pulled > 0 && source.created === source.pulled).map((source) => source.plugin));
+  const woke = await wakeForAssignments({ db: env.DB, adminToken: env.ADMIN_TOKEN, now: now(), importedSources }).catch((error) => {
+    console.error(JSON.stringify({ event: "assignment_wake_failed", message: errorMessage(error) }));
+    return null;
+  });
+  if (woke?.status === "woke") console.log(JSON.stringify({ event: "assignment_wake", type: woke.event, items: woke.items, ok: woke.outcomes.filter((o) => o.ok).length }));
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
