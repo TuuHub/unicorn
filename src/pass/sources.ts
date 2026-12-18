@@ -1,4 +1,4 @@
-// Which campus sources have a sign-in saved, for the campus pass's tool list (ADR-0070).
+// Which campus sources have a sign-in saved, for the campus pass's tool list (ADR-0069).
 
 import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
 import type { PassSource } from "./upstream";

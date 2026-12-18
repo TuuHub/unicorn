@@ -203,7 +203,7 @@ export async function handleDoor(request: Request, env: Env, ctx: ExecutionConte
     // Pass the raw text back to the MCP transport below so it emits its standard JSON-RPC parse error.
   }
 
-  // ADR-0070: /mcp is the campus pass. UNICORN_DOOR=legacy brings back the door it replaced, whose
+  // ADR-0069: /mcp is the campus pass. UNICORN_DOOR=legacy brings back the door it replaced, whose
   // code and tables are kept until the student decides about memory.
   if (env.UNICORN_DOOR !== "legacy") {
     return handlePass(request, env, ctx, hasParsedBody ? parsedBody : undefined, rawBody);
@@ -610,8 +610,8 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       normalizedPath !== "/panel/export" &&
       normalizedPath !== "/panel/due.ics"
     ) {
-      // The panel opens on Review: the overview and the other student pages still answer at their URLs.
-      if (normalizedPath === "/panel" && env.UNICORN_DEMO !== "1" && !env.HOSTED && env.UNICORN_DOOR !== "legacy") return Response.redirect(new URL("/panel/review/", url).toString(), 302);
+      // The panel opens on the sign-ins: the overview and the other student pages still answer at their URLs.
+      if (normalizedPath === "/panel" && env.UNICORN_DEMO !== "1" && !env.HOSTED && env.UNICORN_DOOR !== "legacy") return Response.redirect(new URL("/panel/settings/", url).toString(), 302);
       // Short-circuit legacy dynamic path redirects before buildPanelRuntime() so no DB/DO work is wasted.
       const unitMatch = normalizedPath.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
       if (unitMatch) {

@@ -1,4 +1,4 @@
-// Live access to the three campus sources for the campus pass (ADR-0070): one context per source,
+// Live access to the three campus sources for the campus pass (ADR-0069): one context per source,
 // built from the sign-ins unicorn already keeps, for the sources' own Operation catalogs to run on.
 //
 // Each source signs in the way its own Worker does: Moodle with the stored MoodleSession (renewed

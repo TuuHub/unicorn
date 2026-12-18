@@ -24,7 +24,6 @@ import {
   Settings,
   Sparkles,
   StickyNote,
-  ClipboardCheck,
   KeyRound,
 } from "lucide-react";
 import { shortAgo } from "@/lib/date";
@@ -51,7 +50,6 @@ const ROUTE_TITLES: Record<string, string> = {
   "/panel/activity": "Activity",
   "/panel/playbooks": "Playbooks",
   "/panel/connect": "Connect",
-  "/panel/review": "Review",
   "/panel/settings": "Settings",
   "/panel/notifications": "Notifications",
   "/panel/deployment": "Deployment",
@@ -765,15 +763,14 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     return () => document.removeEventListener("keydown", onKey);
   }, [mobileMenuOpen]);
 
-  // The panel keeps three jobs: review what agents wrote about the student's units, connect an
-  // agent, and sign in to the sources (Settings). The older pages still answer at their URLs.
+  // The panel keeps two jobs: sign in to the sources (Settings) and connect an agent, with the
+  // wake that starts it when something changes. The older pages still answer at their URLs.
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
       label: "",
       links: [
-        { href: "/panel/review/", match: "/panel/review", label: "Review", icon: <ClipboardCheck size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
         { href: "/panel/settings/", match: "/panel/settings", label: "Sign-ins", icon: <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
       ],
     },
   ];

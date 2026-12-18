@@ -1,4 +1,4 @@
-// OnTrack in the hourly sync (ADR-0070), through ontrack/core: each current unit is a course, and
+// OnTrack in the hourly sync (ADR-0069), through ontrack/core: each current unit is a course, and
 // each of its tasks an assessment with its due date, status and grade. Task comments are not read
 // here: OnTrack marks a task's comments read when their history is fetched, and the student must
 // still see their tutor's unread replies in OnTrack. An agent reads them on demand

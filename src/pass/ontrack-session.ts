@@ -1,4 +1,4 @@
-// OnTrack's sign-in inside unicorn (ADR-0070), shared by the hourly sync and the campus pass.
+// OnTrack's sign-in inside unicorn (ADR-0069), shared by the hourly sync and the campus pass.
 // ontrack/core's SessionKeeper holds the refresh cookie and renews it through Okta; its record is
 // kept encrypted in the "ontrack" source credential row. OnTrack has no Okta login of its own:
 // Monash signs every app in with one Okta account, so it uses the Worker's OKTA_* secrets or the

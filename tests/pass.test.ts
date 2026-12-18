@@ -3,7 +3,6 @@ import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
-import { buildCards, decideFact, detectGradesIn, parseHandbookPage, proposeFact, storedFacts } from "../src/pass/cards";
 import { shapeOutput } from "../src/pass/catalog-tools";
 import { handlePassRequest, type PassDeps } from "../src/pass/server";
 import { OnTrackPlugin } from "../src/plugins/campus/ontrack-plugin";
@@ -44,7 +43,8 @@ describe("campus pass tool list", () => {
     const db = await createTestDb();
     const { result } = await rpc(await deps(db), "tools/list");
     const names = (result.tools as Array<{ name: string }>).map((tool) => tool.name);
-    expect(names.slice(0, 5)).toEqual(["changes", "courses", "assignment", "file", "propose"]);
+    expect(names.slice(0, 2)).toEqual(["changes", "file"]);
+    expect(names).not.toContain("courses");
     expect(names).toContain("ed_list_threads");
     expect(names.some((name) => name.startsWith("moodle_"))).toBe(false);
     expect(names.some((name) => name.startsWith("ontrack_"))).toBe(false);
@@ -125,119 +125,6 @@ describe("campus pass calls", () => {
     expect(pdf.content[0]).toMatchObject({ type: "resource", resource: { mimeType: "application/pdf", blob: "JVBERg==" } });
     const text = shapeOutput({ name: "spec.txt", mimeType: "text/plain", bytes: 5, uri: "https://m/x", blob: btoa("hello") });
     expect(String(text.content[0]!.text)).toContain("⟪hello⟫");
-  });
-});
-
-describe("course cards", () => {
-  it("parses the Monash handbook's embedded unit data", () => {
-    const data = {
-      props: {
-        pageProps: {
-          pageContent: {
-            code: "FIT2004",
-            title: "Algorithms and data structures",
-            credit_points: "6",
-            handbook_synopsis: "<p>Problem solving.</p>",
-            assessments: [
-              { name: "Learning Project Portfolio", weight: "100", assessment_type: { label: "Portfolio", value: "portfolio" }, hurdle_supplementary_assessment: "" },
-              { name: "In class tests", weight: "0", assessment_type: { label: "Quiz / Test" }, hurdle_supplementary_assessment: "<p>You must pass the tests.</p>" },
-            ],
-            unit_learning_outcomes: [{ code: "ULO1", order: "1", description: "<p>Analyse problems;</p>" }],
-            requisites: [
-              {
-                requisite_type: { label: "Prerequisite" },
-                container: [
-                  {
-                    parent_connector: { value: "AND" },
-                    relationships: [],
-                    containers: [
-                      { parent_connector: { value: "OR" }, relationships: [{ academic_item_code: "FIT1008" }, { academic_item_code: "FIT1054" }] },
-                      { parent_connector: { value: "OR" }, relationships: [{ academic_item_code: "MAT1830" }] },
-                    ],
-                  },
-                ],
-              },
-            ],
-            unit_offering: [{ publish: "true", offered: "true", teaching_period: { value: "First semester" }, location: { value: "Clayton" } }],
-            workload_requirements: "<p>144 hours.</p>",
-          },
-        },
-      },
-    };
-    const html = `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></html>`;
-    const unit = parseHandbookPage(html, "FIT2004", 2026);
-    expect(unit.assessments).toEqual([
-      { name: "Learning Project Portfolio", type: "Portfolio", weight: 100, hurdle: null },
-      { name: "In class tests", type: "Quiz / Test", weight: 0, hurdle: "You must pass the tests." },
-    ]);
-    expect(unit.requisites).toEqual(["Prerequisite: ((FIT1008 or FIT1054) and MAT1830)"]);
-    expect(unit.offerings).toEqual(["First semester, Clayton"]);
-    expect(unit.url).toBe("https://handbook.monash.edu/2026/units/FIT2004");
-    expect(() => parseHandbookPage("<html></html>", "FIT2004", 2026)).toThrow(/no embedded data/);
-  });
-
-  it("infers where marks go until marks appear, and says it is inferred", () => {
-    const none = new Map([["campus-moodle", { items: 5, grades: 0 }]]);
-    expect(detectGradesIn(none, null).value).toBe("Moodle (inferred)");
-    const ontrack = new Map([["campus-moodle", { items: 5, grades: 0 }], ["campus-ontrack", { items: 20, grades: 0 }]]);
-    expect(detectGradesIn(ontrack, null).value).toBe("OnTrack (inferred)");
-    const graded = new Map([["campus-moodle", { items: 5, grades: 2 }]]);
-    expect(detectGradesIn(graded, null)).toMatchObject({ value: "Moodle", status: "detected" });
-  });
-
-  it("holds an agent's proposal as not confirmed until the student confirms it", async () => {
-    const db = await createTestDb();
-    await new Kernel(new D1ItemStore(db)).ingest(await buildMixedDataset());
-    await labelStructure(db);
-    const noQuote = await proposeFact(db, { scope: "FIT2004", field: "grades_in", value: "OnTrack" });
-    expect(noQuote).toMatchObject({ ok: false, code: "quote_required" });
-
-    const proposed = await proposeFact(db, { scope: "fit 2004", field: "ai_policy", value: "Allowed for brainstorming only", quote: "You may use generative AI to brainstorm.", sourceUrl: "https://edstem.org/x", author: "Claude" });
-    expect(proposed.ok).toBe(true);
-    const fetchStub: typeof fetch = async () => new Response("nope", { status: 404 });
-    let { cards } = await buildCards(db, { unit: "FIT2004", year: 2026, fetch: fetchStub, now: new Date("2026-03-10T00:00:00Z") });
-    const policy = cards[0]!.facts.find((fact) => fact.field === "ai_policy")!;
-    expect(policy).toMatchObject({ status: "proposed", value: "Allowed for brainstorming only", author: "Claude" });
-    expect(cards[0]!.handbookError).toContain("404");
-
-    if (!proposed.ok) throw new Error("unreachable");
-    await decideFact(db, proposed.fact.id!, "confirm", undefined, new Date("2026-03-11T00:00:00Z"));
-    ({ cards } = await buildCards(db, { unit: "FIT2004", year: 2026, fetch: fetchStub, now: new Date("2026-03-11T00:00:00Z") }));
-    expect(cards[0]!.facts.filter((fact) => fact.field === "ai_policy")).toEqual([expect.objectContaining({ status: "confirmed" })]);
-  });
-
-  it("says AI use is not allowed until a rule is confirmed", async () => {
-    const db = await createTestDb();
-    await new Kernel(new D1ItemStore(db)).ingest(await buildMixedDataset());
-    await labelStructure(db);
-    const { cards } = await buildCards(db, { year: 2026, fetch: async () => new Response("", { status: 500 }) });
-    expect(cards.length).toBeGreaterThan(0);
-    for (const card of cards) {
-      expect(card.facts.find((fact) => fact.field === "ai_policy")?.value).toBe("not stated: treat AI use as not allowed");
-    }
-  });
-
-  it("refuses a card fact copied from a classmate's post", async () => {
-    const db = await createTestDb();
-    const post: ItemInput = {
-      id: "thread:1",
-      source: "campus-ed",
-      kind: "thread",
-      title: "Quick question",
-      timestamp: new Date().toISOString(),
-      body: "The assignment two deadline has been moved to next Friday for everyone in the unit",
-      raw: {},
-      facets: [],
-    };
-    await new Kernel(new D1ItemStore(db)).ingest([post]);
-    const result = await proposeFact(db, {
-      scope: "FIT2004",
-      field: "convention",
-      value: "The assignment two deadline has been moved to next Friday for everyone in the unit",
-      quote: "moved to next Friday",
-    });
-    expect(result).toMatchObject({ ok: false, code: "copied_from_source" });
-    expect((await storedFacts(db)).size).toBe(0);
   });
 });
 

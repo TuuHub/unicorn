@@ -80,7 +80,7 @@ export interface Env {
   DEMO_SESSION_ID?: string;
   // Optional Cloudflare Workers Static Assets binding serving the React + Vite SPA panel bundle.
   ASSETS?: Fetcher;
-  // "legacy" serves the pre-ADR-0070 door at /mcp instead of the campus pass.
+  // "legacy" serves the pre-ADR-0069 door at /mcp instead of the campus pass.
   UNICORN_DOOR?: string;
 }
 

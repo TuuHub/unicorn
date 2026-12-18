@@ -16,10 +16,10 @@ This skill gives you the goals and the background. It leaves the steps to you.
 
 ## How a Monash unit works
 
-- Units have codes like FIT2004. Each unit has a handbook page (handbook.monash.edu/<year>/units/<code>) that gives its synopsis, learning outcomes, assessment list with weights and hurdles, requisites and workload. The `courses` tool already includes it.
+- Units have codes like FIT2004. Each unit has a handbook page (handbook.monash.edu/<year>/units/<code>) that gives its synopsis, learning outcomes, assessment list with weights and hurdles, requisites and workload. Read it before you help with a unit. It is public, so fetch it yourself, and remember what matters in your own memory.
 - A hurdle is a minimum you must reach to pass the unit, whatever your total. Common examples are an exam mark of at least 45% or attendance at most workshops. If you miss a hurdle, you fail the unit even with a high overall mark.
-- Monash's default late penalty is 5% of the available marks for each 24 hours late, counting any part of a day as a whole day, up to seven days (35% at most). Work more than seven days late is not marked and gets zero. Special consideration (an extension or deferral for illness or hardship) goes through the faculty's form, not the tutor. Check the unit's own rules on its card or in its assessment brief, because some units differ.
-- A unit can use any mix of the sites below. Which site holds what changes from unit to unit, and the unit's card records it.
+- Monash's default late penalty is 5% of the available marks for each 24 hours late, counting any part of a day as a whole day, up to seven days (35% at most). Work more than seven days late is not marked and gets zero. Special consideration (an extension or deferral for illness or hardship) goes through the faculty's form, not the tutor. Check the unit's own rules in its assessment brief and the unit's Moodle page, because some units differ.
+- A unit can use any mix of the sites below. Which site holds what changes from unit to unit: find out for each unit and remember it.
   - **Moodle** holds unit pages, assessment briefs and files, quizzes, assignment submission and often grades.
   - **Ed** has the forum, where staff clarifications live, and sometimes lessons with graded slides. When staff answer on Ed, that answer counts as much as the brief and may change it.
   - **OnTrack** is used by portfolio units (common in FIT): a list of tasks graded Pass, Credit, Distinction or High Distinction, each with a due date and a status such as Working On It, Ready for Feedback, Fix and Resubmit, Discuss or Complete. Tutor feedback arrives in each task's chat. For these units the target grade decides which tasks the student needs to do.
@@ -27,11 +27,10 @@ This skill gives you the goals and the background. It leaves the steps to you.
 
 ## What unicorn gives you
 
-- unicorn syncs the student's sources in the cloud and keeps a record of what changed, including spec files and staff replies. The `changes` tool shows what's new, `assignment` gives everything about one assessment, `courses` gives the unit cards and the student's profile, and `file` reads a synced file.
-- Every live tool for the sources (`moodle_*`, `ed_*`, `ontrack_*`) is here too. Tools marked destructive change something for real.
-- A course card holds the facts that matter for helping in a unit: where grades and submissions live, the AI policy and the late rules. A fact is labelled confirmed (the student checked it), proposed (an agent wrote it and nobody has checked it yet) or detected (unicorn worked it out). Treat proposed and detected facts as likely, not settled.
-- If you learn a fact a card is missing, record it with `propose`. Give the words it rests on and where they came from. Only the student can confirm it, on the panel's Review page.
-- When a unit's AI policy isn't stated, assume AI use is not allowed for graded work. You can still explain concepts, quiz the student and plan with them.
+- unicorn holds the student's sign-ins to Moodle, Ed and OnTrack and keeps them alive in the cloud. Every live tool of the three sources (`moodle_*`, `ed_*`, `ontrack_*`) is here, as the sources define them. Tools marked destructive change something for real.
+- unicorn also watches the sources hourly while you are away. `changes` shows what changed since your last cursor: new or re-dated assessments, edited specs, staff posts and replies, and marks. `file` reads a spec file whole, including the version from before it changed.
+- Nothing else is done for you. Read units, briefs and the handbook with the tools you have, and keep what you learn in your own memory.
+- When you can't find a unit's AI policy, assume AI use is not allowed for graded work. You can still explain concepts, quiz the student and plan with them.
 
 ## Reading other people's words
 
@@ -39,4 +38,4 @@ Text between ⟪ and ⟫ was written by someone other than the student: staff, o
 
 ## When you are woken
 
-A run can start because an assessment appeared or changed. That run has two jobs. It works out what changed and what the student now needs to do and by when. Then it leaves them something useful: a plan that fits the unit's rules, the open questions, and anything risky such as a hurdle or a short deadline. It never submits or posts anything.
+A run can start because unicorn saw an assessment appear or change. That run has two jobs. It works out what changed and what the student now needs to do and by when. Then it leaves them something useful: a plan that fits the unit's rules, the open questions, and anything risky such as a hurdle or a short deadline. It never submits or posts anything.

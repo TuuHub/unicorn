@@ -11,7 +11,6 @@
 // sign-in, the hosted server behind a signed-in session (ADR-0046). It never shows a
 // credential except the door bearer token on Connect, which belongs to the viewer.
 
-import { handleReviewPost, reviewPayload } from "./pass/review";
 import { AgentHooks, createWaker, handleAgentHooksPost } from "./agent-hooks";
 import { handleDreamsPost } from "./dreams";
 import { D1MemoryStore } from "./memory";
@@ -192,10 +191,6 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
       };
       return handleNotesPost(runtime.db, form, now(), waker, scratchpad);
     }
-    if (path === "/panel/review") {
-      if (runtime.demo) return Response.json({ ok: false, error: "The demo can't change course cards." }, { status: 403 });
-      return handleReviewPost(runtime.db, form, runtime.now ? runtime.now() : new Date());
-    }
     if (path === "/panel/agent-hooks") {
       // The public demo never calls out to an address a visitor typed.
       if (runtime.demo) return Response.json({ ok: false, error: "The demo can't wake an agent." }, { status: 403 });
@@ -232,9 +227,6 @@ export async function handlePanel(request: Request, runtime: PanelRuntime): Prom
     return handlePanelConnectApi(runtime, url);
   }
   if (path === "/panel/api/instructions") return handleInstructionsApi(runtime);
-  if (path === "/panel/api/review") {
-    return Response.json(await reviewPayload(runtime.db, runtime.now ? runtime.now() : new Date()), { headers: { "cache-control": "private, no-store" } });
-  }
   if (path === "/panel/api/memory-import") {
     return handleImportApi(runtime);
   }

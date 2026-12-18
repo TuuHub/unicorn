@@ -399,7 +399,7 @@ function assignmentText(event: WakeEvent): string {
     event.type === "assignment.new" ? "unicorn saw a new assessment for the student:" : "unicorn saw an assessment change for the student:",
     ...items.map((item) => `- ${item.course ? `${item.course}: ` : ""}${item.title} (${item.change}${item.detail ? `: ${item.detail}` : ""})`),
     "",
-    `With the unicorn connector: call changes({cursor:${since}}) for the details, then assignment({query:"<title>"}) for the spec, the unit's rules and its files. Work out what the student needs to do and by when, check the unit's AI policy before helping, and break the work down for them. Submitting or posting needs the student's yes in a chat: never do it from this run.`,
+    `With the unicorn connector: call changes({cursor:${since}}) for the details, then read the assessment and the unit's rules with the source tools. Work out what the student needs to do and by when, and break the work down for them within the unit's rules on AI use. Submitting or posting needs the student's yes in a chat: never do it from this run.`,
     event.mcpUrl ? `unicorn's MCP server: ${event.mcpUrl}` : "",
   ]
     .filter((line, index, all) => line !== "" || all[index - 1] !== "")

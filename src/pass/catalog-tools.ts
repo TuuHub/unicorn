@@ -1,4 +1,4 @@
-// The three sources' Operation catalogs as MCP tools on one server (ADR-0070). Each Operation keeps
+// The three sources' Operation catalogs as MCP tools on one server (ADR-0069). Each Operation keeps
 // its own schema, prose and handler; unicorn adds a prefix (`moodle_due`, `ed_list_threads`,
 // `ontrack_tasks`), the context it runs on, the one sign-in error, and quotes around text other
 // people wrote (ADR-0066). Writes are exposed too, behind each source's own safeguards: Moodle's
