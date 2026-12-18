@@ -29,7 +29,7 @@ for name in ADMIN_TOKEN MCP_TOKEN; do
   if ! echo "$secrets" | grep -q "\"$name\""; then
     value=$(node -e 'console.log(require("crypto").randomBytes(24).toString("base64url"))')
     echo "$value" | npx wrangler secret put "$name" -c "$CONFIG" >/dev/null 2>&1 || true
-    echo "$name=$value"
+    echo "$name=$value" >> "$HOME/.unicorn-next-secrets"; chmod 600 "$HOME/.unicorn-next-secrets"; echo "Saved $name to ~/.unicorn-next-secrets"
   fi
 done
 
