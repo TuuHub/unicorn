@@ -19,6 +19,7 @@ import {
   PLUGIN_ID,
   presetFor,
   SOURCE_PRESETS,
+  ONTRACK_DEFAULT_URL,
   testSource,
   type SourceCredentialStore,
   type SourceEnv,
@@ -496,6 +497,7 @@ async function handleSourceSavePost(form: FormData, runtime: SettingsRuntime, ur
     }
     merged.baseUrl = baseUrl;
   }
+  if (id === "ontrack") merged.baseUrl = (merged.baseUrl || ONTRACK_DEFAULT_URL).replace(/\/$/, "");
   // An Ed token works on exactly one regional host; find it now so a wrong token fails here, not at 3am.
   if (id === "ed" && merged.token && merged.token !== base.token) {
     const region = await detectEdRegion(merged.token, runtime.fetch ?? fetch);
@@ -1206,6 +1208,7 @@ async function renderSourcesSection(statuses: SourceStatus[], context: PageConte
 const CATALOG_COPY: Record<SourceId, string> = {
   moodle: "Your units, deadlines, submissions and grades.",
   ed: "Threads, answers and announcements from your units' forums.",
+  ontrack: "Portfolio tasks, their status, due dates and your tutor's comments.",
   gmail: "Mail from your university and people you allow, never the whole inbox.",
   canvas: "Only if your school runs Canvas, instead of or next to Moodle.",
 };
@@ -1218,7 +1221,7 @@ async function renderCatalogPage(settings: AppSettings, runtime: SettingsRuntime
     buildSourceStatuses(runtime.sourceEnv, runtime.credentials, runtime.lastCycle.byPlugin, runtime.itemCounts, runtime.connections.google === true),
   ]);
   const shown = new Set(shownSources(statuses, settings, runtime).map((status) => status.id));
-  const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
+  const order: SourceId[] = ["moodle", "ed", "ontrack", "gmail", "canvas"];
   const entries = order.map((id) => {
     const added = shown.has(id);
     const action = added
@@ -1948,7 +1951,7 @@ export async function buildSettingsApiPayload(runtime: SettingsRuntime) {
   const shownIds = new Set(shownSources(statuses, settings, runtime).map((s) => s.id));
   const context: PageContext = { settings, runtime, csrf, now, hosted, manifests };
 
-  const order: SourceId[] = ["moodle", "ed", "gmail", "canvas"];
+  const order: SourceId[] = ["moodle", "ed", "ontrack", "gmail", "canvas"];
   const sources = await Promise.all(
     order.map(async (id) => {
       const status = statuses.find((s) => s.id === id)!;

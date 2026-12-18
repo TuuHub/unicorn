@@ -1453,7 +1453,7 @@ describe("performance optimizations regression suite", () => {
       .prepare("UPDATE items SET archived_at = '2026-10-01T00:00:00.000Z' WHERE item_id = 'assessment:project'")
       .run();
 
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const cycle = await runCycle(env, false, () => new Date("2026-10-02T00:00:00.000Z"));
     expect(cycle.labeled).toBeGreaterThanOrEqual(1);
     const after = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:proj-q'").first<{ bucket: string }>();
@@ -1553,7 +1553,7 @@ describe("performance optimizations regression suite", () => {
 
   it("remote /mcp tools/call skips cold initialize reads, defers activity via waitUntil, and /mcp/admin describe_schema returns all 5 views", async () => {
     const { db } = openMigratedDb();
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const deferred: Promise<unknown>[] = [];
     const ctx = {
       waitUntil(promise: Promise<unknown>) {
@@ -1601,7 +1601,7 @@ describe("performance optimizations regression suite", () => {
       sql: "SELECT COUNT(*) AS n FROM v_items",
     });
 
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const deferred: Promise<unknown>[] = [];
     const ctx = {
       waitUntil(promise: Promise<unknown>) {
@@ -1674,7 +1674,7 @@ describe("performance optimizations regression suite", () => {
 
   it("stateless /mcp fast path enforces MCP JSON-RPC protocol parity (params, prompts/get, tools/call, resources/read, notifications, 4 MiB cap)", async () => {
     const { db } = openMigratedDb();
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const ctx = {
       waitUntil() {},
       passThroughOnException() {},
@@ -1828,7 +1828,7 @@ describe("performance optimizations regression suite", () => {
     await kernel.ingest(items);
     await db.prepare("UPDATE items SET course = 'FIT2004', bucket = 'course/FIT2004/general' WHERE source = 'campus-ed'").run();
 
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const ctx = { waitUntil() {}, passThroughOnException() {}, props: { clientName: "Test", via: "mcp_token" } } as unknown as ExecutionContext;
     const res = await handleDoor(
       new Request("https://unicorn.example/mcp", {
@@ -1856,7 +1856,7 @@ describe("performance optimizations regression suite", () => {
 
   it("stateless /mcp fast path delegates task-augmented requests on non-task methods to SDK validation (-32603)", async () => {
     const { db } = openMigratedDb();
-    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", UNICORN_DOOR: "legacy" } as unknown as Env;
     const ctx = {
       waitUntil() {},
       passThroughOnException() {},

@@ -1,0 +1,186 @@
+// Live access to the three campus sources for the campus pass (ADR-0070): one context per source,
+// built from the sign-ins unicorn already keeps, for the sources' own Operation catalogs to run on.
+//
+// Each source signs in the way its own Worker does: Moodle with the stored MoodleSession (renewed
+// through Okta when Moodle drops it), Ed with its API token, OnTrack with a refresh cookie kept by
+// ontrack/core's SessionKeeper and renewed through the same Okta login as Moodle. Nothing here
+// re-implements a source: the catalogs and their handlers come from moodle-cli, edstem-cli and
+// ontrack.
+//
+// When a source cannot be reached because its sign-in is missing or has lapsed, the call fails
+// with a SourceSignInError that names the source and the panel page that fixes it, never with an
+// empty result.
+
+import { EdApiError, EdClient } from "edstem-cli/core";
+import { createMoodleClientCore, createMoodleGateway, MoodleClientCoreApiError, MoodleGatewayError, type MoodleGateway } from "moodle-cli/core";
+import { OnTrackError, type OnTrackService } from "ontrack/core";
+import { oktaLogin, renewMoodleSession, type OktaEnv } from "../moodle-okta";
+import { parseSesskey } from "../moodle-probe";
+import { createOnTrackService, OnTrackNotSetUp } from "./ontrack-session";
+import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
+
+export type PassSource = "moodle" | "ed" | "ontrack";
+
+export const PASS_SOURCES: readonly PassSource[] = ["moodle", "ed", "ontrack"];
+
+export const PASS_SOURCE_LABEL: Record<PassSource, string> = { moodle: "Moodle", ed: "Ed", ontrack: "OnTrack" };
+
+export type SignInProblem = "not_set_up" | "expired" | "blocked";
+
+/** A source cannot be reached until the student signs in again on the panel. */
+export class SourceSignInError extends Error {
+  constructor(
+    readonly source: PassSource,
+    readonly problem: SignInProblem,
+    readonly signInUrl: string,
+    detail?: string,
+  ) {
+    super(signInMessage(source, problem, signInUrl, detail));
+    this.name = "SourceSignInError";
+  }
+}
+
+function signInMessage(source: PassSource, problem: SignInProblem, url: string, detail?: string): string {
+  const label = PASS_SOURCE_LABEL[source];
+  const what =
+    problem === "not_set_up"
+      ? `${label} is not signed in on unicorn yet.`
+      : problem === "expired"
+        ? `${label}'s sign-in has expired and unicorn could not renew it.`
+        : `${label}'s sign-in is stopped${detail ? `: ${detail}` : "."}`;
+  return `${what} Ask the student to sign in again at ${url}. Nothing was read from ${label}.`;
+}
+
+/** Uploads a cloud submit carries inline, by file name. */
+export type InlineFiles = ReadonlyMap<string, Uint8Array>;
+
+export interface UpstreamEnv extends SourceEnv, OktaEnv {}
+
+export interface UpstreamDeps {
+  env: UpstreamEnv;
+  credentials: SourceCredentialStore;
+  /** The panel origin, for sign-in links. */
+  origin: string;
+  timeZone: string;
+  fetch?: typeof fetch;
+}
+
+/** Builds the context each catalog runs on. One instance per MCP request. */
+export class Upstream {
+  private readonly fetcher: typeof fetch;
+
+  constructor(private readonly deps: UpstreamDeps) {
+    this.fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
+  }
+
+  signInUrl(source: PassSource): string {
+    return new URL(`/panel/settings/#source-${source}`, this.deps.origin).toString();
+  }
+
+  fail(source: PassSource, problem: SignInProblem, detail?: string): SourceSignInError {
+    return new SourceSignInError(source, problem, this.signInUrl(source), detail);
+  }
+
+  // --- Moodle ---------------------------------------------------------------------------------
+
+  async moodle(files?: InlineFiles): Promise<MoodleGateway> {
+    const lookup = await this.deps.credentials.get("moodle");
+    const options = resolveMoodleCredentials(this.deps.env, lookup);
+    if (!options) throw this.fail("moodle", "not_set_up");
+    const baseUrl = options.baseUrl.replace(/\/$/, "");
+    const stored = lookup.status === "ok" ? lookup.fields : undefined;
+    const canRenew = Boolean(oktaLogin(this.deps.env, stored));
+    let cookie = options.session ? { name: options.cookieName || "MoodleSession", value: options.session } : null;
+    if (!cookie) {
+      cookie = await this.renewMoodle(baseUrl);
+      if (!cookie) throw this.fail("moodle", "not_set_up");
+    }
+    const core = createMoodleClientCore(baseUrl, {
+      cookie,
+      fetchImpl: this.fetcher,
+      ...(canRenew
+        ? {
+            onLoginRequired: async () => {
+              const renewed = await this.renewMoodle(baseUrl);
+              if (!renewed) throw new MoodleClientCoreApiError("No usable Moodle session could be recovered.", "servicerequireslogin");
+              return { cookie: renewed, pageContext: await moodlePageContext(baseUrl, renewed, this.fetcher) };
+            },
+          }
+        : {}),
+    });
+    const gateway = createMoodleGateway(core);
+    // The Worker has no files of its own: a cloud submit carries them inline, and `files` names them.
+    return {
+      ...gateway,
+      submitAssignment: async (request) => {
+        const missing = request.files.filter((name) => !files?.has(name));
+        if (missing.length) throw new MoodleGatewayError("MOODLE_FILE_NOT_FOUND", `No attachment named ${missing.join(", ")} came with this call.`);
+        if (request.textFile) throw new MoodleGatewayError("MOODLE_TOOL_UNAVAILABLE", "text_file needs a local file; pass the text itself as text.");
+        return core.submitAssignment({
+          activityId: request.activityId,
+          files: request.files.map((name) => ({ name, bytes: files!.get(name)! })),
+          ...(request.text !== undefined ? { text: request.text } : {}),
+          final: Boolean(request.final),
+          replace: Boolean(request.replace),
+          acceptStatement: Boolean(request.acceptStatement),
+          dryRun: Boolean(request.dryRun),
+        });
+      },
+    };
+  }
+
+  private async renewMoodle(baseUrl: string): Promise<{ name: string; value: string } | null> {
+    try {
+      return await renewMoodleSession({ baseUrl, env: this.deps.env, credentials: this.deps.credentials, fetch: this.fetcher });
+    } catch (error) {
+      throw this.fail("moodle", "blocked", error instanceof Error ? error.message : undefined);
+    }
+  }
+
+  // --- Ed -------------------------------------------------------------------------------------
+
+  async ed(): Promise<EdClient> {
+    const options = resolveEdCredentials(this.deps.env, await this.deps.credentials.get("ed"));
+    if (!options) throw this.fail("ed", "not_set_up");
+    return new EdClient({ token: options.token, apiBaseUrl: options.apiBaseUrl, fetch: this.fetcher, maxRetries: 1 });
+  }
+
+  // --- OnTrack --------------------------------------------------------------------------------
+
+  async ontrack(files?: InlineFiles): Promise<OnTrackService> {
+    try {
+      return await createOnTrackService(
+        { env: this.deps.env, credentials: this.deps.credentials, timeZone: this.deps.timeZone, fetch: this.fetcher },
+        files,
+      );
+    } catch (error) {
+      if (error instanceof OnTrackNotSetUp) throw this.fail("ontrack", "not_set_up");
+      throw this.fail("ontrack", "expired", error instanceof Error ? error.message : undefined);
+    }
+  }
+}
+
+/** Translates a source's own sign-in failure into the one error every tool returns. */
+export function asSignInError(source: PassSource, error: unknown, upstream: Upstream): SourceSignInError | null {
+  if (error instanceof SourceSignInError) return error;
+  if (source === "moodle") {
+    const code = (error as { code?: unknown })?.code;
+    if (error instanceof MoodleClientCoreApiError && (code === "servicerequireslogin" || code === "requireloginerror" || code === "invalidsesskey")) {
+      return upstream.fail("moodle", "expired");
+    }
+    if (error instanceof MoodleGatewayError && error.code === "auth") return upstream.fail("moodle", "expired");
+  }
+  if (source === "ed" && error instanceof EdApiError && error.kind === "auth_expired") return upstream.fail("ed", "expired");
+  if (source === "ontrack" && error instanceof OnTrackError && error.category === "auth") return upstream.fail("ontrack", "expired", error.message);
+  return null;
+}
+
+async function moodlePageContext(baseUrl: string, cookie: { name: string; value: string }, fetcher: typeof fetch) {
+  const response = await fetcher(`${baseUrl}/my/`, { headers: { cookie: `${cookie.name}=${cookie.value}` }, redirect: "manual" });
+  const html = await response.text();
+  const userid = Number(/"userId"\s*:\s*(\d+)/.exec(html)?.[1] ?? /data-user-id="(\d+)"/.exec(html)?.[1] ?? 0);
+  return {
+    sesskey: parseSesskey(html),
+    user_info: { userid, username: "", fullname: "", sitename: "", siteurl: baseUrl, lang: "" },
+  };
+}
