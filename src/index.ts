@@ -610,6 +610,8 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       normalizedPath !== "/panel/export" &&
       normalizedPath !== "/panel/due.ics"
     ) {
+      // The panel opens on Review: the overview and the other student pages still answer at their URLs.
+      if (normalizedPath === "/panel" && env.UNICORN_DEMO !== "1" && !env.HOSTED && env.UNICORN_DOOR !== "legacy") return Response.redirect(new URL("/panel/review/", url).toString(), 302);
       // Short-circuit legacy dynamic path redirects before buildPanelRuntime() so no DB/DO work is wasted.
       const unitMatch = normalizedPath.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
       if (unitMatch) {

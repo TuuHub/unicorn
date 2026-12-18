@@ -24,6 +24,8 @@ import {
   Settings,
   Sparkles,
   StickyNote,
+  ClipboardCheck,
+  KeyRound,
 } from "lucide-react";
 import { shortAgo } from "@/lib/date";
 import { prefetchJson } from "@/lib/query-cache";
@@ -49,6 +51,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/panel/activity": "Activity",
   "/panel/playbooks": "Playbooks",
   "/panel/connect": "Connect",
+  "/panel/review": "Review",
   "/panel/settings": "Settings",
   "/panel/notifications": "Notifications",
   "/panel/deployment": "Deployment",
@@ -762,65 +765,15 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     return () => document.removeEventListener("keydown", onKey);
   }, [mobileMenuOpen]);
 
+  // The panel keeps three jobs: review what agents wrote about the student's units, connect an
+  // agent, and sign in to the sources (Settings). The older pages still answer at their URLs.
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
       label: "",
       links: [
-        { href: "/panel/", match: "/panel", label: "Overview", icon: <LayoutGrid size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        {
-          href: "/panel/due/",
-          match: "/panel/due",
-          label: "Deadlines",
-          icon: <Calendar size={15} strokeWidth={1.6} aria-hidden="true" />,
-          badge: overdueCount ? overdueCount : undefined,
-          alert: Boolean(overdueCount),
-          badgeLabel: "overdue",
-        },
-        { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        {
-          href: "/panel/notes/",
-          match: "/panel/notes",
-          label: "Notes",
-          icon: <StickyNote size={15} strokeWidth={1.6} aria-hidden="true" />,
-          badge: openForAgent ? openForAgent : undefined,
-          badgeLabel: "waiting for your agent",
-        },
-      ],
-    },
-    {
-      label: "Your units",
-      links: [
-        { href: "/panel/units/", match: "/panel/units", label: "Units", icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/changes/", match: "/panel/changes", label: "Changes", icon: <Sparkles size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      ],
-    },
-    {
-      label: "Your agent",
-      links: [
-        {
-          href: "/panel/briefs/",
-          match: "/panel/briefs",
-          label: "Briefs",
-          icon: <FileText size={15} strokeWidth={1.6} aria-hidden="true" />,
-          badge: unreadBriefCount ? unreadBriefCount : undefined,
-          badgeLabel: "unread",
-        },
-        {
-          href: "/panel/memory/",
-          match: "/panel/memory",
-          label: "Memory",
-          icon: <Brain size={15} strokeWidth={1.6} aria-hidden="true" />,
-          prefetch: "/panel/api/memory-import",
-        },
-        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/playbooks/", match: "/panel/playbooks", label: "Playbooks", icon: <BookOpen size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        {
-          href: "/panel/connect/",
-          match: "/panel/connect",
-          label: "Connect",
-          icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" />,
-        },
+        { href: "/panel/review/", match: "/panel/review", label: "Review", icon: <ClipboardCheck size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/settings/", match: "/panel/settings", label: "Sign-ins", icon: <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" /> },
       ],
     },
   ];
