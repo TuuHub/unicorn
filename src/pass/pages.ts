@@ -22,7 +22,7 @@ type Writer = (data: Row, page: PageContext) => string[];
 /** One source's answer as text. */
 export function pageText(source: PassSource, op: string, data: unknown, page: PageContext): string {
   const writer = WRITERS[`${source}.${op}`];
-  const lines = writer ? writer((Array.isArray(data) ? { rows: data } : (data ?? {})) as Row, page) : outline(data, page);
+  const lines = writer ? writer((Array.isArray(data) ? { rows: data } : (data ?? {})) as Row, page) : outline(unwrap(data), page);
   const text = lines.join("\n").trim() || "Nothing here.";
   return text.includes("⟪") ? `${text}\n${SOURCE_TEXT_LEGEND}` : text;
 }
@@ -77,6 +77,44 @@ const WRITERS: Record<string, Writer> = {
       const due = str(task.deadline ?? task.due_date ?? task.target_date).slice(0, 10);
       const grade = said(task.grade_label) ? `, graded ${str(task.grade_label)}` : "";
       return `- ${str(task.abbreviation)} ${str(task.name)}: ${words(task.status_label ?? task.status)}${grade}${said(task.target_grade_label) ? `, ${str(task.target_grade_label)} task` : ""}${due ? `, due ${dayLabel(due)}` : ""}.${page.unit ? ` /${page.unit}/ontrack/${str(task.abbreviation)}` : ""}`;
+    }),
+  "moodle.messages": (data, page) =>
+    rows(data.conversations).map((talk) => {
+      const last = rows(talk.messages).at(-1);
+      const name = str(talk.name) || rows(talk.members).map((member) => str(member.name)).join(", ");
+      const lastly = last ? ` Last, ${date(last.created_at, page)}: ${quote(last.text)}` : "";
+      return `- ${name || "Someone"} (${[str(talk.type), count(talk.unread_count, "unread", "unread")].filter(Boolean).join(", ")}). /messages/${str(talk.id)}${lastly}`;
+    }),
+  "moodle.conversation": (data, page) => {
+    const talk = row(data.conversation);
+    const names = new Map(rows(talk.members).map((member) => [str(member.id), str(member.name)]));
+    return rows(talk.messages).map((message) => `- ${names.get(str(message.sender_id)) || `User ${str(message.sender_id)}`}, ${date(message.created_at, page)}: ${quoteSourceText(str(message.text))}`);
+  },
+  "ontrack.task": (task, page) => {
+    const { abbreviation, name, status, status_label, target_grade, target_grade_label, start_date, due_date, deadline, target_date, target_start_date, target_due_date, submission_date, is_overdue, extensions, upload_requirements, description, id, has_task_sheet, has_task_resources, ...rest } = task;
+    const due = deadline ?? due_date;
+    const facts = [
+      said(due) ? `Due ${day(due)}${is_overdue === true ? " (overdue)" : ""}` : "No due date",
+      ...([["the student's target date", target_due_date], ["the unit's target date", target_date], ["the unit's due date", due_date], ["starts", target_start_date ?? start_date]] as const).filter(([, at]) => said(at) && at !== due).filter(([, at], index, all) => all.findIndex((other) => other[1] === at) === index).map(([what, at]) => `${what} ${day(at)}`),
+      said(submission_date) ? `last handed in ${day(submission_date)}` : "not handed in yet",
+      count(extensions, "extension used", "extensions used"),
+    ].filter(Boolean);
+    const uploads = rows(upload_requirements).map((upload) => `${str(upload.name)} (${str(upload.type)})`);
+    return [
+      `${str(abbreviation)} ${str(name)}: ${words(status_label ?? status)}${said(target_grade_label) ? `, ${str(target_grade_label)} task` : ""}.`,
+      `${facts.join(", ")}.`,
+      uploads.length ? `To hand in, in this order: ${uploads.join(", ")}.` : "Nothing to upload.",
+      ...(has_task_sheet === false ? ["No task sheet on OnTrack."] : []),
+      ...(has_task_resources === false ? ["No files from staff."] : []),
+      ...prose(description),
+      ...outline(rest, page),
+    ];
+  },
+  "ontrack.chat": (data, page) =>
+    rows(data.rows).map((comment) => {
+      const author = row(comment.author);
+      const facts = [comment.type && comment.type !== "text" ? words(comment.type) : "", comment.has_attachment === true ? "has an attachment, open it on OnTrack" : "", comment.is_new === true ? "new" : ""].filter(Boolean);
+      return `- ${[author.first_name, author.last_name].map(str).filter(Boolean).join(" ") || "Someone"}, ${date(comment.created_at, page)}${facts.length ? ` (${facts.join(", ")})` : ""}: ${quoteSourceText(str(comment.comment))}`;
     }),
   "ontrack.chats": (data, page) => {
     const unread = rows(data.rows).filter((task) => Number(task.unread_comments) > 0);
@@ -180,6 +218,13 @@ export function outline(value: unknown, page: PageContext, depth = 0): string[] 
   return [...(short.length ? [`${pad}${short.join("; ")}`] : []), ...long];
 }
 
+/** {item: {...}} is the item: a wrapper with one thing in it says nothing. */
+function unwrap(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const entries = Object.entries(value).filter(([key, entry]) => filled(entry) && !LEAVE_OUT.has(key));
+  return entries.length === 1 && typeof entries[0]![1] === "object" ? entries[0]![1] : value;
+}
+
 function plain(key: string, value: unknown, page: PageContext): string {
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "string" && ISO.test(value)) return date(value, page);
@@ -201,6 +246,9 @@ function date(value: unknown, page: PageContext): string {
   if (typeof value === "number") return moment(value * 1000, page.timeZone, { year: true });
   return typeof value === "string" && value ? moment(value, page.timeZone, { year: true }) : "";
 }
+
+/** A date without a time, 2027-03-10. */
+const day = (value: unknown) => dayLabel(str(value).slice(0, 10));
 
 /** "FIT2004_S1_2027" reads as FIT2004, the way paths spell it. */
 export function codeOf(value: unknown): string {

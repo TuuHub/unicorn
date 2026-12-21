@@ -77,7 +77,7 @@ const READS: ReadRoute[] = [
     ],
   },
   { pattern: "/:unit/moodle", what: "Moodle sections (option: section to open one).", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, ...o } }] },
-  { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, section: refArg(p.section!), ...o } }] },
+  { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", page: sectionPage },
   { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true, ...o } }] },
   { pattern: "/:unit/moodle/news", what: "Announcements.", calls: (p, o) => [{ source: "moodle", op: "news", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/ed", what: "Ed threads (options: limit, offset, sort, category, answered, since).", calls: (p, o) => [{ source: "ed", op: "list_threads", args: { courseId: p.unit, ...o } }] },
@@ -175,23 +175,18 @@ function literalCount(pattern: string): number {
   return pattern.split("/").filter((segment) => segment && !segment.startsWith(":")).length;
 }
 
-/** The paths one level below `path`, as patterns with the known parts filled in. */
-export function childrenOf(path: string, params: Params): string[] {
-  const depth = path.split("/").filter(Boolean).length;
+/** The paths one level below a pattern, with the known parts filled in. */
+export function childrenOf(pattern: string, params: Params): string[] {
+  const parent = pattern.split("/").filter(Boolean);
   const fill = (pattern: string) =>
     pattern
       .split("/")
       .map((segment) => (segment.startsWith(":") ? (params[segment.slice(1)] ?? `<${segment.slice(1)}>`) : segment))
       .join("/");
-  const seen = new Set<string>();
-  for (const route of READS) {
+  return READS.filter((route) => {
     const segments = route.pattern.split("/").filter(Boolean);
-    if (segments.length !== depth + 1) continue;
-    const parent = `/${segments.slice(0, depth).join("/")}`;
-    if (!match(parent, path)) continue;
-    seen.add(`${fill(route.pattern)} — ${route.what}`);
-  }
-  return [...seen];
+    return segments.length === parent.length + 1 && parent.every((segment, index) => segment === segments[index]);
+  }).map((route) => `${fill(route.pattern)} — ${route.what}`);
 }
 
 // --- running -------------------------------------------------------------------------------------
@@ -235,6 +230,17 @@ async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<Tool
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);
   }
+}
+
+/** One Moodle section, by the id the unit's list gives or by its name or week number. */
+async function sectionPage(params: Params, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  let section = refArg(params.section!);
+  if (typeof section === "number" && section > 999 && deps.active.includes("moodle")) {
+    // Moodle's driver finds a section by name or week, not by its id.
+    const unit = (await readData("moodle", "unit", { unit: params.unit }, deps.upstream).catch(() => null)) as { sections?: Array<{ id?: number; name?: string }> } | null;
+    section = unit?.sections?.find((candidate) => candidate.id === section)?.name ?? section;
+  }
+  return readPage({ source: "moodle", op: "unit", args: { unit: params.unit, section, ...options } }, deps, params.unit);
 }
 
 /** Ed's Markdown gives times in UTC, on its own lines about a post: "**Created:** 2027-03-09T21:02:02Z". */
@@ -314,12 +320,12 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   if (!hit) {
     const parent = path.split("/").slice(0, -1).join("/") || "/";
     const near = findRead(parent);
-    const children = near ? childrenOf(parent, near.params) : [];
+    const children = near ? childrenOf(near.route.pattern, near.params) : [];
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
   const calls = hit.route.calls?.(hit.params, options) ?? [];
   const results = hit.route.page ? [await hit.route.page(hit.params, options, deps)] : await Promise.all(calls.map((call) => readPage(call, deps, hit.params.unit)));
-  const children = childrenOf(path, hit.params);
+  const children = childrenOf(hit.route.pattern, hit.params);
   // The skill's text, for clients that don't load skills from a server.
   const guide = path === "/" ? CAMPUS_SKILL : "";
   if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");

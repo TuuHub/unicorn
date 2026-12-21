@@ -37,8 +37,27 @@ describe("a source's answer as a page", () => {
     expect(text).toContain("- Assignment 2 (assign): not marked yet. /moodle/items/42");
   });
 
+  it("puts one task's dates, files and brief first, then whatever else OnTrack said", () => {
+    const text = pageText("ontrack", "task", { id: 9, abbreviation: "5.1P", name: "Exceptions", status: "fix_and_resubmit", status_label: "Resubmit", target_grade_label: "Pass", due_date: "2027-03-10", deadline: "2027-03-15", target_date: "2027-03-15", is_overdue: false, extensions: 1, upload_requirements: [{ key: "file0", name: "Code", type: "code" }, { key: "file1", name: "Report", type: "document" }], description: "Do it.", times_assessed: 2 }, page);
+    expect(text.split("\n").slice(0, 5)).toEqual([
+      "5.1P Exceptions: resubmit, Pass task.",
+      "Due Mon 15 Mar 2027, the unit's due date Wed 10 Mar 2027, not handed in yet, 1 extension used.",
+      "To hand in, in this order: Code (code), Report (document).",
+      "  ⟪Do it.⟫",
+      "times assessed: 2",
+    ]);
+  });
+
+  it("names who wrote each message and when", () => {
+    const people = [{ id: 5, name: "Tessa Moore" }];
+    const messages = [{ id: 1, sender_id: 5, text: "See you at 2", created_at: 1804618922 }];
+    expect(pageText("moodle", "messages", { conversations: [{ id: 77, name: "Tessa Moore", type: "direct", unread_count: 2, members: people, messages }], returned: 1, offset: 0 }, page)).toContain("- Tessa Moore (direct, 2 unread). /messages/77 Last, ");
+    expect(pageText("moodle", "conversation", { conversation: { id: 77, members: people, messages, offset: 0 } }, page)).toMatch(/^- Tessa Moore, \w{3} \d+ Mar 2027 \d\d:\d\d: ⟪See you at 2⟫/);
+    expect(pageText("ontrack", "chat", [{ id: 1, comment: "Add the return arrows.", type: "text", is_new: true, has_attachment: false, author: { first_name: "Tessa", last_name: "Moore" }, created_at: "2027-03-09T21:02:02Z" }], page)).toContain("- Tessa Moore, Wed 10 Mar 2027 08:02 (new): ⟪Add the return arrows.⟫");
+  });
+
   it("keeps every field of an answer it has no writer for, in local time", () => {
-    const text = pageText("ontrack", "task", { abbreviation: "5.1P", due_date: "2027-03-10", submitted_at: "2027-03-09T21:02:02Z", extensions: 0, comment: null, description: "Do it.", uploads: [{ name: "Report", type: "pdf" }] }, page);
+    const text = pageText("ontrack", "extension", { abbreviation: "5.1P", due_date: "2027-03-10", submitted_at: "2027-03-09T21:02:02Z", extensions: 0, comment: null, description: "Do it.", uploads: [{ name: "Report", type: "pdf" }] }, page);
     expect(text).toContain("abbreviation: 5.1P; due date: Wed 10 Mar 2027; submitted at: Wed 10 Mar 2027 08:02; extensions: 0");
     expect(text).toContain("description: ⟪Do it.⟫");
     expect(text).toContain("uploads:\n  - name: Report; type: pdf");
@@ -53,7 +72,6 @@ describe("a source's answer as a page", () => {
 describe("the front page", () => {
   async function setup(configured: PassDeps["configuredSources"]) {
     const db = await createTestDb();
-    const asked: unknown[] = [];
     const course = { id: 7, shortname: "FIT2004_S1_2027", fullname: "FIT2004 Algorithms and data structures - S1 2027" };
     const moodle = async () =>
       ({
@@ -67,7 +85,10 @@ describe("the front page", () => {
           errors: [],
         }),
         getDue: async () => [],
-        getCourseContents: async (id: number, ref?: unknown) => (asked.push(ref), id ? [{ id: 900, section: 1, name: "Week 1", visible: true, activities: [{ id: 41, name: "Assignment 1", modname: "assign", visible: true }] }] : []),
+        getCourse: async () => ({ course, sections: [
+          { id: 90001, section: 1, name: "Assessments", visible: true, activities: [{ id: 41, name: "Assignment 1", modname: "assign", visible: true }] },
+          { id: 90002, section: 2, name: "Week 1", visible: true, activities: [] },
+        ] }),
       }) as unknown as MoodleGateway;
     const ed = async () =>
       ({
@@ -108,6 +129,14 @@ describe("the front page", () => {
     expect(text).toContain("Not units, found with search: Academic Integrity (Ed).");
     expect(text).toContain("Unread on Moodle: 2 notifications, 1 direct message. /messages");
     expect(text).toContain("Nothing open is due in the next 7 days.");
+  });
+
+  it("opens a Moodle section by the id the unit's page gives", async () => {
+    const fetch = await setup(["moodle"]);
+    expect((await fetch("/FIT2004/moodle")).text).toContain("- Assessments, 1 activity. /FIT2004/moodle/sections/90001");
+    const { result, text } = await fetch("/FIT2004/moodle/sections/90001");
+    expect(result.isError).toBeFalsy();
+    expect(text).toContain("## Assessments\n- Assignment 1 (assign). /moodle/items/41");
   });
 
   it("still shows the way around when no site is signed in", async () => {
