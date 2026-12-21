@@ -5,8 +5,8 @@
 //   moodle-cli's gateway and server run on. The gateway, the tool list and every renderer are
 //   moodle-cli's own; only the client under them is fake. Forum search runs moodle-cli's own
 //   search over this port, and the due list goes through its own action-event parser.
-// - For unicorn's MoodlePlugin: the dashboard page and the AJAX batch it posts (enrolled courses
-//   and the action-event timeline), plus the gradebook reader it takes as an option.
+// - For unicorn's MoodlePlugin: the dashboard page, the AJAX batch it posts (enrolled courses
+//   and the action-event timeline) and each assignment's page, plus the gradebook reader it takes as an option.
 //
 // moodle-cli's source is not a dependency of unicorn, so its pieces come in through `deps`
 // (see evals/compare/stdio/sources.ts); this file has no import from it.
@@ -359,6 +359,12 @@ export function fakeMoodleFetch(world: SemesterWorld, options: FakeMoodleOptions
         return { error: true, exception: { errorcode: "servicenotavailable", message: `${call.methodname} is not served in this world.` } };
       });
       return new Response(JSON.stringify(answers), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    // The assignment's own page, which carries the brief the hourly check compares.
+    if (target.pathname === "/mod/assign/view.php") {
+      const at = options.at();
+      const item = world.moodle.find((entry) => entry.cmid === Number(target.searchParams.get("id")) && entry.visibleFrom <= at);
+      if (item) return new Response(`<html><body><div id="intro"><p>${valueAt(item.intro, at) ?? ""}</p></div></body></html>`, { status: 200, headers: { "content-type": "text/html" } });
     }
     return new Response("", { status: 404 });
   };
