@@ -53,7 +53,7 @@
   // Cloudflare Browser Run, for signing in to a Moodle without Okta (src/moodle-browser.ts).
   // The free plan allows 10 browser minutes a day, and one sign-in takes about one.
   "browser": { "binding": "BROWSER" },
-  // Turns PDFs and Office files into text for the agent (src/pass/file-text.ts). There is no local
+  // Turns PDF, Word and Excel files into text for the agent (src/pass/file-text.ts). There is no local
   // version of it, so `npm run dev` goes without.
   "ai": { "binding": "AI" },
   "d1_databases": [

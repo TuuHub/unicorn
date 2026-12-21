@@ -376,7 +376,7 @@ export const TREE_TOOL_DEFINITIONS = {
     description: [
       "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link the student pasted. A path that has children lists them, so start at \"/\" and walk down.",
       "Paths start with a unit code, then the site: /FIT2004 (the unit across sites), /FIT2004/grades, /FIT2004/moodle, /FIT2004/ed, /FIT2004/ed/threads/<number>, /FIT2004/ontrack/<task>, /FIT2004/ontrack/<task>/sheet.",
-      "A PDF or Office file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
+      "A PDF, Word or Excel file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
     ].join(" "),
     inputSchema: {
       type: "object",

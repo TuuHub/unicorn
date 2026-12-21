@@ -26,7 +26,7 @@ const WITHOUT: Record<string, string> = {
   SCHEDULER: "Nothing syncs by itself.",
   OAUTH_KV: "Claude and ChatGPT can't sign in.",
   BROWSER: "You can't sign in to Moodle on its own page.",
-  AI: "Your agent can't read PDFs and Office files.",
+  AI: "Your agent can't read PDF, Word and Excel files.",
 };
 
 export default function DeploymentPage() {

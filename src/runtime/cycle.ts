@@ -38,7 +38,7 @@ export interface Env {
   OKTA_TOTP_SECRET?: string;
   /** Cloudflare Browser Run, for signing in to a Moodle that Okta can't (src/moodle-browser.ts). */
   BROWSER?: BrowserRunBinding;
-  /** Reads the text out of PDFs and Office files for the agent (src/pass/file-text.ts). */
+  /** Reads the text out of PDF, Word and Excel files for the agent (src/pass/file-text.ts). */
   AI?: Ai;
   /** "catalog" lists every source Operation as its own tool instead of the tree (src/pass/tree.ts). */
   PASS_SHAPE?: string;
