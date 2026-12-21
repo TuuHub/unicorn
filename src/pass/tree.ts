@@ -201,6 +201,8 @@ export interface TreeDeps {
   hold?: (held: HeldAction) => Promise<string>;
   /** Where the student approves held actions. */
   approvalsUrl?: string;
+  /** What unicorn saw change on the thing a path opens (changes.ts). */
+  history?: (path: string) => Promise<string[]>;
   /** The student's panel as /panel paths (panel-paths.ts); absent in the offline evals. */
   panel?: PanelPathDeps;
   now?: () => Date;
@@ -333,6 +335,8 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   if (results.length === 1) {
     const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;
     if (only.isError) return only;
+    const seen = await (deps.history?.(path) ?? Promise.resolve([])).catch(() => []);
+    if (seen.length) only.content = [...only.content, { type: "text", text: `Changed here since unicorn began watching:\n${seen.join("\n")}` }];
     const under = [children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean);
     return under.length ? { ...only, content: [...only.content, { type: "text", text: under.join("\n\n") }] } : only;
   }

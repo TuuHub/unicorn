@@ -42,11 +42,12 @@ export function ownTools(deps: OwnToolDeps): OwnTool[] {
         "Call this first whenever you wake or start on the student's studies. Lists what changed on Moodle, Ed and OnTrack since `cursor`: new, moved and edited assessments, spec files, staff posts, marks and replies to the student, each with the path to fetch. Also says when each site was last read and what the student decided about actions you asked for. Keep the cursor and pass it next time.",
       input: z.object({
         cursor: z.string().trim().min(1).optional().describe("The cursor the last call returned; leave out for the last 7 days, or \"0\" for everything."),
+        days: z.number().int().min(1).max(365).optional().describe("Without a cursor: how many days back, 7 unless you say."),
       }),
       readOnly: true,
       run: async (args) => {
         const [changed, asked] = await Promise.all([
-          listChanges(args.cursor as string | undefined, { db: deps.db, timeZone: deps.upstream.timeZone, now: deps.now, signInUrl: (source) => deps.upstream.signInUrl(source) }),
+          listChanges(args.cursor as string | undefined, { db: deps.db, timeZone: deps.upstream.timeZone, now: deps.now, signInUrl: (source) => deps.upstream.signInUrl(source) }, args.days as number | undefined),
           new AgentLog(deps.db, deps.now).decisions().catch(() => []),
         ]);
         if (changed.isError || !asked.length) return changed;

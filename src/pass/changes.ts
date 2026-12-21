@@ -47,11 +47,11 @@ interface Row {
   grade: string | null;
 }
 
-export async function listChanges(cursor: string | undefined, deps: ChangesDeps): Promise<ToolResult> {
+export async function listChanges(cursor: string | undefined, deps: ChangesDeps, days = RECENT_DAYS): Promise<ToolResult> {
   const from = cursor === undefined ? null : readCursor(cursor);
-  if (cursor !== undefined && from === null) return errorResult(`${cursor} is not a cursor from changes. Leave it out for the last ${RECENT_DAYS} days.`);
+  if (cursor !== undefined && from === null) return errorResult(`${cursor} is not a cursor from changes. Leave it out for the last ${days} days.`);
   const now = deps.now?.() ?? new Date();
-  const since = new Date(now.getTime() - RECENT_DAYS * 86_400_000).toISOString();
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
 
   const [rows, head, sites] = await Promise.all([
     deps.db
@@ -82,7 +82,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps)
       break;
     }
     next = row.seq;
-    const line = describe(row, deps.timeZone);
+    const line = lineOf(row, deps.timeZone);
     // Two sites can report the same thing, such as a new unit.
     if (line && !told.has(line)) lines.push(`- ${line}`);
     if (line) told.add(line);
@@ -91,7 +91,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps)
   if (!more) next = Math.max(next, head?.seq ?? 0);
 
   const out = [`Now: ${moment(now.toISOString(), deps.timeZone, { year: true })} (${deps.timeZone}).`, ...sites, ""];
-  const range = from === null ? `in the last ${RECENT_DAYS} days` : "since your last look";
+  const range = from === null ? `in the last ${days} days` : "since your last look";
   out.push(lines.length ? `Changed ${range}, oldest first:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
@@ -108,37 +108,68 @@ function readCursor(raw: string): number | null {
   return Number.isSafeInteger(seq) ? seq : null;
 }
 
-/** One line for a change worth telling, or null. */
-function describe(row: Row, timeZone: string): string | null {
-  const before = parse(row.before_json);
-  const after = parse(row.after_json);
-  const unit = row.course ? `${row.course} ` : "";
+/** What a page's own thing went through: its due date moved, its brief edited, its mark. Oldest first. */
+export async function changesTo(path: string, deps: Pick<ChangesDeps, "db" | "timeZone">): Promise<string[]> {
+  const item = /^\/moodle\/items\/(\d+)$/.exec(path);
+  const task = /^\/([A-Z]{3,4}\d{4})\/ontrack\/([\w.-]+)$/.exec(path);
+  if (!item && !task) return [];
+  const { results } = await deps.db
+    .prepare(
+      `SELECT seq, type, source, item_id, kind, title, url, field, before_json, after_json, created_at, ?3 AS course, NULL AS due_at, NULL AS is_staff, NULL AS snippet, NULL AS grade
+       FROM changes WHERE source = ?1 AND url LIKE ?2 AND type IN ('deadline.changed', 'content.changed', 'grade.changed', 'state.changed') ORDER BY seq`,
+    )
+    .bind(item ? "campus-moodle" : "campus-ontrack", item ? `%id=${item[1]}` : `%/dashboard/${task![2]}`, task?.[1] ?? null)
+    .all<Row>();
+  const lines = results.flatMap((row) => {
+    const told = pathOf(row) === path ? describe(row, deps.timeZone) : null;
+    return told ? [`- ${moment(row.created_at, deps.timeZone)} ${told.what}${told.detail ?? "."}${told.more ?? ""}`] : [];
+  });
+  return [...new Set(lines)];
+}
+
+/** A change on its own: when, which unit, what, and the path that opens it. */
+function lineOf(row: Row, timeZone: string): string | null {
+  const told = describe(row, timeZone);
+  if (!told) return null;
   const title = quoteSourceText(row.title.replace(/\s+(?:is due|closes)$/i, ""), { singleLine: true });
   const path = pathOf(row);
-  const line = (what: string, detail = "") => `${moment(row.created_at, timeZone)} ${unit}${what} ${title}${detail}.${path ? ` ${path}` : ""}`;
+  return `${moment(row.created_at, timeZone)} ${row.course ? `${row.course} ` : ""}${told.what} ${title}${told.detail ?? ""}.${path ? ` ${path}` : ""}${told.more ?? ""}`;
+}
+
+interface Told {
+  what: string;
+  detail?: string;
+  /** After the path: the text itself. */
+  more?: string;
+}
+
+/** What happened, or null when it is not worth telling. */
+function describe(row: Row, timeZone: string): Told | null {
+  const before = parse(row.before_json);
+  const after = parse(row.after_json);
+  const mark = { what: "mark", detail: `: ${value(before) || "none"} to ${value(after) || "none"}` };
 
   if (row.kind === "file") {
     const file = after as { version?: number } | null;
-    const older = row.type === "content.changed" ? ` The one before: ${path}@${(file?.version ?? 2) - 1}` : "";
-    return `${line(row.type === "content.changed" ? "spec file changed" : "new spec file")}${older}`;
+    return row.type === "content.changed" ? { what: "spec file changed", more: ` The one before: ${pathOf(row)}@${(file?.version ?? 2) - 1}` } : { what: "new spec file" };
   }
   if (ASSESSMENT_KINDS.has(row.kind)) {
-    if (row.type === "item.added") return line("new assessment", row.due_at ? `, due ${moment(row.due_at, timeZone, { year: true })}` : "");
-    if (row.type === "deadline.changed") return line("due date moved", `: ${date(before, timeZone)} to ${date(after, timeZone)}`);
-    if (row.type === "grade.changed") return line("mark", `: ${value(before) || "none"} to ${value(after) || "none"}`);
-    if (row.type === "state.changed") return before === null ? null : line("status", `: ${value(before)} to ${value(after)}`);
-    if (row.type === "content.changed") return `${line("brief edited")}${edit(before, after)}`;
+    if (row.type === "item.added") return { what: "new assessment", detail: row.due_at ? `, due ${moment(row.due_at, timeZone, { year: true })}` : "" };
+    if (row.type === "deadline.changed") return { what: "due date moved", detail: `: ${date(before, timeZone)} to ${date(after, timeZone)}` };
+    if (row.type === "grade.changed") return mark;
+    if (row.type === "state.changed") return before === null ? null : { what: "status", detail: `: ${value(before)} to ${value(after)}` };
+    if (row.type === "content.changed") return { what: "brief edited", more: edit(before, after) };
     return null;
   }
   if (row.kind === "grade") {
-    if (row.type === "grade.changed") return line("mark", `: ${value(before) || "none"} to ${value(after) || "none"}`);
+    if (row.type === "grade.changed") return mark;
     // The gradebook lists every item from the start; only one that already has a mark is news.
-    return row.type === "item.added" && row.grade ? line("mark", `: ${row.grade}`) : null;
+    return row.type === "item.added" && row.grade ? { what: "mark", detail: `: ${row.grade}` } : null;
   }
-  if (row.type === "notice.posted") return `${line("staff post")}${row.snippet ? ` ${quoteSourceText(row.snippet, { singleLine: true })}` : ""}`;
-  if (row.type === "content.changed" && ((row.is_staff ?? 0) & 1) === 1) return `${line("staff post edited")}${edit(before, after)}`;
-  if (row.type === "state.changed" && row.field === "has-replies-to-student" && before !== null) return line("reply to the student's thread");
-  if (row.kind === "course" && row.type === "item.added") return line("new unit");
+  if (row.type === "notice.posted") return { what: "staff post", more: row.snippet ? ` ${quoteSourceText(row.snippet, { singleLine: true })}` : "" };
+  if (row.type === "content.changed" && ((row.is_staff ?? 0) & 1) === 1) return { what: "staff post edited", more: edit(before, after) };
+  if (row.type === "state.changed" && row.field === "has-replies-to-student" && before !== null) return { what: "reply to the student's thread" };
+  if (row.kind === "course" && row.type === "item.added") return { what: "new unit" };
   return null;
 }
 

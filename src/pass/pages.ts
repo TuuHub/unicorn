@@ -207,7 +207,7 @@ export function outline(value: unknown, page: PageContext, depth = 0): string[] 
   const long: string[] = [];
   for (const [key, entry] of Object.entries(record)) {
     if (!filled(entry) || LEAVE_OUT.has(key) || (key.endsWith("_at") && filled(record[key.slice(0, -3)]))) continue;
-    const label = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
+    const label = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").replace(/ pretty$/, "").toLowerCase();
     if (typeof entry === "string" && PROSE.test(key)) long.push(`${pad}${label}: ${quoteSourceText(entry.trim())}`);
     else if (Array.isArray(entry) && entry.every((item) => item === null || typeof item !== "object")) short.push(`${label}: ${entry.filter(filled).map(str).join(", ")}`);
     else if (typeof entry === "object") {

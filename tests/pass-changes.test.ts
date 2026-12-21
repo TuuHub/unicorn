@@ -4,7 +4,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { labelStructure } from "../src/kernel/courses";
 import { Kernel } from "../src/kernel/kernel";
 import type { Facet, ItemInput } from "../src/kernel/types";
-import { listChanges } from "../src/pass/changes";
+import { changesTo, listChanges } from "../src/pass/changes";
 import { createTestDb } from "./support/sqlite-d1";
 
 const MOODLE = "https://learning.example.edu";
@@ -107,6 +107,12 @@ describe("changes", () => {
       "- Tue 9 Mar 12:00 FIT2004 reply to the student's thread ⟪My question⟫. /ed/threads/70",
       "- Tue 9 Mar 12:00 FIT2004 staff post ⟪Assignment 1 clarified⟫. /ed/threads/71 ⟪Use Python 3.⟫",
     ]);
+    // The same changes stand on the thing's own page.
+    expect(await changesTo("/moodle/items/42", { db, timeZone: "Australia/Melbourne" })).toEqual([
+      "- Tue 9 Mar 12:00 due date moved: Sat 20 Mar 2027 23:55 to Sat 27 Mar 2027 23:55",
+      "- Tue 9 Mar 12:00 brief edited. Was ⟪Write 500 words about graphs.⟫, now ⟪Write 800 words about graphs.⟫",
+    ]);
+    expect(await changesTo("/ed/threads/71", { db, timeZone: "Australia/Melbourne" })).toEqual([]);
     // Other students' threads are counted, not listed.
     expect(next.text).toContain("New threads by students: FIT2004 2 (/FIT2004/ed).");
     expect((await read(next.cursor)).text).toContain("Nothing new since your last look");
