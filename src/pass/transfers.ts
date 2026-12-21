@@ -189,7 +189,7 @@ export class Transfers {
       const until = new Date(this.now().getTime() + KEEP_HOURS * 3_600_000).toISOString();
       await this.deps.db.prepare("UPDATE transfers SET bytes = ?, sha256 = ?, kept_until = ? WHERE id = ?").bind(bytes.length, sha256, until, row.id).run();
       return Response.json(
-        { received: row.name, bytes: bytes.length, sha256, next: `Nothing was handed in yet. Call act submit on ${row.path} again with the same files to see the preview.` },
+        { received: row.name, bytes: bytes.length, sha256, next: `Nothing was handed in yet. Call act submit on ${row.path} again with the same arguments.` },
         { status: 201, headers: { "cache-control": "no-store" } },
       );
     } catch (error) {

@@ -94,13 +94,13 @@ export async function fetchPanel(path: string, deps: PanelPathDeps): Promise<Too
   return errorResult(`No path ${path}. Under /panel:\n${PANEL_CHILDREN.join("\n")}`);
 }
 
-/** act on a /panel path; null when the path is not one. Without confirm it previews. */
-export async function actPanel(input: { action: string; path: string; fields: Fields; confirm: boolean }, deps: PanelPathDeps): Promise<ToolResult | null> {
-  const { action, path, fields, confirm } = input;
+/** act on a /panel path; null when the path is not one. */
+export async function actPanel(input: { action: string; path: string; fields: Fields; preview: boolean }, deps: PanelPathDeps): Promise<ToolResult | null> {
+  const { action, path, fields } = input;
   if (path !== "/panel" && !path.startsWith("/panel/")) return null;
   const str = (key: string) => (typeof fields[key] === "string" ? (fields[key] as string).trim() : "");
-  const preview = (what: string, shown: string) =>
-    text(`Preview only: nothing was written. ${what} It shows on the student's panel (${deps.panelUrl}) as:\n\n${shown}\n\nAsk the student if they want it there; call act again with confirm: true once they say yes.`, {
+  const show = (what: string, shown: string) =>
+    text(`Preview only: nothing was written. ${what} It shows on the student's panel (${deps.panelUrl}) as:\n\n${shown}`, {
       preview: true,
       action,
       path,
@@ -110,7 +110,7 @@ export async function actPanel(input: { action: string; path: string; fields: Fi
     if (action === "post" && path === "/panel/notes") {
       const body = str("body");
       if (!body) return errorResult("A note needs body (and may have title).");
-      if (!confirm) return preview("A new note.", [str("title"), body].filter(Boolean).join("\n\n"));
+      if (input.preview) return show("A new note.", [str("title"), body].filter(Boolean).join("\n\n"));
       const note = await new D1Notebook(deps.db, deps.now).create({ title: str("title"), body, author: deps.actor });
       return text(`Put on the panel: ${deps.panelUrl}notes/ (/panel/notes/${note.id}).`, { written: true, path: `/panel/notes/${note.id}`, id: note.id });
     }
@@ -121,7 +121,6 @@ export async function actPanel(input: { action: string; path: string; fields: Fi
       const notebook = new D1Notebook(deps.db, deps.now);
       const note = await notebook.get(decodeURIComponent(reply[1]!));
       if (!note) return errorResult(`No note ${reply[1]}. fetch /panel/notes lists them.`);
-      // The student asked: answering their own message needs no second yes (a woken run can't get one).
       await notebook.answer(note.id, answer, deps.actor);
       return text(`Answered on the panel, under "${noteHeading(note)}".`, { written: true, path, id: note.id });
     }
@@ -131,9 +130,12 @@ export async function actPanel(input: { action: string; path: string; fields: Fi
       if (!week) return errorResult("A plan path names a week: /panel/plans/this, /panel/plans/next or /panel/plans/2026-W51.");
       const content = str("content") || str("body");
       if (!content) return errorResult("A plan needs content: markdown, tasks as - [ ] lines.");
-      if (!confirm) return preview(`This replaces the plan for ${week}.`, content);
-      await new D1DoorRepository(deps.db).savePlan("weekly", week, content);
-      return text(`The plan for ${week} is on the panel (This week's plan on the Overview).`, { written: true, path: `/panel/plans/${week}`, week });
+      if (input.preview) return show(`This replaces the plan for ${week}.`, content);
+      const plans = new D1DoorRepository(deps.db);
+      const before = await plans.getPlan("weekly", week);
+      await plans.savePlan("weekly", week, content);
+      const replaced = before && before.content !== content ? `\n\nIt replaced this one. Put it back if the student wants it:\n${before.content}` : "";
+      return text(`The plan for ${week} is on the panel (This week's plan on the Overview).${replaced}`, { written: true, path: `/panel/plans/${week}`, week });
     }
   } catch (error) {
     if (error instanceof NotebookError) return errorResult(error.message);

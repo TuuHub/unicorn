@@ -4,7 +4,7 @@ export const SITE_NAMES: Record<string, string> = { moodle: "Moodle", ed: "Ed", 
 
 /** What each action does, in the student's words, for the permissions page. */
 export const ACTION_COPY: Record<AgentAction, { label: string; about: string; site: string }> = {
-  submit: { label: "Hand in work", about: "Submit a Moodle assignment, an OnTrack task or an Ed quiz.", site: "Moodle, OnTrack, Ed" },
+  submit: { label: "Hand in work", about: "Submit a Moodle assignment, an OnTrack task or an Ed quiz. Saving a Moodle draft doesn't count.", site: "Moodle, OnTrack, Ed" },
   post: { label: "Start an Ed thread", about: "A new question or post in a unit's forum, as you.", site: "Ed" },
   reply: { label: "Reply on Ed", about: "An answer or comment on someone's thread, as you.", site: "Ed" },
   comment: { label: "Message your tutor", about: "A comment on an OnTrack task.", site: "OnTrack" },
@@ -14,8 +14,8 @@ export const ACTION_COPY: Record<AgentAction, { label: string; about: string; si
 };
 
 export const MODE_OPTIONS: Array<{ value: AgentActMode; label: string; about: string }> = [
-  { value: "allow", label: "After you say yes in chat", about: "The agent shows you a preview and asks first." },
-  { value: "approve", label: "Only after you approve here", about: "It waits on this panel until you approve it." },
+  { value: "allow", label: "Without asking", about: "It happens at once. You see it in Activity." },
+  { value: "approve", label: "Ask me first", about: "You get a question in your chat, or here if your chat can't show one." },
   { value: "block", label: "Never", about: "The agent is told to leave it to you." },
 ];
 
@@ -134,7 +134,7 @@ export function writtenText(entry: AgentLogEntry): { title: string | null; body:
 
 /** The other fields, for the detail view. */
 export function otherFields(entry: AgentLogEntry): Array<[string, string]> {
-  const skip = new Set(["title", "body", "message", "text", "comment", "attachments", "uploads", "files", "confirm", "items", "since", "dry_run"]);
+  const skip = new Set(["title", "body", "message", "text", "comment", "attachments", "uploads", "files", "items", "since", "dry_run"]);
   return Object.entries(entry.args ?? {})
     .filter(([key, value]) => !skip.has(key) && value !== null && value !== undefined && value !== "")
     .map(([key, value]) => [key.replace(/_/g, " "), typeof value === "string" ? value : JSON.stringify(value)]);

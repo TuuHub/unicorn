@@ -135,6 +135,33 @@ export class AgentLog {
     return rows.results.map(toEntry);
   }
 
+  async get(id: string): Promise<LogEntry | null> {
+    const row = await this.db.prepare("SELECT * FROM agent_log WHERE id = ?").bind(id).first<Row>();
+    return row ? toEntry(row) : null;
+  }
+
+  /** The id of the same action, down to its last argument, when it already waits for the student. */
+  async waiting(action: string, path: string, payload: Record<string, unknown>): Promise<string | null> {
+    const row = await this.db
+      .prepare("SELECT id FROM agent_log WHERE status = 'pending' AND action = ? AND path = ? AND payload_json = ? LIMIT 1")
+      .bind(action, path, JSON.stringify(payload))
+      .first<{ id: string }>();
+    return row?.id ?? null;
+  }
+
+  /** What waits for the student, and what they decided in the last few days, newest first. */
+  async decisions(days = 3, limit = 10): Promise<LogEntry[]> {
+    const since = new Date(this.now().getTime() - days * 86_400_000).toISOString();
+    const rows = await this.db
+      .prepare(
+        `SELECT id, at, kind, tool, action, path, source, unit, args_json, status, result_text, actor, via, decided_at FROM agent_log
+         WHERE status = 'pending' OR (status IN ('approved', 'rejected', 'failed') AND decided_at >= ?) ORDER BY COALESCE(decided_at, at) DESC LIMIT ${limit}`,
+      )
+      .bind(since)
+      .all<Row>();
+    return rows.results.map(toEntry);
+  }
+
   async pending(): Promise<LogEntry[]> {
     const rows = await this.db
       .prepare("SELECT id, at, kind, tool, action, path, source, unit, args_json, status, result_text, actor, via, decided_at FROM agent_log WHERE status = 'pending' ORDER BY at")
@@ -200,8 +227,8 @@ export class AgentLog {
 
 // --- the student's rules -------------------------------------------------------------------------
 
-/** allow: the agent acts once the student said yes in the chat. approve: it waits for the student
- * on the panel. block: never. */
+/** allow: the agent acts at once. approve: the student is asked first, in the conversation or on the
+ * panel (approvals.ts). block: never. */
 export type ActMode = "allow" | "approve" | "block";
 export const ACT_ACTIONS = ["submit", "post", "reply", "comment", "set_status", "answer", "mark_read"] as const;
 export type ActAction = (typeof ACT_ACTIONS)[number];
@@ -220,8 +247,9 @@ export interface ActPolicies {
   rules: ActRule[];
 }
 
+/** Two things can't be taken back and are seen by others: handing work in, and posting on a forum. */
 export const DEFAULT_POLICIES: ActPolicies = {
-  defaults: { submit: "allow", post: "allow", reply: "allow", comment: "allow", set_status: "allow", answer: "allow", mark_read: "allow" },
+  defaults: { submit: "approve", post: "approve", reply: "approve", comment: "allow", set_status: "allow", answer: "allow", mark_read: "allow" },
   rules: [],
 };
 
@@ -271,7 +299,7 @@ export function modeFor(policies: ActPolicies, action: string, source: string, u
   const matching = policies.rules.filter(
     (rule) => rule.action === action && (rule.source === null || rule.source === source) && (rule.unit === null || (unit !== null && rule.unit === unit)),
   );
-  if (!matching.length) return policies.defaults[action as ActAction] ?? "allow";
+  if (!matching.length) return policies.defaults[action as ActAction] ?? "approve";
   const specificity = (rule: ActRule) => (rule.unit ? 2 : 0) + (rule.source ? 1 : 0);
   const top = Math.max(...matching.map(specificity));
   return matching.filter((rule) => specificity(rule) === top).reduce<ActMode>((mode, rule) => (strict[rule.mode] > strict[mode] ? rule.mode : mode), "allow");

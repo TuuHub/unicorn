@@ -3,6 +3,7 @@
 // actions are allowed.
 
 import { AgentLog, ACT_ACTIONS, loadPolicies, parsePolicies, savePolicies, type LogKind } from "./pass/agent-log";
+import { runApproved } from "./pass/approvals";
 import type { ToolResult } from "./pass/catalog-tools";
 import { clientMark } from "./marks";
 import { computeCsrfToken } from "./settings";
@@ -12,7 +13,7 @@ export interface AgentPanelDeps {
   adminToken: string;
   demo?: boolean;
   now?: () => Date;
-  /** Runs a held action exactly as the agent confirmed it; unset where no source can run (tests). */
+  /** Runs a held action exactly as it was kept; unset where no source can run (tests). */
   runPassAction?: (payload: Record<string, unknown>) => Promise<ToolResult>;
 }
 
@@ -63,19 +64,13 @@ export async function handleAgentDecide(deps: AgentPanelDeps, form: FormData): P
   if (decision === "reject") {
     const held = await log.held(id);
     if (!held) return Response.json({ ok: false, error: "That action was already decided." }, { status: 409 });
-    await log.decide(id, "rejected", "You rejected this on the panel. The agent was not told; it learns when it checks.");
+    await log.decide(id, "rejected", "You said no on the panel. Nothing was sent. The agent sees it when it next looks at what changed.");
     return Response.json({ ok: true, status: "rejected" });
   }
   if (!deps.runPassAction) return Response.json({ ok: false, error: "No site is set up to run this." }, { status: 503 });
-  // take() claims the row, so a double click or a second tab can't run it twice.
-  const held = await log.take(id);
-  if (!held) return Response.json({ ok: false, error: "That action was already decided." }, { status: 409 });
-  const result = await deps.runPassAction(held.payload).catch(
-    (error: unknown): ToolResult => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }),
-  );
-  const text = textOf(result);
-  await log.decide(id, result.isError ? "failed" : "approved", text);
-  return Response.json({ ok: !result.isError, status: result.isError ? "failed" : "approved", text });
+  const result = await runApproved(log, id, deps.runPassAction);
+  if (!result) return Response.json({ ok: false, error: "That action was already decided." }, { status: 409 });
+  return Response.json({ ok: !result.isError, status: result.isError ? "failed" : "approved", text: textOf(result) });
 }
 
 /** POST /panel/agent/rules: saves the student's rules (a JSON form field, checked on the way in). */

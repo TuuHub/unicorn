@@ -10,7 +10,7 @@ import { createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "
 import { D1DoorRepository } from "./mcp/door-repository";
 import { createAdminMcpServer } from "./mcp/server";
 import { handlePassRequest, passTreeDeps } from "./pass/server";
-import { runHeld } from "./pass/tree";
+import { runHeld } from "./pass/act";
 import { readCatalogFile } from "./pass/catalog-tools";
 import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
 import { workersAiText } from "./pass/file-text";

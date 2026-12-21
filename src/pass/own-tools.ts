@@ -7,6 +7,8 @@
 import { z } from "zod";
 import { loadFileById } from "../kernel/item-files";
 import { registerSensesTools } from "../mcp/senses";
+import { AgentLog } from "./agent-log";
+import { decisionLine } from "./approvals";
 import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./catalog-tools";
 import type { Upstream } from "./upstream";
 
@@ -56,17 +58,18 @@ export function ownTools(deps: OwnToolDeps): OwnTool[] {
       name: "changes",
       title: "What changed",
       description:
-        "Call this first whenever you wake or start on the student's studies. Lists what changed across Moodle, Ed and OnTrack since `cursor` (new and changed assessments, staff posts and replies, files, deadlines, marks), with each source's sync state and the next cursor. Keep the cursor and pass it next time; omit it for the latest changes.",
+        "Call this first whenever you wake or start on the student's studies. Lists what changed across Moodle, Ed and OnTrack since `cursor` (new and changed assessments, staff posts and replies, files, deadlines, marks), with each source's sync state and the next cursor, and what the student decided about actions you asked for. Keep the cursor and pass it next time; omit it for the latest changes.",
       input: z.object({
         cursor: z.string().trim().min(1).optional().describe("The cursor the last call returned; omit for recent changes, or \"0\" for everything."),
       }),
       readOnly: true,
       run: async (args) => {
-        const [clock, changes] = await Promise.all([call("now", {}), call("changes", args)]);
+        const [clock, changes, asked] = await Promise.all([call("now", {}), call("changes", args), new AgentLog(deps.db, deps.now).decisions().catch(() => [])]);
         if (changes.isError) return changes;
         const firstLine = text(clock).split("\n")[0] ?? "";
+        const decided = asked.length ? `\n\nWhat you asked the student to approve, last three days:\n${asked.map((entry) => `- ${decisionLine(entry)}`).join("\n")}` : "";
         return {
-          content: [{ type: "text", text: `${firstLine}\n${text(changes)}` }],
+          content: [{ type: "text", text: `${firstLine}\n${text(changes)}${decided}` }],
           structuredContent: { ...(clock.structuredContent ?? {}), ...(changes.structuredContent ?? {}) },
         };
       },

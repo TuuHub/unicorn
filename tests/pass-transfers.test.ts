@@ -6,7 +6,7 @@ import { AgentLog, parsePolicies, savePolicies } from "../src/pass/agent-log";
 import { readCatalogFile } from "../src/pass/catalog-tools";
 import { TEXT_PART_CHARS, workersAiText, type ReadText } from "../src/pass/file-text";
 import { handlePassRequest, passTreeDeps, type PassDeps } from "../src/pass/server";
-import { runHeld } from "../src/pass/tree";
+import { runHeld } from "../src/pass/act";
 import { MAX_UPLOAD_BYTES, plainFileName, Transfers, withoutLinks } from "../src/pass/transfers";
 import { Upstream, type InlineFiles } from "../src/pass/upstream";
 import { D1SourceCredentialStore } from "../src/sources";
@@ -34,6 +34,8 @@ class FakeKV {
 
 async function setup(options: { sheet?: { name: string; bytes: Uint8Array }; readText?: ReadText } = {}) {
   const db = await createTestDb();
+  // This file is about the files: whether the student is asked first is in pass-act.test.ts.
+  await savePolicies(db, parsePolicies({ defaults: { submit: "allow" } }));
   const kv = new FakeKV();
   const clock = { now: new Date("2027-03-02T01:00:00Z") };
   const submitted: Array<{ name: string; bytes: Uint8Array }[]> = [];
@@ -82,7 +84,7 @@ async function setup(options: { sheet?: { name: string; bytes: Uint8Array }; rea
     });
     return ((await mcpBody(await handlePassRequest(request, body, deps))) as { result: Record<string, any> }).result;
   };
-  const submit = (fields: Record<string, unknown>, confirm = false) => call("act", { action: "submit", path: TASK, fields, ...(confirm ? { confirm: true } : {}) });
+  const submit = (fields: Record<string, unknown>, preview = false) => call("act", { action: "submit", path: TASK, fields, ...(preview ? { preview: true } : {}) });
   const open = (url: string, init?: RequestInit) => transfers.handle(new Request(url, init), (read) => readCatalogFile(read, new Upstream(deps)));
   const textOf = (result: Record<string, any>) => result.content.map((entry: { text?: string }) => entry.text ?? "").join("\n");
   const linkIn = (result: Record<string, any>) => /https:\/\/unicorn\.example\/transfer\/[A-Za-z0-9_-]+/.exec(textOf(result))![0];
@@ -90,7 +92,7 @@ async function setup(options: { sheet?: { name: string; bytes: Uint8Array }; rea
 }
 
 describe("handing in files over one-time links", () => {
-  it("asks for the file, previews it by fingerprint, and sends exactly those bytes once confirmed", async () => {
+  it("asks for the file, previews it by fingerprint, and sends exactly those bytes", async () => {
     const t = await setup();
     const asked = await t.submit({ files: ["report.pdf"] });
     expect(asked.isError).toBeFalsy();
@@ -104,25 +106,18 @@ describe("handing in files over one-time links", () => {
     expect(receipt.bytes).toBe(PDF.length);
     expect(t.submitted).toHaveLength(0);
 
-    const preview = await t.submit({ files: ["report.pdf"] });
+    const preview = await t.submit({ files: ["report.pdf"] }, true);
     expect(preview._meta[RESULT_META].preview).toBe(true);
     expect(t.textOf(preview)).toContain(receipt.sha256);
     expect(t.submitted).toHaveLength(0);
 
-    const sent = await t.submit({ files: ["report.pdf"] }, true);
+    const sent = await t.submit({ files: ["report.pdf"] });
     expect(sent.isError).toBeFalsy();
     expect(t.textOf(sent)).toContain(`report.pdf, ${PDF.length} B, SHA-256 ${receipt.sha256}`);
     expect(t.submitted).toHaveLength(1);
     expect(t.submitted[0]![0]!.name).toBe("report.pdf");
     expect(Buffer.from(t.submitted[0]![0]!.bytes).equals(Buffer.from(PDF))).toBe(true);
     expect(t.kv.values.size).toBe(0);
-  });
-
-  it("never sends on confirm alone when the file has not arrived", async () => {
-    const t = await setup();
-    const result = await t.submit({ files: ["report.pdf"] }, true);
-    expect(result._meta[RESULT_META].needsFiles).toEqual(["report.pdf"]);
-    expect(t.submitted).toHaveLength(0);
   });
 
   it("takes each link once, for 15 minutes, and only for its own direction", async () => {
@@ -157,7 +152,7 @@ describe("handing in files over one-time links", () => {
     t.clock.now = new Date(t.clock.now.getTime() + 60_000);
     const again = await t.submit({ files: ["report.pdf"], reupload: true });
     await t.open(t.linkIn(again), { method: "PUT", body: "%PDF second" });
-    await t.submit({ files: ["report.pdf"] }, true);
+    await t.submit({ files: ["report.pdf"] });
     expect(new TextDecoder().decode(t.submitted[0]![0]!.bytes)).toBe("%PDF second");
   });
 
@@ -165,7 +160,7 @@ describe("handing in files over one-time links", () => {
     const t = await setup();
     await savePolicies(t.db, parsePolicies({ defaults: { submit: "approve" } }));
     await t.open(t.linkIn(await t.submit({ files: ["report.pdf"] })), { method: "PUT", body: PDF });
-    const held = await t.submit({ files: ["report.pdf"] }, true);
+    const held = await t.submit({ files: ["report.pdf"] });
     expect(held._meta[RESULT_META].held).toBe(true);
     expect(t.submitted).toHaveLength(0);
     expect([...t.kv.values.values()][0]!.ttl).toBe(14 * 86_400);

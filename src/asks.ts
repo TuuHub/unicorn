@@ -46,7 +46,7 @@ function passAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Catch me up on uni. ${PASS_CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Call changes for what moved lately, and fetch "/" for what is due soon.',
+        'Call changes for what moved lately, and fetch /due for what is due soon.',
         "Answer in five short lines at most: the three things to do first (unit code, what, when), then one line on anything else that matters, such as a mark released, a moved deadline or a staff answer.",
         "End with one question that offers the next step, such as planning my week.",
         HONEST,
@@ -57,7 +57,7 @@ function passAsks(ctx: AskContext): Record<string, Ask> {
       prompt: lines(
         `Plan my week. ${PASS_CONNECTOR}${today}${units(ctx)}`,
         "",
-        'Fetch "/" and each unit with work due in the next 14 days. Build a 7-day checklist: split big assessments into steps, put overdue work first, and leave the days before each deadline for finishing and submitting.',
+        'Fetch /due for the next 14 days, then the pages it lists. Build a 7-day checklist: split big assessments into steps, put overdue work first, and leave the days before each deadline for finishing and submitting.',
         "Show the plan by day with the unit code on each task.",
         `${PANEL} post on /panel/plans/this (content: markdown, each task as a "- [ ]" line with its unit code).`,
         HONEST,

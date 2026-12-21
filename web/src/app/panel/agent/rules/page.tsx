@@ -119,7 +119,7 @@ export default function AgentRulesPage() {
           </h2>
           {statusLine}
         </div>
-        <p {...stylex.props(s.intro)}>Reading is always allowed. Anything that writes as you can wait for your yes in the chat, wait for you here, or never happen.</p>
+        <p {...stylex.props(s.intro)}>Reading is always allowed. For anything your agent does as you, choose whether it asks you first.</p>
         {policies
           ? ACTIONS.map((action, index) => (
               <div key={action} {...stylex.props(s.row, index === 0 && s.rowFirst)}>

@@ -206,26 +206,6 @@ describe("campus pass as one tree", () => {
     expect(wrong.result.content[0].text).toContain("/FIT2004/grades");
   });
 
-  it("previews a post without sending it, and sends only with confirm", async () => {
-    const db = await createTestDb();
-    const calls: string[] = [];
-    const fetchStub: typeof fetch = async (input) => {
-      calls.push(String(input instanceof Request ? input.url : input));
-      return new Response(JSON.stringify({ code: "bad_token", message: "Invalid token" }), { status: 401, headers: { "content-type": "application/json" } });
-    };
-    const d = await tree(db, { fetch: fetchStub });
-    const args = { action: "reply", path: "https://edstem.org/au/courses/1/discussion/555", fields: { body: "Is the deadline moved?" } };
-    const preview = await rpc(d, "tools/call", { name: "act", arguments: args });
-    expect(preview.result.isError).toBeFalsy();
-    expect(preview.result.content[0].text).toContain("Preview only: nothing was sent");
-    expect(preview.result._meta[RESULT_META]).toMatchObject({ preview: true, source: "ed", arguments: { threadId: 555, body: "Is the deadline moved?" } });
-    expect(calls).toHaveLength(0);
-
-    const sent = await rpc(d, "tools/call", { name: "act", arguments: { ...args, confirm: true } });
-    expect(calls.length).toBeGreaterThan(0);
-    expect(sent.result._meta[RESULT_META].error.code).toBe("SOURCE_SIGN_IN");
-  });
-
   it("says where an action works when the path does not fit it", async () => {
     const db = await createTestDb();
     const { result } = await rpc(await tree(db), "tools/call", { name: "act", arguments: { action: "comment", path: "/FIT2004/ed" } });
