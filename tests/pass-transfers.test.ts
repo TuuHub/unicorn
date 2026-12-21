@@ -4,6 +4,7 @@ import type { OnTrackService } from "ontrack/core";
 import { describe, expect, it } from "vitest";
 import { AgentLog, parsePolicies, savePolicies } from "../src/pass/agent-log";
 import { readCatalogFile } from "../src/pass/catalog-tools";
+import { TEXT_PART_CHARS, workersAiText, type ReadText } from "../src/pass/file-text";
 import { handlePassRequest, passTreeDeps, type PassDeps } from "../src/pass/server";
 import { runHeld } from "../src/pass/tree";
 import { MAX_UPLOAD_BYTES, plainFileName, Transfers, withoutLinks } from "../src/pass/transfers";
@@ -31,7 +32,7 @@ class FakeKV {
   }
 }
 
-async function setup(options: { sheet?: { name: string; bytes: Uint8Array } } = {}) {
+async function setup(options: { sheet?: { name: string; bytes: Uint8Array }; readText?: ReadText } = {}) {
   const db = await createTestDb();
   const kv = new FakeKV();
   const clock = { now: new Date("2027-03-02T01:00:00Z") };
@@ -68,6 +69,7 @@ async function setup(options: { sheet?: { name: string; bytes: Uint8Array } } = 
     configuredSources: ["ontrack"],
     caller: { actor: "Claude", via: "oauth" },
     transfers,
+    ...(options.readText ? { readText: options.readText } : {}),
     contexts: { ontrack },
     now: () => clock.now,
   };
@@ -276,5 +278,59 @@ describe("the 2026-07-28 protocol", () => {
     expect(text).toContain("Paths under /");
     expect(text).toContain("## What the student wants");
     await client.close();
+  });
+});
+
+describe("the text of a document", () => {
+  const sheet = { name: "brief.pdf", bytes: new Uint8Array(200 * 1024) };
+
+  it("comes back in the answer, marked as text other people wrote, with a link to the file", async () => {
+    const seen: Array<{ name: string; mimeType: string; size: number }> = [];
+    const t = await setup({ sheet, readText: async (file) => (seen.push({ name: file.name, mimeType: file.mimeType, size: file.bytes.length }), "### Page 1\nHand in one PDF.") });
+    const answer = await t.call("fetch", { path: `${TASK}/sheet` });
+    expect(t.textOf(answer)).toContain("⟪### Page 1\nHand in one PDF.⟫");
+    expect(t.textOf(answer)).toContain("curl -g -o 'brief.pdf' 'https://unicorn.example/transfer/");
+    expect(JSON.stringify(answer)).not.toContain('"blob"');
+    expect(seen).toEqual([{ name: "brief.pdf", mimeType: "application/pdf", size: 200 * 1024 }]);
+  });
+
+  it("comes in parts when it is long, and every part joins up", async () => {
+    const whole = Array.from({ length: 4_000 }, (_, line) => `Line ${line} of the brief.`).join("\n");
+    const t = await setup({ sheet, readText: async () => whole });
+    let from = 0;
+    let read = "";
+    for (let part = 0; part < 10; part += 1) {
+      const text = t.textOf(await t.call("fetch", { path: `${TASK}/sheet`, options: { from } }));
+      const body = text.slice(text.indexOf("⟪") + 1, text.indexOf("⟫"));
+      expect(body.length).toBeLessThanOrEqual(TEXT_PART_CHARS + 1);
+      read += body;
+      const next = /options \{"from": (\d+)\}/.exec(text);
+      if (!next) break;
+      from = Number(next[1]);
+    }
+    expect(read).toBe(whole);
+  });
+
+  it("falls back to the link when the file is a scan, can't be read, or isn't a document", async () => {
+    for (const readText of [async () => "### Page 1\n\n### Page 2\n", async () => null, async () => Promise.reject(new Error("broken file"))] as ReadText[]) {
+      const t = await setup({ sheet, readText });
+      const answer = await t.call("fetch", { path: `${TASK}/sheet` });
+      expect(answer.isError).toBeFalsy();
+      expect(t.textOf(answer)).toContain("Too large to attach here.");
+      expect(t.textOf(answer)).toContain("/transfer/");
+    }
+    let asked = 0;
+    const t = await setup({ sheet: { name: "starter.zip", bytes: sheet.bytes }, readText: async () => (asked++, "text") });
+    expect(t.textOf(await t.call("fetch", { path: `${TASK}/sheet` }))).toContain("Too large to attach here.");
+    expect(asked).toBe(0);
+  });
+
+  it("asks Cloudflare's converter to leave pictures out, so no model runs", async () => {
+    const calls: unknown[][] = [];
+    const read = workersAiText({ toMarkdown: async (...args: unknown[]) => (calls.push(args), { format: "markdown", data: "text" }) } as never);
+    expect(await read({ name: "brief.pdf", mimeType: "application/pdf", bytes: PDF })).toBe("text");
+    expect((calls[0]![0] as { blob: Blob }).blob.size).toBe(PDF.length);
+    expect(calls[0]![1]).toEqual({ conversionOptions: { pdf: { metadata: false, images: { convert: false } }, docx: { images: { convert: false } } } });
+    await expect(workersAiText({ toMarkdown: async () => ({ format: "error", error: "bad" }) } as never)({ name: "a.pdf", mimeType: "application/pdf", bytes: PDF })).rejects.toThrow("bad");
   });
 });

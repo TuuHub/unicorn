@@ -4,7 +4,10 @@
 //
 //   npm run try:tree                 real Ed
 //   npm run try:tree -- --practice   also a made-up OnTrack unit (FIT0001) that takes hand-ins, to
-//                                    try the file links end to end
+//                                    try reading and handing in files. SHEET=<path> serves that
+//                                    PDF as the task sheet instead of the made-up one
+//   ... --cloudflare                 read PDFs with Cloudflare's converter, as a deployment does
+//                                    (needs `wrangler login`); without it, with a local reader
 //
 // Prints one JSON line with the address, and writes an --mcp-config file for `claude -p`. Each call
 // is logged to stderr as one line: the tool, its arguments, the time and the size of the answer.
@@ -16,6 +19,7 @@ import { join } from "node:path";
 import type { OnTrackService } from "ontrack/core";
 import { ACT_ACTIONS, parsePolicies, savePolicies } from "../src/pass/agent-log";
 import { readCatalogFile } from "../src/pass/catalog-tools";
+import { workersAiText, type ReadText } from "../src/pass/file-text";
 import { handlePassRequest, type PassDeps } from "../src/pass/server";
 import { TRANSFER_PREFIX, Transfers } from "../src/pass/transfers";
 import { Upstream, type InlineFiles, type PassSource } from "../src/pass/upstream";
@@ -54,6 +58,7 @@ const deps: PassDeps = {
   configuredSources: [...(edToken ? ["ed" as PassSource] : []), ...(practice ? ["ontrack" as PassSource] : [])],
   caller: { actor: "Trial", via: null },
   transfers,
+  readText: process.argv.includes("--cloudflare") ? await cloudflareReader() : localReader,
   ...(practice ? { contexts: { ontrack: async (sent?: InlineFiles) => practiceUnit(sent) } } : {}),
 };
 
@@ -94,6 +99,20 @@ async function answer(request: Request, body: Buffer): Promise<Response> {
   return new Response(response.status === 202 || response.status === 204 ? null : text, { status: response.status, headers: response.headers });
 }
 
+async function localReader({ bytes }: Parameters<ReadText>[0]): ReturnType<ReadText> {
+  const { extractText } = await import("unpdf");
+  return (await extractText(bytes.slice(), { mergePages: true })).text;
+}
+
+/** The AI binding of a Worker, reached from here through wrangler's own sign-in. */
+async function cloudflareReader(): Promise<ReadText> {
+  const configPath = join(mkdtempSync(join(tmpdir(), "unicorn-ai-")), "wrangler.json");
+  writeFileSync(configPath, JSON.stringify({ name: "unicorn-try", compatibility_date: "2026-07-12", ai: { binding: "AI", remote: true } }));
+  const { getPlatformProxy } = await import("wrangler");
+  const { env } = await getPlatformProxy<{ AI: Ai }>({ configPath });
+  return workersAiText(env.AI);
+}
+
 function readToken(path: string): string | null {
   try {
     return readFileSync(path, "utf8").trim() || null;
@@ -110,7 +129,10 @@ function practiceUnit(sent?: InlineFiles): OnTrackService {
     resolveProject: async () => 1,
     project: async () => ({ id: 1, unit: { id: 1, code: "FIT0001", name: "Practice unit (made up)" }, tasks: [task] }),
     taskShow: async () => task,
-    taskSheet: async () => ({ name: "FIT0001-1.1P.pdf", bytes: practicePdf("Title your report: The Lighthouse Ledger", 3 * 1024 * 1024) }),
+    taskSheet: async () => ({
+      name: "FIT0001-1.1P.pdf",
+      bytes: process.env.SHEET ? new Uint8Array(readFileSync(process.env.SHEET)) : practicePdf("Title your report: The Lighthouse Ledger", 3 * 1024 * 1024),
+    }),
     prepareTaskSubmission: async (_project: number, name: string, input: { files: string[]; type: string }) => ({
       projectId: 1,
       taskDefinitionId: 1,

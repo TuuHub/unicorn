@@ -18,6 +18,7 @@ import { oktaLogin, renewMoodleSession, type OktaEnv } from "../moodle-okta";
 import { parseSesskey } from "../moodle-probe";
 import { createOnTrackService, OnTrackNotSetUp } from "./ontrack-session";
 import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
+import type { ReadText } from "./file-text";
 import type { Transfers } from "./transfers";
 
 export type PassSource = "moodle" | "ed" | "ontrack";
@@ -66,6 +67,8 @@ export interface UpstreamDeps {
   fetch?: typeof fetch;
   /** One-time file links (transfers.ts); absent in the offline evals. */
   transfers?: Transfers;
+  /** Reads the text out of a PDF or Office file (file-text.ts); absent without the AI binding. */
+  readText?: ReadText;
   /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
   contexts?: {
     moodle?: (files?: InlineFiles) => Promise<MoodleGateway>;
@@ -84,6 +87,10 @@ export class Upstream {
 
   get transfers(): Transfers | undefined {
     return this.deps.transfers;
+  }
+
+  get readText(): ReadText | undefined {
+    return this.deps.readText;
   }
 
   signInUrl(source: PassSource): string {

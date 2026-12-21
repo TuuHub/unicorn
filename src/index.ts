@@ -13,6 +13,7 @@ import { handlePassRequest, passTreeDeps } from "./pass/server";
 import { runHeld } from "./pass/tree";
 import { readCatalogFile } from "./pass/catalog-tools";
 import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
+import { workersAiText } from "./pass/file-text";
 import { Upstream, type PassSource } from "./pass/upstream";
 import { passConfiguredSources } from "./pass/sources";
 import { MoodleProbeError, probeMoodle } from "./moodle-probe";
@@ -283,6 +284,7 @@ async function handlePass(request: Request, env: Env, ctx: ExecutionContext, par
     configuredSources,
     shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
     transfers: new Transfers({ db: env.DB, files: env.OAUTH_KV, origin: new URL(request.url).origin }),
+    ...(env.AI ? { readText: workersAiText(env.AI) } : {}),
     caller: { actor: caller.actor, via: caller.via },
     recordActivity: (input) => activity.record(input),
   });
@@ -538,6 +540,7 @@ export async function buildPanelRuntime(
             PLUGIN_SECRET_CANVAS_TOKEN: Boolean(env.PLUGIN_SECRET_CANVAS_TOKEN),
             PLUGIN_SECRET_GOOGLE_CLIENT_ID: Boolean(env.PLUGIN_SECRET_GOOGLE_CLIENT_ID && env.PLUGIN_SECRET_GOOGLE_CLIENT_SECRET),
             BROWSER: Boolean(env.BROWSER),
+            AI: Boolean(env.AI),
           },
           retentionDays: settings.retentionDays,
           syncEnabled: settings.syncEnabled,

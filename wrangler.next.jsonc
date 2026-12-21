@@ -75,5 +75,9 @@
   ],
   "browser": {
     "binding": "BROWSER"
+  },
+  // Turns PDFs and Office files into text for the agent. `wrangler dev` needs a Cloudflare login for it.
+  "ai": {
+    "binding": "AI"
   }
 }

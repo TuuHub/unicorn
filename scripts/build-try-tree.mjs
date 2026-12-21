@@ -17,7 +17,7 @@ await build({
   format: "esm",
   target: "node22",
   alias: { "cloudflare:workers": path.join(root, "server/stubs/cloudflare-workers.ts") },
-  external: ["node:*"],
+  external: ["node:*", "wrangler", "unpdf"],
   banner: { js: "import { createRequire as __unicornCreateRequire } from 'node:module'; const require = __unicornCreateRequire(import.meta.url);" },
   logLevel: "warning",
 });

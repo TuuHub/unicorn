@@ -16,7 +16,9 @@
 import type { Operation } from "@bunizao/cli-kit/operations";
 import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
+import { documentText, textPart } from "./file-text";
 import { CAMPUS_SKILL } from "./skill.generated";
+import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
 import { actPanel, fetchPanel, PANEL_ACTS, type PanelPathDeps } from "./panel-paths";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
@@ -353,18 +355,37 @@ async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
  * result at about 150,000 characters, and base64 adds a third. */
 const INLINE_FILE_BYTES = 96 * 1024;
 
-/** A read that returned a file: say what it is, and give a link that puts it on the agent's computer. */
-async function withFileLink(result: ToolResult, call: Call, path: string, deps: TreeDeps): Promise<ToolResult> {
+/** A read that returned a file: its text when it is a document, and a link that puts it on the agent's computer. */
+async function withFileLink(result: ToolResult, call: Call, path: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
   const transfers = deps.upstream.transfers;
   const file = result.structuredContent as { name?: unknown; mimeType?: unknown; bytes?: unknown; uri?: unknown } | undefined;
   if (result.isError || !transfers || typeof file?.name !== "string" || typeof file.mimeType !== "string" || typeof file.bytes !== "number") return result;
-  const link = await transfers.offerDownload(path, file.name, { source: call.source, op: call.op, args: call.args });
-  const attached = file.bytes <= INLINE_FILE_BYTES;
-  const text = [
-    `${file.name} (${file.mimeType}, ${sizeLabel(file.bytes)}).${attached ? "" : " Too large to attach here."}`,
-    `To have it on your computer, download it. The link works once, until ${clock(link.expiresAt, deps)}: curl -g -o '${shellName(file.name)}' '${link.url}'`,
-  ].join("\n");
-  return { content: [...(attached ? result.content : []), { type: "text", text }], structuredContent: { ...file } };
+  const { name, mimeType, bytes } = file as { name: string; mimeType: string; bytes: number };
+  const [link, text] = await Promise.all([
+    transfers.offerDownload(path, name, { source: call.source, op: call.op, args: call.args }),
+    documentText(result, { name, mimeType, bytes }, deps.upstream.readText),
+  ]);
+  const what = `${name} (${mimeType}, ${sizeLabel(bytes)}).`;
+  const download = `The link works once, until ${clock(link.expiresAt, deps)}. Run this on its own, not joined to other commands:\ncurl -g -o '${shellName(name)}' '${link.url}'`;
+  if (text) {
+    const { part, from, to, total } = textPart(text, Number(options.from ?? 0));
+    const span = from > 0 || to < total ? ` Its text, characters ${from} to ${to} of ${total}.${to < total ? ` For the rest, fetch the same path with options {"from": ${to}}.` : ""}` : " Its text:";
+    return {
+      content: [
+        { type: "text", text: `${what}${span}\n${quoteSourceText(part)}\n${SOURCE_TEXT_LEGEND}` },
+        { type: "text", text: `Pictures are not in the text, and formulas and tables can come out wrong. If you need those, download the file. ${download}` },
+      ],
+      structuredContent: { ...file },
+    };
+  }
+  const attached = bytes <= INLINE_FILE_BYTES;
+  return {
+    content: [
+      ...(attached ? result.content : []),
+      { type: "text", text: `${what}${attached ? "" : " Too large to attach here."} To have it on your computer, download it. ${download}` },
+    ],
+    structuredContent: { ...file },
+  };
 }
 
 /** A file name from a site, made safe to paste into a shell. */
@@ -381,16 +402,17 @@ function clock(iso: string, deps: TreeDeps): string {
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
   const path = normalizePath(input.path);
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
+  const options = input.options && typeof input.options === "object" ? input.options : {};
   if (path.startsWith("/moodle/file?")) {
     const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
-    return withFileLink(await runCall(call, deps), call, path, deps);
+    return withFileLink(await runCall(call, deps), call, path, options, deps);
   }
   const stored = path.match(/^\/files\/(.+)$/);
   if (stored) {
     const result = await deps.readStoredFile(decodeURIComponent(stored[1]!));
     // The live file when Moodle still has it: its address there is what a link reads again.
     const uri = result.structuredContent?.uri;
-    return typeof uri === "string" && /^https:/.test(uri) ? withFileLink(result, { source: "moodle", op: "file", args: { ref: uri } }, path, deps) : result;
+    return typeof uri === "string" && /^https:/.test(uri) ? withFileLink(result, { source: "moodle", op: "file", args: { ref: uri } }, path, options, deps) : result;
   }
   if (deps.panel) {
     const panel = await fetchPanel(path, deps.panel);
@@ -404,7 +426,6 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     const children = near ? childrenOf(parent, near.params) : [];
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
-  const options = input.options && typeof input.options === "object" ? input.options : {};
   const calls = hit.route.calls(hit.params, options);
   const results = await Promise.all(calls.map((call) => runCall(call, deps)));
   const children = childrenOf(path, hit.params);
@@ -413,7 +434,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
   if (calls.length === 1) {
-    const only = await withFileLink(results[0]!, calls[0]!, path, deps);
+    const only = await withFileLink(results[0]!, calls[0]!, path, options, deps);
     if (!children.length || only.isError) return only;
     return { ...only, content: [...only.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
   }
@@ -557,7 +578,7 @@ async function gatherUploads(path: string, files: unknown, reupload: boolean, de
       {
         type: "text",
         text: [
-          `Nothing was handed in. Upload ${missing.length === 1 ? "this file" : "these files"} from your computer first (at most ${sizeLabel(MAX_UPLOAD_BYTES)}${missing.length === 1 ? "). The link" : " each). Each link"} works once, until ${clock(links[0]!.expiresAt, deps)}:`,
+          `Nothing was handed in. Upload ${missing.length === 1 ? "this file" : "these files"} from your computer first (at most ${sizeLabel(MAX_UPLOAD_BYTES)}${missing.length === 1 ? "). The link" : " each). Each link"} works once, until ${clock(links[0]!.expiresAt, deps)}. Run ${missing.length === 1 ? "this on its own, not joined to other commands" : "each on its own, not joined to other commands"}:`,
           links.map((link) => `curl -g -T '${link.name}' '${link.url}'`).join("\n"),
           "Then call act again with the same arguments to see the preview. If you can't run a command, tell the student the file has to be handed in on the site.",
         ].join("\n\n"),
@@ -599,7 +620,7 @@ export const TREE_TOOL_DEFINITIONS = {
     description: [
       "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link the student pasted. A path that has children lists them, so start at \"/\" and walk down.",
       "Paths start with a unit code, then the site: /FIT2004 (the unit across sites), /FIT2004/grades, /FIT2004/moodle, /FIT2004/ed, /FIT2004/ed/threads/<number>, /FIT2004/ontrack/<task>, /FIT2004/ontrack/<task>/sheet.",
-      "Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
+      "A PDF or Office file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
     ].join(" "),
     inputSchema: {
       type: "object",
