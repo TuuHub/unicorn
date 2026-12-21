@@ -119,8 +119,9 @@ export function sentence(entry: AgentLogEntry): string {
 /** The words the agent wrote, if any: what the student most wants to see before approving. */
 export function writtenText(entry: AgentLogEntry): { title: string | null; body: string | null; files: Array<{ name: string; bytes: number }> } {
   const args = entry.args ?? {};
-  const files = Array.isArray(args.attachments)
-    ? (args.attachments as Array<{ name?: unknown; bytes?: unknown }>).map((file) => ({ name: String(file.name ?? "file"), bytes: Number(file.bytes ?? 0) }))
+  const sent = Array.isArray(args.uploads) ? args.uploads : args.attachments;
+  const files = Array.isArray(sent)
+    ? (sent as Array<{ name?: unknown; bytes?: unknown }>).map((file) => ({ name: String(file.name ?? "file"), bytes: Number(file.bytes ?? 0) }))
     : Array.isArray(args.files)
       ? (args.files as unknown[]).map((name) => ({ name: String(name), bytes: 0 }))
       : [];
@@ -133,7 +134,7 @@ export function writtenText(entry: AgentLogEntry): { title: string | null; body:
 
 /** The other fields, for the detail view. */
 export function otherFields(entry: AgentLogEntry): Array<[string, string]> {
-  const skip = new Set(["title", "body", "message", "text", "comment", "attachments", "files", "confirm", "items", "since", "dry_run"]);
+  const skip = new Set(["title", "body", "message", "text", "comment", "attachments", "uploads", "files", "confirm", "items", "since", "dry_run"]);
   return Object.entries(entry.args ?? {})
     .filter(([key, value]) => !skip.has(key) && value !== null && value !== undefined && value !== "")
     .map(([key, value]) => [key.replace(/_/g, " "), typeof value === "string" ? value : JSON.stringify(value)]);

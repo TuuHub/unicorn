@@ -1,4 +1,5 @@
 import { AgentLog } from "../pass/agent-log";
+import { Transfers } from "../pass/transfers";
 import { wakeForAssignments } from "../pass/wake";
 import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
@@ -315,6 +316,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
   await new AgentLog(env.DB, now).prune().catch(() => undefined);
+  await new Transfers({ db: env.DB, files: env.OAUTH_KV, origin: "https://unicorn.invalid", now }).prune().catch(() => undefined);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
   await detectHabits(env.DB, now(), settings.timezone);
   // A linked class timetable is fetched again twice a day; a failure keeps the last copy.

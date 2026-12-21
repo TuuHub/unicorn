@@ -3,6 +3,7 @@ import { AgentLog, loadPolicies, modeFor, parsePolicies, savePolicies } from "..
 import { handlePassRequest, type PassDeps } from "../src/pass/server";
 import { handleAgentApi, handleAgentDecide, handleAgentRules } from "../src/panel-agent";
 import { D1SourceCredentialStore } from "../src/sources";
+import { mcpBody, RESULT_META } from "./support/pass-rpc";
 import { createTestDb } from "./support/sqlite-d1";
 
 const ORIGIN = "https://unicorn.example";
@@ -30,7 +31,7 @@ async function call(d: PassDeps, name: string, args: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
   const response = await handlePassRequest(request, body, d);
-  return ((await response.json()) as { result: Record<string, any> }).result;
+  return ((await mcpBody(response)) as { result: Record<string, any> }).result;
 }
 
 function form(fields: Record<string, string>): FormData {
@@ -66,7 +67,7 @@ describe("the student's rules for their agent", () => {
     const db = await createTestDb();
     await savePolicies(db, parsePolicies({ defaults: { reply: "block" } }));
     const result = await call(deps(db), "act", { ...REPLY, confirm: true });
-    expect(result.structuredContent.error.code).toBe("BLOCKED_BY_STUDENT");
+    expect(result._meta[RESULT_META].error.code).toBe("BLOCKED_BY_STUDENT");
     const [entry] = await new AgentLog(db).list();
     expect(entry).toMatchObject({ kind: "act", action: "reply", source: "ed", status: "blocked", actor: "Claude" });
   });
@@ -77,7 +78,7 @@ describe("the student's rules for their agent", () => {
     const preview = await call(deps(db), "act", REPLY);
     expect(preview.content[0].text).toContain("approval on the panel");
     const held = await call(deps(db), "act", { ...REPLY, confirm: true });
-    expect(held.structuredContent).toMatchObject({ held: true, action: "reply", source: "ed" });
+    expect(held._meta[RESULT_META]).toMatchObject({ held: true, action: "reply", source: "ed" });
 
     const log = new AgentLog(db);
     const pending = await log.pending();
@@ -146,10 +147,10 @@ describe("the agent writes to the student's panel", () => {
     expect(root.content[0].text).toContain("/panel/notes");
 
     const draft = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" } });
-    expect(draft.structuredContent).toMatchObject({ preview: true, source: "panel" });
+    expect(draft._meta[RESULT_META]).toMatchObject({ preview: true, source: "panel" });
     expect((await call(d, "fetch", { path: "/panel/notes" })).content[0].text).toBe("No notes on the panel yet.");
     const written = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" }, confirm: true });
-    expect(written.structuredContent.written).toBe(true);
+    expect(written._meta[RESULT_META].written).toBe(true);
     const list = (await call(d, "fetch", { path: "/panel/notes" })).content[0].text as string;
     expect(list).toContain("A2 checklist");
     expect(list).toContain("by Claude");
@@ -161,7 +162,7 @@ describe("the agent writes to the student's panel", () => {
     const { D1Notebook } = await import("../src/notebook");
     const ask = await new D1Notebook(db).create({ body: "Summarise this week's Ed posts", forAgent: true });
     const answered = await call(d, "act", { action: "reply", path: `/panel/notes/${ask.id}`, fields: { reply: "Three posts on A2." } });
-    expect(answered.structuredContent.written).toBe(true);
+    expect(answered._meta[RESULT_META].written).toBe(true);
     expect((await new D1Notebook(db).get(ask.id))?.reply).toBe("Three posts on A2.");
   });
 
@@ -169,6 +170,6 @@ describe("the agent writes to the student's panel", () => {
     const db = await createTestDb();
     await savePolicies(db, parsePolicies({ defaults: { post: "block" } }));
     const result = await call(deps(db), "act", { action: "post", path: "/panel/notes", fields: { body: "hi" }, confirm: true });
-    expect(result.structuredContent.written).toBe(true);
+    expect(result._meta[RESULT_META].written).toBe(true);
   });
 });

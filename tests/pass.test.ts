@@ -9,6 +9,7 @@ import { handlePassRequest, type PassDeps } from "../src/pass/server";
 import { OnTrackPlugin } from "../src/plugins/campus/ontrack-plugin";
 import { D1SourceCredentialStore } from "../src/sources";
 import { buildMixedDataset } from "./support/dataset";
+import { mcpBody, RESULT_META } from "./support/pass-rpc";
 import { createTestDb } from "./support/sqlite-d1";
 
 const ORIGIN = "https://unicorn.example";
@@ -37,7 +38,7 @@ async function rpc(d: PassDeps, method: string, params: Record<string, unknown> 
     body: JSON.stringify(body),
   });
   const response = await handlePassRequest(request, body, d);
-  return (await response.json()) as { result: Record<string, any>; error?: unknown };
+  return (await mcpBody(response)) as { result: Record<string, any>; error?: unknown };
 }
 
 describe("campus pass tool list", () => {
@@ -217,12 +218,12 @@ describe("campus pass as one tree", () => {
     const preview = await rpc(d, "tools/call", { name: "act", arguments: args });
     expect(preview.result.isError).toBeFalsy();
     expect(preview.result.content[0].text).toContain("Preview only: nothing was sent");
-    expect(preview.result.structuredContent).toMatchObject({ preview: true, source: "ed", arguments: { threadId: 555, body: "Is the deadline moved?" } });
+    expect(preview.result._meta[RESULT_META]).toMatchObject({ preview: true, source: "ed", arguments: { threadId: 555, body: "Is the deadline moved?" } });
     expect(calls).toHaveLength(0);
 
     const sent = await rpc(d, "tools/call", { name: "act", arguments: { ...args, confirm: true } });
     expect(calls.length).toBeGreaterThan(0);
-    expect(sent.result.structuredContent.error.code).toBe("SOURCE_SIGN_IN");
+    expect(sent.result._meta[RESULT_META].error.code).toBe("SOURCE_SIGN_IN");
   });
 
   it("says where an action works when the path does not fit it", async () => {

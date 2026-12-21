@@ -3,11 +3,11 @@
 // file). One OAuth connection gives an agent every source the
 // student signed in to; the sign-ins, their renewal and the hourly sync stay in unicorn's cloud.
 //
-// The server is stateless: every request builds it again, as the door did.
+// The server is stateless: every request builds it again, as the door did. It speaks both protocol
+// eras: the 2026-07-28 revision, which carries skills (Skills over MCP), and the 2025 ones.
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { memorySkillFiles, SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
 import { z } from "zod";
 import type { ActivityInput } from "../activity";
 import { VERSION } from "../version";
@@ -15,7 +15,8 @@ import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./ca
 import { ownTools, type OwnTool } from "./own-tools";
 import { AgentLog, loadPolicies, modeFor, type ActPolicies, type LogStatus } from "./agent-log";
 import { act, fetchPath, locate, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
-import { CAMPUS_SKILL } from "./skill.generated";
+import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
+import { withoutLinks } from "./transfers";
 import { PASS_SOURCE_LABEL, PASS_SOURCES, Upstream, type PassSource, type UpstreamDeps } from "./upstream";
 
 export interface PassDeps extends UpstreamDeps {
@@ -133,25 +134,50 @@ async function runOwn(tool: OwnTool, args: Record<string, unknown>): Promise<Too
   return tool.run(parsed.data as Record<string, unknown>);
 }
 
-export function createPassServer(deps: PassDeps): Server {
+// The one skill, as the server publishes it at skill://unicorn-campus/SKILL.md. Built once per isolate.
+let skills: Promise<SkillsExtension> | null = null;
+function campusSkills(): Promise<SkillsExtension> {
+  skills ??= SkillsExtension.load(memorySkillFiles({ [`${CAMPUS_SKILL_NAME}/SKILL.md`]: CAMPUS_SKILL_FILE }), { strict: true });
+  return skills;
+}
+
+/** Where a result's machine-readable part goes: hosts don't show `_meta` to the model. */
+export const RESULT_META = "com.tuuhub.unicorn/result";
+
+/**
+ * A result as the agent gets it: text only. Claude Code hands the model `structuredContent` alone
+ * when a result has both, which dropped the paths under a page and the quotes around text other
+ * people wrote. Actions keep their state (preview, held, error) in `_meta`, for tests and clients.
+ */
+function forModel(result: ToolResult, tool: ListedTool): ToolResult {
+  const { structuredContent, ...rest } = result;
+  if (!structuredContent) return rest;
+  if (tool.name !== "act" && !structuredContent.error) return rest;
+  return { ...rest, _meta: { [RESULT_META]: structuredContent } };
+}
+
+export async function createPassServer(deps: PassDeps): Promise<McpServer> {
   const upstream = new Upstream(deps);
   const tools = passTools(deps, upstream);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const active = PASS_SOURCES.filter((source) => deps.configuredSources.includes(source) && !deps.disabledSources.includes(source));
   const inactive = PASS_SOURCES.filter((source) => !active.includes(source));
-  const server = new Server(
+  const mcp = new McpServer(
     { name: "unicorn", title: "unicorn", version: VERSION },
-    { capabilities: { tools: {}, prompts: {} }, instructions: passInstructions(active, inactive, new URL("/panel/settings/", deps.origin).toString()) },
+    { capabilities: { tools: {}, prompts: {}, resources: {} }, extensions: [await campusSkills()], instructions: passInstructions(active, inactive, new URL("/panel/settings/", deps.origin).toString()) },
   );
-  // The campus skill (plugin/skills/campus/SKILL.md), for clients that don't install the plugin.
+  // The tool list is computed per request from the sources, so tools and prompts are answered here
+  // rather than registered one by one.
+  const server = mcp.server;
+  // The skill's text as a prompt too, for clients that don't load skills from servers.
   const campusPrompt = { name: "campus", title: "Studying at Monash", description: "Goals and background for helping with Monash units, assessments and the three sites." };
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [campusPrompt] }));
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler("prompts/list", async () => ({ prompts: [campusPrompt] }));
+  server.setRequestHandler("prompts/get", async (request) => {
     if (request.params.name !== campusPrompt.name) throw new Error(`No prompt named ${request.params.name}.`);
     return { description: campusPrompt.description, messages: [{ role: "user" as const, content: { type: "text" as const, text: CAMPUS_SKILL } }] };
   });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map((tool) => tool.definition) as never }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/list", async () => ({ tools: tools.map((tool) => tool.definition) as never }));
+  server.setRequestHandler("tools/call", async (request) => {
     const tool = byName.get(request.params.name);
     if (!tool) {
       const source = PASS_SOURCES.find((candidate) => request.params.name.startsWith(`${candidate}_`));
@@ -175,13 +201,13 @@ export function createPassServer(deps: PassDeps): Server {
         via: deps.caller.via,
       })
       .catch(() => undefined);
-    return result as never;
+    return (deps.shape === "catalog" ? result : forModel(result, tool)) as never;
   });
-  return server;
+  return mcp;
 }
 
 const RESULT_TEXT = (result: ToolResult) =>
-  result.content.map((entry) => (entry.type === "text" ? String(entry.text) : `[${String(entry.type)}]`)).join("\n");
+  withoutLinks(result.content.map((entry) => (entry.type === "text" ? String(entry.text) : `[${String(entry.type)}]`)).join("\n"));
 
 /** One line in the student's agent log for every call: what was read or done, and what came back. */
 async function logCall(deps: PassDeps, tool: ListedTool, args: Record<string, unknown>, result: ToolResult, code: string | null): Promise<void> {
@@ -190,7 +216,7 @@ async function logCall(deps: PassDeps, tool: ListedTool, args: Record<string, un
   const isAct = tool.name === "act" || tool.write;
   const action = tool.name === "act" ? String(args.action ?? "") : isAct ? tool.name : null;
   const target = typeof args.path === "string" ? locate(args.path, tool.name === "act" ? action ?? undefined : undefined) : { path: null, source: null, unit: null };
-  const status: LogStatus = code === "BLOCKED_BY_STUDENT" ? "blocked" : result.isError ? "error" : structured.preview ? "preview" : "ok";
+  const status: LogStatus = code === "BLOCKED_BY_STUDENT" ? "blocked" : result.isError ? "error" : structured.preview || structured.needsFiles ? "preview" : "ok";
   const { attachments, ...rest } = args;
   const shown = tool.name === "act" ? { ...((args.fields as Record<string, unknown>) ?? {}), ...(args.confirm ? { confirm: true } : {}) } : rest;
   await new AgentLog(deps.db, deps.now).record({
@@ -210,8 +236,6 @@ async function logCall(deps: PassDeps, tool: ListedTool, args: Record<string, un
 
 /** Serves one POST /mcp request. Auth happened before this (OAuth provider or MCP_TOKEN). */
 export async function handlePassRequest(request: Request, parsedBody: unknown, deps: PassDeps): Promise<Response> {
-  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true, sessionIdGenerator: undefined });
-  const server = createPassServer(deps);
-  await server.connect(transport);
-  return transport.handleRequest(request, parsedBody === undefined ? undefined : { parsedBody });
+  const handler = createMcpHandler(() => createPassServer(deps));
+  return handler.fetch(request, parsedBody === undefined ? undefined : { parsedBody });
 }

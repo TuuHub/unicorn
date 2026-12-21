@@ -16,7 +16,9 @@
 import type { Operation } from "@bunizao/cli-kit/operations";
 import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
+import { CAMPUS_SKILL } from "./skill.generated";
 import { actPanel, fetchPanel, PANEL_ACTS, type PanelPathDeps } from "./panel-paths";
+import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
 type Params = Record<string, string>;
@@ -45,6 +47,8 @@ interface ActRoute {
   call(params: Params, fields: Fields, confirm: boolean): Call;
   /** True when the Operation has its own dry run, which then serves as the preview. */
   dryRun?: boolean;
+  /** True when it hands in files, which arrive over one-time upload links. */
+  takesFiles?: boolean;
 }
 
 const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
@@ -120,16 +124,18 @@ const ACTS: ActRoute[] = [
     action: "submit",
     pattern: "/moodle/items/:ref",
     what: "Hand in a Moodle assignment.",
-    fields: "attachments [{name, content_base64}] and/or text; final (submit for grading), accept_statement, replace",
+    fields: "files (names) and/or text; final (submit for grading; without it Moodle keeps a draft), accept_statement, replace",
     dryRun: true,
+    takesFiles: true,
     call: (p, f, confirm) => ({ source: "moodle", op: "submit", args: { ref: refArg(p.ref), files: attachmentNames(f), ...f, dry_run: !confirm } }),
   },
   {
     action: "submit",
     pattern: "/:unit/ontrack/:task",
     what: "Upload and submit an OnTrack task.",
-    fields: "attachments [{name, content_base64}] in the task's upload order; comment, accept_tii_eula",
+    fields: "files (names) in the task's upload order; comment, accept_tii_eula",
     dryRun: true,
+    takesFiles: true,
     call: (p, f, confirm) => ({ source: "ontrack", op: "submit", args: { unit: p.unit, task: p.task, files: attachmentNames(f), ...f, dry_run: !confirm } }),
   },
   {
@@ -308,7 +314,7 @@ export interface HeldAction {
 
 /** Runs an action the student approved on the panel, exactly as the agent confirmed it. */
 export async function runHeld(held: Pick<HeldAction, "source" | "op" | "args">, deps: TreeDeps): Promise<ToolResult> {
-  return runCall({ source: held.source, op: held.op, args: held.args }, deps);
+  return sendCall({ source: held.source, op: held.op, args: held.args }, deps);
 }
 
 /** Which site and unit a path or an action on it touches, for the log. */
@@ -343,14 +349,49 @@ async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
   return runCatalogTool(found, call.args, deps.upstream);
 }
 
+/** Files up to this size also come attached; larger ones only as a link. Claude's apps cut a tool
+ * result at about 150,000 characters, and base64 adds a third. */
+const INLINE_FILE_BYTES = 96 * 1024;
+
+/** A read that returned a file: say what it is, and give a link that puts it on the agent's computer. */
+async function withFileLink(result: ToolResult, call: Call, path: string, deps: TreeDeps): Promise<ToolResult> {
+  const transfers = deps.upstream.transfers;
+  const file = result.structuredContent as { name?: unknown; mimeType?: unknown; bytes?: unknown; uri?: unknown } | undefined;
+  if (result.isError || !transfers || typeof file?.name !== "string" || typeof file.mimeType !== "string" || typeof file.bytes !== "number") return result;
+  const link = await transfers.offerDownload(path, file.name, { source: call.source, op: call.op, args: call.args });
+  const attached = file.bytes <= INLINE_FILE_BYTES;
+  const text = [
+    `${file.name} (${file.mimeType}, ${sizeLabel(file.bytes)}).${attached ? "" : " Too large to attach here."}`,
+    `To have it on your computer, download it. The link works once, until ${clock(link.expiresAt, deps)}: curl -g -o '${shellName(file.name)}' '${link.url}'`,
+  ].join("\n");
+  return { content: [...(attached ? result.content : []), { type: "text", text }], structuredContent: { ...file } };
+}
+
+/** A file name from a site, made safe to paste into a shell. */
+function shellName(name: string): string {
+  const safe = name.replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^[-.\s]+/, "");
+  return safe || "file";
+}
+
+function clock(iso: string, deps: TreeDeps): string {
+  const timeZone = deps.panel?.timeZone;
+  return new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+}
+
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
   const path = normalizePath(input.path);
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
   if (path.startsWith("/moodle/file?")) {
-    return runCall({ source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } }, deps);
+    const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
+    return withFileLink(await runCall(call, deps), call, path, deps);
   }
   const stored = path.match(/^\/files\/(.+)$/);
-  if (stored) return deps.readStoredFile(decodeURIComponent(stored[1]!));
+  if (stored) {
+    const result = await deps.readStoredFile(decodeURIComponent(stored[1]!));
+    // The live file when Moodle still has it: its address there is what a link reads again.
+    const uri = result.structuredContent?.uri;
+    return typeof uri === "string" && /^https:/.test(uri) ? withFileLink(result, { source: "moodle", op: "file", args: { ref: uri } }, path, deps) : result;
+  }
   if (deps.panel) {
     const panel = await fetchPanel(path, deps.panel);
     if (panel) return panel;
@@ -367,12 +408,14 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   const calls = hit.route.calls(hit.params, options);
   const results = await Promise.all(calls.map((call) => runCall(call, deps)));
   const children = childrenOf(path, hit.params);
+  // The skill's text, for clients that don't load skills from a server.
+  const guide = path === "/" ? CAMPUS_SKILL : "";
   if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
   if (calls.length === 1) {
-    const [only] = results;
-    if (!children.length || only!.isError) return only!;
-    return { ...only!, content: [...only!.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
+    const only = await withFileLink(results[0]!, calls[0]!, path, deps);
+    if (!children.length || only.isError) return only;
+    return { ...only, content: [...only.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
   }
   // A path that joins several sources: one section per site, and a site the unit does not use says so.
   const sections = calls.map((call, index) => {
@@ -384,7 +427,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   );
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
-    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : ""].filter(Boolean).join("\n\n") }],
+    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean).join("\n\n") }],
     structuredContent: { path, sections: structured, children },
   };
 }
@@ -419,22 +462,33 @@ export async function act(input: { action: string; path: string; fields?: Fields
     const where = candidates.map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
-  const fields = input.fields && typeof input.fields === "object" ? input.fields : {};
+  const { reupload, ...given } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
   const confirm = input.confirm === true;
-  const call = hit.route.call(hit.params, stripUndefined(fields), confirm);
-  const found = tool(call.source, call.op);
-  if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
-  const args = stripUndefined(call.args);
+  const source = hit.route.call(hit.params, {}, false).source;
   const unit = hit.params.unit ?? null;
-  const mode = deps.policy ? await deps.policy(input.action, call.source, unit) : "allow";
-  const where = `${PASS_SOURCE_LABEL[call.source]}${unit ? ` in ${unit}` : ""}`;
+  const mode = deps.policy ? await deps.policy(input.action, source, unit) : "allow";
+  const where = `${PASS_SOURCE_LABEL[source]}${unit ? ` in ${unit}` : ""}`;
   if (mode === "block") {
     return {
       isError: true,
       content: [{ type: "text", text: `The student has turned off ${input.action} on ${where} for agents. Tell them what you would have done, so they can do it themselves.` }],
-      structuredContent: { error: { code: "BLOCKED_BY_STUDENT", action: input.action, source: call.source, unit } },
+      structuredContent: { error: { code: "BLOCKED_BY_STUDENT", action: input.action, source, unit } },
     };
   }
+  // Files go straight from the agent's computer to unicorn: the first call names them and gets a
+  // link each, and once they arrived the same call previews.
+  let uploads: StoredUpload[] = [];
+  if (hit.route.takesFiles && deps.upstream.transfers && !Array.isArray(given.attachments) && given.files !== undefined) {
+    if (!deps.active.includes(source)) return errorResult(deps.upstream.fail(source, "not_set_up").message);
+    const gathered = await gatherUploads(path!, given.files, reupload === true, deps);
+    if (!Array.isArray(gathered)) return gathered;
+    uploads = gathered;
+    given.files = uploads.map((upload) => upload.name);
+  }
+  const call = hit.route.call(hit.params, stripUndefined(given), confirm);
+  const found = tool(call.source, call.op);
+  if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
+  const args = { ...stripUndefined(call.args), ...(uploads.length ? { uploads } : {}) };
   const waits = mode === "approve" && deps.hold;
   if (!confirm) {
     const problem = await invalid(found.operation, args);
@@ -449,27 +503,72 @@ export async function act(input: { action: string; path: string; fields?: Fields
           text: [
             `Preview only: nothing was sent. ${hit.route.what} On ${PASS_SOURCE_LABEL[call.source]}, as the student:`,
             preview ? textOf(preview) : sent,
+            uploads.length ? `Files:\n${uploads.map(fileLine).join("\n")}` : "",
             waits
               ? `Show the student exactly this. The student wants to approve ${input.action} on ${where} themselves: once they say yes, call act again with confirm: true and it waits for their approval on the panel${deps.approvalsUrl ? ` (${deps.approvalsUrl})` : ""}.`
               : "Show the student exactly this and ask. Call act again with the same arguments and confirm: true only after they say yes.",
-          ].join("\n\n"),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
         },
       ],
       structuredContent: { preview: true, action: input.action, path, source: call.source, arguments: withoutBytes(args), ...(preview?.structuredContent ? { dryRun: preview.structuredContent } : {}) },
     };
   }
   if (waits) {
+    if (uploads.length) await deps.upstream.transfers!.hold(uploads);
     const id = await deps.hold!({ action: input.action, path: path!, source: call.source, unit, op: call.op, args });
     return {
       content: [{ type: "text", text: `Waiting for the student's approval on the panel${deps.approvalsUrl ? ` (${deps.approvalsUrl})` : ""}. Nothing was sent yet; it is sent when they approve. Tell them it is waiting there.` }],
       structuredContent: { held: true, id, action: input.action, source: call.source, unit },
     };
   }
-  return runCall({ ...call, args }, deps);
+  return sendCall({ ...call, args }, deps);
+}
+
+/** Does it, then drops the uploaded files and adds them to the result as the receipt. */
+async function sendCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
+  const result = await runCall(call, deps);
+  const uploads = Array.isArray(call.args.uploads) ? (call.args.uploads as StoredUpload[]) : [];
+  if (result.isError || !uploads.length) return result;
+  await deps.upstream.transfers?.discard(uploads).catch(() => undefined);
+  return { ...result, content: [...result.content, { type: "text", text: `Files sent:\n${uploads.map(fileLine).join("\n")}` }] };
+}
+
+function fileLine(upload: StoredUpload): string {
+  return `- ${upload.name}, ${sizeLabel(upload.bytes)}, SHA-256 ${upload.sha256}`;
+}
+
+/** The uploads for these names, or, while any is missing, the answer that asks for them. */
+async function gatherUploads(path: string, files: unknown, reupload: boolean, deps: TreeDeps): Promise<StoredUpload[] | ToolResult> {
+  const names = (Array.isArray(files) ? files : [files]).map((entry) => String(typeof entry === "string" ? entry : ((entry as { name?: unknown } | null)?.name ?? "")).split("/").pop()!.trim());
+  const bad = names.find((name) => !plainFileName(name));
+  if (bad !== undefined) return errorResult(`${JSON.stringify(bad)} is not a plain file name. Give names like report.pdf.`);
+  if (!names.length) return errorResult("files is empty: name the files to hand in.");
+  if (new Set(names).size !== names.length) return errorResult("Two files have the same name. Rename one.");
+  const transfers = deps.upstream.transfers!;
+  const arrived = await Promise.all(names.map((name) => (reupload ? null : transfers.received(path, name))));
+  if (arrived.every((upload) => upload !== null)) return arrived as StoredUpload[];
+  const missing = names.filter((_name, index) => !arrived[index]);
+  const links: OfferedLink[] = [];
+  for (const name of missing) links.push(await transfers.offerUpload(path, name));
+  return {
+    content: [
+      {
+        type: "text",
+        text: [
+          `Nothing was handed in. Upload ${missing.length === 1 ? "this file" : "these files"} from your computer first (at most ${sizeLabel(MAX_UPLOAD_BYTES)}${missing.length === 1 ? "). The link" : " each). Each link"} works once, until ${clock(links[0]!.expiresAt, deps)}:`,
+          links.map((link) => `curl -g -T '${link.name}' '${link.url}'`).join("\n"),
+          "Then call act again with the same arguments to see the preview. If you can't run a command, tell the student the file has to be handed in on the site.",
+        ].join("\n\n"),
+      },
+    ],
+    structuredContent: { needsFiles: missing },
+  };
 }
 
 async function invalid(operation: Operation, args: Fields): Promise<string | null> {
-  const { attachments: _attachments, ...rest } = args;
+  const { attachments: _attachments, uploads: _uploads, ...rest } = args;
   const result = (await operation.input["~standard"].validate(rest)) as { issues?: ReadonlyArray<{ message: string; path?: ReadonlyArray<unknown> }> };
   if (!result.issues?.length) return null;
   return result.issues.map((issue) => `${(issue.path ?? []).map((key) => (typeof key === "object" && key && "key" in key ? String((key as { key: unknown }).key) : String(key))).join(".") || "input"}: ${issue.message}`).join("; ");
@@ -479,7 +578,8 @@ function stripUndefined(fields: Fields): Fields {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
-function withoutBytes(args: Fields): Fields {
+function withoutBytes(given: Fields): Fields {
+  const { uploads: _uploads, ...args } = given;
   if (!Array.isArray(args.attachments)) return args;
   return {
     ...args,
@@ -545,7 +645,7 @@ export const TREE_TOOL_DEFINITIONS = {
           type: "object",
           additionalProperties: true,
           description:
-            "What to send. On /panel: body, title (note), content (plan), reply. submit: attachments [{name, content_base64}] and/or text, final, accept_statement (Moodle) or comment, accept_tii_eula (OnTrack). post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
+            "What to send. On /panel: body, title (note), content (plan), reply. submit: files (file names; the first call returns a one-time upload link for each) and/or text, final, accept_statement (Moodle) or comment, accept_tii_eula (OnTrack); reupload: true to replace a file. post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
         },
         confirm: { type: "boolean", description: "true only after the student said yes to the preview." },
       },
