@@ -9,7 +9,12 @@ import { D1McpRepository } from "./mcp/d1-repository";
 import { createDoorMcpServer, handleDoorStatelessRequest, type DoorDeps } from "./mcp/door";
 import { D1DoorRepository } from "./mcp/door-repository";
 import { createAdminMcpServer } from "./mcp/server";
-import { handlePassRequest } from "./pass/server";
+import { handlePassRequest, passTreeDeps } from "./pass/server";
+import { runHeld } from "./pass/act";
+import { readCatalogFile } from "./pass/catalog-tools";
+import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
+import { workersAiText } from "./pass/file-text";
+import { Upstream, type PassSource } from "./pass/upstream";
 import { passConfiguredSources } from "./pass/sources";
 import { MoodleProbeError, probeMoodle } from "./moodle-probe";
 import { D1OAuthTokenStore, handleCallback, OAuthError, startAuthorization, type OAuthEnv } from "./oauth";
@@ -278,9 +283,43 @@ async function handlePass(request: Request, env: Env, ctx: ExecutionContext, par
     disabledSources: settings.disabledSources,
     configuredSources,
     shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
+    transfers: new Transfers({ db: env.DB, files: env.OAUTH_KV, origin: new URL(request.url).origin }),
+    ...(env.AI ? { readText: workersAiText(env.AI) } : {}),
     caller: { actor: caller.actor, via: caller.via },
     recordActivity: (input) => activity.record(input),
   });
+}
+
+/** What the pass needs outside an MCP request: the sign-ins and settings as they are now. */
+async function passDepsFor(env: Env, origin: string, actor: string) {
+  const credentials = new D1SourceCredentialStore(env.DB, env.ADMIN_TOKEN);
+  const [settings, configuredSources] = await Promise.all([new D1SettingsRepository(env.DB).get(), passConfiguredSources(env, credentials)]);
+  return {
+    db: env.DB,
+    env,
+    credentials,
+    origin,
+    timeZone: settings.timezone || "Australia/Melbourne",
+    disabledSources: settings.disabledSources,
+    configuredSources,
+    transfers: new Transfers({ db: env.DB, files: env.OAUTH_KV, origin }),
+    caller: { actor, via: null },
+  };
+}
+
+/** A one-time file link (transfers.ts). The link is its own authorization, so no sign-in is asked for. */
+async function handleTransferLink(request: Request, env: Env, origin: string): Promise<Response> {
+  const transfers = new Transfers({ db: env.DB, files: env.OAUTH_KV, origin });
+  return transfers.handle(request, async (call) => readCatalogFile(call, new Upstream(await passDepsFor(env, origin, "A file link"))));
+}
+
+/** Runs an agent action the student approved on the panel, with the sign-ins saved now. */
+function passActionRunner(env: Env, origin: string) {
+  return async (payload: Record<string, unknown>) => {
+    const deps = await passDepsFor(env, origin, "You, on the panel");
+    const tree = passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true }));
+    return runHeld({ source: payload.source as PassSource, op: String(payload.op ?? ""), args: (payload.args ?? {}) as Record<string, unknown> }, tree);
+  };
 }
 
 function callerOf(request: Request, ctx: ExecutionContext) {
@@ -346,6 +385,7 @@ export async function buildPanelRuntime(
   if (options?.method === "POST") {
     return {
       db: env.DB,
+      ...(env.UNICORN_DOOR === "legacy" || env.HOSTED || demo ? {} : { pass: true, runPassAction: passActionRunner(env, origin) }),
       adminToken: env.ADMIN_TOKEN,
       memory: new D1MemoryStore(env.DB),
       activity: new D1ActivityLog(env.DB),
@@ -457,6 +497,7 @@ export async function buildPanelRuntime(
 
   return {
     db: env.DB,
+    pass: env.UNICORN_DOOR !== "legacy" && !env.HOSTED && !demo,
     // The demo has no Ed: its threads' conversations come with the seeded data.
     ...(ed ? { edThread: (threadId: number) => new EdPlugin(ed).thread(threadId) } : demo ? { edThread: (threadId: number) => demoEdThread(env.DB, threadId) } : {}),
     adminToken: env.ADMIN_TOKEN,
@@ -499,6 +540,7 @@ export async function buildPanelRuntime(
             PLUGIN_SECRET_CANVAS_TOKEN: Boolean(env.PLUGIN_SECRET_CANVAS_TOKEN),
             PLUGIN_SECRET_GOOGLE_CLIENT_ID: Boolean(env.PLUGIN_SECRET_GOOGLE_CLIENT_ID && env.PLUGIN_SECRET_GOOGLE_CLIENT_SECRET),
             BROWSER: Boolean(env.BROWSER),
+            AI: Boolean(env.AI),
           },
           retentionDays: settings.retentionDays,
           syncEnabled: settings.syncEnabled,
@@ -550,6 +592,8 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
     // useful, not on a JSON 404. The panel (ADR-0048) is the human surface.
     return Response.redirect(new URL("/panel", url).toString(), 302);
   }
+
+  if (url.pathname.startsWith(TRANSFER_PREFIX)) return handleTransferLink(request, env, url.origin);
 
   // Sign-in for the human pages below (admin-auth.ts): the ADMIN_TOKEN password, or "Continue
   // with email" through Cloudflare Access once the owner has set it up (access.ts).
@@ -611,8 +655,6 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
       normalizedPath !== "/panel/export" &&
       normalizedPath !== "/panel/due.ics"
     ) {
-      // The panel opens on the sign-ins: the overview and the other student pages still answer at their URLs.
-      if (normalizedPath === "/panel" && env.UNICORN_DEMO !== "1" && !env.HOSTED && env.UNICORN_DOOR !== "legacy") return Response.redirect(new URL("/panel/settings/", url).toString(), 302);
       // Short-circuit legacy dynamic path redirects before buildPanelRuntime() so no DB/DO work is wasted.
       const unitMatch = normalizedPath.match(/^\/panel\/units\/([A-Za-z0-9._-]{2,24})$/);
       if (unitMatch) {

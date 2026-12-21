@@ -360,6 +360,8 @@ export interface PanelBootstrap {
     gradeScale: string;
     gradeScaleName: string;
     demo: boolean;
+    /** /mcp serves the campus pass: memory, briefs and playbooks are not on the agent's side. */
+    pass?: boolean;
     demoExpiresAt?: string | null;
     demoSessionId?: string | null;
     hosted: boolean;
@@ -630,4 +632,51 @@ export interface ImportPasteResult {
 export interface InstructionsView {
   text: string;
   updatedAt: string | null;
+}
+
+/** One line of the agent log (src/pass/agent-log.ts). */
+export interface AgentLogEntry {
+  id: string;
+  at: string;
+  kind: "read" | "act" | "wake";
+  tool: string;
+  action: string | null;
+  path: string | null;
+  source: string | null;
+  unit: string | null;
+  args: Record<string, unknown> | null;
+  status: "ok" | "error" | "preview" | "pending" | "approved" | "rejected" | "blocked" | "failed";
+  resultText: string | null;
+  actor: string | null;
+  /** The app's logo key (marks.ts), for ClientBadge. */
+  actorId: string;
+  via: string | null;
+  decidedAt: string | null;
+}
+
+export type AgentActMode = "allow" | "approve" | "block";
+export type AgentAction = "submit" | "post" | "reply" | "comment" | "set_status" | "answer" | "mark_read";
+
+export interface AgentRule {
+  action: AgentAction;
+  source: string | null;
+  unit: string | null;
+  mode: AgentActMode;
+}
+
+export interface AgentPolicies {
+  defaults: Record<AgentAction, AgentActMode>;
+  rules: AgentRule[];
+}
+
+export interface AgentPayload {
+  ok: boolean;
+  csrf: string;
+  demo: boolean;
+  pending: AgentLogEntry[];
+  entries: AgentLogEntry[];
+  policies: AgentPolicies;
+  actions: AgentAction[];
+  more: boolean;
+  stats: { reads24h: number; acts24h: number; failed24h: number; wakes24h: number; agents7d: Array<{ name: string; actorId: string }> };
 }

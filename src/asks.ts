@@ -12,6 +12,8 @@ export interface AskContext {
   today: string;
   /** Unit codes this term. */
   courses: string[];
+  /** The campus pass serves /mcp (ADR-0069): its tools are changes, fetch, search and act. */
+  pass?: boolean;
 }
 
 export interface Ask {
@@ -32,8 +34,75 @@ function lines(...parts: Array<string | false | null | undefined>): string {
   return parts.filter((part): part is string => typeof part === "string").join("\n");
 }
 
+const PASS_CONNECTOR = "Use my Unicorn connector (Moodle, Ed and OnTrack in one place: changes, fetch, search, act).";
+const PANEL = "Then ask me whether I want it on my Unicorn panel too; only if I say yes, put it there with act";
+
+/** The asks on a campus pass deployment: the same labels, in the pass's tools. Memory is gone. */
+function passAsks(ctx: AskContext): Record<string, Ask> {
+  const today = ctx.today ? ` Today is ${ctx.today}.` : "";
+  return {
+    "catch-up": {
+      label: "Catch me up.",
+      prompt: lines(
+        `Catch me up on uni. ${PASS_CONNECTOR}${today}${units(ctx)}`,
+        "",
+        'Call changes for what moved lately, and fetch /due for what is due soon.',
+        "Answer in five short lines at most: the three things to do first (unit code, what, when), then one line on anything else that matters, such as a mark released, a moved deadline or a staff answer.",
+        "End with one question that offers the next step, such as planning my week.",
+        HONEST,
+      ),
+    },
+    "weekly-plan": {
+      label: "Plan my week.",
+      prompt: lines(
+        `Plan my week. ${PASS_CONNECTOR}${today}${units(ctx)}`,
+        "",
+        'Fetch /due for the next 14 days, then the pages it lists. Build a 7-day checklist: split big assessments into steps, put overdue work first, and leave the days before each deadline for finishing and submitting.',
+        "Show the plan by day with the unit code on each task.",
+        `${PANEL} post on /panel/plans/this (content: markdown, each task as a "- [ ]" line with its unit code).`,
+        HONEST,
+      ),
+    },
+    "decompose-assignment": {
+      label: "Break my next assignment into daily tasks.",
+      prompt: decomposePrompt(null, ctx),
+    },
+    "exam-prep": {
+      label: "Help me prep for my next exam.",
+      prompt: lines(
+        `Help me prepare for my next exam. ${PASS_CONNECTOR}${today}${units(ctx)}`,
+        "",
+        "Find which unit has the next exam, then read its exam notices, staff hints and assessment details with fetch and search.",
+        "Tell me the exam's date, format and what it covers, as staff said it, with where each fact comes from. Then build a revision plan from today to the exam.",
+        `${PANEL} post on /panel/notes (title, body).`,
+        HONEST,
+      ),
+    },
+    "forum-brief": {
+      label: "What did staff post on the forums today?",
+      prompt: lines(
+        `What did teaching staff post on my unit forums since I last checked? ${PASS_CONNECTOR}${today}${units(ctx)}`,
+        "",
+        "Use changes for new staff posts, and fetch each one you mention.",
+        "Group by unit. For each post: what staff said in one line, whether I need to do anything, and the link. Put anything that changes a deadline, an exam or what to submit first.",
+        HONEST,
+      ),
+    },
+    "zoom-out": {
+      label: "Zoom out on my term.",
+      prompt: lines(
+        `Zoom out on my term: the big picture, not this week's to-do list. ${PASS_CONNECTOR}${today}${units(ctx)}`,
+        "",
+        "Fetch each unit and its grades. Lead with the three things that matter most over the next few weeks and why, then one line per unit: marks so far, what is left, the next big piece. Name the heavy weeks ahead.",
+        HONEST,
+      ),
+    },
+  };
+}
+
 /** The playbook asks, by playbook id. Labels match PLAYBOOK_COPY's asks. */
 export function playbookAsks(ctx: AskContext): Record<string, Ask> {
+  if (ctx.pass) return passAsks(ctx);
   const today = ctx.today ? ` Today is ${ctx.today}.` : "";
   return {
     "catch-up": {
@@ -152,6 +221,16 @@ export function playbookAsks(ctx: AskContext): Record<string, Ask> {
 export function decomposePrompt(item: { course: string | null; title: string; dueAt: string | null; ref: string } | null, ctx: AskContext): string {
   const today = ctx.today ? ` Today is ${ctx.today}.` : "";
   const what = item ? `${item.course ? `${item.course} ` : ""}${item.title}${item.dueAt ? ` (due ${item.dueAt.slice(0, 10)})` : ""}` : "my next assignment";
+  if (ctx.pass) {
+    return lines(
+      `Break ${what} into daily tasks. ${PASS_CONNECTOR}${today}`,
+      "",
+      `Read the assessment with fetch${item?.course ? ` (start at /${item.course})` : ""}: the spec, staff clarifications on the forum, the rubric and submission rules.`,
+      "Split the remaining work into dated tasks from today to the due date: about one to two hours each, finishing a day early, with testing and submitting as their own tasks. Show them by day and point out anything unclear and who to ask.",
+      `${PANEL} post on /panel/notes (title: the assessment, body: the tasks as "- [ ]" lines).`,
+      HONEST,
+    );
+  }
   return lines(
     `Break ${what} into daily tasks. ${CONNECTOR}${today}`,
     "",
@@ -188,6 +267,7 @@ const MORE: Array<(ctx: AskContext) => Ask> = [
 export function askLibrary(ctx: AskContext): Record<string, string> {
   const out: Record<string, string> = {};
   for (const ask of Object.values(playbookAsks(ctx))) out[ask.label] = ask.prompt;
+  if (ctx.pass) return out;
   for (const make of MORE) {
     const ask = make(ctx);
     out[ask.label] = ask.prompt;
@@ -196,6 +276,6 @@ export function askLibrary(ctx: AskContext): Record<string, string> {
 }
 
 /** A line with no prompt of its own still goes out naming the connector, so the app uses it. */
-export function wrapLine(line: string): string {
-  return `${line}\n\n${CONNECTOR} ${HONEST}`;
+export function wrapLine(line: string, pass = false): string {
+  return `${line}\n\n${pass ? PASS_CONNECTOR : CONNECTOR} ${HONEST}`;
 }

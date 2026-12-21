@@ -18,6 +18,8 @@ import { oktaLogin, renewMoodleSession, type OktaEnv } from "../moodle-okta";
 import { parseSesskey } from "../moodle-probe";
 import { createOnTrackService, OnTrackNotSetUp } from "./ontrack-session";
 import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
+import type { ReadText } from "./file-text";
+import type { Transfers } from "./transfers";
 
 export type PassSource = "moodle" | "ed" | "ontrack";
 
@@ -51,7 +53,7 @@ function signInMessage(source: PassSource, problem: SignInProblem, url: string, 
   return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}. Nothing was read from ${label}.`;
 }
 
-/** Uploads a cloud submit carries inline, by file name. */
+/** The files of a cloud submit, by name: fetched from their upload links, or carried inline. */
 export type InlineFiles = ReadonlyMap<string, Uint8Array>;
 
 export interface UpstreamEnv extends SourceEnv, OktaEnv {}
@@ -63,6 +65,10 @@ export interface UpstreamDeps {
   origin: string;
   timeZone: string;
   fetch?: typeof fetch;
+  /** One-time file links (transfers.ts); absent in the offline evals. */
+  transfers?: Transfers;
+  /** Reads the text out of a PDF or Office file (file-text.ts); absent without the AI binding. */
+  readText?: ReadText;
   /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
   contexts?: {
     moodle?: (files?: InlineFiles) => Promise<MoodleGateway>;
@@ -77,6 +83,18 @@ export class Upstream {
 
   constructor(private readonly deps: UpstreamDeps) {
     this.fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
+  }
+
+  get timeZone(): string {
+    return this.deps.timeZone;
+  }
+
+  get transfers(): Transfers | undefined {
+    return this.deps.transfers;
+  }
+
+  get readText(): ReadText | undefined {
+    return this.deps.readText;
   }
 
   signInUrl(source: PassSource): string {

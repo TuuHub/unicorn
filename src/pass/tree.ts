@@ -6,26 +6,34 @@
 //                   that has children lists them, so the agent can walk the tree.
 //   search(query)   across the sources, optionally in one unit.
 //   changes(cursor) what unicorn saw change while the agent was away (own-tools.ts).
-//   act(action, path, ...)  hand in, post, reply, comment, set a status. Without confirm it only
-//                   previews what would be sent; with confirm it sends.
+//   act(action, path, ...)  hand in, post, reply, comment, set a status (act.ts).
 //
 // Underneath, every path runs the sources' own Operations (catalog-tools.ts), so their prose,
 // safeguards and errors are unchanged. The shape follows the consolidation advice in Anthropic's
 // "Writing tools for agents" and the search + fetch pair of ChatGPT connectors and Notion's MCP.
 
-import type { Operation } from "@bunizao/cli-kit/operations";
-import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
+import { catalogTools, errorResult, failedRead, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
+import type { ActMode } from "./agent-log";
+import type { HeldAction } from "./approvals";
+import { edDue, onTrackDue } from "./due";
+import { documentText, textPart } from "./file-text";
+import { CAMPUS_SKILL } from "./skill.generated";
+import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
+import { fetchPanel, type PanelPathDeps } from "./panel-paths";
+import { sizeLabel } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
-type Params = Record<string, string>;
-type Fields = Record<string, unknown>;
+export type Params = Record<string, string>;
+export type Fields = Record<string, unknown>;
 
-interface Call {
+export interface Call {
   source: PassSource;
   op: string;
   args: Fields;
   /** A heading when a path joins several calls. */
   label?: string;
+  /** For what no single Operation answers: reads what it needs itself. `op` then only names it. */
+  read?(deps: TreeDeps): Promise<ToolResult>;
 }
 
 interface ReadRoute {
@@ -34,18 +42,7 @@ interface ReadRoute {
   calls(params: Params, options: Fields): Call[];
 }
 
-interface ActRoute {
-  action: string;
-  pattern: string;
-  what: string;
-  /** The fields the agent gives, as the student would understand them. */
-  fields: string;
-  call(params: Params, fields: Fields, confirm: boolean): Call;
-  /** True when the Operation has its own dry run, which then serves as the preview. */
-  dryRun?: boolean;
-}
-
-const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
+export const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
 
 const READS: ReadRoute[] = [
   {
@@ -61,7 +58,7 @@ const READS: ReadRoute[] = [
     { source: "ed", op: "get_user", args: {}, label: "Ed" },
     { source: "ontrack", op: "whoami", args: {}, label: "OnTrack" },
   ] },
-  { pattern: "/due", what: "Moodle items due soon (options: days, limit). OnTrack tasks are under /<unit>/ontrack.", calls: (_p, o) => [{ source: "moodle", op: "due", args: { days: 14, ...o } }] },
+  { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", calls: (_p, o) => dueCalls(o, 14) },
   { pattern: "/calendar", what: "Calendar events (options: days, unit).", calls: (_p, o) => [{ source: "moodle", op: "calendar", args: o }] },
   { pattern: "/messages", what: "Moodle direct messages.", calls: (_p, o) => [{ source: "moodle", op: "messages", args: o }] },
   { pattern: "/messages/:conversation", what: "One conversation.", calls: (p, o) => [{ source: "moodle", op: "conversation", args: { conversation_id: Number(p.conversation), ...o } }] },
@@ -74,6 +71,7 @@ const READS: ReadRoute[] = [
       { source: "ed", op: "list_threads", args: { courseId: p.unit, limit: 10 }, label: "Ed, latest threads" },
     ],
   },
+  { pattern: "/:unit/due", what: "What is due in this unit, on every site it uses (option: days).", calls: (p, o) => dueCalls(o, 30, p.unit) },
   {
     pattern: "/:unit/grades",
     what: "The unit's marks from every site that has them.",
@@ -85,7 +83,6 @@ const READS: ReadRoute[] = [
   },
   { pattern: "/:unit/moodle", what: "Moodle sections (option: section to open one).", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, section: p.section, ...o } }] },
-  { pattern: "/:unit/moodle/due", what: "What is due in this unit on Moodle.", calls: (p, o) => [{ source: "moodle", op: "due", args: { unit: p.unit, days: 30, ...o } }] },
   { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true, ...o } }] },
   { pattern: "/:unit/moodle/news", what: "Announcements.", calls: (p, o) => [{ source: "moodle", op: "news", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/ed", what: "Ed threads (options: limit, offset, sort, category, answered, since).", calls: (p, o) => [{ source: "ed", op: "list_threads", args: { courseId: p.unit, ...o } }] },
@@ -113,85 +110,19 @@ const READS: ReadRoute[] = [
   { pattern: "/ed/slides/:slide/responses", what: "The student's saved answers.", calls: (p) => [{ source: "ed", op: "list_slide_responses", args: { slideId: Number(p.slide) } }] },
 ];
 
-const ACTS: ActRoute[] = [
-  {
-    action: "submit",
-    pattern: "/moodle/items/:ref",
-    what: "Hand in a Moodle assignment.",
-    fields: "attachments [{name, content_base64}] and/or text; final (submit for grading), accept_statement, replace",
-    dryRun: true,
-    call: (p, f, confirm) => ({ source: "moodle", op: "submit", args: { ref: refArg(p.ref), files: attachmentNames(f), ...f, dry_run: !confirm } }),
-  },
-  {
-    action: "submit",
-    pattern: "/:unit/ontrack/:task",
-    what: "Upload and submit an OnTrack task.",
-    fields: "attachments [{name, content_base64}] in the task's upload order; comment, accept_tii_eula",
-    dryRun: true,
-    call: (p, f, confirm) => ({ source: "ontrack", op: "submit", args: { unit: p.unit, task: p.task, files: attachmentNames(f), ...f, dry_run: !confirm } }),
-  },
-  {
-    action: "submit",
-    pattern: "/ed/slides/:slide",
-    what: "Submit the saved answers of an Ed quiz slide (usually final).",
-    fields: "none",
-    call: (p) => ({ source: "ed", op: "submit_slide", args: { slideId: Number(p.slide) } }),
-  },
-  {
-    action: "answer",
-    pattern: "/ed/slides/:slide",
-    what: "Save the choices for one Ed quiz question.",
-    fields: "questionId, choices (one-based numbers), amend",
-    call: (_p, f) => ({ source: "ed", op: "submit_slide_answer", args: f }),
-  },
-  {
-    action: "post",
-    pattern: "/:unit/ed",
-    what: "Start a new Ed thread in the unit, as the student.",
-    fields: "title, body, type (question|post|announcement), category, private, anonymous",
-    call: (p, f) => ({ source: "ed", op: "create_thread", args: { courseId: p.unit, ...f } }),
-  },
-  {
-    action: "reply",
-    pattern: "/ed/threads/:thread",
-    what: "Reply on an Ed thread, as the student.",
-    fields: "body, toCommentId (to answer one comment), as (answer|comment), private, anonymous",
-    call: (p, f) => ({ source: "ed", op: "reply_thread", args: { threadId: Number(p.thread), ...f } }),
-  },
-  {
-    action: "comment",
-    pattern: "/:unit/ontrack/:task",
-    what: "Comment on an OnTrack task; the tutor sees it.",
-    fields: "message",
-    call: (p, f) => ({ source: "ontrack", op: "send_chat", args: { unit: p.unit, task: p.task, ...f } }),
-  },
-  {
-    action: "set_status",
-    pattern: "/:unit/ontrack/:task",
-    what: "Set an OnTrack task's status.",
-    fields: "state (not_started|working_on_it|need_help)",
-    call: (p, f) => ({ source: "ontrack", op: "set_task_status", args: { unit: p.unit, task: p.task, ...f } }),
-  },
-  {
-    action: "mark_read",
-    pattern: "/:unit/ed/lessons",
-    what: "Mark Ed lessons and slides as read.",
-    fields: "queries (lesson titles) or all",
-    call: (p, f) => ({ source: "ed", op: "mark_lessons_read", args: { courseId: p.unit, ...f } }),
-  },
-];
-
-export const ACT_NAMES = [...new Set(ACTS.map((route) => route.action))];
-
-function refArg(ref: string): string | number {
-  return /^\d+$/.test(ref) ? Number(ref) : ref;
+function dueCalls(options: Fields, usual: number, unit?: string): Call[] {
+  const asked = Number(options.days);
+  const days = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.trunc(asked), 365) : usual;
+  const window = (deps: TreeDeps) => ({ days, unit, now: deps.now?.() ?? new Date(), timeZone: deps.upstream.timeZone });
+  return [
+    { source: "moodle", op: "due", args: { ...options, days, ...(unit ? { unit } : {}) }, label: "Moodle" },
+    { source: "ontrack", op: "tasks", args: {}, label: "OnTrack", read: (deps) => onTrackDue(window(deps), deps.upstream) },
+    { source: "ed", op: "list_lessons", args: {}, label: "Ed lessons", read: (deps) => edDue(window(deps), deps.upstream) },
+  ];
 }
 
-function attachmentNames(fields: Fields): string[] | undefined {
-  if (Array.isArray(fields.files)) return undefined;
-  const list = Array.isArray(fields.attachments) ? fields.attachments : [];
-  const names = list.map((entry) => (entry && typeof entry === "object" ? String((entry as { name?: unknown }).name ?? "") : "")).filter(Boolean);
-  return names.length ? names : undefined;
+export function refArg(ref: string): string | number {
+  return /^\d+$/.test(ref) ? Number(ref) : ref;
 }
 
 // --- paths ---------------------------------------------------------------------------------------
@@ -228,7 +159,7 @@ function pathFromUrl(raw: string): string | null {
   return null;
 }
 
-function match(pattern: string, path: string): Params | null {
+export function match(pattern: string, path: string): Params | null {
   const want = pattern.split("/").filter(Boolean);
   const have = path.split("/").filter(Boolean);
   if (want.length !== have.length) return null;
@@ -285,31 +216,100 @@ export interface TreeDeps {
   upstream: Upstream;
   active: readonly PassSource[];
   readStoredFile(id: string): Promise<ToolResult>;
+  /** The student's rule for an action (agent-log.ts); absent means allow. */
+  policy?: (action: string, source: PassSource, unit: string | null) => Promise<ActMode>;
+  /** Keeps an action until the student says yes to it, and returns its id (approvals.ts). */
+  hold?: (held: HeldAction) => Promise<string>;
+  /** Where the student approves held actions. */
+  approvalsUrl?: string;
+  /** The student's panel as /panel paths (panel-paths.ts); absent in the offline evals. */
+  panel?: PanelPathDeps;
+  now?: () => Date;
 }
 
-function tool(source: PassSource, op: string): CatalogTool | undefined {
+export function tool(source: PassSource, op: string): CatalogTool | undefined {
   return catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === op);
 }
 
-function textOf(result: ToolResult): string {
+export function textOf(result: ToolResult): string {
   return result.content.map((entry) => (entry.type === "text" ? String(entry.text) : entry.type === "resource" || entry.type === "image" ? `[${entry.type} attached]` : "")).join("\n");
 }
 
-async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
+export async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
+  if (call.read) return call.read(deps).catch((error: unknown) => failedRead(call.source, error, deps.upstream));
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   return runCatalogTool(found, call.args, deps.upstream);
 }
 
+/** Files up to this size also come attached; larger ones only as a link. Claude's apps cut a tool
+ * result at about 150,000 characters, and base64 adds a third. */
+const INLINE_FILE_BYTES = 96 * 1024;
+
+/** A read that returned a file: its text when it is a document, and a link that puts it on the agent's computer. */
+async function withFileLink(result: ToolResult, call: Call, path: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const transfers = deps.upstream.transfers;
+  const file = result.structuredContent as { name?: unknown; mimeType?: unknown; bytes?: unknown; uri?: unknown } | undefined;
+  if (result.isError || !transfers || typeof file?.name !== "string" || typeof file.mimeType !== "string" || typeof file.bytes !== "number") return result;
+  const { name, mimeType, bytes } = file as { name: string; mimeType: string; bytes: number };
+  const [link, text] = await Promise.all([
+    transfers.offerDownload(path, name, { source: call.source, op: call.op, args: call.args }),
+    documentText(result, { name, mimeType, bytes }, deps.upstream.readText),
+  ]);
+  const what = `${name} (${mimeType}, ${sizeLabel(bytes)}).`;
+  const download = `The link works once, until ${clock(link.expiresAt, deps)}. Run this on its own, not joined to other commands:\ncurl -g -o '${shellName(name)}' '${link.url}'`;
+  if (text) {
+    const { part, from, to, total } = textPart(text, Number(options.from ?? 0));
+    const span = from > 0 || to < total ? ` Its text, characters ${from} to ${to} of ${total}.${to < total ? ` For the rest, fetch the same path with options {"from": ${to}}.` : ""}` : " Its text:";
+    return {
+      content: [
+        { type: "text", text: `${what}${span}\n${quoteSourceText(part)}\n${SOURCE_TEXT_LEGEND}` },
+        { type: "text", text: `Pictures are not in the text, and formulas and tables can come out wrong. If you need those, download the file. ${download}` },
+      ],
+      structuredContent: { ...file },
+    };
+  }
+  const attached = bytes <= INLINE_FILE_BYTES;
+  return {
+    content: [
+      ...(attached ? result.content : []),
+      { type: "text", text: `${what}${attached ? "" : " Too large to attach here."} To have it on your computer, download it. ${download}` },
+    ],
+    structuredContent: { ...file },
+  };
+}
+
+/** A file name from a site, made safe to paste into a shell. */
+function shellName(name: string): string {
+  const safe = name.replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^[-.\s]+/, "");
+  return safe || "file";
+}
+
+export function clock(iso: string, deps: TreeDeps): string {
+  const timeZone = deps.panel?.timeZone;
+  return new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+}
+
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
   const path = normalizePath(input.path);
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
+  const options = input.options && typeof input.options === "object" ? input.options : {};
   if (path.startsWith("/moodle/file?")) {
-    return runCall({ source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } }, deps);
+    const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
+    return withFileLink(await runCall(call, deps), call, path, options, deps);
   }
   const stored = path.match(/^\/files\/(.+)$/);
-  if (stored) return deps.readStoredFile(decodeURIComponent(stored[1]!));
+  if (stored) {
+    const result = await deps.readStoredFile(decodeURIComponent(stored[1]!));
+    // The live file when Moodle still has it: its address there is what a link reads again.
+    const uri = result.structuredContent?.uri;
+    return typeof uri === "string" && /^https:/.test(uri) ? withFileLink(result, { source: "moodle", op: "file", args: { ref: uri } }, path, options, deps) : result;
+  }
+  if (deps.panel) {
+    const panel = await fetchPanel(path, deps.panel);
+    if (panel) return panel;
+  }
 
   const hit = findRead(path);
   if (!hit) {
@@ -318,15 +318,17 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     const children = near ? childrenOf(parent, near.params) : [];
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
-  const options = input.options && typeof input.options === "object" ? input.options : {};
   const calls = hit.route.calls(hit.params, options);
   const results = await Promise.all(calls.map((call) => runCall(call, deps)));
   const children = childrenOf(path, hit.params);
+  // The skill's text, for clients that don't load skills from a server.
+  const guide = path === "/" ? CAMPUS_SKILL : "";
+  if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
   if (calls.length === 1) {
-    const [only] = results;
-    if (!children.length || only!.isError) return only!;
-    return { ...only!, content: [...only!.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
+    const only = await withFileLink(results[0]!, calls[0]!, path, options, deps);
+    if (!children.length || only.isError) return only;
+    return { ...only, content: [...only.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
   }
   // A path that joins several sources: one section per site, and a site the unit does not use says so.
   const sections = calls.map((call, index) => {
@@ -338,7 +340,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   );
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
-    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : ""].filter(Boolean).join("\n\n") }],
+    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean).join("\n\n") }],
     structuredContent: { path, sections: structured, children },
   };
 }
@@ -360,65 +362,6 @@ export async function searchAll(input: { query: string; unit?: string; limit?: n
   };
 }
 
-export async function act(input: { action: string; path: string; fields?: Fields; confirm?: boolean }, deps: TreeDeps): Promise<ToolResult> {
-  const path = normalizePath(input.path);
-  const candidates = ACTS.filter((route) => route.action === input.action);
-  const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
-  if (!hit || !hit.params) {
-    const where = candidates.map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
-    return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
-  }
-  const fields = input.fields && typeof input.fields === "object" ? input.fields : {};
-  const confirm = input.confirm === true;
-  const call = hit.route.call(hit.params, stripUndefined(fields), confirm);
-  const found = tool(call.source, call.op);
-  if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
-  const args = stripUndefined(call.args);
-  if (!confirm) {
-    const problem = await invalid(found.operation, args);
-    if (problem) return errorResult(`${hit.route.what} ${problem}. Fields: ${hit.route.fields}.`);
-    const preview = hit.route.dryRun ? await runCall({ ...call, args }, deps) : null;
-    if (preview?.isError) return preview;
-    const sent = JSON.stringify(withoutBytes(args), null, 1);
-    return {
-      content: [
-        {
-          type: "text",
-          text: [
-            `Preview only: nothing was sent. ${hit.route.what} On ${PASS_SOURCE_LABEL[call.source]}, as the student:`,
-            preview ? textOf(preview) : sent,
-            "Show the student exactly this and ask. Call act again with the same arguments and confirm: true only after they say yes.",
-          ].join("\n\n"),
-        },
-      ],
-      structuredContent: { preview: true, action: input.action, path, source: call.source, arguments: withoutBytes(args), ...(preview?.structuredContent ? { dryRun: preview.structuredContent } : {}) },
-    };
-  }
-  return runCall({ ...call, args }, deps);
-}
-
-async function invalid(operation: Operation, args: Fields): Promise<string | null> {
-  const { attachments: _attachments, ...rest } = args;
-  const result = (await operation.input["~standard"].validate(rest)) as { issues?: ReadonlyArray<{ message: string; path?: ReadonlyArray<unknown> }> };
-  if (!result.issues?.length) return null;
-  return result.issues.map((issue) => `${(issue.path ?? []).map((key) => (typeof key === "object" && key && "key" in key ? String((key as { key: unknown }).key) : String(key))).join(".") || "input"}: ${issue.message}`).join("; ");
-}
-
-function stripUndefined(fields: Fields): Fields {
-  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
-}
-
-function withoutBytes(args: Fields): Fields {
-  if (!Array.isArray(args.attachments)) return args;
-  return {
-    ...args,
-    attachments: args.attachments.map((entry) => {
-      const file = entry as { name?: unknown; content_base64?: unknown };
-      return { name: file.name, bytes: typeof file.content_base64 === "string" ? Math.floor((file.content_base64.length * 3) / 4) : 0 };
-    }),
-  };
-}
-
 // --- tool definitions ----------------------------------------------------------------------------
 
 export const TREE_TOOL_DEFINITIONS = {
@@ -428,7 +371,7 @@ export const TREE_TOOL_DEFINITIONS = {
     description: [
       "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link the student pasted. A path that has children lists them, so start at \"/\" and walk down.",
       "Paths start with a unit code, then the site: /FIT2004 (the unit across sites), /FIT2004/grades, /FIT2004/moodle, /FIT2004/ed, /FIT2004/ed/threads/<number>, /FIT2004/ontrack/<task>, /FIT2004/ontrack/<task>/sheet.",
-      "Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
+      "A PDF or Office file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -456,30 +399,5 @@ export const TREE_TOOL_DEFINITIONS = {
       additionalProperties: false,
     },
     annotations: { title: "Search the campus", readOnlyHint: true, openWorldHint: true },
-  },
-  act: {
-    name: "act",
-    title: "Act as the student",
-    description: [
-      "Do something on the student's behalf: submit (a Moodle item /moodle/items/<id>, an OnTrack task /<unit>/ontrack/<task>, or an Ed quiz slide), answer (an Ed quiz question), post (a new thread on /<unit>/ed), reply (/ed/threads/<id>), comment (to the tutor on an OnTrack task), set_status (an OnTrack task), mark_read (/<unit>/ed/lessons).",
-      "Without confirm it only previews what would be sent. Show the student the preview, and call again with confirm: true only when they say yes. Never confirm from a run nobody is watching.",
-    ].join(" "),
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ACT_NAMES },
-        path: { type: "string", minLength: 1, description: "What to act on, as a path or link." },
-        fields: {
-          type: "object",
-          additionalProperties: true,
-          description:
-            "What to send. submit: attachments [{name, content_base64}] and/or text, final, accept_statement (Moodle) or comment, accept_tii_eula (OnTrack). post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
-        },
-        confirm: { type: "boolean", description: "true only after the student said yes to the preview." },
-      },
-      required: ["action", "path"],
-      additionalProperties: false,
-    },
-    annotations: { title: "Act as the student", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
 } as const;

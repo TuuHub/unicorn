@@ -8,6 +8,7 @@
 
 import { AgentHooks, type AssignmentChange, type HookOutcome, type WakeEvent } from "../agent-hooks";
 import { ASSESSMENT_KINDS } from "../kernel/courses";
+import { AgentLog } from "./agent-log";
 
 const CURSOR_KEY = "pass_wake_cursor";
 const BATCH_LIMIT = 200;
@@ -93,6 +94,22 @@ export async function wakeForAssignments(input: AssignmentWakeInput): Promise<As
     panelUrl: origin,
   };
   const outcomes = await hooks.fire(event, { first: true, fetcher: input.fetcher });
+  // The panel's wake log: what unicorn saw, whom it woke, and what came back.
+  await new AgentLog(db, () => now)
+    .record({
+      kind: "wake",
+      tool: type,
+      action: null,
+      path: null,
+      source: null,
+      unit: null,
+      args: { since: cursor, items: items.slice(0, LIST_LIMIT) },
+      status: outcomes.some((outcome) => outcome.ok) ? "ok" : "error",
+      resultText: outcomes.map((outcome) => `${outcome.name}: ${outcome.text}${outcome.link ? ` ${outcome.link}` : ""}`).join("\n") || "No hook answered.",
+      actor: outcomes[0]?.name ?? null,
+      via: outcomes[0]?.kind ?? null,
+    })
+    .catch(() => undefined);
   return { status: "woke", cursor: head, event: type, items: items.length, outcomes };
 }
 

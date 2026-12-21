@@ -1,3 +1,5 @@
+import { AgentLog } from "../pass/agent-log";
+import { Transfers } from "../pass/transfers";
 import { wakeForAssignments } from "../pass/wake";
 import { D1BriefStore } from "../briefs";
 import { bumpDataEpoch } from "../db-cache";
@@ -69,6 +71,8 @@ export interface Env {
   // Cloudflare Browser Run, for "Sign in to Moodle" (src/moodle-browser.ts). Optional: without it
   // the Sources page offers only the push command and the cookie paste.
   BROWSER?: BrowserRunBinding;
+  /** Reads the text out of PDFs and Office files for the agent (src/pass/file-text.ts). */
+  AI?: Ai;
   // "1" on the public demo deployment: no sources are synced; the cycle reseeds the demo semester
   // (src/demo/seed.ts) once a day so its dates always read as now.
   UNICORN_DEMO?: string;
@@ -313,6 +317,8 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (woke?.status === "woke") console.log(JSON.stringify({ event: "assignment_wake", type: woke.event, items: woke.items, ok: woke.outcomes.filter((o) => o.ok).length }));
   await new D1BriefStore(env.DB).prune(settings.retentionDays);
   await activity.prune(ACTIVITY_RETENTION_DAYS).catch(() => 0);
+  await new AgentLog(env.DB, now).prune().catch(() => undefined);
+  await new Transfers({ db: env.DB, files: env.OAUTH_KV, origin: "https://unicorn.invalid", now }).prune().catch(() => undefined);
   // ADR-0058: count what the student did in the panel; repeated actions become suggestions.
   await detectHabits(env.DB, now(), settings.timezone);
   // A linked class timetable is fetched again twice a day; a failure keeps the last copy.
