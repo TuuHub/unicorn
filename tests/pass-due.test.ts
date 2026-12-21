@@ -114,11 +114,11 @@ describe("what is due", () => {
     const { text } = await fetch("/due");
     const lines = text.split("\n").filter((line) => /^- [A-Z][a-z]{2} \d/.test(line));
     expect(lines).toEqual([
+      "- Sat 27 Feb 2027 23:55 (overdue) FIT2004 Week 1 quiz. unattempted. /ed/lessons/502",
       "- Mon 1 Mar 2027 (overdue) FIT2004 1.1P Task 1.1P. not started. Pass task. /FIT2004/ontrack/1.1P",
       "- Fri 5 Mar 2027 FIT2099 P1 Task P1. not started. Pass task. /FIT2099/ontrack/P1",
+      "- Sun 7 Mar 2027 23:55 FIT2004 Week 2 quiz. attempted. /ed/lessons/501",
       "- Wed 10 Mar 2027 FIT2004 2.1P Task 2.1P. working on it. Pass task. /FIT2004/ontrack/2.1P",
-      "- Sat 27 Feb 2027 23:55 (overdue) FIT2004 S1 Week 1 quiz. unattempted. /ed/lessons/502",
-      "- Sun 7 Mar 2027 23:55 FIT2004 S1 Week 2 quiz. attempted. /ed/lessons/501",
     ]);
     // A unit from a past semester is not read at all.
     expect(read.sort()).toEqual([1, 2]);
@@ -133,7 +133,8 @@ describe("what is due", () => {
       ...Array.from({ length: 24 }, (_, index) => todo(100 + index, `Lab ${index + 1}`, "2027-03-08T12:55:00Z", { event_type: "expectcompletionon" })),
     ];
     const { text } = await (await setup({ moodle: items })).fetch("/due");
-    expect(text).toContain("- Mon 1 Mar 2027 23:55 (overdue) FIT2004 Week 1 quiz (closes). /moodle/items/42\n- Fri 5 Mar 2027 23:55 FIT2004 Assignment 1. /moodle/items/41\n");
+    expect(text).toContain("- Mon 1 Mar 2027 23:55 (overdue) FIT2004 Week 1 quiz (closes). /moodle/items/42\n");
+    expect(text).toContain("- Fri 5 Mar 2027 23:55 FIT2004 Assignment 1. /moodle/items/41\n");
     expect(text).toContain("FIT2004 Lab 24. /moodle/items/123");
   });
 
@@ -158,6 +159,6 @@ describe("what is due", () => {
     expect(text).toContain("/FIT2004/ontrack/2.1P");
     expect(text).toContain("FIT2099 could not be read: OnTrack took too long.");
     const all = await setup({ broken: [1, 2] });
-    expect((await all.fetch("/due")).text).toContain("(OnTrack: OnTrack took too long.)");
+    expect((await all.fetch("/due")).text).toContain("\nOnTrack: OnTrack took too long.");
   });
 });

@@ -147,7 +147,7 @@ describe("EdPlugin.pull", () => {
 
     expect(view).toMatchObject({
       title: "Deadline?",
-      url: "https://edstem.org/au/courses/100/discussion/12",
+      url: "https://edstem.org/au/courses/100/discussion/5001",
       post: { author: "Student", role: "student", votes: 2 },
       answers: [{ author: "Tutor", role: "tutor", endorsed: true, votes: 4, replies: [{ author: "Student", body: "Thanks" }] }],
     });

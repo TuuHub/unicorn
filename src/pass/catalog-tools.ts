@@ -178,9 +178,11 @@ const PROSE_KEYS = new Set([
   "content_text",
   "text",
   "message",
+  "message_text",
   "messages_text",
   "document",
   "comment",
+  "comments",
   "snippet",
   "description",
   "feedback",
@@ -190,13 +192,15 @@ const PROSE_KEYS = new Set([
   "markdown",
 ]);
 
-export function shapeOutput(output: unknown): ToolResult {
+/** A source's answer as a tool result: files and Markdown as they are, data as JSON or as `write` has it. */
+export function shapeOutput(output: unknown, write?: (data: unknown) => string): ToolResult {
   // Ed's read_* Operations return Markdown: posts and lessons other people wrote.
   if (typeof output === "string") {
     return { content: [{ type: "text", text: `${quoteSourceText(output)}\n${SOURCE_TEXT_LEGEND}` }] };
   }
   const file = asFile(output);
   if (file) return file;
+  if (write) return { content: [{ type: "text", text: write(output) }] };
   const quoted = { count: 0 };
   const marked = quoteProse(output, quoted);
   const text = JSON.stringify(marked);
