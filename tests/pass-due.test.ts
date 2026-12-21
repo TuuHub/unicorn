@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EdClient } from "edstem-cli/core";
+import type { MoodleGateway } from "moodle-cli/core";
 import type { OnTrackService } from "ontrack/core";
 import { passTreeDeps, type PassDeps } from "../src/pass/server";
 import { fetchPath } from "../src/pass/tree";
@@ -33,13 +34,39 @@ const UNITS = [
   { id: 3, unit: { code: "FIT1008", active: false } },
 ];
 
-async function setup(options: { broken?: number[] } = {}) {
+const todo = (id: number, name: string, at: string, more: Record<string, unknown> = {}) => ({
+  id,
+  name: `${name} is due`,
+  activity_name: name,
+  modname: "assign",
+  course_id: 7,
+  due_at: Date.parse(at) / 1000,
+  overdue: false,
+  actionable: true,
+  url: `https://learning.monash.edu/mod/assign/view.php?id=${id}`,
+  event_type: "due",
+  ...more,
+});
+
+const moodleWith = (items: unknown[]) => async () =>
+  ({
+    listCourses: async () => [{ id: 7, shortname: "FIT2004_S1_2027", fullname: "Algorithms" }],
+    getUser: async () => ({ id: 1, timezone: "Australia/Melbourne" }),
+    getOverview: async () => ({ user: { id: 1, timezone: "Australia/Melbourne" }, courses: [{ id: 7, shortname: "FIT2004_S1_2027", fullname: "Algorithms" }], todo: items, errors: [] }),
+    getDue: async () => items,
+  }) as unknown as MoodleGateway;
+
+async function setup(options: { broken?: number[]; moodle?: unknown[] } = {}) {
   const db = await createTestDb();
   const read: number[] = [];
   const ontrack = async () =>
     ({
       projects: async () => UNITS,
-      resolveProject: async (unit: string) => UNITS.find((project) => project.unit.code === unit)!.id,
+      resolveProject: async (unit: string) => {
+        const match = UNITS.find((project) => project.unit.code === unit);
+        if (!match) throw new Error(`No unit matches ${unit}. Your units: FIT2004, FIT2099, FIT1008. Use \`ontrack units list --include-inactive\` for project IDs.`);
+        return match.id;
+      },
       tasks: async (project: number) => {
         read.push(project);
         if (options.broken?.includes(project)) throw new Error("OnTrack took too long.");
@@ -68,9 +95,9 @@ async function setup(options: { broken?: number[] } = {}) {
     origin: "https://unicorn.example",
     timeZone: "Australia/Melbourne",
     disabledSources: [],
-    configuredSources: ["ontrack", "ed"],
+    configuredSources: [...(options.moodle ? (["moodle"] as const) : []), "ontrack", "ed"],
     caller: { actor: "Claude", via: "oauth" },
-    contexts: { ontrack, ed },
+    contexts: { ontrack, ed, ...(options.moodle ? { moodle: moodleWith(options.moodle) } : {}) },
     now: () => new Date("2027-03-02T01:00:00Z"),
   };
   const tree = passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true }));
@@ -97,6 +124,23 @@ describe("what is due", () => {
     expect(read.sort()).toEqual([1, 2]);
     // Moodle isn't signed in: the answer says so rather than leaving it out.
     expect(text).toContain("Moodle is not signed in on unicorn yet");
+  });
+
+  it("reads Moodle the same way, past its usual first 20", async () => {
+    const items = [
+      todo(41, "Assignment 1", "2027-03-05T12:55:00Z"),
+      todo(42, "Week 1 quiz", "2027-03-01T12:55:00Z", { event_type: "close", overdue: true }),
+      ...Array.from({ length: 24 }, (_, index) => todo(100 + index, `Lab ${index + 1}`, "2027-03-08T12:55:00Z", { event_type: "expectcompletionon" })),
+    ];
+    const { text } = await (await setup({ moodle: items })).fetch("/due");
+    expect(text).toContain("- Mon 1 Mar 2027 23:55 (overdue) FIT2004 Week 1 quiz (closes). /moodle/items/42\n- Fri 5 Mar 2027 23:55 FIT2004 Assignment 1. /moodle/items/41\n");
+    expect(text).toContain("FIT2004 Lab 24. /moodle/items/123");
+  });
+
+  it("says a unit is not on OnTrack without quoting a command line at the reader", async () => {
+    const { text } = await (await setup()).fetch("/FIT3171/due");
+    expect(text).toContain("FIT3171 is not on OnTrack. The student's units there: FIT2004, FIT2099, FIT1008.");
+    expect(text).not.toContain("--include-inactive");
   });
 
   it("looks further when asked, and at one unit on its own page", async () => {

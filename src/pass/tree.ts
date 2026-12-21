@@ -15,7 +15,7 @@
 import { catalogTools, errorResult, failedRead, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
 import type { HeldAction } from "./approvals";
-import { edDue, onTrackDue } from "./due";
+import { edDue, moodleDue, onTrackDue } from "./due";
 import { documentText, textPart } from "./file-text";
 import { CAMPUS_SKILL } from "./skill.generated";
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
@@ -115,7 +115,7 @@ function dueCalls(options: Fields, usual: number, unit?: string): Call[] {
   const days = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.trunc(asked), 365) : usual;
   const window = (deps: TreeDeps) => ({ days, unit, now: deps.now?.() ?? new Date(), timeZone: deps.upstream.timeZone });
   return [
-    { source: "moodle", op: "due", args: { ...options, days, ...(unit ? { unit } : {}) }, label: "Moodle" },
+    { source: "moodle", op: "due", args: {}, label: "Moodle", read: (deps) => moodleDue(window(deps), deps.upstream) },
     { source: "ontrack", op: "tasks", args: {}, label: "OnTrack", read: (deps) => onTrackDue(window(deps), deps.upstream) },
     { source: "ed", op: "list_lessons", args: {}, label: "Ed lessons", read: (deps) => edDue(window(deps), deps.upstream) },
   ];

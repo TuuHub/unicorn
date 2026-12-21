@@ -1,6 +1,6 @@
-// What is due on OnTrack and Ed, for the tree's /due and /<unit>/due. Moodle answers that question
-// itself. The other two only list one unit at a time, so this reads every unit the student has now
-// and keeps the open work: one line a task, with the path that opens it.
+// What is due on Moodle, OnTrack and Ed, for the tree's /due and /<unit>/due: the open work, one line
+// each, with the path that opens it. Moodle answers that question itself. The other two only list
+// one unit at a time, so this reads every unit the student has now.
 
 import { isDoneOnOnTrack } from "../plugins/campus/ontrack-plugin";
 import { readData, type ToolResult } from "./catalog-tools";
@@ -23,6 +23,30 @@ interface DueLine {
 const MAX_LINES = 40;
 /** Ed keeps lessons from the whole semester: older ones that were never opened are not news. */
 const ED_OVERDUE_DAYS = 14;
+
+interface MoodleDue {
+  id: number;
+  activity_id?: number;
+  name?: string;
+  unit_code?: string;
+  event?: string;
+  due_at: number;
+  status?: string;
+}
+
+export async function moodleDue(window: DueWindow, upstream: Upstream): Promise<ToolResult> {
+  // Moodle answers with its first 20 unless asked for more, and says so only in a count.
+  const { due = [] } = (await readData("moodle", "due", { days: window.days, limit: 200, ...(window.unit ? { unit: window.unit } : {}) }, upstream)) as { due?: MoodleDue[] };
+  const lines = due.map((item) => {
+    const at = item.due_at * 1000;
+    // "FIT2004_S1_2027" reads as FIT2004.
+    const unit = item.unit_code ? ` ${item.unit_code.split(/[_\s]/)[0]}` : "";
+    const event = item.event === "open" || item.event === "close" ? ` (${item.event}s)` : "";
+    const path = item.activity_id ? ` /moodle/items/${item.activity_id}` : "";
+    return { at: new Date(at).toISOString(), text: `${momentLabel(at, window)}${item.status === "overdue" ? " (overdue)" : ""}${unit} ${item.name ?? "Untitled"}${event}.${path}` };
+  });
+  return answer(lines, [], window);
+}
 
 interface OnTrackUnit {
   unit: { code: string; active?: boolean | null };
@@ -79,8 +103,7 @@ export async function edDue(window: DueWindow, upstream: Upstream): Promise<Tool
     for (const lesson of (await readData("ed", "list_lessons", { courseId: course }, upstream)) as EdLesson[]) {
       const due = lesson.dueAt ? Date.parse(lesson.dueAt) : Number.NaN;
       if (!(due >= from && due <= to) || lesson.status === "completed") continue;
-      const time = new Intl.DateTimeFormat("en-GB", { timeZone: window.timeZone, hour: "2-digit", minute: "2-digit" }).format(due);
-      lines.push({ at: new Date(due).toISOString(), text: `${dayLabel(civilDate(new Date(due), window.timeZone))} ${time}${due < window.now.getTime() ? " (overdue)" : ""} ${codes.get(course) ?? course} ${lesson.title}. ${lesson.status ?? "not started"}. /ed/lessons/${lesson.id}` });
+      lines.push({ at: new Date(due).toISOString(), text: `${momentLabel(due, window)}${due < window.now.getTime() ? " (overdue)" : ""} ${codes.get(course) ?? course} ${lesson.title}. ${lesson.status ?? "not started"}. /ed/lessons/${lesson.id}` });
     }
     return lines;
   }, (course) => codes.get(course) ?? course);
@@ -107,6 +130,11 @@ function answer(lines: DueLine[], failed: string[], window: DueWindow): ToolResu
 
 function civilDate(at: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+}
+
+function momentLabel(at: number, window: DueWindow): string {
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: window.timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
+  return `${dayLabel(civilDate(new Date(at), window.timeZone))} ${time}`;
 }
 
 /** "Wed 10 Mar 2027", from 2027-03-10: with the weekday, which models get wrong on their own. */
