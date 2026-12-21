@@ -1,16 +1,13 @@
-// This Worker's own setup, as the panel's settings show it: what is bound, and signing in with an
-// email code through Cloudflare Access.
+// This Worker's own setup, as the panel's settings show it: what it is missing, and signing in with
+// an email code through Cloudflare Access.
 
 import { saveAccessConfig } from "./access";
 import { AccessSetupError, setUpAccessLogin } from "./access-setup";
 
-/** What this Worker is made of. */
+/** How this Worker is set up. */
 export interface DeploymentInfo {
-  origin: string;
-  database: boolean;
-  bindings: Record<string, boolean>; // binding or secret name → present
-  retentionDays: number;
-  syncEnabled: boolean;
+  /** Bindings and secrets the Worker was deployed without, by name. */
+  missing: string[];
   /** The address "Continue with email" lets in, or null until the owner sets it up. */
   emailSignIn: string | null;
   /** Where to make the Cloudflare token that sets it up, with the right permissions ticked. */

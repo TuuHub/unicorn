@@ -229,7 +229,7 @@ export class NotificationStore {
   // changing it would silently orphan every subscription. Uses INSERT OR IGNORE + re-read so
   // concurrent first-use callers always converge on the single winning key pair in SQLite/D1.
   async vapid(subject: string): Promise<VapidKeys> {
-    const existing = await this.peekVapid();
+    const existing = await this.loadVapid();
     if (existing) return existing;
     const keys = await generateVapidKeys(subject);
     const encrypted = await encryptFields(keys as unknown as Record<string, string>, this.adminToken, await this.getKey());
@@ -273,21 +273,13 @@ export class NotificationStore {
     return { status: "invalid", ciphertext: row.ciphertext, iv: row.iv };
   }
 
-  /** Read-only VAPID lookup that reuses the cached `notification_channels` read and never writes. */
-  async peekVapid(): Promise<VapidKeys | null> {
+  /** The key pair, if there is one, from the cached `notification_channels` read. Never writes. */
+  async loadVapid(): Promise<VapidKeys | null> {
     const rows = await this.loadChannelRows();
     const row = rows.find((entry) => entry.id === VAPID_ROW);
     if (!row) return null;
     const fields = await decryptFields(row, this.adminToken, await this.getKey());
     return fields?.publicKey && fields.privateKey ? { publicKey: fields.publicKey, privateKey: fields.privateKey, subject: fields.subject ?? "mailto:unicorn@invalid" } : null;
-  }
-
-  async readVapid(): Promise<VapidKeys | null> {
-    return this.peekVapid();
-  }
-
-  async loadVapid(): Promise<VapidKeys | null> {
-    return this.peekVapid();
   }
 
   async subscriptions(): Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> {

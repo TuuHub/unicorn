@@ -79,7 +79,7 @@ async function read(path: string, request: Request, url: URL, runtime: PanelRunt
     case "/panel/due.ics":
       return renderDeadlinesIcs(runtime, url);
     case "/panel/export":
-      return exportEverything(runtime.db, runtime.now?.() ?? new Date());
+      return exportEverything(runtime.db, runtime.now?.() ?? new Date(), safeZone(runtime.timezone));
   }
   const unit = matchPanelUnitApiCode(path);
   if (unit) return handlePanelUnitApi(runtime, unit, request);

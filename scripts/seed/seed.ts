@@ -164,17 +164,17 @@ const WEEK_PLAN = [
 
 type Call = Partial<Parameters<AgentLog["record"]>[0]> & Pick<Parameters<AgentLog["record"]>[0], "kind" | "tool" | "status">;
 const AGENT_CALLS: Array<[hoursAgo: number, actor: string, entry: Call]> = [
-  [96, "Claude", { kind: "read", tool: "open", status: "ok", path: "/" }],
-  [95.9, "Claude", { kind: "read", tool: "open", status: "ok", path: "/due" }],
-  [70, "Claude", { kind: "act", tool: "act", action: "mark_read", status: "ok", path: "/units/FIT2004/forum", source: "ed", unit: "FIT2004", resultText: "Marked read." }],
-  [49, "Claude", { kind: "read", tool: "open", status: "ok", path: "/due" }],
+  [96, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/" }],
+  [95.9, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/due" }],
+  [70, "Claude", { kind: "act", tool: "act", action: "mark_read", status: "ok", path: "/FIT2004/ed/threads", source: "ed", unit: "FIT2004", resultText: "Marked read." }],
+  [49, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/due" }],
   [48.8, "Claude", { kind: "act", tool: "act", action: "post", status: "ok", path: "/me", args: { section: "This week" }, resultText: "Wrote \"This week\" on the student's page." }],
-  [31, "ChatGPT", { kind: "read", tool: "find", status: "ok", args: { query: "eExam permitted materials" } }],
+  [31, "ChatGPT", { kind: "read", tool: "search", status: "ok", args: { query: "eExam permitted materials" } }],
   [30.9, "ChatGPT", { kind: "act", tool: "act", action: "post", status: "ok", path: "/me", args: { section: "Notes" }, resultText: "Added to \"Notes\" on the student's page." }],
-  [6, "Claude", { kind: "read", tool: "open", status: "ok", path: "/" }],
-  [5.9, "Claude", { kind: "read", tool: "open", status: "ok", path: "/units/FIT3171/lab-10", source: "moodle", unit: "FIT3171" }],
-  [5.8, "Claude", { kind: "act", tool: "act", action: "submit", status: "pending", path: "/units/FIT3171/lab-10", source: "moodle", unit: "FIT3171", args: { files: ["lab10.sql"] }, payload: { op: "moodle_submit", args: {} } }],
-  [2, "Claude Code", { kind: "read", tool: "open", status: "error", path: "/units/FIT2004/forum/1230", source: "ed", unit: "FIT2004", resultText: "Ed did not answer in time." }],
+  [6, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/" }],
+  [5.9, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/FIT3171/moodle/items/lab-10", source: "moodle", unit: "FIT3171" }],
+  [5.8, "Claude", { kind: "act", tool: "act", action: "submit", status: "pending", path: "/FIT3171/moodle/items/lab-10", source: "moodle", unit: "FIT3171", args: { files: ["lab10.sql"] }, payload: { op: "moodle_submit", args: {} } }],
+  [2, "Claude Code", { kind: "read", tool: "fetch", status: "error", path: "/FIT2004/ed/threads/1230", source: "ed", unit: "FIT2004", resultText: "Ed did not answer in time." }],
 ];
 
 function moodleCourse(unit: Unit, startsAt: string): ItemInput {

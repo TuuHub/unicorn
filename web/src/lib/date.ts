@@ -1,5 +1,5 @@
 // Module-level Intl.DateTimeFormat cache — avoids creating hundreds of formatters per second
-// across ClockWidget, ClassesWidget, Deadlines, Changes and Activity views.
+// across the clock, classes and list views.
 const FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
 
 export function cachedFormatter(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -16,8 +16,6 @@ export function cachedFormatter(locale: string, options: Intl.DateTimeFormatOpti
   }
   return fmt;
 }
-
-const WEEK_RANGE_FMT = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export function formatIn(iso: string, zone: string, options: Intl.DateTimeFormatOptions): string {
   const d = new Date(iso);
@@ -65,54 +63,4 @@ export function relativeTime(iso: string, nowMs: number): string {
     }
   }
   return "just now";
-}
-
-export function isoWeekFromDate(date: Date): string {
-  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const day = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - day);
-  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
-  const wk = Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7);
-  return `${d.getUTCFullYear()}-W${String(wk).padStart(2, "0")}`;
-}
-
-export function mondayOfWeek(week: string): Date {
-  const [y, w] = week.split("-W").map(Number);
-  const jan4 = new Date(Date.UTC(y, 0, 4));
-  const mon = new Date(jan4.getTime() - ((jan4.getUTCDay() || 7) - 1) * 86_400_000);
-  return new Date(mon.getTime() + (w - 1) * 7 * 86_400_000);
-}
-
-export function shiftIsoWeek(week: string, delta: number): string {
-  return isoWeekFromDate(new Date(mondayOfWeek(week).getTime() + delta * 7 * 86_400_000 + 12 * 3_600_000));
-}
-
-export function formatWeekRange(week: string): string {
-  const mon = mondayOfWeek(week);
-  const sun = new Date(mon.getTime() + 6 * 86_400_000);
-  return `${WEEK_RANGE_FMT.format(mon)} – ${WEEK_RANGE_FMT.format(sun)}`;
-}
-
-export function labelForIsoWeek(week: string, current: string): string {
-  if (week === current) return "This week";
-  if (week === shiftIsoWeek(current, 1)) return "Next week";
-  if (week === shiftIsoWeek(current, -1)) return "Last week";
-  return week;
-}
-
-export function dayMonth(dateStr: string): string {
-  try {
-    return WEEK_RANGE_FMT.format(new Date(`${dateStr.slice(0, 10)}T00:00:00Z`));
-  } catch {
-    return dateStr;
-  }
-}
-
-export function internalHref(href: string | null): string | null {
-  if (!href) return null;
-  const unit = href.match(/^\/panel\/units\/([^/?#]+)$/);
-  if (unit) return `/panel/units/?code=${encodeURIComponent(decodeURIComponent(unit[1]))}`;
-  const ed = href.match(/^\/panel\/ed\/(\d+)$/);
-  if (ed) return `/panel/ed/?id=${ed[1]}`;
-  return href;
 }

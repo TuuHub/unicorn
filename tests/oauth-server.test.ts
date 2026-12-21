@@ -508,7 +508,7 @@ describe("connected apps", () => {
       headers: { authorization: basicAuth(ADMIN_TOKEN), "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
       body: `grantId=${encodeURIComponent(grant!.id)}`,
     });
-    expect(revoke.status).toBe(303);
+    expect(await revoke.json()).toEqual({ ok: true });
 
     const after = await provider_fetch(env, `${ORIGIN}/settings`);
     expect(await after.json()).toEqual([]);

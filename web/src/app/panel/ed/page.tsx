@@ -1,7 +1,5 @@
 "use client";
 
-import { judgedSentence } from "@/components/units/JudgedTag";
-import type { Judged } from "@/types";
 import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -134,7 +132,6 @@ interface EdApiPayload {
   threadId: number;
   known: { title: string; url: string | null; course: string | null } | null;
   /** The forum judge's reading of this thread, when it has one. */
-  judged?: Judged | null;
   view: { title: string; url: string; category?: string; post: EdPost; answers: EdPost[]; comments: EdPost[] } | null;
   problem: string | null;
 }
@@ -292,19 +289,22 @@ function EdContent() {
 
   const nowMs = data ? Date.parse(data.meta.now) : Date.now();
   const title = payload?.view?.title ?? payload?.known?.title ?? "Ed thread";
+  const unit = payload?.known?.course ?? null;
   const edUrl = payload?.view?.url ?? payload?.known?.url ?? null;
 
   return (
     <PageFrame
       title={title}
-      subtitle={`${payload?.known?.course ? `${payload.known.course} · ` : ""}${data?.meta.demo ? "Ed Discussion, demo copy." : "Ed Discussion, read live."}`}
+      subtitle="Ed Discussion, read live."
       wide={false}
       actions={
         <>
-          <Link href="/panel/changes/" {...stylex.props(ui.btn, ui.btnSecondary)}>
-            <ArrowLeft size={13} />
-            Back
-          </Link>
+          {unit ? (
+            <Link href={`/panel/units/?code=${encodeURIComponent(unit)}`} {...stylex.props(ui.btn, ui.btnSecondary)}>
+              <ArrowLeft size={13} aria-hidden="true" />
+              {unit}
+            </Link>
+          ) : null}
           {edUrl ? (
             <a href={edUrl} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.btn, ui.btnSecondary)}>
               <span>Open in Ed</span>
@@ -329,13 +329,6 @@ function EdContent() {
         </section>
       ) : payload.view ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {judgedSentence(payload.judged) ? (
-            <section {...stylex.props(ui.card)} aria-label="How this thread was judged">
-              <p {...stylex.props(ui.cardBody, ui.muted, ui.small)} style={{ margin: 0 }}>
-                {judgedSentence(payload.judged)}
-              </p>
-            </section>
-          ) : null}
           <section {...stylex.props(ui.card)}>
             <div {...stylex.props(ui.cardBody)}>
               <PostView post={payload.view.post} nowMs={nowMs} />

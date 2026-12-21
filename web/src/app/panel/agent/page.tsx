@@ -231,7 +231,7 @@ function Outcome({ entry }: { entry: AgentLogEntry }) {
   }
 }
 
-function Pending({ entry, first, csrf, demo, nowMs, onDone }: { entry: AgentLogEntry; first: boolean; csrf: string; demo: boolean; nowMs: number; onDone: () => void }) {
+function Pending({ entry, first, csrf, nowMs, onDone }: { entry: AgentLogEntry; first: boolean; csrf: string; nowMs: number; onDone: () => void }) {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   const decide = async (decision: "approve" | "reject") => {
@@ -261,10 +261,10 @@ function Pending({ entry, first, csrf, demo, nowMs, onDone }: { entry: AgentLogE
         </div>
         <Written entry={entry} />
         <div {...stylex.props(s.decide)}>
-          <button type="button" disabled={Boolean(busy) || demo} onClick={() => decide("approve")} {...stylex.props(ui.btn, ui.btnSm, !first && ui.btnSecondary)}>
+          <button type="button" disabled={Boolean(busy)} onClick={() => decide("approve")} {...stylex.props(ui.btn, ui.btnSm, !first && ui.btnSecondary)}>
             {busy === "approve" ? "Sending…" : "Approve and send"}
           </button>
-          <button type="button" disabled={Boolean(busy) || demo} onClick={() => decide("reject")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+          <button type="button" disabled={Boolean(busy)} onClick={() => decide("reject")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
             {busy === "reject" ? "Rejecting…" : "Reject"}
           </button>
           {outcome ? (
@@ -449,7 +449,6 @@ export default function AgentPage() {
                 entry={entry}
                 first={index === 0}
                 csrf={payload?.csrf ?? ""}
-                demo={Boolean(payload?.demo)}
                 nowMs={nowMs}
                 onDone={() => {
                   invalidateQuery("/panel/api/agent/pending");

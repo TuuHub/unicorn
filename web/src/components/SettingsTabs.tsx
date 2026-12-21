@@ -3,10 +3,9 @@
 import React from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { usePanelSelector } from "@/store/PanelProvider";
 import { colors, text } from "@/styles/tokens.stylex";
 
-export type SettingsTab = "sources" | "preferences" | "notifications" | "deployment";
+export type SettingsTab = "preferences" | "notifications" | "deployment";
 
 const s = stylex.create({
   bar: {
@@ -47,18 +46,17 @@ const s = stylex.create({
   },
 });
 
-/** One settings area, four pages: the sidebar links to Settings once and these tabs do the rest. */
+const TABS: Array<{ id: SettingsTab; label: string; href: string }> = [
+  { id: "preferences", label: "Preferences", href: "/panel/settings/" },
+  { id: "notifications", label: "Notifications", href: "/panel/notifications/" },
+  { id: "deployment", label: "Deployment", href: "/panel/deployment/" },
+];
+
+/** One settings area: the sidebar links to Settings once and these tabs do the rest. */
 export function SettingsTabs({ active }: { active: SettingsTab }) {
-  const hasDeployment = usePanelSelector((s) => Boolean(s.data?.meta.deployment));
-  const tabs: Array<{ id: SettingsTab; label: string; href: string }> = [
-    { id: "sources", label: "Sources", href: "/panel/settings/" },
-    { id: "preferences", label: "Preferences", href: "/panel/settings/?tab=preferences" },
-    { id: "notifications", label: "Notifications", href: "/panel/notifications/" },
-    ...(hasDeployment ? [{ id: "deployment" as const, label: "Deployment", href: "/panel/deployment/" }] : []),
-  ];
   return (
     <nav aria-label="Settings" {...stylex.props(s.bar)}>
-      {tabs.map((t) => (
+      {TABS.map((t) => (
         <Link key={t.id} href={t.href} aria-current={t.id === active ? "page" : undefined} {...stylex.props(s.tab, t.id === active && s.active)}>
           {t.label}
         </Link>

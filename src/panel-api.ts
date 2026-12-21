@@ -171,7 +171,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime) {
   const now = runtime.now?.() ?? new Date();
   const zone = safeZone(runtime.timezone);
   const notifications = new NotificationStore(db, runtime.adminToken, runtime.now);
-  const [batch, csrf, courses, dated, marks, changes, grades, me, channels, vapid, subscriptions, moodleStart] = await Promise.all([
+  const [batch, csrf, courses, dated, marks, changes, grades, me, channels, subscriptions, moodleStart] = await Promise.all([
     readBatch(db, now),
     computeCsrfToken(runtime.adminToken),
     loadTermCourses(db),
@@ -181,7 +181,6 @@ export async function buildPanelBootstrap(runtime: PanelRuntime) {
     loadGrades(db),
     new MePage(db, runtime.now).current(),
     notifications.summaries(),
-    notifications.peekVapid(),
     notifications.subscriptions(),
     inferTermStart(db, zone),
   ]);
@@ -263,8 +262,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime) {
     notifications: {
       prefs: parsedSetting(batch.settings.get("notifications"), parsePrefs, parsePrefs(null)),
       channels,
-      vapidPublicKey: vapid?.publicKey ?? "",
-      subscriptions,
+      subscriptions: subscriptions.map(({ endpoint, label, createdAt }) => ({ endpoint, label, createdAt })),
       outbox: batch.outbox,
     },
   };

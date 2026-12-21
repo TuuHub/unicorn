@@ -150,7 +150,7 @@ export async function renewMoodleSession(input: RenewInput): Promise<MoodleCooki
     await save({ oktaState: JSON.stringify(state) });
     if (state.blocked) throw new OktaRenewError(`okta_${state.blocked}`, BLOCK_MESSAGES[state.blocked]);
     const code = error instanceof OktaSignInError ? error.code : "network";
-    throw new OktaRenewError(`okta_${code}`, `Okta sign-in failed (${code}). unicorn tries again later.`);
+    throw new OktaRenewError(`okta_${code}`, `Okta sign-in failed (${code}). Unicorn tries again later.`);
   }
 }
 

@@ -2,7 +2,6 @@
 // has checked the session (admin-auth.ts); every write here also checks the form token.
 
 import { GRADE_SCALES, isGradeScale, type GradeScaleId } from "./grade-scale";
-import { sourceMark } from "./marks";
 import type { LoginBrowser } from "./moodle-browser";
 import { moodleUsesOkta, oktaStatus, renewMoodleSession, type OktaStatus } from "./moodle-okta";
 import { cancelMoodleSignIn, checkMoodleSignIn, startMoodleSignIn, type MoodleSignIn } from "./moodle-sign-in";
@@ -209,7 +208,7 @@ async function saveOkta(form: FormData, runtime: SettingsRuntime): Promise<Respo
     return fail(error instanceof Error ? error.message : String(error));
   }
   return saved(runtime, "Signed in through Okta.", {
-    cardResult: { id: "moodle", ok: true, text: "Signed in through Okta. When Moodle's session runs out, unicorn signs in again by itself." },
+    cardResult: { id: "moodle", ok: true, text: "Signed in through Okta. When Moodle's session runs out, Unicorn signs in again by itself." },
   });
 }
 
@@ -284,17 +283,18 @@ function syncState(status: SourceStatus, enabled: boolean, at: Date): CardState 
   return { tone: at.getTime() - Date.parse(status.lastSyncAt) > LATE_MS ? "warn" : "ok", text: `Synced ${relative(status.lastSyncAt, at)} · ${items}` };
 }
 
-/** Sync errors are stored as codes ("pull:http_303"): what they mean for this source. */
+/** Sync errors are stored as codes ("pull:http_303"): what they mean for this site. */
 export function describeSourceError(id: SourceId, raw: string): string {
+  const site = presetFor(id).label;
   const code = raw.replace(/^(pull|ingest):/, "");
   const redirect = /^http_30\d$/.test(code) || /HTTP 30\d/.test(code);
   if (id === "moodle" && redirect) return "Moodle signed this session out. Sign in again, or let Okta do it for you.";
   if (code.startsWith("okta_")) return raw.includes(" ") ? raw : `Okta sign-in failed (${code.slice(5).replace(/_/g, " ")}).`;
-  if (code === "rate_limited" || code === "http_429" || /rate\s*limit\s*exceeded/i.test(code)) return "The source rate-limited this sync. unicorn tries again next hour.";
-  if (code === "unauthorized" || /HTTP 40[13]/.test(code)) return "The source refused the saved credential. Replace it.";
-  if (code === "timeout" || code === "network") return "The source didn't answer. unicorn tries again next hour.";
+  if (code === "rate_limited" || code === "http_429" || /rate\s*limit\s*exceeded/i.test(code)) return `${site} asked for fewer requests. Unicorn tries again next hour.`;
+  if (code === "unauthorized" || /HTTP 40[13]/.test(code)) return `${site} refused the saved sign-in. Sign in again.`;
+  if (code === "timeout" || code === "network") return `${site} didn't answer. Unicorn tries again next hour.`;
   if (code === "sesskey_missing") return "Moodle's page loaded without a session key, which usually means it signed you out.";
-  if (/^http_5\d\d$/.test(code)) return `The source had a server error (${code.slice(5)}). unicorn tries again next hour.`;
+  if (/^http_5\d\d$/.test(code)) return `${site} had an error of its own (${code.slice(5)}). Unicorn tries again next hour.`;
   return raw;
 }
 
@@ -322,7 +322,6 @@ export async function buildSettingsPayload(runtime: SettingsRuntime) {
       return {
         id,
         label: preset.label,
-        hue: sourceMark(id)?.hue ?? "#6b7280",
         description: SOURCE_COPY[id],
         configured: status.configured,
         enabled,

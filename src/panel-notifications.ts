@@ -15,8 +15,8 @@ export const SERVICE_WORKER_PATH = "/unicorn-sw.js";
 // static (no secrets): it is fetched without the panel's sign-in on some browsers.
 export const SERVICE_WORKER_SOURCE = `self.addEventListener("push", function (event) {
   var data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (error) { data = { title: "unicorn", body: event.data ? event.data.text() : "" }; }
-  event.waitUntil(self.registration.showNotification(data.title || "unicorn", {
+  try { data = event.data ? event.data.json() : {}; } catch (error) { data = { title: "Unicorn", body: event.data ? event.data.text() : "" }; }
+  event.waitUntil(self.registration.showNotification(data.title || "Unicorn", {
     body: data.body || "",
     data: { url: data.url || "/panel" },
     tag: "unicorn",

@@ -12,7 +12,7 @@ async function rows(db: D1Database, table: string): Promise<unknown[] | null> {
   return db.prepare(`SELECT * FROM ${table}`).all().then((result) => result.results, () => null);
 }
 
-export async function exportEverything(db: D1Database, now: Date): Promise<Response> {
+export async function exportEverything(db: D1Database, now: Date, timeZone: string): Promise<Response> {
   const read = async (tables: string[]) => Object.fromEntries((await Promise.all(tables.map(async (table) => [table, await rows(db, table)] as const))).filter(([, found]) => found?.length));
   const [kept, before, settings] = await Promise.all([read(TABLES), read(OLD_TABLES), rows(db, "settings")]);
   const data = {
@@ -25,7 +25,7 @@ export async function exportEverything(db: D1Database, now: Date): Promise<Respo
   return new Response(JSON.stringify(data, null, 2), {
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "content-disposition": `attachment; filename="unicorn-export-${now.toISOString().slice(0, 10)}.json"`,
+      "content-disposition": `attachment; filename="unicorn-export-${now.toLocaleDateString("en-CA", { timeZone })}.json"`,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     },

@@ -194,12 +194,12 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
       </div>
       <div class="card-head">
         <h2 id="consent-title">${clientName}</h2>
-        <p class="card-sub">wants to connect to unicorn. Its sign-in will be sent to <code>${redirectHost}</code>.</p>
+        <p class="card-sub">wants to connect to Unicorn. Its sign-in will be sent to <code>${redirectHost}</code>.</p>
       </div>
       <div class="card-body">
         <ul class="rows">
           <li class="consent-row">${icon("eye")}<div><span class="consent-label">Read Moodle, Ed and OnTrack as you</span><span class="consent-scope">Units, deadlines, marks, forum posts, messages and files, and your own page on the panel.</span></div></li>
-          <li class="consent-row">${icon("check")}<div><span class="consent-label">Act for you, by your rules</span><span class="consent-scope">Handing work in and posting wait for your yes, unless you change that on the panel. The Agent page lists everything it read and did.</span></div></li>
+          <li class="consent-row">${icon("check")}<div><span class="consent-label">Act for you, by your rules</span><span class="consent-scope">Handing work in and posting wait for your yes, unless you change that on the panel. Activity lists everything it read and did.</span></div></li>
         </ul>
         <form method="post" action="${AUTHORIZE_PATH}" data-submit-guard>
           <input type="hidden" name="handle" value="${escapeHtml(handle)}">
@@ -226,7 +226,7 @@ function renderConsentPage(consent: ConsentDescription, handle: string): string 
   return renderPage({
     title: "Unicorn — connect an app",
     heading: "Connect an app",
-    subtitle: `${clientName} wants to help you with uni through unicorn.`,
+    subtitle: `${clientName} wants to help you with uni through Unicorn.`,
     body,
     layout: "bare",
   });
@@ -335,7 +335,7 @@ export async function handleRevokeApp(request: Request, helpers: OAuthHelpers): 
   if (grantId) {
     await helpers.revokeGrant(grantId, DOOR_USER_ID);
   }
-  return new Response(null, { status: 303, headers: { location: "/panel/connect/?revoked=1" } });
+  return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function listConnectedApps(helpers: OAuthHelpers): Promise<GrantSummary[]> {

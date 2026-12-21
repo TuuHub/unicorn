@@ -243,7 +243,7 @@ export async function sendTest(store: NotificationStore, channel: ChannelId, pan
   const prefs = await store.prefs();
   const context = await sendContext(store, prefs, fetcher);
   const message: NotificationMessage = {
-    title: "unicorn test",
+    title: "Unicorn test",
     body: "Notifications work. You'll hear about new and moved deadlines, grades, staff posts and reminders here.",
     url: panelUrl ? new URL("/panel/notifications", panelUrl).toString() : null,
   };

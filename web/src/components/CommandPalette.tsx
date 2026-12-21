@@ -4,29 +4,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import {
-  Activity,
   Bell,
-  BookOpen,
-  Brain,
+  Bot,
   Calendar,
   CheckCircle2,
-  FileText,
   GraduationCap,
   Keyboard,
   LayoutGrid,
-  ListTodo,
   Moon,
+  NotebookPen,
   Plug,
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
   Sliders,
-  Sparkles,
-  StickyNote,
   Sun,
   X,
 } from "lucide-react";
-import { formatWeekRange, internalHref, labelForIsoWeek } from "@/lib/date";
 import { usePanelActions, usePanelData, usePanelOverlays, usePanelTheme } from "@/store/PanelProvider";
 import { colors, radii, text, leading } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
@@ -247,22 +242,36 @@ interface CmdEntry {
   run: () => void;
 }
 
-const G_ROUTES: Record<string, string> = {
-  o: "/panel/",
-  c: "/panel/changes/",
-  d: "/panel/due/",
-  g: "/panel/grades/",
-  u: "/panel/units/",
-  b: "/panel/briefs/",
-  p: "/panel/plans/",
-  t: "/panel/notes/",
-  a: "/panel/activity/",
-  m: "/panel/memory/",
-  l: "/panel/playbooks/",
-  n: "/panel/notifications/",
-  k: "/panel/connect/",
-  s: "/panel/settings/",
-};
+const icon = (Icon: typeof Search) => <Icon size={15} strokeWidth={1.6} aria-hidden="true" />;
+
+/** Every page, in the sidebar's order; G then `key` goes there. */
+const VIEWS: Array<{ label: string; href: string; key?: string; icon: React.ReactNode }> = [
+  { label: "Overview", href: "/panel/", key: "o", icon: icon(LayoutGrid) },
+  { label: "Deadlines", href: "/panel/due/", key: "d", icon: icon(Calendar) },
+  { label: "Your page", href: "/panel/me/", key: "p", icon: icon(NotebookPen) },
+  { label: "Units", href: "/panel/units/", key: "u", icon: icon(GraduationCap) },
+  { label: "Grades", href: "/panel/grades/", key: "g", icon: icon(CheckCircle2) },
+  { label: "Activity", href: "/panel/agent/", key: "a", icon: icon(Bot) },
+  { label: "Permissions", href: "/panel/agent/rules/", key: "r", icon: icon(ShieldCheck) },
+  { label: "Connect", href: "/panel/connect/", key: "k", icon: icon(Plug) },
+  { label: "Settings", href: "/panel/settings/", key: "s", icon: icon(Sliders) },
+  { label: "Notifications", href: "/panel/notifications/", key: "n", icon: icon(Bell) },
+  { label: "Deployment", href: "/panel/deployment/", icon: icon(Server) },
+];
+
+const chord = (key: string) => ["G", key.toUpperCase()];
+
+const SHORTCUTS: Array<{ title: string; rows: Array<[string, string[]]> }> = [
+  { title: "Go to", rows: VIEWS.flatMap((view) => (view.key ? [[view.label, chord(view.key)] as [string, string[]]] : [])) },
+  {
+    title: "Anywhere",
+    rows: [
+      ["Search", ["⌘", "K"]],
+      ["Search", ["/"]],
+      ["This list", ["?"]],
+    ],
+  },
+];
 
 function isEditableTarget(el: Element | null): boolean {
   if (!el) return false;
@@ -354,7 +363,7 @@ export function CommandPalette() {
       if (chordG) {
         setChordG(false);
         if (chordTimer.current) clearTimeout(chordTimer.current);
-        const dest = G_ROUTES[e.key.toLowerCase()];
+        const dest = VIEWS.find((view) => view.key === e.key.toLowerCase())?.href;
         if (dest) {
           e.preventDefault();
           router.push(dest);
@@ -402,7 +411,7 @@ export function CommandPalette() {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/panel/api/search?limit=6&q=${encodeURIComponent(trimmed)}`, {
+      fetch(`/panel/api/search?q=${encodeURIComponent(trimmed)}`, {
         credentials: "same-origin",
         signal: controller.signal,
       })
@@ -435,32 +444,13 @@ export function CommandPalette() {
       return parts.every((part) => lower.includes(part));
     };
     const out: CmdEntry[] = [];
-    const views: Array<{ label: string; href: string; keys?: string[]; icon: React.ReactNode }> = [
-      { label: "Overview", href: "/panel/", keys: ["G", "O"], icon: <LayoutGrid size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Plans", href: "/panel/plans/", keys: ["G", "P"], icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Notes", href: "/panel/notes/", keys: ["G", "T"], icon: <StickyNote size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Deadlines", href: "/panel/due/", keys: ["G", "D"], icon: <Calendar size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Changes", href: "/panel/changes/", keys: ["G", "C"], icon: <Sparkles size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Grades", href: "/panel/grades/", keys: ["G", "G"], icon: <CheckCircle2 size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Units", href: "/panel/units/", keys: ["G", "U"], icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Briefs", href: "/panel/briefs/", keys: ["G", "B"], icon: <FileText size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Activity", href: "/panel/activity/", keys: ["G", "A"], icon: <Activity size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Memory", href: "/panel/memory/", keys: ["G", "M"], icon: <Brain size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Playbooks", href: "/panel/playbooks/", keys: ["G", "L"], icon: <BookOpen size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Notifications", href: "/panel/notifications/", keys: ["G", "N"], icon: <Bell size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Connect your AI", href: "/panel/connect/", keys: ["G", "K"], icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      { label: "Sources & Settings", href: "/panel/settings/", keys: ["G", "S"], icon: <Sliders size={15} strokeWidth={1.6} aria-hidden="true" /> },
-      ...(data?.meta.deployment
-        ? [{ label: "Deployment", href: "/panel/deployment/", icon: <Server size={15} strokeWidth={1.6} aria-hidden="true" /> }]
-        : []),
-    ];
-    for (const v of views) {
+    for (const v of VIEWS) {
       if (match(`${v.label} ${v.href}`)) {
         out.push({
           id: `v-${v.href}`,
           group: "Go to",
           label: v.label,
-          keys: v.keys,
+          keys: v.key ? chord(v.key) : undefined,
           icon: v.icon,
           run: () => go(v.href),
         });
@@ -476,41 +466,21 @@ export function CommandPalette() {
             group: "Units",
             label: `${u.code}${u.shortName ? ` — ${u.shortName}` : ""}`,
             meta: `${u.due30d} due`,
-            icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" />,
+            icon: icon(GraduationCap),
             run: () => go(`/panel/units/?code=${encodeURIComponent(u.code)}`),
-          });
-        }
-      }
-      for (const p of data.plans.items) {
-        const label =
-          p.kind === "weekly"
-            ? `${labelForIsoWeek(p.subject, data.plans.currentWeek)} · ${formatWeekRange(p.subject)}`
-            : `${p.course ? `${p.course} · ` : ""}${p.title}`;
-        if (match(`${label} plan`)) {
-          const href =
-            p.kind === "weekly"
-              ? `/panel/plans/?week=${encodeURIComponent(p.subject)}`
-              : `/panel/plans/?assignment=${encodeURIComponent(p.subject)}`;
-          out.push({
-            id: `p-${p.key}`,
-            group: "Plans",
-            label,
-            meta: p.total ? `${p.done}/${p.total}` : undefined,
-            icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" />,
-            run: () => go(href),
           });
         }
       }
       if (needle) {
         for (const d of data.deadlines.slice(0, 20)) {
           if (match(`${d.course ?? ""} ${d.title}`)) {
-            const target = internalHref(d.href);
+            const target = d.href;
             out.push({
               id: `d-${d.source}-${d.itemId}`,
               group: "Deadlines",
               label: `${d.course ? `${d.course} · ` : ""}${d.title}`,
               meta: d.sourceName,
-              icon: <Calendar size={15} strokeWidth={1.6} aria-hidden="true" />,
+              icon: icon(Calendar),
               run: () => {
                 setCmdOpen(false);
                 if (target && d.external) window.open(target, "_blank", "noopener,noreferrer");
@@ -523,19 +493,19 @@ export function CommandPalette() {
       }
     }
 
-    for (const r of remoteItems) {
-      const target = internalHref(r.href);
+    for (const [idx, r] of remoteItems.entries()) {
+      const target = r.href;
       out.push({
-        id: `r-${r.title}-${r.source}`,
+        id: `r-${idx}`,
         group: "Search results",
         label: `${r.course ? `${r.course} · ` : ""}${r.title}`,
         meta: r.due ? `due ${r.due}` : r.source,
-        icon: <Search size={15} strokeWidth={1.6} aria-hidden="true" />,
+        icon: icon(Search),
         run: () => {
           setCmdOpen(false);
           if (target && r.external) window.open(target, "_blank", "noopener,noreferrer");
           else if (target) router.push(target);
-          else router.push(`/panel/search/?q=${encodeURIComponent(query.trim())}`);
+          else if (r.course) router.push(`/panel/units/?code=${encodeURIComponent(r.course)}`);
         },
       });
     }
@@ -545,7 +515,7 @@ export function CommandPalette() {
         id: "act-sync",
         group: "Actions",
         label: "Sync now",
-        icon: <RefreshCw size={15} strokeWidth={1.6} aria-hidden="true" />,
+        icon: icon(RefreshCw),
         run: () => {
           setCmdOpen(false);
           void syncNow();
@@ -558,7 +528,7 @@ export function CommandPalette() {
         id: "act-theme",
         group: "Actions",
         label: `Switch to ${nextTheme} mode`,
-        icon: nextTheme === "dark" ? <Moon size={15} strokeWidth={1.6} aria-hidden="true" /> : <Sun size={15} strokeWidth={1.6} aria-hidden="true" />,
+        icon: icon(nextTheme === "dark" ? Moon : Sun),
         run: () => {
           setCmdOpen(false);
           setTheme(nextTheme);
@@ -571,23 +541,14 @@ export function CommandPalette() {
         group: "Actions",
         label: "Keyboard shortcuts",
         keys: ["?"],
-        icon: <Keyboard size={15} strokeWidth={1.6} aria-hidden="true" />,
+        icon: icon(Keyboard),
         run: () => {
           setCmdOpen(false);
           setShortcutsOpen(true);
         },
       });
     }
-    if (needle) {
-      out.push({
-        id: "act-search-all",
-        group: "Search",
-        label: `Search everything for “${query.trim()}”`,
-        icon: <Search size={15} strokeWidth={1.6} aria-hidden="true" />,
-        run: () => go(`/panel/search/?q=${encodeURIComponent(query.trim())}`),
-      });
-    }
-    return out.slice(0, 18);
+    return out.slice(0, 24);
   }, [data, go, query, remoteItems, router, setCmdOpen, setShortcutsOpen, setTheme, syncNow, theme]);
 
   useEffect(() => {
@@ -631,7 +592,7 @@ export function CommandPalette() {
         <div role="status" aria-live="polite" {...stylex.props(s.chordHud)}>
           <kbd {...stylex.props(ui.kbd)}>G</kbd>
           <span {...stylex.props(ui.muted)}>then</span>
-          <span>O Overview · P Plans · T Notes · D Deadlines · M Memory · S Settings</span>
+          <span>O Overview · D Deadlines · P Your page · U Units · A Activity · K Connect</span>
         </div>
       ) : null}
 
@@ -656,7 +617,7 @@ export function CommandPalette() {
                 ref={inputRef}
                 type="search"
                 role="combobox"
-                aria-label="Jump to a view, unit, plan, or search"
+                aria-label="Search, or jump to a page or unit"
                 aria-expanded="true"
                 aria-controls="cmd-listbox"
                 aria-autocomplete="list"
@@ -667,7 +628,7 @@ export function CommandPalette() {
                   setActiveIdx(0);
                 }}
                 onKeyDown={onInputKey}
-                placeholder="Jump to a view, unit, plan, or search…"
+                placeholder="Search, or jump to a page or unit…"
                 autoComplete="off"
                 spellCheck={false}
                 {...stylex.props(s.input)}
@@ -763,57 +724,23 @@ export function CommandPalette() {
               </button>
             </div>
             <div {...stylex.props(s.kbdGrid)}>
-              <div>
-                <h3 {...stylex.props(s.kbdColTitle)}>Navigation</h3>
-                {[
-                  ["Command palette", ["⌘", "K"]],
-                  ["Overview", ["G", "O"]],
-                  ["Plans", ["G", "P"]],
-                  ["Notes", ["G", "T"]],
-                  ["Deadlines", ["G", "D"]],
-                  ["Changes", ["G", "C"]],
-                  ["Grades", ["G", "G"]],
-                  ["Units", ["G", "U"]],
-                  ["Briefs", ["G", "B"]],
-                ].map(([label, keys]) => (
-                  <div key={String(label)} {...stylex.props(s.kbdRow)}>
-                    <span>{label}</span>
-                    <span {...stylex.props(s.keys)}>
-                      {(keys as string[]).map((k) => (
-                        <kbd key={k} {...stylex.props(ui.kbd)}>
-                          {k}
-                        </kbd>
-                      ))}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div>
-                <h3 {...stylex.props(s.kbdColTitle)}>Workspace & Plans</h3>
-                {[
-                  ["Activity", ["G", "A"]],
-                  ["Memory", ["G", "M"]],
-                  ["Playbooks", ["G", "L"]],
-                  ["Connect", ["G", "K"]],
-                  ["Notifications", ["G", "N"]],
-                  ["Settings", ["G", "S"]],
-                  ["Previous / next week", ["[", "]"]],
-                  ["Jump to this week", ["T"]],
-                  ["Move task focus", ["J", "K"]],
-                  ["Toggle focused task", ["X"]],
-                ].map(([label, keys]) => (
-                  <div key={String(label)} {...stylex.props(s.kbdRow)}>
-                    <span>{label}</span>
-                    <span {...stylex.props(s.keys)}>
-                      {(keys as string[]).map((k) => (
-                        <kbd key={k} {...stylex.props(ui.kbd)}>
-                          {k}
-                        </kbd>
-                      ))}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {SHORTCUTS.map((column) => (
+                <div key={column.title}>
+                  <h3 {...stylex.props(s.kbdColTitle)}>{column.title}</h3>
+                  {column.rows.map(([label, keys]) => (
+                    <div key={label} {...stylex.props(s.kbdRow)}>
+                      <span>{label}</span>
+                      <span {...stylex.props(s.keys)}>
+                        {keys.map((k) => (
+                          <kbd key={k} {...stylex.props(ui.kbd)}>
+                            {k}
+                          </kbd>
+                        ))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           </div>
         </div>

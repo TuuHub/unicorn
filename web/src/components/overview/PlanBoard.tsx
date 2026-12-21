@@ -10,16 +10,14 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text, leading } from "@/styles/tokens.stylex";
 import { widget } from "@/styles/widget";
-import { usePanelActions } from "@/store/PanelProvider";
+import { usePanelActions, usePanelSelector } from "@/store/PanelProvider";
 import { dissolve, settle, wait } from "@/lib/dissolve";
 import { reducedMotion, usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
-import { StatusGlyph, tasksOf, type Task } from "@/lib/plan-tasks";
-import type { PlanTaskStatus, SerializedPlan } from "@/types";
+import { StatusGlyph, tasksOf, type PlanTask } from "@/lib/plan-tasks";
+import type { TaskStatus } from "@/types";
 import { atLeast, useFit } from "@/lib/widget-fit";
 
-export { StatusGlyph, tasksOf, type Task };
-
-const COLUMNS: Array<{ status: PlanTaskStatus; title: string; hint: string }> = [
+const COLUMNS: Array<{ status: TaskStatus; title: string; hint: string }> = [
   { status: "todo", title: "Planned", hint: "Drag a task here to put it back." },
   { status: "doing", title: "In progress", hint: "Drag what you’re working on here, or click a task and choose In progress." },
   { status: "done", title: "Completed", hint: "Finished tasks land here." },
@@ -299,7 +297,7 @@ const s = stylex.create({
 });
 
 /** What a card shows: its status, its words and where it came from. The board and the drag ghost share it. */
-function CardFace({ task, shown }: { task: Task; shown: PlanTaskStatus }) {
+function CardFace({ task, shown }: { task: PlanTask; shown: TaskStatus }) {
   return (
     <div {...stylex.props(s.text)}>
       <p {...stylex.props(s.label, shown === "done" && s.labelDone)}>{task.label}</p>
@@ -315,7 +313,7 @@ function CardFace({ task, shown }: { task: Task; shown: PlanTaskStatus }) {
 }
 
 interface DragApi {
-  lift: (task: Task, lift: DragLift) => void;
+  lift: (task: PlanTask, lift: DragLift) => void;
   move: (point: DragPoint) => void;
   drop: (point: DragPoint) => void;
   cancel: () => void;
@@ -328,8 +326,8 @@ function TaskCard({
   isHole,
   landed,
 }: {
-  task: Task;
-  onMove: (task: Task, status: PlanTaskStatus) => void;
+  task: PlanTask;
+  onMove: (task: PlanTask, status: TaskStatus) => void;
   drag: DragApi;
   isHole: boolean;
   landed: boolean;
@@ -369,12 +367,12 @@ function TaskCard({
     await dissolve(el.current, 6);
     onMove(task, "done");
   };
-  const shown: PlanTaskStatus = finishing ? "done" : task.status;
+  const shown: TaskStatus = finishing ? "done" : task.status;
   return (
     <div
       ref={setRef}
       data-task-card=""
-      data-task-id={task.id}
+      data-task-id={task.line}
       // A tap or click that did not drag opens the status menu: the way to move a card without dragging.
       onClick={(e) => {
         if ((e.target as Element).closest("button, [role=menu]")) return;
@@ -422,27 +420,27 @@ function Column({
   landed,
   onMove,
   drag,
-  holeId,
+  hole,
   over,
   slot,
   headless = false,
 }: {
   /** Under tabs, the tab already names the column. */
   headless?: boolean;
-  status: PlanTaskStatus;
+  status: TaskStatus;
   title: string;
   hint: string;
-  tasks: Task[];
-  landed: string | null;
-  onMove: (task: Task, status: PlanTaskStatus) => void;
+  tasks: PlanTask[];
+  landed: number | null;
+  onMove: (task: PlanTask, status: TaskStatus) => void;
   drag: DragApi;
-  holeId: string | null;
+  hole: number | null;
   over: boolean;
   /** Where a card from another column would land here, and how tall it is. */
   slot: { index: number; height: number } | null;
 }) {
   const rows: React.ReactNode[] = tasks.map((task) => (
-    <TaskCard key={task.id} task={task} onMove={onMove} drag={drag} isHole={holeId === task.id} landed={landed === task.id} />
+    <TaskCard key={task.line} task={task} onMove={onMove} drag={drag} isHole={hole === task.line} landed={landed === task.line} />
   ));
   if (slot) rows.splice(slot.index, 0, <div key="slot" data-drop-slot="" aria-hidden="true" style={{ height: slot.height }} {...stylex.props(s.slot)} />);
   return (
@@ -464,18 +462,22 @@ function Column({
 }
 
 interface Lifted {
-  task: Task;
-  over: PlanTaskStatus | null;
+  task: PlanTask;
+  over: TaskStatus | null;
   rect: { left: number; top: number; width: number; height: number };
   /** The grabbed point inside the card, so the card does not jump to the pointer. */
   grab: { x: number; y: number };
 }
 
-/** This week's plan as three columns: Planned, In progress, Completed. Drag a card, or tap it and pick a column. */
-export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }: { plan: SerializedPlan | null; editing?: boolean }) {
-  const { setPlanTaskStatus } = usePanelActions();
+/**
+ * This week's plan as three columns: Planned, In progress, Completed. The tasks are the ones under
+ * "This week" on the student's page. Drag a card, or tap it and pick a column.
+ */
+export const PlanBoard = React.memo(function PlanBoard({ title }: { title: string }) {
+  const { setTask } = usePanelActions();
+  const blocks = usePanelSelector((st) => st.data?.me.sections.find((section) => section.name === "This week")?.blocks);
   const [lifted, setLifted] = useState<Lifted | null>(null);
-  const [landed, setLanded] = useState<string | null>(null);
+  const [landed, setLanded] = useState<number | null>(null);
   const liftedRef = useRef<Lifted | null>(null);
   liftedRef.current = lifted;
   const ghost = useRef<HTMLDivElement | null>(null);
@@ -483,19 +485,19 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const { tasks, byStatus } = useMemo(() => {
-    const list = plan ? tasksOf(plan) : [];
-    const grouped: Record<PlanTaskStatus, Task[]> = { todo: [], doing: [], done: [] };
-    for (const t of list) grouped[t.status].push(t);
-    return { tasks: list, byStatus: grouped };
-  }, [plan]);
+    const tasks = tasksOf(blocks ?? []);
+    const byStatus: Record<TaskStatus, PlanTask[]> = { todo: [], doing: [], done: [] };
+    for (const task of tasks) byStatus[task.status].push(task);
+    return { tasks, byStatus };
+  }, [blocks]);
 
   const move = useCallback(
-    (task: Task, status: PlanTaskStatus, animate = true) => {
-      if (!plan || task.status === status) return;
-      setPlanTaskStatus(plan.key, task.line, task.text, status);
-      if (animate) setLanded(task.id);
+    (task: PlanTask, status: TaskStatus, animate = true) => {
+      if (task.status === status) return;
+      setTask(task.line, task.text, status);
+      if (animate) setLanded(task.line);
     },
-    [plan, setPlanTaskStatus],
+    [setTask],
   );
 
   const place = (point: DragPoint) => {
@@ -534,16 +536,16 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
       const cur = liftedRef.current;
       if (!cur) return;
       place(point);
-      const zone = zoneAt(point, DROP_ATTR, ghost.current) as PlanTaskStatus | null;
+      const zone = zoneAt(point, DROP_ATTR, ghost.current) as TaskStatus | null;
       if (zone && zone !== cur.over) setLifted({ ...cur, over: zone });
     },
     drop: async (point) => {
       const cur = liftedRef.current;
       if (!cur) return;
-      const target = (zoneAt(point, DROP_ATTR, ghost.current) as PlanTaskStatus | null) ?? cur.over;
+      const target = (zoneAt(point, DROP_ATTR, ghost.current) as TaskStatus | null) ?? cur.over;
       settling.current = true;
       const into = target && target !== cur.task.status;
-      await flyTo(into ? document.querySelector("[data-drop-slot]") : document.querySelector(`[data-task-id="${CSS.escape(cur.task.id)}"]`));
+      await flyTo(into ? document.querySelector("[data-drop-slot]") : document.querySelector(`[data-task-id="${cur.task.line}"]`));
       if (into && target) move(cur.task, target, false);
       setLifted(null);
       settling.current = false;
@@ -552,7 +554,7 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
       const cur = liftedRef.current;
       if (!cur) return;
       settling.current = true;
-      await flyTo(document.querySelector(`[data-task-id="${CSS.escape(cur.task.id)}"]`));
+      await flyTo(document.querySelector(`[data-task-id="${cur.task.line}"]`));
       setLifted(null);
       settling.current = false;
     },
@@ -567,9 +569,9 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
   const doing = byStatus.doing.length;
   const fit = useFit();
   const tabbed = !atLeast(fit, "m");
-  const [tab, setTab] = useState<PlanTaskStatus | null>(null);
+  const [tab, setTab] = useState<TaskStatus | null>(null);
   // In progress first when something is, else what is planned.
-  const shownTab: PlanTaskStatus = tab ?? (doing ? "doing" : "todo");
+  const shownTab: TaskStatus = tab ?? (doing ? "doing" : "todo");
   const host = typeof document === "undefined" ? null : (document.querySelector("[data-panel-root]") ?? document.body);
 
   const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -587,11 +589,11 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
   };
 
   return (
-    <div {...stylex.props(widget.root, editing && widget.dim)}>
+    <div {...stylex.props(widget.root)}>
       <div {...stylex.props(widget.head)}>
         <div {...stylex.props(widget.titleRow)}>
-          <h2 {...stylex.props(widget.title)}>This week’s plan</h2>
-          {plan ? (
+          <h2 {...stylex.props(widget.title)}>{title}</h2>
+          {tasks.length ? (
             <span {...stylex.props(widget.meta)}>
               <span {...stylex.props(widget.num)}>{done}</span> of <span {...stylex.props(widget.num)}>{tasks.length}</span> done
               {doing ? (
@@ -603,14 +605,14 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
             </span>
           ) : null}
         </div>
-        <Link href="/panel/plans/" {...stylex.props(ui.moreLink)}>
-          <span>Full plan</span>
+        <Link href="/panel/me/#this-week" {...stylex.props(ui.moreLink)}>
+          <span>Edit</span>
           <ArrowUpRight size={12} strokeWidth={1.7} />
         </Link>
       </div>
-      {!plan ? (
+      {tasks.length === 0 ? (
         <div {...stylex.props(widget.body, s.empty)}>
-          <p {...stylex.props(s.emptyText)}>No plan for this week yet. Ask your agent to write one from your deadlines.</p>
+          <p {...stylex.props(s.emptyText)}>Nothing planned for this week yet. Ask your agent to plan it from your deadlines, or write it on your page.</p>
           <AskChip align="center" line="Plan my week." />
         </div>
       ) : (
@@ -658,7 +660,7 @@ export const PlanBoard = React.memo(function PlanBoard({ plan, editing = false }
                   landed={landed}
                   onMove={move}
                   drag={drag}
-                  holeId={lifted?.task.id ?? null}
+                  hole={lifted?.task.line ?? null}
                   over={over}
                   slot={slot}
                   headless={tabbed}

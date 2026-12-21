@@ -78,7 +78,7 @@ describe("runNotifications (real schema)", () => {
     expect(outcome).toMatchObject({ status: "queued", lines: 2, delivered: 1 });
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe("https://ntfy.sh/");
-    expect(sent[0].body).toMatchObject({ topic: "unicorn-test-topic-1", title: "2 updates from unicorn", click: "https://unicorn.example/panel/due" });
+    expect(sent[0].body).toMatchObject({ topic: "unicorn-test-topic-1", title: "2 updates from Unicorn", click: "https://unicorn.example/panel/due" });
     expect(String(sent[0].body.message)).toContain("Deadline moved: Assignment 1");
     expect(String(sent[0].body.message)).toContain("New: Assignment 3");
 
@@ -172,7 +172,7 @@ describe("the Notifications page", () => {
     const { vapidPublicKey } = (await a.json()) as { vapidPublicKey: string };
     expect(vapidPublicKey).toMatch(/^[A-Za-z0-9_-]{87}$/);
     expect(await b.json()).toEqual({ ok: true, vapidPublicKey });
-    expect((await new NotificationStore(db, ADMIN).peekVapid())?.publicKey).toBe(vapidPublicKey);
+    expect((await new NotificationStore(db, ADMIN).loadVapid())?.publicKey).toBe(vapidPublicKey);
   });
 
   it("accepts a browser subscription only from a known push service", async () => {

@@ -10,31 +10,28 @@ import {
   ArrowUp,
   ArrowUpRight,
   Check,
-  CheckCircle2,
   EyeOff,
   GripVertical,
+  Plug,
   Plus,
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
 import { AskChip } from "@/components/AskChip";
-import { ClientBadge } from "@/components/ClientLogo";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { PageFrame } from "@/components/Shell";
 import { termDates, termWeek } from "@/lib/term-week";
 import { FitSwitch, WidgetFit, type Fit } from "@/lib/widget-fit";
 import { EventGlyph, StatusRing, dueStatus } from "@/components/StatusIcon";
-import { dayKey, formatIn, internalHref, relativeTime, shortAgo } from "@/lib/date";
+import { describeChange, latestPerItem } from "@/lib/changes";
+import { dayKey, formatIn, relativeTime, shortAgo } from "@/lib/date";
 import { usePointerDrag, zoneAt, type DragLift, type DragPoint } from "@/lib/pointer-drag";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
 import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { widget as w } from "@/styles/widget";
-import type { BoardSlot, SerializedItem, WidgetId, WidgetSize, WidgetState } from "@/types";
+import type { BoardSlot, SerializedChange, SerializedItem, WidgetId, WidgetSize } from "@/types";
 
 // Code-split optional / heavy Overview widgets so only widgets present in boardLayout load!
-const Onboarding = dynamic(() => import("@/components/Onboarding").then((m) => m.Onboarding), { ssr: false });
-const ActivityChart = dynamic(() => import("@/components/ActivityChart").then((m) => m.ActivityChart));
 const UnitsList = dynamic(() => import("@/components/overview/UnitsList").then((m) => m.UnitsList));
 const PlanBoard = dynamic(() => import("@/components/overview/PlanBoard").then((m) => m.PlanBoard));
 const ClassesWidget = dynamic(() => import("@/components/overview/ClassesWidget").then((m) => m.ClassesWidget));
@@ -112,12 +109,6 @@ const s = stylex.create({
       default: "span 12",
       [TABLET]: "span 1",
     },
-  },
-  wBody: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    minWidth: 0,
   },
 
   // Widget 1: Interactive 7-day calendar strip
@@ -280,18 +271,6 @@ const s = stylex.create({
   rowStacked: {
     alignItems: "flex-start",
   },
-  // Long one-line facts wrap to two lines instead of cutting off mid-word.
-  rowClamp: {
-    whiteSpace: "normal",
-    display: "-webkit-box",
-    WebkitLineClamp: 2,
-    WebkitBoxOrient: "vertical",
-  },
-  listCols: {
-    display: "grid",
-    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-    columnGap: 16,
-  },
   // Full width: the next seven days side by side, each with what is due on it.
   // Due soon keeps one height whatever day is picked, so the widgets beside it never jump: the
   // list holds six rows (five stacked ones when compact) and scrolls past that.
@@ -400,121 +379,38 @@ const s = stylex.create({
     color: colors.faint,
   },
 
-  // Widget 2: Linear Active Cycle progress visualizer
-  cycleHead: {
-    paddingTop: 12,
-    paddingBottom: 12,
-    paddingLeft: 16,
-    paddingRight: 16,
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: colors.separator,
-    backgroundColor: colors.surface2,
-  },
-  cycleMetaRow: {
-    display: "flex",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: 8,
-    marginBottom: 8,
-  },
-  segBar: {
-    display: "grid",
-    gap: 3,
-    height: 6,
-  },
-  segCell: {
-    borderRadius: 2,
-    backgroundColor: colors.control,
-    overflow: "hidden",
-    transitionProperty: "background-color",
-    transitionDuration: "180ms",
-  },
-  segCellDone: {
-    backgroundColor: colors.brand,
-  },
-  segCellAllDone: {
-    backgroundColor: colors.success,
-  },
-  planTask: {
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    minHeight: 36,
-    paddingTop: 6,
-    paddingBottom: 6,
-    paddingLeft: 8,
-    paddingRight: 8,
-    borderRadius: radii.sm,
-    cursor: "pointer",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.surface2,
-    },
-    transitionProperty: "background-color",
-    transitionDuration: "90ms",
-  },
-
-  // Widget 3: Linear Projects 2x2 Course Matrix
-  courseGrid: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "repeat(2, minmax(0, 1fr))",
-      [MOBILE]: "minmax(0, 1fr)",
-    },
-    gap: 2,
-    padding: 6,
-  },
-  courseCard: {
-    display: "flex",
-    flexDirection: "column",
-    padding: 10,
-    borderRadius: radii.md,
-    backgroundColor: {
-      default: "transparent",
-      ":hover": colors.surface2,
-    },
-    transitionProperty: "background-color",
-    transitionDuration: "110ms",
-    minWidth: 0,
-  },
-  courseTop: {
+  // The first visit, before any site is signed in to.
+  start: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
+    flexWrap: "wrap",
+    gap: 14,
+    marginBottom: 12,
+    paddingTop: 16,
+    paddingBottom: 16,
+    paddingLeft: 18,
+    paddingRight: 18,
   },
-  courseCode: {
-    fontSize: text.caption,
-    fontWeight: 600,
-    color: colors.fg,
-    fontVariantNumeric: "tabular-nums",
-  },
-  courseStats: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 6,
-    fontSize: text.caption,
-    color: colors.muted,
-    fontVariantNumeric: "tabular-nums",
-  },
-  courseName: {
-    marginTop: 4,
+  startText: {
+    margin: 0,
+    marginTop: 2,
     fontSize: text.small,
-    fontWeight: 500,
-    color: colors.fg2,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  courseFoot: {
-    marginTop: 8,
-    display: "flex",
-    alignItems: "center",
-    gap: 7,
-    fontSize: text.caption,
+    lineHeight: leading.small,
     color: colors.muted,
-    minWidth: 0,
+  },
+  // As tall as the widgets beside it, never shorter than five rows.
+  feed: {
+    flex: "1 1 0",
+    minHeight: DUE_LIST_STACKED_H,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    scrollbarWidth: "thin",
+  },
+  // "3h" and "12d" end on one line whatever their width.
+  rowAgo: {
+    minWidth: 26,
+    textAlign: "right",
   },
 
   // Customize: every frame grows a bar that is its handle, its width and its way out.
@@ -721,24 +617,11 @@ const s = stylex.create({
   },
 });
 
-const ALL_WIDGET_IDS: WidgetId[] = ["clock", "week", "classes", "focus", "notes", "calendar", "due", "plan", "units", "changes", "briefs", "grades", "agents", "profile", "calls"];
+const ALL_WIDGET_IDS: WidgetId[] = ["due", "changes", "clock", "week", "focus", "plan", "classes", "calendar", "units", "notes", "grades"];
 const SIZES: WidgetSize[] = ["xs", "s", "m", "l"];
 const SIZE_LABEL: Record<WidgetSize, string> = { xs: "Compact", s: "Narrow", m: "Wide", l: "Full" };
 // The size a widget comes back at when it is added from Hidden widgets.
 const ADD_SIZE: Partial<Record<WidgetId, WidgetSize>> = { clock: "xs", week: "xs", focus: "xs", classes: "m", notes: "s", calendar: "s", units: "m", due: "m" };
-const NO_WIDGETS: WidgetState = {
-  term: {
-    start: null,
-    source: null,
-    weeks: 12,
-    breaks: [],
-    swotWeeks: 1,
-    examWeeks: 3,
-    set: { start: false, weeks: false, breaks: false, swotWeeks: false, examWeeks: false },
-    name: null,
-  },
-};
-
 interface BoardDrag {
   lift: (id: WidgetId, lift: DragLift) => void;
   move: (point: DragPoint) => void;
@@ -824,7 +707,7 @@ function compactDueLabel(dueAt: string | null, zone: string, nowMs: number, toda
 
 export default function OverviewPage() {
   const { data } = usePanelData();
-  const { markBriefRead, saveBoardLayout, resetBoardLayout } = usePanelActions();
+  const { saveBoardLayout, resetBoardLayout } = usePanelActions();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
@@ -834,7 +717,6 @@ export default function OverviewPage() {
   const [draft, setDraft] = useState<BoardSlot[] | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [inboxTab, setInboxTab] = useState<"updates" | "briefs">("updates");
 
   const slots = editing && draft ? draft : data?.overview.boardLayout ?? [];
 
@@ -873,10 +755,8 @@ export default function OverviewPage() {
     const tomorrowKey = dayKey(new Date(nowMs + 86_400_000).toISOString(), zone);
     const { overdue, ahead } = data.overview;
     const allDue = [...overdue, ...ahead];
-    const thisWeekPlan = data.plans.items.find((p) => p.kind === "weekly" && p.subject === data.plans.currentWeek) ?? null;
-    const unreadBriefs = data.briefs.filter((b) => !b.readAt);
-    const widgets = data.overview.widgets ?? NO_WIDGETS;
-    const profileCount = data.memory.stores.find((store) => store.target === "user")?.items.length ?? 0;
+    const changes = latestPerItem(data.changes);
+    const term = data.overview.widgets.term;
 
     // Single pass bucket by day key for both the 7-day strip and the full-width week board.
     const byDay = new Map<string, SerializedItem[]>();
@@ -909,19 +789,19 @@ export default function OverviewPage() {
     });
 
     const today = formatIn(data.meta.now, zone, { weekday: "long", day: "numeric", month: "long" });
-    const dates = termDates(widgets.term);
+    const dates = termDates(term);
     const at = dates ? termWeek(todayKey, dates) : null;
     let termNow: string | null = null;
     if (at && at.phase === "in") {
       const slot = at.slot;
       termNow = slot.kind === "teaching" ? `Week ${slot.week}` : slot.kind === "break" ? "Mid-semester break" : slot.kind === "swot" ? "SWOT vac" : "Exams";
     }
-    return { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow };
+    return { nowMs, zone, todayKey, tomorrowKey, overdue, allDue, changes, term, sevenDays, today, termNow };
   }, [data]);
 
   if (!data || !overviewComputed) return null;
 
-  const { nowMs, zone, todayKey, tomorrowKey, overdue, ahead, allDue, thisWeekPlan, unreadBriefs, widgets, profileCount, sevenDays, today, termNow } = overviewComputed;
+  const { nowMs, zone, todayKey, tomorrowKey, overdue, allDue, changes, term, sevenDays, today, termNow } = overviewComputed;
   const subtitleSummary = (
     <div {...stylex.props(s.summary)}>
       <span {...stylex.props(s.summaryDay)}>
@@ -1017,25 +897,10 @@ export default function OverviewPage() {
     }
   };
 
-  type Change = (typeof data.overview.recentChanges)[number];
-  const changeLink = (ch: Change, style: ReturnType<typeof stylex.props>, inner: React.ReactNode) => {
-    const target = internalHref(ch.href);
-    if (target && ch.external)
-      return (
-        <a href={target} target="_blank" rel="noopener noreferrer" {...style}>
-          {inner}
-        </a>
-      );
-    if (target)
-      return (
-        <Link href={target} {...style}>
-          {inner}
-        </Link>
-      );
-    return <div {...style}>{inner}</div>;
-  };
-  const changeRow = (ch: Change, stacked: boolean, showCourse = true) => {
+  const changeRow = (ch: SerializedChange, stacked: boolean, showCourse = true) => {
     const ago = shortAgo(ch.createdAt, nowMs);
+    const what = describeChange(ch, zone) ?? "Updated";
+    const course = showCourse ? ch.course : null;
     const inner = stacked ? (
       <>
         <span style={{ paddingTop: 3 }}>
@@ -1044,8 +909,8 @@ export default function OverviewPage() {
         <span {...stylex.props(s.rowText)}>
           <span {...stylex.props(s.rowTitle)}>{ch.title}</span>
           <span {...stylex.props(s.rowSub)}>
-            {showCourse && ch.course ? `${ch.course} · ` : ""}
-            {ago}
+            {course ? `${course} · ` : ""}
+            {what} · {ago}
           </span>
         </span>
       </>
@@ -1053,13 +918,26 @@ export default function OverviewPage() {
       <>
         <EventGlyph type={ch.type} size={14} />
         <span {...stylex.props(s.rowTitle)}>{ch.title}</span>
-        {showCourse && ch.course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{ch.course}</span> : null}
-        <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{ago}</span>
+        <span {...stylex.props(s.rowDue)}>{what}</span>
+        {course ? <span {...stylex.props(ui.badge, ui.badgeCourse)}>{course}</span> : null}
+        <span {...stylex.props(s.rowDue, s.rowDueFaint, s.rowAgo)}>{ago}</span>
       </>
     );
+    const target = ch.href;
+    const link = stylex.props(s.rowLink, stacked && s.rowStacked);
     return (
       <li key={ch.seq} {...stylex.props(s.row, stacked && s.rowStacked)}>
-        {changeLink(ch, stylex.props(s.rowLink, stacked && s.rowStacked), inner)}
+        {target && ch.external ? (
+          <a href={target} target="_blank" rel="noopener noreferrer" {...link}>
+            {inner}
+          </a>
+        ) : target ? (
+          <Link href={target} {...link}>
+            {inner}
+          </Link>
+        ) : (
+          <div {...link}>{inner}</div>
+        )}
       </li>
     );
   };
@@ -1148,86 +1026,42 @@ export default function OverviewPage() {
     );
   };
 
+  // Everything that moved lately, newest first. It takes the height of the row it stands in and
+  // scrolls past that. Full width: a column per unit, so a busy unit does not push the others off.
   const renderChanges = (fit: Fit) => {
-    const all = data.overview.recentChanges;
-    // Full width: one column per unit, newest unit first, so a busy unit
-    // does not push the others off the card.
-    const groups: { course: string; items: Change[] }[] = [];
+    const groups = new Map<string, SerializedChange[]>();
     if (fit === "l") {
-      for (const ch of all.slice(0, 16)) {
-        const key = ch.course || "Other";
-        let g = groups.find((x) => x.course === key);
-        if (!g) {
-          if (groups.length >= 4) continue;
-          g = { course: key, items: [] };
-          groups.push(g);
-        }
-        if (g.items.length < 4) g.items.push(ch);
+      for (const ch of changes) {
+        const unit = ch.course ?? "Other";
+        if (groups.has(unit)) groups.get(unit)!.push(ch);
+        else if (groups.size < 4) groups.set(unit, [ch]);
       }
     }
-    const list = all.slice(0, fit === "xs" ? 5 : 6);
     return (
       <>
         <div {...stylex.props(w.head)}>
           <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.changes}</h2>
-          {data.meta.pass ? null : (
-          <SegmentedControl
-              layoutKey="ov-inbox"
-              value={inboxTab}
-              onChange={setInboxTab}
-              ariaLabel="Inbox feed"
-              options={[
-                { value: "updates", label: "Updates" },
-                { value: "briefs", label: "Briefs", count: unreadBriefs.length || undefined },
-              ]}
-            />
-          )}
         </div>
-
         <div {...stylex.props(w.body)}>
-          {inboxTab === "updates" ? (
-            all.length === 0 ? (
-              <div {...stylex.props(ui.empty)}>No recent updates.</div>
-            ) : fit === "l" && groups.length > 1 ? (
-              <div {...stylex.props(s.groupBoard)} style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>
-                {groups.map((g) => (
-                  <section key={g.course} {...stylex.props(s.groupCol)}>
-                    <div {...stylex.props(s.groupHead)}>
-                      <span {...stylex.props(ui.badge, ui.badgeCourse)}>{g.course}</span>
-                    </div>
-                    <ul {...stylex.props(s.listPad)}>{g.items.map((ch) => changeRow(ch, true, false))}</ul>
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <ul {...stylex.props(s.listPad)}>{list.map((ch) => changeRow(ch, fit === "xs"))}</ul>
-            )
-          ) : unreadBriefs.length === 0 ? (
-            <div {...stylex.props(ui.empty)}>
-              <CheckCircle2 size={18} strokeWidth={1.6} style={{ opacity: 0.45 }} />
-              <span>All briefs read.</span>
-            </div>
+          {changes.length === 0 ? (
+            <div {...stylex.props(ui.empty)}>Nothing has changed lately.</div>
           ) : (
-            <ul {...stylex.props(s.listPad)}>
-              {unreadBriefs.slice(0, 5).map((b) => (
-                <li key={b.id} {...stylex.props(s.row)}>
-                  <Link href="/panel/briefs/" {...stylex.props(s.rowLink)}>
-                    <EventGlyph type="brief" size={14} />
-                    <span {...stylex.props(s.rowTitle)}>{b.title}</span>
-                    <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(b.createdAt, nowMs)}</span>
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => markBriefRead(b.id)}
-                    title="Mark read"
-                    aria-label={`Mark ${b.title} read`}
-                    {...stylex.props(ui.btn, ui.btnGhost, ui.btnIcon)}
-                  >
-                    <Check size={13} />
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <div {...stylex.props(s.feed)}>
+              {groups.size > 1 ? (
+                <div {...stylex.props(s.groupBoard)} style={{ gridTemplateColumns: `repeat(${groups.size}, minmax(0, 1fr))` }}>
+                  {[...groups].map(([unit, items]) => (
+                    <section key={unit} {...stylex.props(s.groupCol)}>
+                      <div {...stylex.props(s.groupHead)}>
+                        <span {...stylex.props(ui.badge, ui.badgeCourse)}>{unit}</span>
+                      </div>
+                      <ul {...stylex.props(s.listPad)}>{items.map((ch) => changeRow(ch, true, false))}</ul>
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <ul {...stylex.props(s.listPad)}>{changes.map((ch) => changeRow(ch, fit === "xs" || fit === "s"))}</ul>
+              )}
+            </div>
           )}
         </div>
       </>
@@ -1236,7 +1070,7 @@ export default function OverviewPage() {
 
   const dueRow = (item: SerializedItem, stacked: boolean) => {
     const st = dueStatus(item.dueAt, item.handedIn, nowMs);
-    const href = internalHref(item.href);
+    const href = item.href;
     const dueText = compactDueLabel(item.dueAt, zone, nowMs, todayKey, tomorrowKey);
     const rowInner = stacked ? (
       <>
@@ -1322,7 +1156,7 @@ export default function OverviewPage() {
                         {items.length === 0 ? <span {...stylex.props(s.weekEmpty)}>—</span> : null}
                         {items.map((item) => {
                           const st = dueStatus(item.dueAt, item.handedIn, nowMs);
-                          const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
+                          const href = item.href ?? item.url ?? "/panel/due/";
                           const isExternal = Boolean(item.external && /^https?:\/\//i.test(href));
                           const inner = (
                             <>
@@ -1404,116 +1238,28 @@ export default function OverviewPage() {
         return <FitSwitch>{(fit) => renderDue(fit)}</FitSwitch>;
 
       case "plan":
-        return <PlanBoard plan={thisWeekPlan} editing={false} />;
+        return <PlanBoard title={data.overview.widgetsMeta.plan} />;
 
       case "units":
-        return <UnitsList data={data} editing={false} />;
+        return <UnitsList data={data} />;
 
-      case "changes": {
+      case "changes":
         return <FitSwitch>{(fit) => renderChanges(fit)}</FitSwitch>;
-      }
-
-      case "briefs": {
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <div {...stylex.props(w.titleRow)}>
-                <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.briefs}</h2>
-                {unreadBriefs.length > 0 ? <span {...stylex.props(w.meta)}>{unreadBriefs.length}</span> : null}
-              </div>
-              <Link href="/panel/briefs/" {...stylex.props(ui.moreLink)}>
-                <span>All</span>
-                <ArrowUpRight size={12} />
-              </Link>
-            </div>
-            <div {...stylex.props(w.body)}>
-              {unreadBriefs.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>All caught up.</div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {unreadBriefs.slice(0, 5).map((b) => (
-                    <li key={b.id} {...stylex.props(s.row)}>
-                      <Link href="/panel/briefs/" {...stylex.props(s.rowLink)}>
-                        <EventGlyph type="brief" size={14} />
-                        <span {...stylex.props(s.rowTitle)}>{b.title}</span>
-                        <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(b.createdAt, nowMs)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        );
-      }
 
       case "grades":
         return <FitSwitch>{(fit) => renderGrades(fit)}</FitSwitch>;
 
-      case "agents": {
-        const weekCalls = data.activity.stats.daily7d.reduce((sum, d) => sum + d.calls, 0);
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <div {...stylex.props(w.titleRow)}>
-                <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.agents}</h2>
-                <span {...stylex.props(w.meta)}>{weekCalls} in 7d</span>
-              </div>
-              <Link href="/panel/activity/" {...stylex.props(ui.moreLink)}>
-                <span>Log</span>
-                <ArrowUpRight size={12} />
-              </Link>
-            </div>
-            <div {...stylex.props(w.body)} style={{ padding: 14 }}>
-              <ActivityChart days={data.activity.stats.daily7d} compact />
-            </div>
-          </>
-        );
-      }
-
-      case "profile": {
-        const user = data.memory.stores.find((st) => st.target === "user");
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.profile}</h2>
-              <Link href="/panel/memory/" {...stylex.props(ui.moreLink)}>
-                <span>Edit</span>
-                <ArrowUpRight size={12} />
-              </Link>
-            </div>
-            <div {...stylex.props(w.body)}>
-              {!user || user.items.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>Nothing saved yet.</div>
-              ) : (
-                <FitSwitch>
-                  {(fit) => (
-                    <ul {...stylex.props(s.listPad, fit === "l" && s.listCols)}>
-                      {user.items.slice(0, fit === "l" ? 6 : 4).map((it) => (
-                        <li key={it.id} {...stylex.props(s.row)}>
-                          <span {...stylex.props(s.rowTitle, s.rowClamp)}>{it.text}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </FitSwitch>
-              )}
-            </div>
-          </>
-        );
-      }
-
       case "clock":
         return <ClockWidget zone={zone} title={data.overview.widgetsMeta.clock} classes={data.overview.timetable?.classes} />;
       case "week":
-        return <WeekWidget term={widgets.term} today={todayKey} title={data.overview.widgetsMeta.week} />;
+        return <WeekWidget term={term} today={todayKey} title={data.overview.widgetsMeta.week} />;
       case "calendar":
         return (
           <CalendarWidget
             items={data.deadlines}
             zone={zone}
             nowIso={data.meta.now}
-            term={widgets.term}
+            term={term}
             classes={data.overview.timetable?.classes ?? []}
             title={data.overview.widgetsMeta.calendar}
           />
@@ -1524,35 +1270,6 @@ export default function OverviewPage() {
         return <ClassesWidget timetable={data.overview.timetable ?? null} zone={zone} title={data.overview.widgetsMeta.classes} />;
       case "focus":
         return <FocusWidget zone={zone} title={data.overview.widgetsMeta.focus} />;
-      case "calls": {
-        const list = data.overview.recentActivity.slice(0, 5);
-        return (
-          <>
-            <div {...stylex.props(w.head)}>
-              <h2 {...stylex.props(w.title)}>{data.overview.widgetsMeta.calls}</h2>
-              <Link href="/panel/activity/" {...stylex.props(ui.moreLink)}>
-                <span>All</span>
-                <ArrowUpRight size={12} />
-              </Link>
-            </div>
-            <div {...stylex.props(w.body)}>
-              {list.length === 0 ? (
-                <div {...stylex.props(ui.empty)}>No agent calls yet.</div>
-              ) : (
-                <ul {...stylex.props(s.listPad)}>
-                  {list.map((act) => (
-                    <li key={act.id} {...stylex.props(s.row)}>
-                      <ClientBadge actorId={act.actorId} name={act.actorName} size="sm" />
-                      <span {...stylex.props(s.rowTitle)}>{act.name}</span>
-                      <span {...stylex.props(s.rowDue, s.rowDueFaint)}>{shortAgo(act.at, nowMs)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        );
-      }
     }
   };
 
@@ -1573,14 +1290,21 @@ export default function OverviewPage() {
       wide
       bare
       actions={
-        editing ? null : (
-          <>
-            {topAsk ? <AskChip line={topAsk.label} prompt={topAsk.prompt} /> : null}
-          </>
-        )
+        !editing && topAsk ? <AskChip line={topAsk.label} prompt={topAsk.prompt} /> : null
       }
     >
-      {editing || profileCount > 0 || data.meta.pass ? null : <Onboarding />}
+      {data.meta.configuredSources === 0 && !editing ? (
+        <div {...stylex.props(ui.frame, s.start)}>
+          <div>
+            <h2 {...stylex.props(w.title)}>Sign in to Moodle, Ed or OnTrack</h2>
+            <p {...stylex.props(s.startText)}>Your deadlines, grades and forum posts show up here once Unicorn can read them.</p>
+          </div>
+          <Link href="/panel/connect/" {...stylex.props(ui.btn)}>
+            <Plug size={14} strokeWidth={1.7} aria-hidden="true" />
+            Connect
+          </Link>
+        </div>
+      ) : null}
       {editing ? (
         <div role="status" {...stylex.props(s.editHint)}>
           <SlidersHorizontal size={14} strokeWidth={1.7} />

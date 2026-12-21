@@ -172,10 +172,6 @@ export const ui = stylex.create({
     backgroundColor: colors.dangerSoft,
     color: colors.dangerText,
   },
-  badgeOpal: {
-    backgroundColor: colors.opalSoft,
-    color: colors.opalText,
-  },
 
   // Fields are white with a hairline; focus darkens the line and adds a soft ring.
   input: {
@@ -313,22 +309,6 @@ export const ui = stylex.create({
     paddingRight: 12,
     color: colors.muted,
     fontSize: text.small,
-  },
-
-  progressTrack: {
-    height: 4,
-    backgroundColor: colors.control,
-    borderRadius: radii.pill,
-    overflow: "hidden",
-  },
-  progressFill: {
-    display: "block",
-    height: "100%",
-    backgroundColor: colors.fg,
-    borderRadius: radii.pill,
-  },
-  progressFillDone: {
-    backgroundColor: colors.success,
   },
 
   kbd: {

@@ -9,10 +9,6 @@ export const widget = stylex.create({
     flexDirection: "column",
     minWidth: 0,
   },
-  dim: {
-    opacity: 0.45,
-    pointerEvents: "none",
-  },
   // The title row sits on the frame's grey tray; the content sits in the white inset below it.
   head: {
     display: "flex",

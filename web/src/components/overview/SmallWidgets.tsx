@@ -5,7 +5,7 @@ import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
-import { dayKey, formatIn, internalHref } from "@/lib/date";
+import { dayKey, formatIn } from "@/lib/date";
 import { addDays, mondayOf, termDates, weekday, weekLabel } from "@/lib/term-week";
 import { atLeast, useFit } from "@/lib/widget-fit";
 import { glance as g, shortDay } from "@/styles/glance";
@@ -412,7 +412,7 @@ export const CalendarWidget = React.memo(function CalendarWidget({
             <p {...stylex.props(s.agendaEmpty)}>Nothing due.</p>
           ) : (
             picked.slice(0, agendaMax).map((item) => {
-              const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
+              const href = item.href ?? item.url ?? "/panel/due/";
               const external = !item.href && Boolean(item.url);
               const st = dueStatus(item.dueAt, item.handedIn, nowMs);
               return (
@@ -464,7 +464,7 @@ export const CalendarWidget = React.memo(function CalendarWidget({
             <>
               <p {...stylex.props(s.agendaSection)}>After that</p>
               {later.map((item) => {
-                const href = internalHref(item.href) ?? item.url ?? "/panel/due/";
+                const href = item.href ?? item.url ?? "/panel/due/";
                 const external = !item.href && Boolean(item.url);
                 return (
                   <Link

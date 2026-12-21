@@ -60,12 +60,12 @@ export async function setUpAccessLogin(input: { apiToken: string; email: string;
   try {
     accounts = await call("GET", "/accounts?per_page=50");
   } catch (error) {
-    throw new AccessSetupError(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "Cloudflare didn't accept that API token. Check you copied all of it." : `Cloudflare said: ${errorText(error)}`);
+    throw new AccessSetupError(error instanceof ApiError && [400, 401, 403].includes(error.status) ? "Cloudflare didn't accept that API token. Check you copied all of it." : `Cloudflare said: ${errorText(error)}`);
   }
   if (accounts.length !== 1) {
     throw new AccessSetupError(
       accounts.length
-        ? `That token reaches ${accounts.length} accounts. Make it again and include only the account unicorn runs on.`
+        ? `That token reaches ${accounts.length} accounts. Make it again and include only the account Unicorn runs on.`
         : "That token can't see your account. Make it from the link so all three permissions are filled in.",
     );
   }

@@ -21,6 +21,8 @@ export interface MeVersion {
 
 export interface MeChange {
   id: number;
+  /** The version it changed: going back to it takes this change out. */
+  before: number;
   at: string;
   author: string;
   /** Only checkboxes changed. */
@@ -92,7 +94,7 @@ export class MePage {
       (content) => {
         const same = listTasks(content).filter((task) => task.text === text);
         const task = same.find((candidate) => candidate.line === line) ?? (same.length === 1 ? same[0] : undefined);
-        if (!task) throw new MeError("That task changed on the page. Reload to see it.");
+        if (!task) throw new MeError("That task changed on the page.");
         return setTaskStatus(content, task.line, status);
       },
       "tick",
@@ -104,6 +106,7 @@ export class MePage {
     const { results } = await this.db.prepare("SELECT * FROM me_page ORDER BY id DESC LIMIT ?").bind(limit + 1).all<Row>();
     return results.slice(0, limit).map((row, index) => ({
       id: row.id,
+      before: results[index + 1]?.id ?? 0,
       at: row.created_at,
       author: row.author,
       tick: row.kind === "tick",
@@ -187,15 +190,23 @@ function join(...parts: string[][]): string {
 
 export type MeBlock = { type: "heading"; text: string } | { type: "prose"; markdown: string } | { type: "tasks"; items: Task[] };
 
-/** The page cut into its sections, tasks apart from prose; `line` counts from the top of the page. */
-export function meSections(content: string): Array<{ name: string; blocks: MeBlock[] }> {
+export interface MeSection {
+  name: string;
+  /** What stands under the heading, as written. */
+  text: string;
+  blocks: MeBlock[];
+}
+
+/** Every section, empty ones too, with tasks apart from prose; `line` counts from the top of the page. */
+export function meSections(content: string): MeSection[] {
   const lines = content.split(/\r?\n/);
   const tasks = new Map(listTasks(content).map((task) => [task.line, task]));
-  const sections = sectionsOf(lines);
-  const start = sections[0]?.start ?? lines.length;
-  const cut = (from: number, to: number): MeBlock[] => {
+  const written = sectionsOf(lines);
+  const others = written.filter((section) => !ME_SECTIONS.some((known) => sameName(known, section.name)));
+  return [...ME_SECTIONS, ...others.map((section) => section.name)].map((name) => {
+    const section = written.find((candidate) => sameName(candidate.name, name));
     const blocks: MeBlock[] = [];
-    for (let line = from; line < to; line += 1) {
+    for (let line = section ? section.start + 1 : 0; line < (section?.end ?? 0); line += 1) {
       const task = tasks.get(line);
       const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(lines[line]!);
       const last = blocks.at(-1);
@@ -204,8 +215,6 @@ export function meSections(content: string): Array<{ name: string; blocks: MeBlo
       else if (last?.type === "prose") last.markdown += `\n${lines[line]}`;
       else if (lines[line]!.trim()) blocks.push({ type: "prose", markdown: lines[line]! });
     }
-    return blocks;
-  };
-  const before = cut(0, start);
-  return [...(before.length ? [{ name: "", blocks: before }] : []), ...sections.map((section) => ({ name: section.name, blocks: cut(section.start + 1, section.end) }))];
+    return { name, text: readSection(content, name), blocks };
+  });
 }

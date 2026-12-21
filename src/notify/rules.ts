@@ -155,7 +155,7 @@ export function renderNotification(lines: NotificationLine[]): { title: string; 
   if (lines.length > MAX_LINES) shown.push(`…and ${lines.length - MAX_LINES} more in the panel.`);
   const reminders = lines.filter((line) => line.kind === "reminder").length;
   const title =
-    reminders === lines.length ? `${lines.length} deadlines coming up` : lines.every((line) => line.kind === "notice") ? `${lines.length} staff posts` : `${lines.length} updates from unicorn`;
+    reminders === lines.length ? `${lines.length} deadlines coming up` : lines.every((line) => line.kind === "notice") ? `${lines.length} staff posts` : `${lines.length} updates from Unicorn`;
   return { title, body: shown.join("\n") };
 }
 

@@ -55,7 +55,7 @@ describe("what the panel opens with", () => {
 
   it("opens on an empty database too", async () => {
     const boot = await buildPanelBootstrap(panelRuntime(await createTestDb(), { now: () => NOW }));
-    expect(boot).toMatchObject({ deadlines: [], units: [], me: { id: 0, content: "" }, meta: { overdueCount: 0, upcomingCount: 0 } });
+    expect(boot).toMatchObject({ deadlines: [], units: [], me: { id: 0, updatedAt: null }, meta: { overdueCount: 0, upcomingCount: 0 } });
   });
 });
 

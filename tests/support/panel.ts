@@ -20,7 +20,7 @@ export function panelRuntime(db: D1Database, over: Partial<PanelRuntime> = {}): 
     doorUrl: `${ORIGIN}/mcp`,
     bearerToken: "mcp-secret",
     grants: [],
-    deployment: { origin: ORIGIN, database: true, bindings: {}, retentionDays: 180, syncEnabled: true, emailSignIn: null, emailTokenUrl: "https://dash.example/token" },
+    deployment: { missing: [], emailSignIn: null, emailTokenUrl: "https://dash.example/token" },
     ...over,
   };
 }

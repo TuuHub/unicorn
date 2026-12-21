@@ -84,7 +84,7 @@ describe("what the page shows", () => {
   it("says how each sign-in is doing", async () => {
     const failing = await setup({ lastCycle: { at: null, byPlugin: { "campus-ed": { lastSyncAt: null, lastError: "pull:unauthorized" } } } }, { ed: { token: "t", region: "au" } });
     expect((await card(failing.runtime, "ed")).state).toEqual({ tone: "bad", text: "Last sync failed" });
-    expect((await card(failing.runtime, "ed")).errorText).toBe("The source refused the saved credential. Replace it.");
+    expect((await card(failing.runtime, "ed")).errorText).toBe("Ed Discussion refused the saved sign-in. Sign in again.");
     expect((await card(failing.runtime, "ontrack")).state).toEqual({ tone: "idle", text: "Not connected" });
 
     const fresh = await setup({ itemCounts: { "campus-ed": 1 }, lastCycle: { at: null, byPlugin: { "campus-ed": { lastSyncAt: "2026-12-19T23:30:00.000Z", lastError: null } } } }, { ed: { token: "t", region: "au" } });
@@ -194,7 +194,7 @@ describe("signing in to a site", () => {
     testSource.mockResolvedValueOnce({ ok: true, count: 3 });
     expect((await post("/settings/sources/ed/test", {}, runtime)).body.cardResult).toEqual({ id: "ed", ok: true, text: "Works. It returned 3 items just now." });
     testSource.mockResolvedValueOnce({ ok: false, error: "unauthorized" });
-    expect((await post("/settings/sources/ed/test", {}, runtime)).body).toMatchObject({ ok: false, error: expect.stringContaining("refused the saved credential") });
+    expect((await post("/settings/sources/ed/test", {}, runtime)).body).toMatchObject({ ok: false, error: expect.stringContaining("refused the saved sign-in") });
   });
 
   it("knows no other sites", async () => {
