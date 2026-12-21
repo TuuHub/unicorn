@@ -57,7 +57,7 @@ export const SOURCE_PRESETS: SourcePreset[] = [
       { key: "baseUrl", label: "Moodle address", type: "text", placeholder: "https://moodle.example.edu" },
       { key: "session", label: "Session cookie", type: "password" },
     ],
-    instructions: "Run `npm run moodle:push -- <Moodle address>` from your clone and it saves the cookie by itself, or paste one here. It lasts until Moodle signs you out.",
+    instructions: "Works for every Moodle. Sign in there, then copy the value of the `MoodleSession` cookie from your browser's developer tools. It lasts until Moodle signs you out.",
     instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources#moodle",
   },
   {
