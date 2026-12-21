@@ -147,7 +147,7 @@ export const SCENARIOS: CompareScenario[] = [
     sessions: one("What changed in my units since Monday?"),
     truth: [
       "Since Mon 20 Apr: MAT1830 Assignment 3 moved from Fri 24 Apr to Mon 27 Apr (Moodle, Mon 14:00); FIT2004 Assignment 2 Q2 clarification (Ed, Mon); FIT2099 OnTrack resubmissions close Fri 24 Apr (Ed, Mon);",
-      "FIT2099 Week 8 in-class test on Tue 28 Apr (Ed, Tue); FIT3171 Assignment 2 extended to Fri 1 May (Ed, Tue); FIT2004 Quiz 6 marked 9/10 and MAT1830 Quiz 5 and Quiz 6 both marked 7/10 (Moodle, Mon); Quiz 7 opened in FIT2004 and MAT1830 (Moodle, Mon 09:00), closing Fri 24 Apr 23:55; FIT2004 labs online Thursday (Ed, today 09:35). Each unit also got a "Week 7 notes" announcement on Mon.",
+      "FIT2099 Week 8 in-class test on Tue 28 Apr (Ed, Tue); FIT3171 Assignment 2 extended to Fri 1 May (Ed, Tue); FIT2004 Quiz 6 marked 9/10 and MAT1830 Quiz 5 and Quiz 6 both marked 7/10 (Moodle, Mon); Quiz 7 opened in FIT2004 and MAT1830 (Moodle, Mon 09:00), closing Fri 24 Apr 23:55; FIT2004 labs online Thursday (Ed, today 09:35). Each unit also got a \"Week 7 notes\" announcement on Mon.",
     ].join(" "),
     answered: "Covers at least the MAT1830 Assignment 3 move, the FIT3171 extension, the FIT2099 in-class test and the FIT2004 Q2 clarification, without false changes.",
   },
