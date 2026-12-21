@@ -14,8 +14,9 @@
 // "Writing tools for agents" and the search + fetch pair of ChatGPT connectors and Notion's MCP.
 
 import type { Operation } from "@bunizao/cli-kit/operations";
-import { catalogTools, errorResult, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
+import { catalogTools, errorResult, failedRead, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
+import { edDue, onTrackDue } from "./due";
 import { documentText, textPart } from "./file-text";
 import { CAMPUS_SKILL } from "./skill.generated";
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
@@ -32,6 +33,8 @@ interface Call {
   args: Fields;
   /** A heading when a path joins several calls. */
   label?: string;
+  /** For what no single Operation answers: reads what it needs itself. `op` then only names it. */
+  read?(deps: TreeDeps): Promise<ToolResult>;
 }
 
 interface ReadRoute {
@@ -69,7 +72,7 @@ const READS: ReadRoute[] = [
     { source: "ed", op: "get_user", args: {}, label: "Ed" },
     { source: "ontrack", op: "whoami", args: {}, label: "OnTrack" },
   ] },
-  { pattern: "/due", what: "Moodle items due soon (options: days, limit). OnTrack tasks are under /<unit>/ontrack.", calls: (_p, o) => [{ source: "moodle", op: "due", args: { days: 14, ...o } }] },
+  { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", calls: (_p, o) => dueCalls(o, 14) },
   { pattern: "/calendar", what: "Calendar events (options: days, unit).", calls: (_p, o) => [{ source: "moodle", op: "calendar", args: o }] },
   { pattern: "/messages", what: "Moodle direct messages.", calls: (_p, o) => [{ source: "moodle", op: "messages", args: o }] },
   { pattern: "/messages/:conversation", what: "One conversation.", calls: (p, o) => [{ source: "moodle", op: "conversation", args: { conversation_id: Number(p.conversation), ...o } }] },
@@ -82,6 +85,7 @@ const READS: ReadRoute[] = [
       { source: "ed", op: "list_threads", args: { courseId: p.unit, limit: 10 }, label: "Ed, latest threads" },
     ],
   },
+  { pattern: "/:unit/due", what: "What is due in this unit, on every site it uses (option: days).", calls: (p, o) => dueCalls(o, 30, p.unit) },
   {
     pattern: "/:unit/grades",
     what: "The unit's marks from every site that has them.",
@@ -93,7 +97,6 @@ const READS: ReadRoute[] = [
   },
   { pattern: "/:unit/moodle", what: "Moodle sections (option: section to open one).", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, section: p.section, ...o } }] },
-  { pattern: "/:unit/moodle/due", what: "What is due in this unit on Moodle.", calls: (p, o) => [{ source: "moodle", op: "due", args: { unit: p.unit, days: 30, ...o } }] },
   { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true, ...o } }] },
   { pattern: "/:unit/moodle/news", what: "Announcements.", calls: (p, o) => [{ source: "moodle", op: "news", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/ed", what: "Ed threads (options: limit, offset, sort, category, answered, since).", calls: (p, o) => [{ source: "ed", op: "list_threads", args: { courseId: p.unit, ...o } }] },
@@ -120,6 +123,17 @@ const READS: ReadRoute[] = [
   { pattern: "/ed/slides/:slide/questions", what: "The slide's quiz questions.", calls: (p) => [{ source: "ed", op: "list_slide_questions", args: { slideId: Number(p.slide) } }] },
   { pattern: "/ed/slides/:slide/responses", what: "The student's saved answers.", calls: (p) => [{ source: "ed", op: "list_slide_responses", args: { slideId: Number(p.slide) } }] },
 ];
+
+function dueCalls(options: Fields, usual: number, unit?: string): Call[] {
+  const asked = Number(options.days);
+  const days = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.trunc(asked), 365) : usual;
+  const window = (deps: TreeDeps) => ({ days, unit, now: deps.now?.() ?? new Date(), timeZone: deps.upstream.timeZone });
+  return [
+    { source: "moodle", op: "due", args: { ...options, days, ...(unit ? { unit } : {}) }, label: "Moodle" },
+    { source: "ontrack", op: "tasks", args: {}, label: "OnTrack", read: (deps) => onTrackDue(window(deps), deps.upstream) },
+    { source: "ed", op: "list_lessons", args: {}, label: "Ed lessons", read: (deps) => edDue(window(deps), deps.upstream) },
+  ];
+}
 
 const ACTS: ActRoute[] = [
   {
@@ -303,6 +317,7 @@ export interface TreeDeps {
   approvalsUrl?: string;
   /** The student's panel as /panel paths (panel-paths.ts); absent in the offline evals. */
   panel?: PanelPathDeps;
+  now?: () => Date;
 }
 
 export interface HeldAction {
@@ -346,6 +361,7 @@ function textOf(result: ToolResult): string {
 
 async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
+  if (call.read) return call.read(deps).catch((error: unknown) => failedRead(call.source, error, deps.upstream));
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   return runCatalogTool(found, call.args, deps.upstream);

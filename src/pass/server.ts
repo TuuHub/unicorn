@@ -97,6 +97,7 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
     upstream,
     active,
     readStoredFile,
+    ...(deps.now ? { now: deps.now } : {}),
     approvalsUrl: new URL("/panel/agent/", deps.origin).toString(),
     panel: { db: deps.db, actor: deps.caller.actor ?? "Your agent", timeZone: deps.timeZone, panelUrl: new URL("/panel/", deps.origin).toString(), now: deps.now },
     policy: async (action, source, unit) => modeFor(await (policies ??= loadPolicies(deps.db)), action, source, unit),

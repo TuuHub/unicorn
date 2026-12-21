@@ -85,6 +85,10 @@ export class Upstream {
     this.fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
   }
 
+  get timeZone(): string {
+    return this.deps.timeZone;
+  }
+
   get transfers(): Transfers | undefined {
     return this.deps.transfers;
   }

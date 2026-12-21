@@ -34,6 +34,10 @@ interface TaskRow {
 // Statuses that mean the student has nothing left to do on the task.
 const DONE = new Set(["complete", "discuss", "demonstrate", "ready_for_feedback", "time_exceeded"]);
 
+export function isDoneOnOnTrack(status: string): boolean {
+  return DONE.has(status);
+}
+
 export interface OnTrackPluginOptions {
   service: () => Promise<OnTrackService>;
   baseUrl: string;
@@ -96,7 +100,7 @@ export class OnTrackPlugin implements Plugin {
       },
       {
         type: "submission",
-        data: { status: DONE.has(task.status) ? "submitted" : task.status },
+        data: { status: isDoneOnOnTrack(task.status) ? "submitted" : task.status },
         capabilities: [{ name: "has-submission-status", primitive: "state", field: "status" }],
       },
     ];

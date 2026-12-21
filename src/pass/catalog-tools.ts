@@ -106,16 +106,7 @@ export async function runCatalogTool(tool: CatalogTool, args: Record<string, unk
   try {
     return shapeOutput(await runCatalogOperation(tool, input, upstream, files));
   } catch (error) {
-    const signIn = asSignInError(tool.source, error, upstream);
-    if (signIn) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: signIn.message }],
-        structuredContent: { error: { code: "SOURCE_SIGN_IN", source: signIn.source, problem: signIn.problem, signInUrl: signIn.signInUrl } },
-      };
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    return errorResult(`${PASS_SOURCE_LABEL[tool.source]}: ${message}`);
+    return failedRead(tool.source, error, upstream);
   }
 }
 
@@ -123,6 +114,25 @@ async function runCatalogOperation(tool: CatalogTool, input: Record<string, unkn
   const context =
     tool.source === "moodle" ? await upstream.moodle(files) : tool.source === "ed" ? await upstream.ed() : await upstream.ontrack(files);
   return runOperation(tool.operation, context, input);
+}
+
+/** Runs a read and gives back the source's own data, for a page that joins several reads. */
+export async function readData(source: PassSource, op: string, args: Record<string, unknown>, upstream: Upstream): Promise<unknown> {
+  const tool = catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === op)!;
+  return runCatalogOperation(tool, args, upstream);
+}
+
+/** What the agent is told when a source can't be read. */
+export function failedRead(source: PassSource, error: unknown, upstream: Upstream): ToolResult {
+  const signIn = asSignInError(source, error, upstream);
+  if (signIn) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: signIn.message }],
+      structuredContent: { error: { code: "SOURCE_SIGN_IN", source: signIn.source, problem: signIn.problem, signInUrl: signIn.signInUrl } },
+    };
+  }
+  return errorResult(`${PASS_SOURCE_LABEL[source]}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 /** Runs a read that returns a file and gives back its bytes, for a download link. */
