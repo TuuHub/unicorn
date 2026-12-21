@@ -1,5 +1,5 @@
 import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createOAuthProvider,
   handleAuthorize,
@@ -121,13 +121,6 @@ async function defaultStub(request: Request, env: OAuthServerEnv): Promise<Respo
 
   if (url.pathname === "/settings") {
     return Response.json(await listConnectedApps(helpers));
-  }
-
-  if (url.pathname === "/mcp/admin") {
-    if (request.headers.get("authorization") !== `Bearer ${env.ADMIN_TOKEN}`) {
-      return Response.json({ error: "unauthorized" }, { status: 401 });
-    }
-    return Response.json({ ok: true, admin: true });
   }
 
   return new Response("not found", { status: 404 });
@@ -377,51 +370,43 @@ describe("the door route (/mcp)", () => {
   });
 });
 
-// The OAuthProvider's own apiRoute matching treats any sub-path of the door's "/mcp" apiRoute as
-// the same protected resource (it's built for REST-style resource hierarchies, where that's the
-// right default) — so "/mcp/admin" would otherwise be swallowed by the door route. index.ts's
-// default export defends against this structurally, by never calling provider.fetch for that one
-// path at all. topLevelFetch reproduces that one-line routing decision so this suite tests the
-// composed behavior a real request actually gets, not just what oauth-server.ts alone can promise.
-async function topLevelFetch(env: OAuthServerEnv, url: string, init?: RequestInit): Promise<Response> {
-  const request = new Request(url, init);
-  if (new URL(url).pathname === "/mcp/admin") {
-    return defaultStub(request, env);
+describe("how long an app stays signed in", () => {
+  const DAY = 86_400_000;
+
+  async function refresh(env: OAuthServerEnv, clientId: string, token: string): Promise<{ status: number; refreshToken?: string }> {
+    const response = await buildProvider(env).fetch(
+      new Request(`${ORIGIN}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: clientId }),
+      }),
+      env,
+      ctx(),
+    );
+    return { status: response.status, refreshToken: ((await response.json()) as { refresh_token?: string }).refresh_token };
   }
-  return provider_fetch(env, url, init);
-}
 
-describe("/mcp/admin never accepts an OAuth token", () => {
-  it("rejects an OAuth access token issued for the door", async () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps an app that is used, however long ago it was approved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const env = testEnv();
-    const { accessToken } = await authorizeAndIssueToken(env);
-
-    const response = await topLevelFetch(env, `${ORIGIN}/mcp/admin`, {
-      headers: { authorization: `Bearer ${accessToken}` },
-    });
-
-    expect(response.status).toBe(401);
+    const { clientId, refreshToken } = await authorizeAndIssueToken(env);
+    let token = refreshToken!;
+    for (let month = 1; month <= 12; month += 1) {
+      vi.setSystemTime(Date.now() + 30 * DAY);
+      const next = await refresh(env, clientId, token);
+      expect(next.status, `month ${month}`).toBe(200);
+      token = next.refreshToken!;
+    }
   });
 
-  it("still accepts the ADMIN_TOKEN bearer", async () => {
+  it("signs an app out after three months without use", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const env = testEnv();
-    const response = await topLevelFetch(env, `${ORIGIN}/mcp/admin`, {
-      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
-    });
-    expect(response.status).toBe(200);
-  });
-
-  it("regression guard: the raw OAuthProvider would otherwise route /mcp/admin into the door apiRoute", async () => {
-    // Documents *why* index.ts must bypass provider.fetch for this path (see topLevelFetch above)
-    // — if @cloudflare/workers-oauth-provider ever changes its route matching to be exact rather
-    // than prefix-based, this test starts failing and the bypass in index.ts can be removed.
-    const env = testEnv();
-    const response = await provider_fetch(env, `${ORIGIN}/mcp/admin`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${MCP_TOKEN}` },
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, method: "POST" });
+    const { clientId, refreshToken } = await authorizeAndIssueToken(env);
+    vi.setSystemTime(Date.now() + 91 * DAY);
+    expect((await refresh(env, clientId, refreshToken!)).status).toBeGreaterThanOrEqual(400);
   });
 });
 

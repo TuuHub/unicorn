@@ -43,6 +43,7 @@ const s = stylex.create({
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
   },
+  link: { color: colors.fg, textDecoration: "underline", textUnderlineOffset: 3, textDecorationColor: colors.faint },
   apps: { paddingTop: 10 },
   token: { marginTop: 16 },
   tokenTitle: { fontSize: text.small, lineHeight: leading.small, fontWeight: 500, color: colors.fg },
@@ -85,6 +86,14 @@ export default function ConnectPage() {
   );
 }
 
+function Go({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.link)}>
+      {children}
+    </a>
+  );
+}
+
 function AddToApp({ address, token }: { address: string; token: string | null }) {
   const [app, setApp] = useState<App>("claude");
   const bearer = token ? `Bearer ${token}` : null;
@@ -99,15 +108,19 @@ function AddToApp({ address, token }: { address: string; token: string | null })
         <SegmentedControl value={app} onChange={setApp} ariaLabel="Your AI app" options={[...APPS]} />
         {app === "claude" ? (
           <ol {...stylex.props(s.steps)}>
-            <li>In Claude, open Settings, then Connectors, then Add custom connector.</li>
-            <li>Paste this address and select Connect.</li>
-            <li>Sign in once on the page that opens.</li>
+            <li>
+              Open <Go href="https://claude.ai/customize/connectors">Connectors in Claude</Go>, select Add, then Add custom connector.
+            </li>
+            <li>Paste this address, then select Continue and Add.</li>
+            <li>Select Connect and sign in on the page that opens. Your phone and desktop apps get it too.</li>
           </ol>
         ) : app === "chatgpt" ? (
           <ol {...stylex.props(s.steps)}>
-            <li>In ChatGPT, open Settings, then Apps &amp; Connectors, then Create.</li>
-            <li>Paste this address and choose OAuth.</li>
-            <li>Sign in once on the page that opens.</li>
+            <li>
+              Open <Go href="https://chatgpt.com/plugins">Plugins in ChatGPT</Go>, select the plus button, then Add custom MCP server. OpenAI offers it on Business, Enterprise and Edu plans.
+            </li>
+            <li>Paste this address under Connection, choose OAuth, and select Create as a plugin.</li>
+            <li>Sign in on the page that opens.</li>
           </ol>
         ) : app === "cherrystudio" ? (
           <ol {...stylex.props(s.steps)}>

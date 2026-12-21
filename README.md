@@ -15,7 +15,7 @@ It runs on your own free Cloudflare account, so your passwords stay with you. It
 | "What's due this week?" | It opens `/due`: the open work from all three sites on one page, soonest first |
 | "What did I miss since Friday?" | It asks for changes since it last looked: posts, moved deadlines, new marks |
 | "What does FIT2004 A2 want?" | It reads the brief and its PDF, and what staff have said about it on Ed since |
-| "Hand in my lab 10." | It uploads the file, then you get asked before it is sent |
+| "Hand in my lab 10." | An agent that can open your files, such as Claude Code, uploads it, and you get asked before it is sent |
 | "Plan my week, and keep Sunday free." | The plan goes on your page, where your other agents and your phone see it too |
 
 ## How it works
@@ -54,7 +54,7 @@ Or let a coding agent do it: ask Claude Code, Codex or anything else with a term
 When it finishes it prints your panel's address and where it saved your password. Then:
 
 1. On **Connect**, sign in to Moodle, Ed and OnTrack.
-2. In Claude or ChatGPT, add `https://<your-worker>/mcp` as a custom connector and sign in when it asks. **Connect** also has the line to paste for Claude Code, Gemini CLI, Cursor and others.
+2. Add `https://<your-worker>/mcp` to Claude or ChatGPT and sign in when it asks. **Connect** has the steps, and the line to paste for Claude Code, Gemini CLI, Cursor and others.
 3. Ask what's due.
 
 To update later, run `git pull --autostash && npm run upgrade`.

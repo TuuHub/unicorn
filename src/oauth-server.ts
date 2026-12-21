@@ -83,9 +83,10 @@ const REGISTRATION_PATH = "/register";
 export const OAUTH_SCOPE = "campus";
 
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
-// 30 days; the library rotates the refresh token on every use (not configurable off), so a
-// stolen refresh token is only usable until the legitimate client's next refresh.
-const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+// Counted from the last use, so an app stays signed in until the student disconnects it or leaves it
+// alone for a whole semester break. The library makes a new refresh token on every use, so a stolen
+// one only works until the app's next refresh.
+const REFRESH_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 // Dynamic client registration is unauthenticated by design (RFC 7591 — Claude and ChatGPT
 // register themselves the first time a user adds the connector, before /authorize ever asks for
@@ -135,6 +136,7 @@ export function createOAuthProvider<Env extends OAuthServerEnv>(
     scopesSupported: [OAUTH_SCOPE],
     accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
     refreshTokenTTL: REFRESH_TOKEN_TTL_SECONDS,
+    refreshTokenIdleTTL: REFRESH_TOKEN_TTL_SECONDS,
     // Client ID Metadata Documents (MCP 2025-11-25 authorization): a client may use an https URL
     // as its client_id instead of registering. Needs the `global_fetch_strictly_public`
     // compatibility flag (wrangler.jsonc) so the metadata fetch can never reach a private address.
