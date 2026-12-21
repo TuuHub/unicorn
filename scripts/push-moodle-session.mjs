@@ -1,25 +1,11 @@
 import { spawnSync } from "node:child_process";
 
-// Pushes a fresh MoodleSession cookie, read from a local Okta login (`okta login <moodle url>`).
+// Gives your Worker a fresh Moodle session, read from an Okta login on this computer
+// (`okta login <moodle url>`), as two of its secrets.
 //
-//   npm run moodle:push [-- <moodle base url>]
-//       Self-deployed Worker: stores the chosen site and session together via wrangler.
-//
-//   npm run moodle:push -- --hosted https://unicorn.example.com --token uni_… [<moodle base url>]
-//       Hosted unicorn (ADR-0046): posts it to your account, encrypted at rest. The token is the
-//       personal access token shown on the dashboard's Connect page (or UNICORN_TOKEN).
+//   npm run moodle:push -- https://moodle.example.edu
 
-const args = process.argv.slice(2);
-const option = (name) => {
-  const index = args.indexOf(name);
-  if (index === -1) return undefined;
-  const value = args[index + 1];
-  args.splice(index, 2);
-  return value;
-};
-const hosted = option("--hosted") ?? process.env.UNICORN_HOSTED_URL;
-const token = option("--token") ?? process.env.UNICORN_TOKEN;
-const baseUrl = (args[0] ?? process.env.MOODLE_BASE_URL)?.trim();
+const baseUrl = (process.argv[2] ?? process.env.MOODLE_BASE_URL)?.trim();
 if (!baseUrl || !URL.canParse(baseUrl) || new URL(baseUrl).protocol !== "https:") {
   process.stderr.write("Pass your HTTPS Moodle URL or set MOODLE_BASE_URL. Example: npm run moodle:push -- https://moodle.example.edu\n");
   process.exit(1);
@@ -38,24 +24,6 @@ const session = payload.cookies?.find(
 if (!session?.value) {
   process.stderr.write(`No MoodleSession cookie found for ${baseUrl}. Run \`okta login ${baseUrl}\` first.\n`);
   process.exit(1);
-}
-
-if (hosted) {
-  if (!token) {
-    process.stderr.write("--hosted needs --token (your personal access token from the Connect page) or UNICORN_TOKEN.\n");
-    process.exit(1);
-  }
-  const response = await fetch(new URL("/api/sources/moodle/session", hosted), {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ session: session.value, baseUrl }),
-  });
-  if (!response.ok) {
-    process.stderr.write(`unicorn rejected the session (${response.status}): ${await response.text()}\n`);
-    process.exit(1);
-  }
-  process.stdout.write(`Moodle session saved to ${new URL(hosted).host}. It syncs within the hour, or press Sync now under Sources.\n`);
-  process.exit(0);
 }
 
 const upload = spawnSync("npx", ["wrangler", "secret", "bulk"], {

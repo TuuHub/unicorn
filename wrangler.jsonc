@@ -4,7 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-12",
   // global_fetch_strictly_public: every outbound fetch goes to the public internet, never a
-  // private/internal address — required for OAuth CIMD and a baseline SSRF guard for manifest plugins.
+  // private address. Signing agents in needs it, and it keeps saved addresses (a school's Moodle, a
+  // webhook) from reaching anything inside.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": true,
   "version_metadata": {
@@ -12,6 +13,15 @@
   },
   "observability": {
     "enabled": true
+  },
+  // The panel: web/ exported as static files by `npm run web:build`. The Worker serves its pages
+  // itself, with the student's data in them, and leaves the rest to Cloudflare.
+  "assets": {
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": ["/*", "!/_next/static/*", "!/icon.svg", "!/apple-icon.png", "!/panel/*.txt", "!/panel/*/*.txt"]
   },
   "durable_objects": {
     "bindings": [
@@ -40,9 +50,12 @@
   // (and locally on `wrangler dev`), so `npm run upgrade` picks this up on an existing production
   // deploy with no manual `wrangler kv namespace create` step.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
-  // Cloudflare Browser Run, for "Sign in to Moodle" on /settings (src/moodle-browser.ts).
+  // Cloudflare Browser Run, for signing in to a Moodle without Okta (src/moodle-browser.ts).
   // The free plan allows 10 browser minutes a day, and one sign-in takes about one.
   "browser": { "binding": "BROWSER" },
+  // Turns PDFs and Office files into text for the agent (src/pass/file-text.ts). There is no local
+  // version of it, so `npm run dev` goes without.
+  "ai": { "binding": "AI" },
   "d1_databases": [
     {
       "binding": "DB",

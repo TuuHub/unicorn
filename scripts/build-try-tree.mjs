@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Bundles scripts/try-tree.ts into .wrangler/try/try-tree.mjs, runnable with plain `node`, the way
-// build-server.mjs bundles the hosted server.
+// Bundles scripts/try-tree.ts into .wrangler/try/try-tree.mjs, runnable with plain `node`.
 
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
@@ -16,7 +15,7 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22",
-  alias: { "cloudflare:workers": path.join(root, "server/stubs/cloudflare-workers.ts") },
+  alias: { "cloudflare:workers": path.join(root, "tests/stubs/cloudflare-workers.ts") },
   external: ["node:*", "wrangler", "unpdf"],
   banner: { js: "import { createRequire as __unicornCreateRequire } from 'node:module'; const require = __unicornCreateRequire(import.meta.url);" },
   logLevel: "warning",

@@ -1,7 +1,8 @@
 # unicorn (Claude Code plugin)
 
 Mounts your self-deployed [unicorn](https://github.com/TuuHub/unicorn) Worker as an MCP server
-and adds one skill on studying at Monash.
+and adds one skill on studying at Monash. In Claude's own apps add `<url>/mcp` as a connector instead;
+you sign in on your panel and there is no token to copy.
 
 ## Install
 
@@ -23,7 +24,5 @@ Restart Claude Code (or start a new session) to pick up the new MCP server and s
 
 | piece | file(s) | what it does |
 |---|---|---|
-| unicorn MCP server | `.mcp.json` | Mounts `<url>/mcp` over streamable HTTP with your token as a bearer header. It carries the live Moodle, Ed and OnTrack tools for the sources you signed in to, plus `changes` and `file` for what unicorn saw change while you were away. |
+| unicorn MCP server | `.mcp.json` | Mounts `<url>/mcp` over streamable HTTP with your token as a bearer header. Four tools: `changes` for what is new since last time, `fetch` for any page of Moodle, Ed or OnTrack by its path, `search`, and `act` for replies, uploads and drafts. |
 | Campus skill | `skills/campus/` | Goals and background for helping with Monash units: the handbook, hurdles, late rules, which site holds what, and what needs the student's yes. The server also offers the same text as the MCP prompt `campus`, for clients without this plugin. |
-
-The playbook skills and the memory hooks of earlier versions are retired; their sources stay in `playbooks/` for hosted deployments that still serve the old door.
