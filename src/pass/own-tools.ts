@@ -5,10 +5,11 @@
 // Everything else (reading a unit, the handbook, remembering) is the agent's own work.
 
 import { z } from "zod";
-import { loadFileById } from "../kernel/item-files";
-import { registerSensesTools } from "../mcp/senses";
+import { loadFileById, type FileLookupResult } from "../kernel/item-files";
+import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
 import { AgentLog } from "./agent-log";
 import { decisionLine } from "./approvals";
+import { listChanges } from "./changes";
 import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./catalog-tools";
 import type { Upstream } from "./upstream";
 
@@ -28,50 +29,28 @@ export interface OwnTool {
   run(args: Record<string, unknown>): Promise<ToolResult>;
 }
 
-type SensesHandler = (args: Record<string, unknown>) => Promise<ToolResult>;
-
-function sensesHandlers(deps: OwnToolDeps): Map<string, SensesHandler> {
-  const handlers = new Map<string, SensesHandler>();
-  registerSensesTools(
-    {
-      registerTool: ((name: string, _config: unknown, handler: SensesHandler) => {
-        handlers.set(name, handler);
-        return undefined as never;
-      }) as never,
-    },
-    { db: deps.db, ...(deps.now ? { now: deps.now } : {}) },
-  );
-  return handlers;
-}
-
 function text(result: ToolResult): string {
   return result.content.map((entry) => (entry.type === "text" ? String(entry.text) : "")).join("\n");
 }
 
 export function ownTools(deps: OwnToolDeps): OwnTool[] {
-  const senses = sensesHandlers(deps);
-  const now = deps.now ?? (() => new Date());
-  const call = (name: string, args: Record<string, unknown>) => senses.get(name)!(args);
-
   return [
     {
       name: "changes",
       title: "What changed",
       description:
-        "Call this first whenever you wake or start on the student's studies. Lists what changed across Moodle, Ed and OnTrack since `cursor` (new and changed assessments, staff posts and replies, files, deadlines, marks), with each source's sync state and the next cursor, and what the student decided about actions you asked for. Keep the cursor and pass it next time; omit it for the latest changes.",
+        "Call this first whenever you wake or start on the student's studies. Lists what changed on Moodle, Ed and OnTrack since `cursor`: new, moved and edited assessments, spec files, staff posts, marks and replies to the student, each with the path to fetch. Also says when each site was last read and what the student decided about actions you asked for. Keep the cursor and pass it next time.",
       input: z.object({
-        cursor: z.string().trim().min(1).optional().describe("The cursor the last call returned; omit for recent changes, or \"0\" for everything."),
+        cursor: z.string().trim().min(1).optional().describe("The cursor the last call returned; leave out for the last 7 days, or \"0\" for everything."),
       }),
       readOnly: true,
       run: async (args) => {
-        const [clock, changes, asked] = await Promise.all([call("now", {}), call("changes", args), new AgentLog(deps.db, deps.now).decisions().catch(() => [])]);
-        if (changes.isError) return changes;
-        const firstLine = text(clock).split("\n")[0] ?? "";
-        const decided = asked.length ? `\n\nWhat you asked the student to approve, last three days:\n${asked.map((entry) => `- ${decisionLine(entry)}`).join("\n")}` : "";
-        return {
-          content: [{ type: "text", text: `${firstLine}\n${text(changes)}${decided}` }],
-          structuredContent: { ...(clock.structuredContent ?? {}), ...(changes.structuredContent ?? {}) },
-        };
+        const [changed, asked] = await Promise.all([
+          listChanges(args.cursor as string | undefined, { db: deps.db, timeZone: deps.upstream.timeZone, now: deps.now, signInUrl: (source) => deps.upstream.signInUrl(source) }),
+          new AgentLog(deps.db, deps.now).decisions().catch(() => []),
+        ]);
+        if (changed.isError || !asked.length) return changed;
+        return { ...changed, content: [...changed.content, { type: "text", text: `What you asked the student to approve, last three days:\n${asked.map((entry) => `- ${decisionLine(entry)}`).join("\n")}` }] };
       },
     },
     {
@@ -95,11 +74,19 @@ export function ownTools(deps: OwnToolDeps): OwnTool[] {
           const live = await runCatalogTool(moodleFile, { ref: found.file.url }, deps.upstream);
           if (!live.isError) return live;
           // Signed out or gone: fall back to the text unicorn stored when it last synced.
-          const stored = await call("file", { id: args.id });
-          return { ...stored, content: [...stored.content, { type: "text", text: `(Live fetch failed: ${text(live)})` }] };
+          const stored = storedFile(found);
+          return { ...stored, content: [...stored.content, { type: "text", text: `(Moodle did not answer, so this is the copy unicorn kept: ${text(live)})` }] };
         }
-        return call("file", { id: args.id });
+        return storedFile(found);
       },
     },
   ];
+}
+
+/** The text unicorn kept of a spec file, and the versions before and after it. */
+function storedFile({ file, versions }: FileLookupResult): ToolResult {
+  const others = versions.filter((version) => version.version !== file.version).map((version) => `/files/${version.id} (${version.firstSeenAt.slice(0, 10)})`);
+  const head = `${file.name}, version ${file.version} of ${versions.length}, first seen ${file.firstSeenAt.slice(0, 10)}.${others.length ? ` Others: ${others.join(", ")}.` : ""}`;
+  const body = file.contentText === null ? "unicorn kept no text of this file, only that it changed." : `${quoteSourceText(file.contentText)}\n${SOURCE_TEXT_LEGEND}`;
+  return { content: [{ type: "text", text: `${head}\n${body}` }], structuredContent: { name: file.name, version: file.version, versions: versions.length } };
 }

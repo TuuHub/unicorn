@@ -1,10 +1,13 @@
-// What is due on Moodle, OnTrack and Ed, for the tree's /due and /<unit>/due: the open work, one line
-// each, with the path that opens it. Moodle answers that question itself. The other two only list
-// one unit at a time, so this reads every unit the student has now.
+// What is due on Moodle, OnTrack and Ed, for the tree's /due, /<unit>/due and /: the open work in one
+// list, soonest first, each line with the path that opens it. The same work on two sites stays two
+// lines, since which of them counts is for the reader to find out. Moodle answers the question
+// itself. The other two only list one unit at a time, so this reads every unit the student has now.
 
 import { isDoneOnOnTrack } from "../plugins/campus/ontrack-plugin";
-import { readData, type ToolResult } from "./catalog-tools";
-import type { Upstream } from "./upstream";
+import { failedRead, readData } from "./catalog-tools";
+import { civilDate, dayLabel, moment } from "./dates";
+import { unitLabel } from "./pages";
+import { PASS_SOURCES, type PassSource, type Upstream } from "./upstream";
 
 export interface DueWindow {
   /** One unit, or every unit the student has now. */
@@ -18,6 +21,12 @@ interface DueLine {
   /** Sorts the list; a day without a time counts to its end. */
   at: string;
   text: string;
+}
+
+interface Found {
+  found: DueLine[];
+  /** What could not be read, in words for the reader. */
+  failed: string[];
 }
 
 const MAX_LINES = 40;
@@ -34,18 +43,17 @@ interface MoodleDue {
   status?: string;
 }
 
-export async function moodleDue(window: DueWindow, upstream: Upstream): Promise<ToolResult> {
+async function moodleDue(window: DueWindow, upstream: Upstream): Promise<Found> {
   // Moodle answers with its first 20 unless asked for more, and says so only in a count.
   const { due = [] } = (await readData("moodle", "due", { days: window.days, limit: 200, ...(window.unit ? { unit: window.unit } : {}) }, upstream)) as { due?: MoodleDue[] };
   const lines = due.map((item) => {
     const at = item.due_at * 1000;
-    // "FIT2004_S1_2027" reads as FIT2004.
-    const unit = item.unit_code ? ` ${item.unit_code.split(/[_\s]/)[0]}` : "";
+    const unit = item.unit_code ? ` ${unitLabel(item.unit_code)}` : "";
     const event = item.event === "open" || item.event === "close" ? ` (${item.event}s)` : "";
     const path = item.activity_id ? ` /moodle/items/${item.activity_id}` : "";
-    return { at: new Date(at).toISOString(), text: `${momentLabel(at, window)}${item.status === "overdue" ? " (overdue)" : ""}${unit} ${item.name ?? "Untitled"}${event}.${path}` };
+    return { at: new Date(at).toISOString(), text: `${moment(at, window.timeZone, { year: true })}${item.status === "overdue" ? " (overdue)" : ""}${unit} ${item.name ?? "Untitled"}${event}.${path}` };
   });
-  return answer(lines, [], window);
+  return { found: lines, failed: [] };
 }
 
 interface OnTrackUnit {
@@ -61,23 +69,23 @@ interface OnTrackTask {
   deadline?: string | null;
 }
 
-export async function onTrackDue(window: DueWindow, upstream: Upstream): Promise<ToolResult> {
+async function onTrackDue(window: DueWindow, upstream: Upstream): Promise<Found> {
   const units = window.unit
     ? [window.unit]
     : ((await readData("ontrack", "units", {}, upstream)) as OnTrackUnit[]).filter((project) => project.unit.active !== false).map((project) => project.unit.code);
   const today = civilDate(window.now, window.timeZone);
   const last = civilDate(new Date(window.now.getTime() + window.days * 86_400_000), window.timeZone);
-  const { found, failed } = await perUnit(units, async (unit) => {
+  return perUnit(units, async (unit) => {
     const lines: DueLine[] = [];
     for (const task of (await readData("ontrack", "tasks", { unit }, upstream)) as OnTrackTask[]) {
       const due = (task.deadline ?? task.due_date)?.slice(0, 10);
       if (!due || due > last || isDoneOnOnTrack(task.status)) continue;
       const target = task.target_grade_label && task.target_grade_label !== "-" ? ` ${task.target_grade_label} task.` : "";
-      lines.push({ at: due, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${unit} ${task.abbreviation} ${task.name}. ${task.status_label ?? task.status}.${target} /${unit}/ontrack/${task.abbreviation}` });
+      // OnTrack gives a day, which ends at midnight in Melbourne.
+      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${unit} ${task.abbreviation} ${task.name}. ${task.status_label ?? task.status}.${target} /${unit}/ontrack/${task.abbreviation}` });
     }
     return lines;
   });
-  return answer(found, failed, window);
 }
 
 interface EdCourse {
@@ -92,26 +100,25 @@ interface EdLesson {
   dueAt?: string;
 }
 
-export async function edDue(window: DueWindow, upstream: Upstream): Promise<ToolResult> {
+async function edDue(window: DueWindow, upstream: Upstream): Promise<Found> {
   const enrolled = window.unit ? [] : ((await readData("ed", "list_courses", {}, upstream)) as EdCourse[]);
-  const codes = new Map<string | number, string>(enrolled.map((course) => [course.id, course.code]));
+  const codes = new Map<string | number, string>(enrolled.map((course) => [course.id, unitLabel(course.code)]));
   const courses: Array<string | number> = window.unit ? [window.unit] : enrolled.map((course) => course.id);
   const from = window.now.getTime() - ED_OVERDUE_DAYS * 86_400_000;
   const to = window.now.getTime() + window.days * 86_400_000;
-  const { found, failed } = await perUnit(courses, async (course) => {
+  return perUnit(courses, async (course) => {
     const lines: DueLine[] = [];
     for (const lesson of (await readData("ed", "list_lessons", { courseId: course }, upstream)) as EdLesson[]) {
       const due = lesson.dueAt ? Date.parse(lesson.dueAt) : Number.NaN;
       if (!(due >= from && due <= to) || lesson.status === "completed") continue;
-      lines.push({ at: new Date(due).toISOString(), text: `${momentLabel(due, window)}${due < window.now.getTime() ? " (overdue)" : ""} ${codes.get(course) ?? course} ${lesson.title}. ${lesson.status ?? "not started"}. /ed/lessons/${lesson.id}` });
+      lines.push({ at: new Date(due).toISOString(), text: `${moment(due, window.timeZone, { year: true })}${due < window.now.getTime() ? " (overdue)" : ""} ${codes.get(course) ?? course} ${lesson.title}. ${lesson.status ?? "not started"}. /ed/lessons/${lesson.id}` });
     }
     return lines;
   }, (course) => codes.get(course) ?? course);
-  return answer(found, failed, window);
 }
 
 /** Reads the units side by side. One that fails is named in the answer; all failing is a failure. */
-async function perUnit<T extends string | number>(units: T[], read: (unit: T) => Promise<DueLine[]>, name: (unit: T) => unknown = (unit) => unit): Promise<{ found: DueLine[]; failed: string[] }> {
+async function perUnit<T extends string | number>(units: T[], read: (unit: T) => Promise<DueLine[]>, name: (unit: T) => unknown = (unit) => unit): Promise<Found> {
   const results = await Promise.allSettled(units.map(read));
   const reasons = results.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason);
   if (reasons.length && reasons.length === results.length) throw reasons[0];
@@ -121,26 +128,21 @@ async function perUnit<T extends string | number>(units: T[], read: (unit: T) =>
   };
 }
 
-function answer(lines: DueLine[], failed: string[], window: DueWindow): ToolResult {
-  const sorted = lines.sort((a, b) => a.at.localeCompare(b.at));
+const READERS: Record<PassSource, (window: DueWindow, upstream: Upstream) => Promise<Found>> = { moodle: moodleDue, ontrack: onTrackDue, ed: edDue };
+
+/** The open work on every site as one list. A site that could not be read is named under it. */
+export async function dueList(window: DueWindow, sources: readonly PassSource[], upstream: Upstream): Promise<{ text: string; failed: boolean }> {
+  const read = await Promise.all(
+    PASS_SOURCES.map(async (source): Promise<Found & { broken?: true }> => {
+      if (!sources.includes(source)) return { found: [], failed: [upstream.fail(source, "not_set_up").message], broken: true };
+      return READERS[source](window, upstream).catch((error: unknown) => ({ found: [], failed: [failedRead(source, error, upstream).content.map((entry) => String(entry.text)).join(" ")], broken: true as const }));
+    }),
+  );
+  const sorted = read.flatMap((site) => site.found).sort((a, b) => a.at.localeCompare(b.at));
   const shown = sorted.slice(0, MAX_LINES).map((line) => `- ${line.text.replace(/\s+/g, " ")}`);
   if (sorted.length > MAX_LINES) shown.push(`- and ${sorted.length - MAX_LINES} more, later.`);
-  return { content: [{ type: "text", text: [...(shown.length ? shown : [`Nothing open is due in the next ${window.days} days.`]), ...failed].join("\n") }] };
-}
-
-function civilDate(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
-}
-
-function momentLabel(at: number, window: DueWindow): string {
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: window.timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
-  return `${dayLabel(civilDate(new Date(at), window.timeZone))} ${time}`;
-}
-
-/** "Wed 10 Mar 2027", from 2027-03-10: with the weekday, which models get wrong on their own. */
-function dayLabel(date: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  const at = new Date(Date.UTC(year!, month! - 1, day!));
-  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(at);
-  return `${part({ weekday: "short" })} ${day} ${part({ month: "short" })} ${year}`;
+  const failed = read.every((site) => site.broken);
+  // "Nothing is due" is only true of the sites that answered.
+  if (!shown.length && !failed) shown.push(`Nothing open is due in the next ${window.days} days${read.some((site) => site.broken) ? " on the sites that could be read" : ""}.`);
+  return { text: [...shown, ...read.flatMap((site) => site.failed)].join("\n"), failed };
 }

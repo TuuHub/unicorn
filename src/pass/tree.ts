@@ -12,11 +12,13 @@
 // safeguards and errors are unchanged. The shape follows the consolidation advice in Anthropic's
 // "Writing tools for agents" and the search + fetch pair of ChatGPT connectors and Notion's MCP.
 
-import { catalogTools, errorResult, failedRead, runCatalogTool, type CatalogTool, type ToolResult } from "./catalog-tools";
+import { catalogTools, errorResult, failedRead, readData, runCatalogTool, shapeOutput, type CatalogTool, type ToolResult } from "./catalog-tools";
 import type { ActMode } from "./agent-log";
 import type { HeldAction } from "./approvals";
-import { edDue, moodleDue, onTrackDue } from "./due";
+import { moment } from "./dates";
 import { documentText, textPart } from "./file-text";
+import { duePage, homePage } from "./home";
+import { pageText } from "./pages";
 import { CAMPUS_SKILL } from "./skill.generated";
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
 import { fetchPanel, type PanelPathDeps } from "./panel-paths";
@@ -32,33 +34,26 @@ export interface Call {
   args: Fields;
   /** A heading when a path joins several calls. */
   label?: string;
-  /** For what no single Operation answers: reads what it needs itself. `op` then only names it. */
-  read?(deps: TreeDeps): Promise<ToolResult>;
 }
 
 interface ReadRoute {
   pattern: string;
   what: string;
-  calls(params: Params, options: Fields): Call[];
+  /** The Operations whose answers make up the page. */
+  calls?(params: Params, options: Fields): Call[];
+  /** A page no single Operation answers: it reads what it needs itself. */
+  page?(params: Params, options: Fields, deps: TreeDeps): Promise<ToolResult>;
 }
 
 export const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
 
 const READS: ReadRoute[] = [
-  {
-    pattern: "/",
-    what: "Today: what is due soon, unread counts, and every unit with the sites it uses.",
-    calls: () => [
-      { source: "moodle", op: "home", args: {}, label: "Moodle today" },
-      { source: "ontrack", op: "units", args: {}, label: "OnTrack units" },
-      { source: "ed", op: "list_courses", args: {}, label: "Ed courses" },
-    ],
-  },
+  { pattern: "/", what: "The student's units with the sites each one uses, and what is due this week.", page: (_p, _o, deps) => homePage(deps) },
   { pattern: "/me", what: "The signed-in student on each site.", calls: () => [
     { source: "ed", op: "get_user", args: {}, label: "Ed" },
     { source: "ontrack", op: "whoami", args: {}, label: "OnTrack" },
   ] },
-  { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", calls: (_p, o) => dueCalls(o, 14) },
+  { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", page: (_p, o, deps) => duePage(deps, o, 14) },
   { pattern: "/calendar", what: "Calendar events (options: days, unit).", calls: (_p, o) => [{ source: "moodle", op: "calendar", args: o }] },
   { pattern: "/messages", what: "Moodle direct messages.", calls: (_p, o) => [{ source: "moodle", op: "messages", args: o }] },
   { pattern: "/messages/:conversation", what: "One conversation.", calls: (p, o) => [{ source: "moodle", op: "conversation", args: { conversation_id: Number(p.conversation), ...o } }] },
@@ -67,22 +62,22 @@ const READS: ReadRoute[] = [
     what: "One unit across the sites: Moodle sections, OnTrack tasks, recent Ed threads.",
     calls: (p) => [
       { source: "moodle", op: "unit", args: { unit: p.unit }, label: "Moodle" },
-      { source: "ontrack", op: "unit", args: { unit: p.unit }, label: "OnTrack" },
+      { source: "ontrack", op: "tasks", args: { unit: p.unit }, label: "OnTrack" },
       { source: "ed", op: "list_threads", args: { courseId: p.unit, limit: 10 }, label: "Ed, latest threads" },
     ],
   },
-  { pattern: "/:unit/due", what: "What is due in this unit, on every site it uses (option: days).", calls: (p, o) => dueCalls(o, 30, p.unit) },
+  { pattern: "/:unit/due", what: "What is due in this unit, on every site it uses (option: days).", page: (p, o, deps) => duePage(deps, o, 30, p.unit) },
   {
     pattern: "/:unit/grades",
     what: "The unit's marks from every site that has them.",
     calls: (p) => [
       { source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true }, label: "Moodle" },
-      { source: "ontrack", op: "unit", args: { unit: p.unit }, label: "OnTrack (task status and grades)" },
+      { source: "ontrack", op: "tasks", args: { unit: p.unit }, label: "OnTrack" },
       { source: "ed", op: "list_grades", args: { courseId: p.unit }, label: "Ed" },
     ],
   },
   { pattern: "/:unit/moodle", what: "Moodle sections (option: section to open one).", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, ...o } }] },
-  { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, section: p.section, ...o } }] },
+  { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, section: refArg(p.section!), ...o } }] },
   { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true, ...o } }] },
   { pattern: "/:unit/moodle/news", what: "Announcements.", calls: (p, o) => [{ source: "moodle", op: "news", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/ed", what: "Ed threads (options: limit, offset, sort, category, answered, since).", calls: (p, o) => [{ source: "ed", op: "list_threads", args: { courseId: p.unit, ...o } }] },
@@ -91,7 +86,7 @@ const READS: ReadRoute[] = [
   { pattern: "/:unit/ed/modules", what: "Lesson modules.", calls: (p) => [{ source: "ed", op: "list_modules", args: { courseId: p.unit } }] },
   { pattern: "/:unit/ed/grades", what: "Marks on Ed lessons.", calls: (p, o) => [{ source: "ed", op: "list_grades", args: { courseId: p.unit, ...o } }] },
   { pattern: "/:unit/ed/activity", what: "The student's own recent posts.", calls: (p, o) => [{ source: "ed", op: "list_activity", args: { courseId: p.unit, ...o } }] },
-  { pattern: "/:unit/ontrack", what: "OnTrack tasks with status, due dates and target grades.", calls: (p) => [{ source: "ontrack", op: "unit", args: { unit: p.unit } }] },
+  { pattern: "/:unit/ontrack", what: "OnTrack tasks with status, due dates and target grades.", calls: (p) => [{ source: "ontrack", op: "tasks", args: { unit: p.unit } }] },
   { pattern: "/:unit/ontrack/chats", what: "Unread tutor comments per task.", calls: (p) => [{ source: "ontrack", op: "chats", args: { unit: p.unit } }] },
   { pattern: "/:unit/ontrack/files", what: "Every task sheet and resource as one zip.", calls: (p) => [{ source: "ontrack", op: "unit_files", args: { unit: p.unit } }] },
   { pattern: "/:unit/ontrack/:task", what: "One task: status, dates, description, what to upload.", calls: (p) => [{ source: "ontrack", op: "task", args: { unit: p.unit, task: p.task } }] },
@@ -109,17 +104,6 @@ const READS: ReadRoute[] = [
   { pattern: "/ed/slides/:slide/questions", what: "The slide's quiz questions.", calls: (p) => [{ source: "ed", op: "list_slide_questions", args: { slideId: Number(p.slide) } }] },
   { pattern: "/ed/slides/:slide/responses", what: "The student's saved answers.", calls: (p) => [{ source: "ed", op: "list_slide_responses", args: { slideId: Number(p.slide) } }] },
 ];
-
-function dueCalls(options: Fields, usual: number, unit?: string): Call[] {
-  const asked = Number(options.days);
-  const days = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.trunc(asked), 365) : usual;
-  const window = (deps: TreeDeps) => ({ days, unit, now: deps.now?.() ?? new Date(), timeZone: deps.upstream.timeZone });
-  return [
-    { source: "moodle", op: "due", args: {}, label: "Moodle", read: (deps) => moodleDue(window(deps), deps.upstream) },
-    { source: "ontrack", op: "tasks", args: {}, label: "OnTrack", read: (deps) => onTrackDue(window(deps), deps.upstream) },
-    { source: "ed", op: "list_lessons", args: {}, label: "Ed lessons", read: (deps) => edDue(window(deps), deps.upstream) },
-  ];
-}
 
 export function refArg(ref: string): string | number {
   return /^\d+$/.test(ref) ? Number(ref) : ref;
@@ -237,10 +221,25 @@ export function textOf(result: ToolResult): string {
 
 export async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
-  if (call.read) return call.read(deps).catch((error: unknown) => failedRead(call.source, error, deps.upstream));
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   return runCatalogTool(found, call.args, deps.upstream);
+}
+
+/** One Operation's answer as a page: files and Markdown as they are, data written out by pages.ts. */
+async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<ToolResult> {
+  if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
+  try {
+    const data = await readData(call.source, call.op, call.args, deps.upstream);
+    return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit }));
+  } catch (error) {
+    return failedRead(call.source, error, deps.upstream);
+  }
+}
+
+/** Ed's Markdown gives times in UTC, on its own lines about a post: "**Created:** 2027-03-09T21:02:02Z". */
+function localTimes(markdown: string, timeZone: string): string {
+  return markdown.replace(/^(- \*\*[^\n]*?(?:\*\* |\] |\*\* - |\] - ))(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/gm, (_line, before: string, at: string) => `${before}${moment(at, timeZone, { year: true })}`);
 }
 
 /** Files up to this size also come attached; larger ones only as a link. Claude's apps cut a tool
@@ -297,7 +296,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   const options = input.options && typeof input.options === "object" ? input.options : {};
   if (path.startsWith("/moodle/file?")) {
     const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
-    return withFileLink(await runCall(call, deps), call, path, options, deps);
+    return withFileLink(await readPage(call, deps), call, path, options, deps);
   }
   const stored = path.match(/^\/files\/(.+)$/);
   if (stored) {
@@ -318,47 +317,45 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     const children = near ? childrenOf(parent, near.params) : [];
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
-  const calls = hit.route.calls(hit.params, options);
-  const results = await Promise.all(calls.map((call) => runCall(call, deps)));
+  const calls = hit.route.calls?.(hit.params, options) ?? [];
+  const results = hit.route.page ? [await hit.route.page(hit.params, options, deps)] : await Promise.all(calls.map((call) => readPage(call, deps, hit.params.unit)));
   const children = childrenOf(path, hit.params);
   // The skill's text, for clients that don't load skills from a server.
   const guide = path === "/" ? CAMPUS_SKILL : "";
   if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
-  if (calls.length === 1) {
-    const only = await withFileLink(results[0]!, calls[0]!, path, options, deps);
-    if (!children.length || only.isError) return only;
-    return { ...only, content: [...only.content, { type: "text", text: `Paths under ${path}:\n${children.join("\n")}` }] };
+  if (results.length === 1) {
+    const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;
+    if (only.isError) return only;
+    const under = [children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean);
+    return under.length ? { ...only, content: [...only.content, { type: "text", text: under.join("\n\n") }] } : only;
   }
   // A path that joins several sources: one section per site, and a site the unit does not use says so.
   const sections = calls.map((call, index) => {
     const result = results[index]!;
     return `## ${call.label ?? PASS_SOURCE_LABEL[call.source]}\n${result.isError ? `(${textOf(result)})` : textOf(result)}`;
   });
-  const structured = Object.fromEntries(
-    calls.map((call, index) => [call.label ?? call.source, results[index]!.isError ? { error: textOf(results[index]!) } : (results[index]!.structuredContent ?? null)]),
-  );
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
-    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean).join("\n\n") }],
-    structuredContent: { path, sections: structured, children },
+    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : ""].filter(Boolean).join("\n\n") }],
   };
 }
 
 export async function searchAll(input: { query: string; unit?: string; limit?: number }, deps: TreeDeps): Promise<ToolResult> {
   const unit = input.unit && UNIT.test(input.unit) ? input.unit.toUpperCase() : undefined;
   const limit = input.limit ?? 10;
-  const calls: Call[] = [{ source: "moodle", op: "find", args: { query: input.query, limit, ...(unit ? { unit } : {}) }, label: "Moodle (fetch /moodle/items/<id> or /moodle/discussions/<id>)" }];
-  if (unit) calls.push({ source: "ed", op: "search_threads", args: { query: input.query, courseId: unit, limit }, label: `Ed in ${unit} (fetch /ed/threads/<id>)` });
+  const calls: Call[] = [
+    { source: "moodle", op: "find", args: { query: input.query, limit, ...(unit ? { unit } : {}) }, label: "Moodle" },
+    ...(unit ? [{ source: "ed" as const, op: "search_threads", args: { query: input.query, courseId: unit, limit }, label: `Ed in ${unit}` }] : []),
+  ];
   const active = calls.filter((call) => deps.active.includes(call.source));
   if (!active.length) return errorResult("No source that can search is connected.");
-  const results = await Promise.all(active.map((call) => runCall(call, deps)));
+  const results = await Promise.all(active.map((call) => readPage(call, deps, unit)));
   const sections = active.map((call, index) => `## ${call.label}\n${results[index]!.isError ? `(${textOf(results[index]!)})` : textOf(results[index]!)}`);
   if (!unit) sections.push("## Ed\n(Ed searches one unit at a time: pass unit.)");
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
     content: [{ type: "text", text: sections.join("\n\n") }],
-    structuredContent: Object.fromEntries(active.map((call, index) => [call.source, results[index]!.structuredContent ?? null])),
   };
 }
 
