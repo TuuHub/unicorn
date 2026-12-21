@@ -132,7 +132,11 @@ export function failedRead(source: PassSource, error: unknown, upstream: Upstrea
       structuredContent: { error: { code: "SOURCE_SIGN_IN", source: signIn.source, problem: signIn.problem, signInUrl: signIn.signInUrl } },
     };
   }
-  return errorResult(`${PASS_SOURCE_LABEL[source]}: ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  // The OnTrack package answers for its command line; here the usual reason is a unit that isn't on it.
+  const unit = source === "ontrack" ? message.match(/^No unit matches (.+?)\. Your units: (.*?)\. Use /) : null;
+  if (unit) return errorResult(`${unit[1]} is not on OnTrack. The student's units there: ${unit[2]}.`);
+  return errorResult(`${PASS_SOURCE_LABEL[source]}: ${message}`);
 }
 
 /** Runs a read that returns a file and gives back its bytes, for a download link. */
