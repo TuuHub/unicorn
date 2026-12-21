@@ -1,59 +1,27 @@
-// Marks for the rendered pages (ADR-0026 still holds: inline SVG strings, no assets, nothing the
-// CSP has to allow). Three families, all on a 24-unit grid:
+// Marks for the pages the Worker writes itself (inline SVG strings, nothing the CSP has to allow),
+// and the names and hues the panel's JSON carries:
 //
-//   ICONS   the panel's own line glyphs, 1.5 stroke in the text colour, after the family marks on
-//           unicorn.tuuhub.com (src/lib/brand.ts in unicorn-site)
-//   SOURCES one glyph per campus system, each with the hue the landing page gives that source
-//   CLIENTS the AI apps that call unicorn, so a row in Activity or a card on Connect reads at a
-//           glance. Brand paths are from Simple Icons (CC0); they identify the client and nothing
-//           more. Anything unknown gets a monogram tile.
+//   ICONS   line glyphs on a 24-unit grid, 1.5 stroke in the text colour
+//   SOURCES the campus sites, each with its hue on the landing page
+//   CLIENTS the AI apps that call unicorn. Brand paths are from Simple Icons (CC0); they identify
+//           the client and nothing more. Anything unknown gets a monogram tile.
 
 // ui.ts imports this module, so this one keeps its own escaper rather than importing back.
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-type IconName =
-  | "overview" | "activity" | "memory" | "connect" | "sources" | "account" | "docs" | "external"
-  | "arrow" | "check" | "copy" | "key" | "clock" | "sync" | "spark" | "calendar" | "units" | "agents"
-  | "signout" | "alert" | "plus" | "horn" | "changes" | "brief" | "plan" | "search" | "playbook" | "server" | "download" | "chevron" | "grip" | "close" | "edit" | "github" | "bell";
+type IconName = "arrow" | "check" | "docs" | "eye" | "github" | "horn" | "key" | "sync";
 
 const ICON_PATHS: Record<IconName, string[]> = {
-  horn: ["M12 2.5 17.5 20a5.5 2 0 0 1-11 0Z", "M8.4 14.4q3.6 1.9 7.4-.6M10.1 9q2.2 1.2 4.3-.4"],
-  overview: ["M4 4.5h6.5V11H4z", "M13.5 4.5H20V8h-6.5z", "M13.5 11H20v8.5h-6.5z", "M4 14h6.5v5.5H4z"],
-  activity: ["M3 12h3.5l2.5-6.5 5 13 2.5-6.5H21"],
-  memory: ["M6.5 3.5h10.5a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6.5z", "M6.5 3.5v17", "M9.5 8H15.5M9.5 11.5h4"],
-  connect: ["M9 3v4M15 3v4", "M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0z", "M12 16v5"],
-  sources: ["M12 3.5 3.5 8 12 12.5 20.5 8z", "M3.5 12 12 16.5 20.5 12", "M3.5 16 12 20.5 20.5 16"],
-  account: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20.5a7.5 7.5 0 0 1 15 0"],
-  docs: ["M12 6.5c-1.6-1.4-4.2-2-7.5-2v13c3.3 0 5.9.6 7.5 2 1.6-1.4 4.2-2 7.5-2v-13c-3.3 0-5.9.6-7.5 2z", "M12 6.5v13"],
-  external: ["M8 16 16 8", "M9.5 8H16v6.5"],
   arrow: ["M5 12h14", "M13.5 6.5 19 12l-5.5 5.5"],
   check: ["M5 12.5 9.5 17 19 7.5"],
-  copy: ["M8.5 8.5h10v10h-10z", "M15.5 8.5v-3h-10v10h3"],
-  key: ["M8.5 15.5a4 4 0 1 1 3.4-6.1L20.5 9.5v3.5h-2.5v2.5h-3V13l-3.1 0a4 4 0 0 1-3.4 2.5z", "M7.5 11.5h.01"],
-  clock: ["M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z", "M12 7.5V12l3 2"],
-  sync: ["M19.5 12a7.5 7.5 0 0 1-13.1 5", "M4.5 12a7.5 7.5 0 0 1 13.1-5", "M17.5 3.5v3.6h-3.6", "M6.5 20.5v-3.6h3.6"],
-  spark: ["M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4", "M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"],
-  calendar: ["M4.5 6h15v14h-15z", "M4.5 10h15", "M8.5 3.5v4M15.5 3.5v4"],
-  units: ["M2.5 9.5 12 5l9.5 4.5L12 14Z", "M6.5 11.8v4.1c0 1.4 2.5 2.8 5.5 2.8s5.5-1.4 5.5-2.8v-4.1"],
-  agents: ["M8.5 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M3 19.5a5.5 5.5 0 0 1 11 0", "M15.5 5.2a3 3 0 0 1 0 5.6", "M17.5 14.3a5.5 5.5 0 0 1 3.5 5.2"],
-  signout: ["M14 4.5h4.5a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H14", "M10 8l-4 4 4 4", "M6 12h9"],
-  alert: ["M12 3.5 21 19.5H3z", "M12 10v4", "M12 16.8h.01"],
-  plus: ["M12 5v14M5 12h14"],
-  bell: ["M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M10 20.5a2 2 0 0 0 4 0"],
-  changes: ["M4 7h12.5", "M13.5 4l3 3-3 3", "M20 17H7.5", "M10.5 14l-3 3 3 3"],
-  brief: ["M4.5 5.5h15v13h-15z", "M4.5 6 12 12l7.5-6"],
-  plan: ["M5 4.5h14v15H5z", "M8.5 9l1.5 1.5 3-3", "M8.5 15h7"],
-  search: ["M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", "M15.5 15.5 20 20"],
-  playbook: ["M7 4.5v15l5.5-3.5 5.5 3.5v-15z"],
-  server: ["M4 4.5h16v6H4z", "M4 13.5h16v6H4z", "M7.5 7.5h.01M7.5 16.5h.01"],
-  download: ["M12 4v11", "M7.5 10.5 12 15l4.5-4.5", "M4.5 19.5h15"],
-  chevron: ["M9 6l6 6-6 6"],
-  grip: ["M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"],
-  close: ["M6.5 6.5l11 11M17.5 6.5l-11 11"],
-  edit: ["M4.5 19.5h4l10-10-4-4-10 10z", "M13 7l4 4"],
+  docs: ["M12 6.5c-1.6-1.4-4.2-2-7.5-2v13c3.3 0 5.9.6 7.5 2 1.6-1.4 4.2-2 7.5-2v-13c-3.3 0-5.9.6-7.5 2z", "M12 6.5v13"],
+  eye: ["M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z", "M12 14.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5z"],
   github: ["M15 21v-3.5a4 4 0 0 0-1-3c3 0 6-2 6-5.5a5.4 5.4 0 0 0-1-3.5c.3-1.1.3-2.3 0-3.5 0 0-1 0-3 1.5a12.6 12.6 0 0 0-6 0C7 2 6 2 6 2c-.3 1.2-.3 2.4 0 3.5A5.4 5.4 0 0 0 5 9c0 3.5 3 5.5 6 5.5a4 4 0 0 0-1 3V21", "M10 18c-4 1.5-4.5-1.5-6.5-2"],
+  horn: ["M12 2.5 17.5 20a5.5 2 0 0 1-11 0Z", "M8.4 14.4q3.6 1.9 7.4-.6M10.1 9q2.2 1.2 4.3-.4"],
+  key: ["M8.5 15.5a4 4 0 1 1 3.4-6.1L20.5 9.5v3.5h-2.5v2.5h-3V13l-3.1 0a4 4 0 0 1-3.4 2.5z", "M7.5 11.5h.01"],
+  sync: ["M19.5 12a7.5 7.5 0 0 1-13.1 5", "M4.5 12a7.5 7.5 0 0 1 13.1-5", "M17.5 3.5v3.6h-3.6", "M6.5 20.5v-3.6h3.6"],
 };
 
 export function icon(name: IconName, className = "i"): string {
@@ -68,53 +36,26 @@ export interface SourceMark {
   id: string;
   name: string;
   hue: string;
-  paths: string[];
 }
 
 // Hues are the landing page's, in spectral order (unicorn-site src/app/globals.css).
 const SOURCE_MARKS: Record<string, SourceMark> = {
-  moodle: { id: "moodle", name: "Moodle", hue: "#ff5a4f", paths: ["M2.5 9.5 12 5l9.5 4.5L12 14Z", "M6.5 11.8v4.1c0 1.4 2.5 2.8 5.5 2.8s5.5-1.4 5.5-2.8v-4.1", "M21.5 9.5v5.5"] },
-  ed: {
-    id: "ed",
-    name: "Ed",
-    hue: "#ffb02e",
-    paths: ["M4.5 4.5h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H9l-3.5 3v-3h-1a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z", "M17.5 9h2a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v3l-3.5-3h-3.5"],
-  },
-  canvas: {
-    id: "canvas",
-    name: "Canvas",
-    hue: "#5fd47a",
-    paths: ["M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z", "M12 7.5v.01M12 16.5v.01M7.5 12h.01M16.5 12h.01", "M8.8 8.8h.01M15.2 15.2h.01M15.2 8.8h.01M8.8 15.2h.01"],
-  },
-  gmail: { id: "gmail", name: "Gmail", hue: "#4aa8ff", paths: ["M3.5 6h17v12.5h-17z", "M3.5 6.5 12 13l8.5-6.5"] },
-  feeds: { id: "feeds", name: "Feeds", hue: "#a77bff", paths: ["M5 19a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z", "M4.5 11.5a8 8 0 0 1 8 8", "M4.5 5a14.5 14.5 0 0 1 14.5 14.5"] },
+  moodle: { id: "moodle", name: "Moodle", hue: "#ff5a4f" },
+  ed: { id: "ed", name: "Ed", hue: "#ffb02e" },
+  ontrack: { id: "ontrack", name: "OnTrack", hue: "#00a95c" },
 };
 
 const SOURCE_ALIASES: Record<string, string> = {
   "campus-moodle": "moodle",
   "campus-ed": "ed",
-  "campus-canvas": "canvas",
+  "campus-ontrack": "ontrack",
   edstem: "ed",
   "ed discussion": "ed",
-  gmail: "gmail",
 };
 
 export function sourceMark(idOrName: string): SourceMark | null {
   const key = idOrName.trim().toLowerCase();
   return SOURCE_MARKS[SOURCE_ALIASES[key] ?? key] ?? null;
-}
-
-/** A small tile in the source's hue with its glyph in ink. */
-export function sourceTile(idOrName: string, size: "sm" | "md" | "lg" = "md"): string {
-  const mark = sourceMark(idOrName);
-  if (!mark) return `<span class="tile-mark ${size} mono" aria-hidden="true">${escapeHtml(idOrName.slice(0, 1).toUpperCase())}</span>`;
-  return `<span class="tile-mark ${size} hued" style="--hue:${mark.hue}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#m-s-${mark.id}"/></svg></span>`;
-}
-
-/** A dot in the source's hue, for inline mentions ("FIT2004 · Moodle · Ed"). */
-export function sourceDot(idOrName: string): string {
-  const mark = sourceMark(idOrName);
-  return `<span class="src-dot" style="--hue:${mark?.hue ?? "var(--ink-3)"}" aria-hidden="true"></span>`;
 }
 
 // --- AI clients -----------------------------------------------------------------------------
@@ -198,20 +139,12 @@ export function clientMark(actor: string | null | undefined): ClientMark {
 }
 
 /** The client's logo in a small hairline tile; a glyph or monogram when there is no logo. */
-/** A client's logo at icon size, for inline use ("Open in Claude"). */
-export function clientLogo(actor: string): string {
-  const mark = clientMark(actor);
-  if (!mark.path) return icon("external");
-  const fill = mark.color ? ` style="color:${mark.color}"` : "";
-  return `<svg class="i" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"${fill}><use href="#m-c-${mark.id}"/></svg>`;
-}
-
-export function clientTile(actor: string | null | undefined, size: "sm" | "md" | "lg" = "md"): string {
+export function clientTile(actor: string | null | undefined): string {
   const mark = clientMark(actor);
   let inner: string;
   if (mark.path) {
     const fill = mark.color ? ` style="color:${mark.color}"` : "";
-    inner = `<svg viewBox="0 0 24 24" fill="currentColor"${fill}><use href="#m-c-${mark.id}"/></svg>`;
+    inner = `<svg viewBox="0 0 24 24" fill="currentColor"${fill}><path d="${mark.path}"/></svg>`;
   } else if (mark.id === "token") {
     inner = icon("key", "");
   } else if (mark.id === "unicorn") {
@@ -220,59 +153,7 @@ export function clientTile(actor: string | null | undefined, size: "sm" | "md" |
     inner = icon("sync", "");
   } else {
     const letter = (mark.name.match(/[a-z0-9]/i)?.[0] ?? "?").toUpperCase();
-    return `<span class="tile-mark ${size} mono" aria-hidden="true">${escapeHtml(letter)}</span>`;
+    return `<span class="tile-mark mono" aria-hidden="true">${escapeHtml(letter)}</span>`;
   }
-  return `<span class="tile-mark ${size} client client-${mark.id}" aria-hidden="true">${inner}</span>`;
-}
-
-/** Shared hidden SVG symbol sprite emitted once per page so client/source logos never repeat inline. */
-export const MARKS_SPRITE: string = (() => {
-  const clientSymbols = CLIENTS.filter((client) => client.path)
-    .map((client) => `<symbol id="m-c-${client.id}" viewBox="0 0 24 24"><path d="${client.path}"/></symbol>`)
-    .join("");
-  const sourceSymbols = Object.values(SOURCE_MARKS)
-    .map((mark) => `<symbol id="m-s-${mark.id}" viewBox="0 0 24 24">${mark.paths.map((d) => `<path d="${d}"/>`).join("")}</symbol>`)
-    .join("");
-  return `<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>${clientSymbols}${sourceSymbols}</defs></svg>`;
-})();
-
-/** Logo and name together, as one inline unit. */
-export function clientLabel(actor: string | null | undefined, size: "sm" | "md" = "sm"): string {
-  const mark = clientMark(actor);
-  const raw = (actor ?? "").trim();
-  // Keep the client's own spelling when it named itself something more specific ("Claude Desktop").
-  const name = mark.id === "other" || mark.id === "token" || mark.id === "unicorn" || mark.id === "scheduler" || !raw ? mark.name : raw;
-  return `<span class="who">${clientTile(actor, size)}<span class="who-name">${escapeHtml(name)}</span></span>`;
-}
-
-// --- change events ----------------------------------------------------------------------------
-
-// The glyphs unicorn's own changes widget draws (and unicorn-site's widget copies), 16-unit grid.
-const EVENT_PATHS: Record<string, string[]> = {
-  "item.added": ["M8 3v10M3 8h10"],
-  "item.archived": ["M2.5 4.5h11v2.5h-11z", "M3.5 7v6h9V7", "M6.5 9.5h3"],
-  "item.restored": ["M3.5 8a4.5 4.5 0 1 0 1.4-3.3", "M3.5 2.5v2.5H6"],
-  "deadline.changed": ["M8 13.5a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M8 6v3l2 1.2"],
-  "grade.changed": ["M8 2.5 9.6 6l3.7.4-2.8 2.5.8 3.6L8 10.6l-3.3 1.9.8-3.6L2.7 6.4 6.4 6 8 2.5Z"],
-  "content.changed": ["M11.5 2.5 13 4l-7 7-2.5.5.5-2.5 7-7Z"],
-  "notice.posted": ["M3 8.5v-1A5 5 0 0 1 8 2.5h0a5 5 0 0 1 5 5v1", "M2.5 8.5h11v2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2Z", "M7 13.5a1 1 0 0 0 2 0"],
-  "state.changed": ["M4 6h6M8 4l2 2-2 2", "M12 10H6M8 8l-2 2 2 2"],
-};
-
-export const EVENT_LABELS: Record<string, string> = {
-  "item.added": "New",
-  "deadline.changed": "Deadline moved",
-  "grade.changed": "Grade",
-  "notice.posted": "Notice",
-  "content.changed": "Edited",
-  "state.changed": "Status",
-  "item.archived": "Removed",
-  "item.restored": "Restored",
-};
-
-export function eventIcon(type: string): string {
-  const paths = EVENT_PATHS[type] ?? EVENT_PATHS["content.changed"];
-  return `<span class="tile-mark sm ev ev-${escapeHtml(type.replace(/\W/g, "-"))}" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${paths
-    .map((d) => `<path d="${d}"/>`)
-    .join("")}</svg></span>`;
+  return `<span class="tile-mark client" aria-hidden="true">${inner}</span>`;
 }

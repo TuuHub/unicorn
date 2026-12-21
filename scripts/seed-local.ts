@@ -1,13 +1,13 @@
-// Seeds the local wrangler D1 with the demo semester (src/demo/seed.ts), the same data the demo
-// deployment reseeds itself with each day, so the panel can be worked on without production data.
+// Seeds the local wrangler D1 with a made-up semester (scripts/seed), so the panel can be worked on
+// without anyone's own data.
 //
 //   npm run seed:local            (after `wrangler d1 migrations apply unicorn --local`)
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { wrapSqliteD1 } from "../server/sqlite-d1";
-import { seedDemo } from "../src/demo/seed";
+import { wrapSqliteD1 } from "./support/sqlite-d1";
+import { seedSemester } from "./seed/seed";
 
 function localDatabasePath(): string {
   const dir = join(process.cwd(), ".wrangler/state/v3/d1/miniflare-D1DatabaseObject");
@@ -16,5 +16,5 @@ function localDatabasePath(): string {
   return join(dir, file);
 }
 
-const result = await seedDemo(wrapSqliteD1(new DatabaseSync(localDatabasePath())));
+const result = await seedSemester(wrapSqliteD1(new DatabaseSync(localDatabasePath())));
 console.log("seeded", result);

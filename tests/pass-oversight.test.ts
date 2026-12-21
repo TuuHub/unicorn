@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MePage } from "../src/me";
 import { AgentLog, loadPolicies, modeFor, parsePolicies, savePolicies } from "../src/pass/agent-log";
 import { handlePassRequest, type PassDeps } from "../src/pass/server";
 import { handleAgentApi, handleAgentDecide, handleAgentRules } from "../src/panel-agent";
@@ -100,13 +101,10 @@ describe("the student's rules for their agent", () => {
     expect(decided).toMatchObject({ status: "approved", resultText: "Posted: https://edstem.org/x" });
   });
 
-  it("rejects without running, and the demo can't decide or change rules", async () => {
+  it("rejects without running", async () => {
     const db = await createTestDb();
     const log = new AgentLog(db);
     const id = await log.record({ kind: "act", tool: "act", action: "post", path: "/FIT2004/ed", source: "ed", unit: "FIT2004", args: { title: "Hi" }, status: "pending", resultText: null, actor: "Claude", via: null, payload: { source: "ed", op: "create_thread", args: {} } });
-    const demo = { db, adminToken: ADMIN, demo: true };
-    expect((await handleAgentDecide(demo, form({ id, decision: "reject" }))).status).toBe(403);
-    expect((await handleAgentRules(demo, form({ policies: "{}" }))).status).toBe(403);
     let ran = false;
     const panel = { db, adminToken: ADMIN, runPassAction: async () => ((ran = true), { content: [] }) };
     expect(await (await handleAgentDecide(panel, form({ id, decision: "reject" }))).json()).toMatchObject({ ok: true, status: "rejected" });
@@ -137,39 +135,42 @@ describe("the student's rules for their agent", () => {
   });
 });
 
-describe("the agent writes to the student's panel", () => {
-  it("puts a note, a plan and an answer on the panel, and says what a new plan replaced", async () => {
+describe("the student's own page, /me", () => {
+  it("is on the front page, takes what the agent adds, and says what a replaced section said before", async () => {
     const db = await createTestDb();
     const d = deps(db, { now: () => new Date("2026-12-16T01:00:00Z") });
-    const root = await call(d, "fetch", { path: "/panel" });
-    expect(root.content[0].text).toContain("/panel/notes");
+    expect((await call(d, "fetch", { path: "/" })).content[0].text).toContain("## The student's own page (/me)");
 
-    const draft = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" }, preview: true });
-    expect(draft._meta[RESULT_META]).toMatchObject({ preview: true, source: "panel" });
-    expect((await call(d, "fetch", { path: "/panel/notes" })).content[0].text).toBe("No notes on the panel yet.");
-    const written = await call(d, "act", { action: "post", path: "/panel/notes", fields: { title: "A2 checklist", body: "- [ ] tests" } });
+    const plan = { section: "This week", text: "- [ ] FIT2004 A2 tests" };
+    const draft = await call(d, "act", { action: "post", path: "/me", fields: plan, preview: true });
+    expect(draft._meta[RESULT_META]).toMatchObject({ preview: true, path: "/me" });
+    expect(await new MePage(db).current()).toMatchObject({ id: 0, content: "" });
+
+    const written = await call(d, "act", { action: "post", path: "/me", fields: plan });
     expect(written._meta[RESULT_META].written).toBe(true);
-    const list = (await call(d, "fetch", { path: "/panel/notes" })).content[0].text as string;
-    expect(list).toContain("A2 checklist");
-    expect(list).toContain("by Claude");
+    const page = (await call(d, "fetch", { path: "/me" })).content[0].text as string;
+    expect(page).toContain("## This week\n\n- [ ] FIT2004 A2 tests");
+    expect(page).toContain("by Claude");
+    expect((await call(d, "fetch", { path: "/" })).content[0].text).toContain("- [ ] FIT2004 A2 tests");
 
-    await call(d, "act", { action: "post", path: "/panel/plans/this", fields: { content: "- [ ] FIT2004 A2 tests" } });
-    const plan = await call(d, "fetch", { path: "/panel/plans/2026-W51" });
-    expect(plan.content[0].text).toContain("FIT2004 A2 tests");
-    const replaced = await call(d, "act", { action: "post", path: "/panel/plans/this", fields: { content: "- [ ] Rest" } });
-    expect(replaced.content[0].text).toContain("It replaced this one. Put it back if the student wants it:\n- [ ] FIT2004 A2 tests");
-
-    const { D1Notebook } = await import("../src/notebook");
-    const ask = await new D1Notebook(db).create({ body: "Summarise this week's Ed posts", forAgent: true });
-    const answered = await call(d, "act", { action: "reply", path: `/panel/notes/${ask.id}`, fields: { reply: "Three posts on A2." } });
-    expect(answered._meta[RESULT_META].written).toBe(true);
-    expect((await new D1Notebook(db).get(ask.id))?.reply).toBe("Three posts on A2.");
+    const replaced = await call(d, "act", { action: "edit", path: "/me", fields: { section: "This week", text: "- [ ] Rest" } });
+    expect(replaced.content[0].text).toContain("It said before:\n- [ ] FIT2004 A2 tests");
   });
 
-  it("does not hold or block panel writes under the rules for the sites", async () => {
+  it("names its sections when one is wrong, and its actions when one doesn't fit", async () => {
+    const d = deps(await createTestDb());
+    const section = await call(d, "act", { action: "post", path: "/me", fields: { section: "Secrets", text: "x" } });
+    expect(section.isError).toBe(true);
+    expect(section.content[0].text).toContain("Preferences, Goals, Teammates, This week, Notes");
+    const action = await call(d, "act", { action: "submit", path: "/me", fields: {} });
+    expect(action.isError).toBe(true);
+    expect(action.content[0].text).toContain("post — Add to a section");
+  });
+
+  it("is not held or blocked by the rules for the sites", async () => {
     const db = await createTestDb();
     await savePolicies(db, parsePolicies({ defaults: { post: "block" } }));
-    const result = await call(deps(db), "act", { action: "post", path: "/panel/notes", fields: { body: "hi" } });
+    const result = await call(deps(db), "act", { action: "post", path: "/me", fields: { section: "Notes", text: "hi" } });
     expect(result._meta[RESULT_META].written).toBe(true);
   });
 });

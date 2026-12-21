@@ -1,4 +1,4 @@
-import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { describe, expect, it } from "vitest";
 import {
   createOAuthProvider,
@@ -7,7 +7,6 @@ import {
   listConnectedApps,
   MAX_REGISTERED_CLIENTS,
   OAUTH_SCOPE,
-  renderConnectedApps,
   type OAuthServerEnv,
 } from "../src/oauth-server";
 
@@ -121,8 +120,7 @@ async function defaultStub(request: Request, env: OAuthServerEnv): Promise<Respo
   }
 
   if (url.pathname === "/settings") {
-    const grants = await listConnectedApps(helpers);
-    return new Response(renderConnectedApps(grants), { headers: { "content-type": "text/html" } });
+    return Response.json(await listConnectedApps(helpers));
   }
 
   if (url.pathname === "/mcp/admin") {
@@ -155,12 +153,6 @@ async function pkcePair(): Promise<{ verifier: string; challenge: string }> {
 function extractHandle(html: string): string {
   const match = /name="handle" value="([^"]+)"/.exec(html);
   if (!match) throw new Error("no consent handle found in HTML");
-  return match[1];
-}
-
-function extractGrantId(html: string): string {
-  const match = /name="grantId" value="([^"]+)"/.exec(html);
-  if (!match) throw new Error("no grantId found in HTML");
   return match[1];
 }
 
@@ -504,25 +496,22 @@ describe("/authorize consent", () => {
   });
 });
 
-describe("/settings connected apps", () => {
+describe("connected apps", () => {
   it("lists a connected app after approval and lets it be revoked", async () => {
     const env = testEnv();
     await authorizeAndIssueToken(env);
 
-    const settingsPage = await provider_fetch(env, `${ORIGIN}/settings`);
-    const html = await settingsPage.text();
-    expect(html).toContain("Test Client");
-
-    const grantId = extractGrantId(html);
+    const [grant] = (await (await provider_fetch(env, `${ORIGIN}/settings`)).json()) as GrantSummary[];
+    expect(grant!.metadata.clientName).toBe("Test Client");
     const revoke = await provider_fetch(env, `${ORIGIN}/settings/oauth/apps/revoke`, {
       method: "POST",
       headers: { authorization: basicAuth(ADMIN_TOKEN), "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
-      body: `grantId=${encodeURIComponent(grantId)}`,
+      body: `grantId=${encodeURIComponent(grant!.id)}`,
     });
     expect(revoke.status).toBe(303);
 
     const after = await provider_fetch(env, `${ORIGIN}/settings`);
-    expect(await after.text()).not.toContain("Test Client");
+    expect(await after.json()).toEqual([]);
   });
 
   it("requires Basic auth to revoke", async () => {

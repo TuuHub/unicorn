@@ -1,4 +1,3 @@
-import { bumpDataEpoch } from "../db-cache";
 import { extractMaterializedFields } from "./item-fields";
 import type { CapabilityBinding, CommitMutation, Facet, ItemEvent, ItemHashEntry, ItemStore, JsonValue, StoredItem } from "./types";
 
@@ -46,8 +45,8 @@ const BATCH_STMT_CHUNK_SIZE = 200;
 
 const UPSERT_ITEM_SQL = `INSERT INTO items (
    source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at,
-   due_at, state, is_staff, snippet, content_hash, cjk_text, mention_codes, multi_temporal
- ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   due_at, state, is_staff, snippet, content_hash, cjk_text, multi_temporal
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT (source, item_id) DO UPDATE SET
    kind = excluded.kind,
    title = excluded.title,
@@ -63,11 +62,10 @@ const UPSERT_ITEM_SQL = `INSERT INTO items (
    snippet = excluded.snippet,
    content_hash = excluded.content_hash,
    cjk_text = excluded.cjk_text,
-   mention_codes = excluded.mention_codes,
    multi_temporal = excluded.multi_temporal`;
 
 const BACKFILL_MATERIALIZED_SQL = `UPDATE items
- SET due_at = ?, state = ?, is_staff = ?, snippet = ?, content_hash = ?, cjk_text = ?, mention_codes = ?, multi_temporal = ?
+ SET due_at = ?, state = ?, is_staff = ?, snippet = ?, content_hash = ?, cjk_text = ?, multi_temporal = ?
  WHERE source = ? AND item_id = ?
    AND (content_hash IS NULL OR content_hash = '')
    AND updated_at = ?
@@ -247,7 +245,6 @@ export class D1ItemStore implements ItemStore {
             fields.snippet,
             fields.contentHash,
             fields.cjkText,
-            fields.mentionCodes,
             fields.multiTemporal,
             item.source,
             item.id,
@@ -283,7 +280,6 @@ export class D1ItemStore implements ItemStore {
           fields.snippet,
           fields.contentHash,
           fields.cjkText,
-          fields.mentionCodes,
           fields.multiTemporal,
         ),
       );
@@ -323,7 +319,6 @@ export class D1ItemStore implements ItemStore {
     }
 
     await flush();
-    bumpDataEpoch(this.db);
   }
 }
 

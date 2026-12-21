@@ -78,7 +78,7 @@ describe("campus pass tool list", () => {
     expect(instructions.length).toBeLessThanOrEqual(2048);
     expect(instructions.indexOf("`changes`")).toBeLessThan(400);
     expect(instructions).toContain("Not connected: Moodle, OnTrack");
-    expect(instructions).toContain(`${ORIGIN}/panel/settings/`);
+    expect(instructions).toContain(`${ORIGIN}/panel/connect/`);
   });
 });
 
@@ -88,7 +88,7 @@ describe("campus pass calls", () => {
     const fetchStub: typeof fetch = async () => new Response(JSON.stringify({ code: "bad_token", message: "Invalid token" }), { status: 401, headers: { "content-type": "application/json" } });
     const { result } = await rpc(await deps(db, { fetch: fetchStub }), "tools/call", { name: "ed_list_courses", arguments: {} });
     expect(result.isError).toBe(true);
-    expect(result.structuredContent.error).toMatchObject({ code: "SOURCE_SIGN_IN", source: "ed", problem: "expired", signInUrl: `${ORIGIN}/panel/settings/#source-ed` });
+    expect(result.structuredContent.error).toMatchObject({ code: "SOURCE_SIGN_IN", source: "ed", problem: "expired", signInUrl: `${ORIGIN}/panel/connect/#ed` });
     expect(result.content[0].text).toContain("Ed's sign-in has expired");
   });
 

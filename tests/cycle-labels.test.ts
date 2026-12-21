@@ -1,0 +1,161 @@
+import { describe, expect, it, vi } from "vitest";
+import { labelStructure } from "../src/kernel/courses";
+import { D1ItemStore } from "../src/kernel/d1-item-store";
+import { Kernel } from "../src/kernel/kernel";
+import type { ItemInput } from "../src/kernel/types";
+import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
+import { runCycle, type Env } from "../src/runtime/cycle";
+import { createTestDb } from "./support/sqlite-d1";
+
+describe("filing after a sync", () => {
+  it("files a thread again when the assessment it was under is gone", async () => {
+    const db = await createTestDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    await kernel.ingest([
+      {
+        source: "campus-moodle",
+        id: "course:fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "course:ed-fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-moodle",
+        id: "assessment:project",
+        kind: "assessment",
+        title: "Project",
+        timestamp: "2026-08-05T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+        ],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:proj-q",
+        kind: "thread",
+        title: "Project question",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:ed-fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+          { type: "discussion-category", data: { category: "Project" }, capabilities: [] },
+        ],
+      },
+    ]);
+    await labelStructure(db);
+    const before = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:proj-q'").first<{ bucket: string }>();
+    expect(before?.bucket).toBe("course/FIT2004/project");
+
+    // Archive the Project assessment; the cycle itself creates and updates nothing.
+    await db
+      .prepare("UPDATE items SET archived_at = '2026-10-01T00:00:00.000Z' WHERE item_id = 'assessment:project'")
+      .run();
+
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret" } as unknown as Env;
+    const cycle = await runCycle(env, false, () => new Date("2026-10-02T00:00:00.000Z"));
+    expect(cycle.labeled).toBeGreaterThanOrEqual(1);
+    const after = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:proj-q'").first<{ bucket: string }>();
+    expect(after?.bucket).toBe("course/FIT2004/general");
+  });
+
+  it("files a thread again when a sync only removes an assessment", async () => {
+    const db = await createTestDb();
+    const kernel = new Kernel(new D1ItemStore(db));
+    const moodleCourse: ItemInput = {
+      source: "campus-moodle",
+      id: "course:fit2004",
+      kind: "course",
+      title: "FIT2004",
+      timestamp: "2026-08-01T00:00:00.000Z",
+      raw: {},
+      facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+    };
+    const partA: ItemInput = {
+      source: "campus-moodle",
+      id: "assessment:part-a",
+      kind: "assessment",
+      title: "Project Part A",
+      timestamp: "2026-08-05T00:00:00.000Z",
+      raw: {},
+      facets: [
+        { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+      ],
+    };
+    const partB: ItemInput = {
+      source: "campus-moodle",
+      id: "assessment:part-b",
+      kind: "assessment",
+      title: "Project Part B",
+      timestamp: "2026-08-06T00:00:00.000Z",
+      raw: {},
+      facets: [
+        { type: "course-membership", data: { course: "course:fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+      ],
+    };
+    await kernel.ingest([
+      moodleCourse,
+      partA,
+      partB,
+      {
+        source: "campus-ed",
+        id: "course:ed-fit2004",
+        kind: "course",
+        title: "FIT2004",
+        timestamp: "2026-08-01T00:00:00.000Z",
+        raw: {},
+        facets: [{ type: "course-identity", data: { code: "FIT2004", term: "S2 2026", status: "active" }, capabilities: [] }],
+      },
+      {
+        source: "campus-ed",
+        id: "thread:ambiguous-proj",
+        kind: "thread",
+        title: "Project help",
+        timestamp: "2026-09-01T00:00:00.000Z",
+        raw: {},
+        facets: [
+          { type: "course-membership", data: { course: "course:ed-fit2004" }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+          { type: "discussion-category", data: { category: "Project" }, capabilities: [] },
+        ],
+      },
+    ]);
+    await labelStructure(db);
+    // Initially ambiguous between "Project Part A" and "Project Part B" -> lands in general
+    const before = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:ambiguous-proj'").first<{ bucket: string }>();
+    expect(before?.bucket).toBe("course/FIT2004/general");
+
+    // Archive-only Moodle pull: omits Project Part A, keeps course + Project Part B unchanged (0 creates, 0 updates)!
+    const pullSpy = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([moodleCourse, partB]);
+    const completeSpy = vi.spyOn(MoodlePlugin.prototype, "complete").mockReturnValue(["course", "assessment"]);
+    try {
+      const env = {
+        DB: db,
+        ADMIN_TOKEN: "admin-secret",
+        MCP_TOKEN: "mcp-secret",
+        MOODLE_BASE_URL: "https://learning.example",
+        MOODLE_SESSION: "valid-session",
+      } as unknown as Env;
+      const cycle = await runCycle(env, true, () => new Date("2026-10-02T00:00:00.000Z"));
+      const moodleSource = cycle.sources.find((s) => s.plugin === "campus-moodle");
+      expect(moodleSource).toMatchObject({ created: 0, updated: 0, archived: 1 });
+      expect(cycle.labeled).toBeGreaterThanOrEqual(1);
+
+      const after = await db.prepare("SELECT bucket FROM items WHERE item_id = 'thread:ambiguous-proj'").first<{ bucket: string }>();
+      expect(after?.bucket).toBe("course/FIT2004/project-part-b");
+    } finally {
+      pullSpy.mockRestore();
+      completeSpy.mockRestore();
+    }
+  });
+});

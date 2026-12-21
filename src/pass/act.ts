@@ -1,5 +1,5 @@
 // act(action, path, fields): doing something on Moodle, Ed or OnTrack as the student, and writing
-// on their panel (ADR-0069; confirmation by the student's rules since ADR-0071).
+// on their own page, /me (ADR-0069; confirmation by the student's rules since ADR-0071).
 //
 // Whether the student is asked first is their rule, not the agent's argument. An action that needs
 // their yes is kept exactly as it would be sent and put to them in words (question()); see
@@ -9,7 +9,7 @@ import type { Operation } from "@bunizao/cli-kit/operations";
 import type { HeldAction } from "./approvals";
 import { waitingLine } from "./approvals";
 import { errorResult, failedRead, readData, type ToolResult } from "./catalog-tools";
-import { actPanel, PANEL_ACTS } from "./panel-paths";
+import { actMe, ME_ACTS } from "./me-page";
 import { clock, match, normalizePath, refArg, runCall, textOf, tool, UNIT, type Call, type Fields, type Params, type TreeDeps } from "./tree";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
@@ -128,7 +128,7 @@ const ACTS: ActRoute[] = [
   },
 ];
 
-export const ACT_NAMES = [...new Set(ACTS.map((route) => route.action))];
+export const ACT_NAMES = [...new Set([...ACTS, ...ME_ACTS].map((route) => route.action))];
 
 export interface ActInput {
   action: string;
@@ -141,15 +141,14 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   const path = normalizePath(input.path);
   const preview = input.preview === true;
   const { reupload, ...given } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
-  if (path && deps.panel) {
-    // The student's own panel: no site is touched, so the rules for acting on the sites don't apply.
-    const panel = await actPanel({ action: input.action, path, fields: given, preview }, deps.panel);
-    if (panel) return panel;
+  if (path && deps.me) {
+    const own = await actMe({ action: input.action, path, fields: given, preview }, deps.me);
+    if (own) return own;
   }
   const candidates = ACTS.filter((route) => route.action === input.action);
   const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
   if (!hit || !hit.params) {
-    const where = [...candidates, ...PANEL_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
+    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
   const { route, params } = hit;
@@ -420,7 +419,7 @@ export const ACT_TOOL_DEFINITION = {
   description: [
     "Do something on the student's behalf: submit (a Moodle item /moodle/items/<id>, an OnTrack task /<unit>/ontrack/<task>, or an Ed quiz slide), answer (an Ed quiz question), post (a new thread on /<unit>/ed), reply (/ed/threads/<id>), comment (to the tutor on an OnTrack task), set_status (an OnTrack task), mark_read (/<unit>/ed/lessons).",
     "Only do what the student asked for. The student's own rules decide what happens next: some actions are done at once, others are put to the student first, in this conversation or on their panel, and are sent when they say yes. You don't need to ask a second time yourself. The answer says which it was. preview: true shows what would be sent and does nothing.",
-    "On the student's panel: post a note (/panel/notes: body, title), post the week's plan (/panel/plans/this: content), reply to a message they left you (/panel/notes/<id>: reply). Ask before you put something there for the first time.",
+    "/me is the student's own page: post adds to a section, edit replaces one. Write there only what the student told you or agreed to, so ask them first.",
   ].join(" "),
   inputSchema: {
     type: "object",
@@ -431,7 +430,7 @@ export const ACT_TOOL_DEFINITION = {
         type: "object",
         additionalProperties: true,
         description:
-          "What to send. On /panel: body, title (note), content (plan), reply. submit: files (file names; the first call returns a one-time upload link for each) and/or text, final (without it Moodle keeps a draft), accept_statement (Moodle) or comment, accept_tii_eula (OnTrack); reupload: true to replace a file. post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
+          "What to send. On /me: section (Preferences, Goals, Teammates, This week or Notes), text. submit: files (file names; the first call returns a one-time upload link for each) and/or text, final (without it Moodle keeps a draft), accept_statement (Moodle) or comment, accept_tii_eula (OnTrack); reupload: true to replace a file. post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
       },
       preview: { type: "boolean", description: "true to see what would be sent, without sending it or asking the student." },
     },

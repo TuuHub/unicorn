@@ -3,7 +3,7 @@ import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
-import { loadGrades, renderGradesWidget, scoreHtml } from "../src/panel-grades";
+import { loadGrades } from "../src/panel-grades";
 import { createTestDb } from "./support/sqlite-d1";
 
 const course: ItemInput = {
@@ -33,7 +33,7 @@ function grade(cmid: number, title: string, value: string | null, range: string,
 }
 
 describe("grades", () => {
-  it("lists marked work by unit with its score, newest marks first", async () => {
+  it("lists each row of the gradebook under its unit, marked or not", async () => {
     const db = await createTestDb();
     const kernel = new Kernel(new D1ItemStore(db));
     await kernel.ingest([course, grade(10, "Assignment 1 (30%)", "99.00 (HD)", "0–100", 0), grade(11, "Assignment 2 (30%)", null, "0–100", 1), grade(12, "Class Test 2", "14.25", "0–15", 2)]);
@@ -47,13 +47,6 @@ describe("grades", () => {
         ["FIT2094", "Assignment 2 (30%)", null],
       ]),
     );
-    const widget = renderGradesWidget(rows, "monash");
-    expect(widget.indexOf("Class Test 2")).toBeLessThan(widget.indexOf("Assignment 1"));
-    expect(widget).not.toContain("Assignment 2");
-    const first = rows.find((row) => row.title === "Assignment 1 (30%)")!;
-    expect(scoreHtml(first, "monash")).toBe('<span class="score tabular" title="99.00 of 0–100">99%</span> <span class="band t1">HD</span>');
-    expect(scoreHtml(first, "percent")).not.toContain("band");
-    expect(scoreHtml(rows.find((row) => row.title === "Assignment 2 (30%)")!, "monash")).toContain("Not marked");
   });
 
   it("counts a graded assessment from a source without a gradebook, but not twice for Moodle", async () => {
@@ -72,7 +65,7 @@ describe("grades", () => {
       course,
       grade(10, "Assignment 1 (30%)", "99.00 (HD)", "0–100", 0),
       assessment("campus-moodle", "assessment:10", "Assignment 1 (30%)", 99),
-      assessment("campus-canvas", "assessment:7", "Quiz 3", 8.5),
+      assessment("campus-ed", "assessment:7", "Quiz 3", 8.5),
     ]);
 
     const rows = await loadGrades(db);

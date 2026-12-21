@@ -304,3 +304,15 @@ export function modeFor(policies: ActPolicies, action: string, source: string, u
   const top = Math.max(...matching.map(specificity));
   return matching.filter((rule) => specificity(rule) === top).reduce<ActMode>((mode, rule) => (strict[rule.mode] > strict[mode] ? rule.mode : mode), "allow");
 }
+
+/** Best-effort client name from a User-Agent, for calls that arrive without an OAuth client name. */
+export function actorFromUserAgent(userAgent: string | null): string | null {
+  if (!userAgent) return null;
+  const ua = userAgent.toLowerCase();
+  if (ua.includes("claude-code") || ua.includes("claude code")) return "Claude Code";
+  if (ua.includes("claude")) return "Claude";
+  if (ua.includes("openai") || ua.includes("chatgpt")) return "ChatGPT";
+  if (ua.includes("cursor")) return "Cursor";
+  if (ua.includes("codex")) return "Codex";
+  return null;
+}

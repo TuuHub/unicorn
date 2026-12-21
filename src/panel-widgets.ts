@@ -1,14 +1,11 @@
-// State behind the Overview's small widgets: the Notes pad and when the semester's week 1 starts.
+// State behind the Overview's small widgets: their options, and when the semester's week 1 starts.
 //
-// One JSON row in `settings` (key "overview_widgets"), next to the board layout. Notes are the
-// student's own scratchpad: kept as typed, never shown to an agent. The term start is what the
-// student set; when they have not, it is read off Moodle, whose units carry a start date.
+// One JSON row in `settings` (key "overview_widgets"), next to the board layout. The term start is
+// what the student set; when they have not, it is read off Moodle, whose units carry a start date.
 
-import { bumpDataEpoch } from "./db-cache";
 import { normalizeCourseCode, parseTerm, termOrder } from "./kernel/courses";
 import { type InferredTerm, inferTermFromClasses, type TimetableState } from "./timetable";
 
-export const NOTES_LIMIT = 4000;
 export const DEFAULT_TEACHING_WEEKS = 12;
 export const DEFAULT_SWOT_WEEKS = 1;
 export const DEFAULT_EXAM_WEEKS = 3;
@@ -34,8 +31,6 @@ export interface TermSettings {
 export type WidgetPrefs = Record<string, Record<string, string | number | boolean>>;
 
 export interface WidgetState {
-  notes: string;
-  notesUpdatedAt: string | null;
   term: TermSettings;
   prefs: WidgetPrefs;
 }
@@ -56,7 +51,7 @@ export interface TermView {
 
 const NO_TERM: TermSettings = { start: null, weeks: null, breaks: null, swotWeeks: null, examWeeks: null };
 
-export const EMPTY_WIDGETS: WidgetState = { notes: "", notesUpdatedAt: null, term: NO_TERM, prefs: {} };
+export const EMPTY_WIDGETS: WidgetState = { term: NO_TERM, prefs: {} };
 
 const PREF_KEY = /^[a-z][a-zA-Z0-9]{0,31}$/;
 
@@ -124,8 +119,6 @@ export function parseWidgetState(value: unknown): WidgetState {
     breaks = after === null ? null : [{ after, weeks: 1 }];
   }
   return {
-    notes: typeof raw.notes === "string" ? raw.notes.slice(0, NOTES_LIMIT) : "",
-    notesUpdatedAt: typeof raw.notesUpdatedAt === "string" ? raw.notesUpdatedAt : null,
     term: { start: validDate(term.start), weeks, breaks, swotWeeks: intIn(term.swotWeeks, 0, 3), examWeeks: intIn(term.examWeeks, 0, 4) },
     prefs: parsePrefs(raw.prefs),
   };
@@ -148,7 +141,6 @@ export async function saveWidgetState(db: D1Database, state: WidgetState, now: D
     )
     .bind(JSON.stringify(state), now.toISOString())
     .run();
-  bumpDataEpoch(db);
 }
 
 /** The calendar day an instant falls on in `zone`, as YYYY-MM-DD. */
@@ -230,8 +222,7 @@ export async function resolveTerm(
 }
 
 /**
- * POST /panel/widgets. Each field present is changed and the rest kept: `notes`; `termStart`
- * (YYYY-MM-DD), `termWeeks`, `termBreaks` (JSON, [{after, weeks}]), `termSwot`, `termExams`.
+ * POST /panel/widgets. Each field present is changed and the rest kept: `termStart` (YYYY-MM-DD), `termWeeks`, `termBreaks` (JSON, [{after, weeks}]), `termSwot`, `termExams`.
  * An empty value goes back to working that one out; `termReset=1` does it for all of them.
  */
 export async function handleWidgetsPost(
@@ -241,16 +232,10 @@ export async function handleWidgetsPost(
   term: (state: WidgetState) => Promise<TermView>,
 ): Promise<Response> {
   const state = await loadWidgetState(db);
-  const next: WidgetState = { notes: state.notes, notesUpdatedAt: state.notesUpdatedAt, term: { ...state.term }, prefs: { ...state.prefs } };
+  const next: WidgetState = { term: { ...state.term }, prefs: { ...state.prefs } };
   const bad = (error: string) => Response.json({ ok: false, error }, { status: 400, headers: { "cache-control": "no-store" } });
   const field = (name: string) => (form.has(name) ? String(form.get(name) ?? "").trim() : undefined);
 
-  if (form.has("notes")) {
-    const notes = String(form.get("notes") ?? "");
-    if (notes.length > NOTES_LIMIT) return bad(`Notes are limited to ${NOTES_LIMIT} characters.`);
-    next.notes = notes;
-    next.notesUpdatedAt = now.toISOString();
-  }
   if (form.get("termReset")) next.term = NO_TERM;
 
   // One widget's options at a time, so two widgets saved at once do not overwrite each other.
@@ -304,7 +289,7 @@ export async function handleWidgetsPost(
 
   await saveWidgetState(db, next, now);
   return Response.json(
-    { ok: true, widgets: { notes: next.notes, notesUpdatedAt: next.notesUpdatedAt, term: await term(next), prefs: next.prefs } },
+    { ok: true, widgets: { term: await term(next), prefs: next.prefs } },
     { headers: { "cache-control": "no-store" } },
   );
 }

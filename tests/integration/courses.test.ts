@@ -64,30 +64,15 @@ describe("labelStructure (real schema)", () => {
       bucket: "course/FIT2004/general", // ambiguous prefix match against two assessments
     });
 
-    // Canvas: separate course, its own assignment bucket, staff-authored
-    // announcement still lands in that course's general bucket.
-    expect(labels.get("campus-canvas\u0000course:300")).toMatchObject({ course: "COMP1511", bucket: "course/COMP1511/general" });
-    expect(labels.get("campus-canvas\u0000assignment:20")).toMatchObject({
-      course: "COMP1511",
-      bucket: "course/COMP1511/project-1",
-    });
-    expect(labels.get("campus-canvas\u0000announcement:30")).toMatchObject({
-      course: "COMP1511",
-      bucket: "course/COMP1511/general",
-    });
-
-    // Email with a single course mention resolves; with two, it's ambiguous
-    // and is deliberately left unlabeled rather than guessed (ADR-0036).
-    expect(labels.get("gmail\u0000email:1")).toMatchObject({ course: "FIT2004", bucket: "course/FIT2004/general" });
-    const unresolved = labels.get("gmail\u0000email:2");
-    expect(unresolved).toMatchObject({ course: null, bucket: null, labeled_by: null });
+    // OnTrack: a separate unit, and each task its own bucket.
+    expect(labels.get("campus-ontrack\u0000course:300")).toMatchObject({ course: "FIT1045", bucket: "course/FIT1045/general" });
+    expect(labels.get("campus-ontrack\u0000task:77:20")).toMatchObject({ course: "FIT1045", bucket: "course/FIT1045/5-1p-loops" });
   });
 
-  it("never overwrites a triage or client label on a later run", async () => {
+  it("never overwrites a label the student or an older version set", async () => {
     await labelStructure(db);
 
-    // Simulate a prior triage/client correction on an item structure would
-    // otherwise re-bucket.
+    // A correction on an item structure would otherwise re-bucket.
     await db
       .prepare("UPDATE items SET course = ?, bucket = ?, labeled_by = 'triage' WHERE source = ? AND item_id = ?")
       .bind("LIFE", "life/admin", "campus-ed", "thread:11")

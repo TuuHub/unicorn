@@ -1,7 +1,6 @@
 // Versioned file storage attached to kernel items (such as Moodle assignment spec files).
 // Each distinct SHA-256 content hash for a file_id creates a new version row and records an
 // entry in the kernel's `changes` ledger; an unchanged file costs no write.
-import { bumpDataEpoch } from "../db-cache";
 
 export interface PulledFile {
   /** Stable logical id across versions (e.g. "moodle-file:6100105/FIT3171-A2-spec.txt"). */
@@ -31,15 +30,6 @@ export interface StoredFileVersion {
   contentText: string | null;
   firstSeenAt: string;
   lastSeenAt: string;
-}
-
-export interface StoredFileGroup {
-  fileId: string;
-  name: string;
-  url: string | null;
-  mimeType: string;
-  latest: StoredFileVersion;
-  versions: StoredFileVersion[];
 }
 
 export interface IngestFilesResult {
@@ -193,44 +183,7 @@ export async function ingestFiles(db: D1Database, files: PulledFile[], at: strin
   for (let offset = 0; offset < statements.length; offset += 100) {
     await db.batch(statements.slice(offset, offset + 100));
   }
-  if (statements.length > 0) bumpDataEpoch(db);
   return result;
-}
-
-/** Loads all stored files and their version histories (newest version first) for one parent item. */
-export async function loadItemFiles(db: D1Database, source: string, itemId: string): Promise<StoredFileGroup[]> {
-  try {
-    const rows = await db
-      .prepare(
-        `SELECT file_id, version, source, item_id, name, url, mime_type, content_hash, size_bytes, content_text, first_seen_at, last_seen_at
-         FROM item_files
-         WHERE source = ? AND item_id = ?
-         ORDER BY name ASC, file_id ASC, version DESC`,
-      )
-      .bind(source, itemId)
-      .all<FileRow>();
-    const byId = new Map<string, StoredFileVersion[]>();
-    for (const row of rows.results) {
-      const parsed = parseFileRow(row);
-      const list = byId.get(parsed.fileId) ?? [];
-      list.push(parsed);
-      byId.set(parsed.fileId, list);
-    }
-    return [...byId.values()].map((versions) => {
-      const latest = versions[0]!;
-      return {
-        fileId: latest.fileId,
-        name: latest.name,
-        url: latest.url,
-        mimeType: latest.mimeType,
-        latest,
-        versions,
-      };
-    });
-  } catch (error) {
-    if (isMissingItemFiles(error)) return [];
-    throw error;
-  }
 }
 
 export interface FileLookupResult {

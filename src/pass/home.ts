@@ -4,6 +4,7 @@ import { UNIT } from "./tree";
 import { readData, type ToolResult } from "./catalog-tools";
 import { moment } from "./dates";
 import { dueList } from "./due";
+import { meOnHome } from "./me-page";
 import { codeOf } from "./pages";
 import type { TreeDeps } from "./tree";
 import { PASS_SOURCE_LABEL, type PassSource } from "./upstream";
@@ -24,13 +25,14 @@ interface Unit {
   note?: string;
 }
 
-/** /: the student's units now, the sites each one uses, and this week's deadlines. */
+/** /: the student's units now, the sites each one uses, this week's deadlines and their own page. */
 export async function homePage(deps: TreeDeps): Promise<ToolResult> {
-  const [moodle, ontrack, ed, due] = await Promise.all([
+  const [moodle, ontrack, ed, due, me] = await Promise.all([
     read(deps, "moodle", "home", { days: HOME_DAYS }),
     read(deps, "ontrack", "units", {}),
     read(deps, "ed", "list_courses", {}),
     dueList({ days: HOME_DAYS, now: now(deps), timeZone: deps.upstream.timeZone }, deps.active, deps.upstream),
+    deps.me ? meOnHome(deps.me) : null,
   ]);
   const units = new Map<string, Unit>();
   const others: string[] = [];
@@ -65,6 +67,7 @@ export async function homePage(deps: TreeDeps): Promise<ToolResult> {
     `## Open work, overdue or due in the next ${HOME_DAYS} days`,
     due.text,
     ...(home?.errors?.length ? [`Moodle answered only in part: ${home.errors.join("; ")}.`] : []),
+    ...(me ? ["", me] : []),
     ...(unread.length ? ["", `Unread on Moodle: ${unread.join(", ")}. /messages`] : []),
   ];
   // Never an error: with nothing signed in, the page still says so and shows the way around.

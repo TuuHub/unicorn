@@ -98,7 +98,7 @@ export class Upstream {
   }
 
   signInUrl(source: PassSource): string {
-    return new URL(`/panel/settings/#source-${source}`, this.deps.origin).toString();
+    return new URL(`/panel/connect/#${source}`, this.deps.origin).toString();
   }
 
   fail(source: PassSource, problem: SignInProblem, detail?: string): SourceSignInError {

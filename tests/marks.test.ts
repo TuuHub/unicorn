@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientLabel, clientMark, sourceMark, sourceTile } from "../src/marks";
+import { clientMark, clientTile, sourceMark } from "../src/marks";
 
 describe("client marks", () => {
   it("recognises the AI apps that call unicorn by their self-registered names", () => {
@@ -15,14 +15,15 @@ describe("client marks", () => {
   });
 
   it("escapes a client's own name and falls back to a monogram", () => {
-    const html = clientLabel('<img src=x onerror="1">');
+    const html = clientTile('<img src=x onerror="1">');
     expect(html).not.toContain("<img");
-    expect(html).toContain("tile-mark sm mono");
+    expect(html).toContain("tile-mark mono");
   });
 
   it("maps source ids to the landing page's hues", () => {
     expect(sourceMark("campus-moodle")?.hue).toBe("#ff5a4f");
     expect(sourceMark("Ed")?.name).toBe("Ed");
-    expect(sourceTile("campus-canvas")).toContain("--hue:#5fd47a");
+    expect(sourceMark("campus-ontrack")).toMatchObject({ id: "ontrack", name: "OnTrack" });
+    expect(sourceMark("gmail")).toBeNull();
   });
 });

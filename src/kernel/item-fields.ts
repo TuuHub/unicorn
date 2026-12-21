@@ -1,5 +1,3 @@
-import { canCacheAcrossRequests, getTenantCache } from "../db-cache";
-import { normalizeCourseCode } from "./courses";
 import { isStaffAuthored } from "./staff-roles";
 import type { CapabilityBinding, Facet, ItemInput, JsonValue } from "./types";
 
@@ -10,7 +8,6 @@ export interface MaterializedItemFields {
   snippet: string | null;
   contentHash: string;
   cjkText: string;
-  mentionCodes: string | null;
   multiTemporal: number;
 }
 
@@ -326,22 +323,10 @@ export function extractMaterializedFields(
   let temporalCount = 0;
   let state: string | number | null = null;
   let pinned = false;
-  let mentionSet: Set<string> | null = null;
 
   for (const facet of facets) {
     if (facet.type === "discussion-state" && facet.data.pinStatus === "pinned") {
       pinned = true;
-    }
-    if (facet.type === "course-mention" && Array.isArray(facet.data.codes)) {
-      for (const rawCode of facet.data.codes) {
-        if (typeof rawCode === "string") {
-          const code = normalizeCourseCode(rawCode) ?? rawCode.trim().toUpperCase();
-          if (code) {
-            mentionSet ??= new Set();
-            mentionSet.add(code);
-          }
-        }
-      }
     }
     for (const binding of facet.capabilities) {
       if (binding.primitive === "temporal") {
@@ -381,7 +366,6 @@ export function extractMaterializedFields(
   // Bit 0 (1): author facet has teaching-staff role (original 0013 v_items.staff).
   // Bit 1 (2): announcement or pinned thread (DoorRepository summary staff flag).
   const isStaff = (isStaffAuthored(facets) ? 1 : 0) | (isAnnouncement || pinned ? 2 : 0);
-  const mentionCodes = mentionSet && mentionSet.size > 0 ? `|${[...mentionSet].sort().join("|")}|` : null;
 
   return {
     dueAt,
@@ -390,7 +374,6 @@ export function extractMaterializedFields(
     snippet: snippetOf(item.body),
     contentHash: precomputedHash ?? computeContentHash(item, facets),
     cjkText: extractCjkBigrams(item.title, item.body, topic ?? item.topic) ?? "",
-    mentionCodes,
     multiTemporal: temporalCount > 1 ? 1 : 0,
   };
 }
@@ -479,15 +462,10 @@ export async function ensureCjkBackfilled(db: D1Database): Promise<void> {
 }
 
 /**
- * O(1) indexed check (via `idx_items_cjk_overflow`, epoch-cached on local SQLite)
+ * O(1) indexed check (via `idx_items_cjk_overflow`)
  * whether any active item has unbackfilled or bigram-capped `cjk_text`.
  */
 export async function hasCjkOverflowRows(db: D1Database): Promise<boolean> {
-  const cache = canCacheAcrossRequests(db) ? getTenantCache(db) : null;
-  if (cache?.cjkOverflow && cache.cjkOverflow.epoch === cache.dataEpoch) {
-    return cache.cjkOverflow.hasOverflow;
-  }
-  const startEpoch = cache ? cache.dataEpoch : 0;
   try {
     const row = await db
       .prepare(
@@ -496,11 +474,7 @@ export async function hasCjkOverflowRows(db: D1Database): Promise<boolean> {
          LIMIT 1`,
       )
       .first<{ hit?: number }>();
-    const hasOverflow = Boolean(row);
-    if (cache && cache.dataEpoch === startEpoch) {
-      cache.cjkOverflow = { epoch: startEpoch, hasOverflow };
-    }
-    return hasOverflow;
+    return Boolean(row);
   } catch {
     return false;
   }

@@ -74,12 +74,3 @@ export function percentOf(grade: string, range: string | null): number | null {
 export function bandFor(percent: number, scale: GradeScaleId): Band | null {
   return GRADE_SCALES[scale].bands.find((band) => percent >= band.min) ?? null;
 }
-
-export const BAND_STYLE = `<style>
-.band{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;vertical-align:middle}
-.band.t1{background:var(--success);color:var(--surface)}
-.band.t2{background:var(--success-soft);color:var(--success-text)}
-.band.t3{background:var(--default);color:var(--fg)}
-.band.t4{background:var(--warning-soft);color:var(--warning-text)}
-.band.t5{background:var(--danger-soft);color:var(--danger-text)}
-</style>`;

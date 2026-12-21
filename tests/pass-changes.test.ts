@@ -70,7 +70,7 @@ const ingest = async (at: string, items: ItemInput[]) => {
   await labelStructure(db);
 };
 const read = async (cursor?: string) => {
-  const result = await listChanges(cursor, { db, timeZone: "Australia/Melbourne", now: () => new Date(NOW), signInUrl: (source) => `https://unicorn.example/panel/settings/#source-${source}` });
+  const result = await listChanges(cursor, { db, timeZone: "Australia/Melbourne", now: () => new Date(NOW), signInUrl: (source) => `https://unicorn.example/panel/connect/#${source}` });
   const text = String(result.content[0]!.text);
   return { text, lines: text.split("\n").filter((line) => line.startsWith("- ")), cursor: /cursor[^"]*"(\d+)"/i.exec(text)?.[1] };
 };
@@ -135,7 +135,7 @@ describe("changes", () => {
       { plugin: "campus-ed", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: "pull:timeout" },
     ]);
     const { text } = await read("0@2027-03-08T00:00:00.000Z");
-    expect(text).toContain("Moodle could not be read at the last check (pull:session_expired): changes there may be missing below. The student can sign in again at https://unicorn.example/panel/settings/#source-moodle.");
+    expect(text).toContain("Moodle could not be read at the last check (pull:session_expired): changes there may be missing below. The student can sign in again at https://unicorn.example/panel/connect/#moodle.");
     expect(text).toMatch(/Ed could not be read at the last check \(pull:timeout\): changes there may be missing below\.\n/);
     expect(text).toContain("new assessment");
     expect((await read("yesterday")).text).toContain("is not a cursor");

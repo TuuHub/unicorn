@@ -11,7 +11,6 @@ import { computeCsrfToken } from "./settings";
 export interface AgentPanelDeps {
   db: D1Database;
   adminToken: string;
-  demo?: boolean;
   now?: () => Date;
   /** Runs a held action exactly as it was kept; unset where no source can run (tests). */
   runPassAction?: (payload: Record<string, unknown>) => Promise<ToolResult>;
@@ -42,7 +41,6 @@ export async function handleAgentApi(deps: AgentPanelDeps, url: URL): Promise<Re
     {
       ok: true,
       csrf,
-      demo: Boolean(deps.demo),
       pending: pending.map(withMark),
       entries: entries.map(withMark),
       policies,
@@ -56,7 +54,6 @@ export async function handleAgentApi(deps: AgentPanelDeps, url: URL): Promise<Re
 
 /** POST /panel/agent/decide: the student approves or rejects a held action. */
 export async function handleAgentDecide(deps: AgentPanelDeps, form: FormData): Promise<Response> {
-  if (deps.demo) return Response.json({ ok: false, error: "The demo can't act on the sites." }, { status: 403 });
   const id = String(form.get("id") ?? "");
   const decision = String(form.get("decision") ?? "");
   if (!id || (decision !== "approve" && decision !== "reject")) return Response.json({ ok: false, error: "Pick approve or reject." }, { status: 400 });
@@ -75,7 +72,6 @@ export async function handleAgentDecide(deps: AgentPanelDeps, form: FormData): P
 
 /** POST /panel/agent/rules: saves the student's rules (a JSON form field, checked on the way in). */
 export async function handleAgentRules(deps: AgentPanelDeps, form: FormData): Promise<Response> {
-  if (deps.demo) return Response.json({ ok: false, error: "The demo keeps its rules." }, { status: 403 });
   let raw: unknown;
   try {
     raw = JSON.parse(String(form.get("policies") ?? "null"));

@@ -21,7 +21,7 @@ import { duePage, homePage } from "./home";
 import { pageText } from "./pages";
 import { CAMPUS_SKILL } from "./skill.generated";
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
-import { fetchPanel, type PanelPathDeps } from "./panel-paths";
+import { meText, type MeDeps } from "./me-page";
 import { sizeLabel } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
@@ -49,10 +49,7 @@ export const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
 
 const READS: ReadRoute[] = [
   { pattern: "/", what: "The student's units with the sites each one uses, and what is due this week.", page: (_p, _o, deps) => homePage(deps) },
-  { pattern: "/me", what: "The signed-in student on each site.", calls: () => [
-    { source: "ed", op: "get_user", args: {}, label: "Ed" },
-    { source: "ontrack", op: "whoami", args: {}, label: "OnTrack" },
-  ] },
+  { pattern: "/me", what: "The student's own page: how they like to be helped, goals, teammates, this week's plan, notes. Also who they are on each site.", page: mePage },
   { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", page: (_p, o, deps) => duePage(deps, o, 14) },
   { pattern: "/calendar", what: "Calendar events (options: days, unit).", calls: (_p, o) => [{ source: "moodle", op: "calendar", args: o }] },
   { pattern: "/messages", what: "Moodle direct messages.", calls: (_p, o) => [{ source: "moodle", op: "messages", args: o }] },
@@ -203,8 +200,8 @@ export interface TreeDeps {
   approvalsUrl?: string;
   /** What unicorn saw change on the thing a path opens (changes.ts). */
   history?: (path: string) => Promise<string[]>;
-  /** The student's panel as /panel paths (panel-paths.ts); absent in the offline evals. */
-  panel?: PanelPathDeps;
+  /** The student's own page at /me (me-page.ts). */
+  me?: MeDeps;
   now?: () => Date;
 }
 
@@ -232,6 +229,14 @@ async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<Tool
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);
   }
+}
+
+/** /me: what the student wrote, and the name each site knows them by. */
+async function mePage(_params: Params, _options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const sites = ([["ed", "get_user"], ["ontrack", "whoami"]] as const).filter(([source]) => deps.active.includes(source));
+  const [own, ...people] = await Promise.all([deps.me ? meText(deps.me, deps.upstream.timeZone) : "", ...sites.map(([source, op]) => readPage({ source, op, args: {} }, deps))]);
+  const who = sites.map(([source], index) => `### ${PASS_SOURCE_LABEL[source]}\n${textOf(people[index]!)}`);
+  return { content: [{ type: "text", text: [own, ...(who.length ? ["## Signed in as", ...who] : [])].filter(Boolean).join("\n\n") }] };
 }
 
 /** One Moodle section, by the id the unit's list gives or by its name or week number. */
@@ -294,8 +299,7 @@ function shellName(name: string): string {
 }
 
 export function clock(iso: string, deps: TreeDeps): string {
-  const timeZone = deps.panel?.timeZone;
-  return new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+  return new Intl.DateTimeFormat("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short", timeZone: deps.upstream.timeZone }).format(new Date(iso));
 }
 
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
@@ -313,11 +317,6 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     const uri = result.structuredContent?.uri;
     return typeof uri === "string" && /^https:/.test(uri) ? withFileLink(result, { source: "moodle", op: "file", args: { ref: uri } }, path, options, deps) : result;
   }
-  if (deps.panel) {
-    const panel = await fetchPanel(path, deps.panel);
-    if (panel) return panel;
-  }
-
   const hit = findRead(path);
   if (!hit) {
     const parent = path.split("/").slice(0, -1).join("/") || "/";
@@ -330,7 +329,6 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   const children = childrenOf(hit.route.pattern, hit.params);
   // The skill's text, for clients that don't load skills from a server.
   const guide = path === "/" ? CAMPUS_SKILL : "";
-  if (path === "/" && deps.panel) children.push("/panel — the student's panel: their notes and messages for you, and this week's plan");
 
   if (results.length === 1) {
     const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;
