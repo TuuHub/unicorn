@@ -110,6 +110,12 @@ describe("asking the student in the conversation", () => {
     expect(acts[0]!.resultText).toContain("9001");
   });
 
+  it("names the other settings in words, not as field names", async () => {
+    const t = await setup();
+    await t.act({ action: "post", path: "/FIT2004/ed", fields: { type: "question", title: "Empty input?", body: "Can it be empty?", category: "Assessments" } }, "decline");
+    expect(t.questions[0]).toContain("\nType: question.\nCategory: Assessments.\n");
+  });
+
   it("sends nothing when the student says no", async () => {
     const t = await setup();
     const result = await t.act(REPLY, "decline");

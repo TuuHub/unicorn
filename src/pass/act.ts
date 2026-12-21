@@ -275,7 +275,7 @@ function question(says: string, args: Fields, uploads: StoredUpload[], dryRun: R
   if (args.accept_statement) parts.push(typeof plan?.statement === "string" ? `You declare: "${plan.statement}"` : "You also accept the submission statement.");
   if (args.accept_tii_eula) parts.push("You also accept Turnitin's licence agreement.");
   for (const [key, value] of Object.entries(args)) {
-    if (!SAID.has(key) && value !== undefined && value !== null && value !== false && value !== "") parts.push(`${key}: ${typeof value === "string" ? value : JSON.stringify(value)}.`);
+    if (!SAID.has(key) && value !== undefined && value !== null && value !== false && value !== "") parts.push(`${label(key)}: ${typeof value === "string" ? value : JSON.stringify(value)}.`);
   }
   if (typeof args.title === "string") parts.push(`Title: "${args.title}"`);
   const words = [args.body, args.message, args.text, args.comment].filter((value): value is string => typeof value === "string" && value.trim() !== "").join("\n\n");
@@ -283,6 +283,12 @@ function question(says: string, args: Fields, uploads: StoredUpload[], dryRun: R
   if (!words) return start;
   const room = Math.max(QUESTION_CHARS - start.length, 200);
   return `${start}\nText: "${words.length <= room ? `${words}"` : `${words.slice(0, room)}…" (${words.length} characters in all; the rest is on your panel)`}`;
+}
+
+/** `pinned_until` as the student would read it: "Pinned until". */
+function label(key: string): string {
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function audience(args: Fields): string {
