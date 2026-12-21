@@ -208,6 +208,21 @@ describe("campus pass as one tree", () => {
     expect(wrong.result.content[0].text).toContain("/FIT2004/grades");
   });
 
+  it("gives every time in a thread where the student is, down to replies to replies", async () => {
+    const db = await createTestDb();
+    const author = { id: 2, name: "Tess", role: "tutor" };
+    const post = (id: number, createdAt: string, comments: unknown[] = []) => ({ id, userId: 2, document: `Post ${id}`, content: "", createdAt, comments, author });
+    const thread = {
+      id: 555, number: 12, title: "A2", type: "question", category: "Assessments", subcategory: "", courseId: 70, userId: 1, document: "Is it?", author, metrics: {},
+      createdAt: "2027-03-09T21:02:02Z", updatedAt: "2027-03-09T21:02:02Z", answers: [post(1, "2027-03-09T21:10:00Z", [post(2, "2027-03-09T21:20:00Z", [post(3, "2027-03-09T21:30:00Z")])])], comments: [],
+    };
+    const ed = async () => ({ fetchThread: async () => thread, fetchUser: async () => ({ user: {}, courses: [] }) }) as never;
+    const { result } = await rpc(await deps(db, { shape: "tree", contexts: { ed } }), "tools/call", { name: "fetch", arguments: { path: "/ed/threads/555" } });
+    const text = result.content[0].text as string;
+    for (const at of ["08:02", "08:10", "08:20", "08:30"]) expect(text).toContain(`Wed 10 Mar 2027 ${at}`);
+    expect(text).not.toMatch(/T\d\d:\d\d:\d\dZ/);
+  });
+
   it("says where an action works when the path does not fit it", async () => {
     const db = await createTestDb();
     const { result } = await rpc(await tree(db), "tools/call", { name: "act", arguments: { action: "comment", path: "/FIT2004/ed" } });

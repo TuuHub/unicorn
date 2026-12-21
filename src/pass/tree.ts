@@ -252,7 +252,7 @@ async function sectionPage(params: Params, options: Fields, deps: TreeDeps): Pro
 
 /** Ed's Markdown gives times in UTC, on its own lines about a post: "**Created:** 2027-03-09T21:02:02Z". */
 function localTimes(markdown: string, timeZone: string): string {
-  return markdown.replace(/^(- \*\*[^\n]*?(?:\*\* |\] |\*\* - |\] - ))(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/gm, (_line, before: string, at: string) => `${before}${moment(at, timeZone, { year: true })}`);
+  return markdown.replace(/^( *- \*\*[^\n]*?(?:\*\* |\] |\*\* - |\] - ))(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/gm, (_line, before: string, at: string) => `${before}${moment(at, timeZone, { year: true })}`);
 }
 
 /** Files up to this size also come attached; larger ones only as a link. Claude's apps cut a tool
