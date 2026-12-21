@@ -7,7 +7,7 @@
 // Env: COMPARE_DB (required), COMPARE_AT, COMPARE_EXPIRED, PASS_SHAPE (tree | catalog),
 // UNICORN_EVAL_TRACE.
 import "./date-shim";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { searchForumContent } from "@moodle-src/moodle-forum-search-core.ts";
 import { parseTodoItems } from "@moodle-src/parsers.ts";
 import { EdClient } from "edstem-cli/core";
@@ -31,7 +31,7 @@ const port = fakeMoodlePort(world, { at, expired: moodleExpired }, { ApiError: M
 const ed = new EdClient({ token: "eval-token", apiBaseUrl: ED_API, fetch: fakeEdFetch(world, { at, expired: isExpired("edstem") }) });
 const ontrackFetch = fakeOnTrackFetch(world, { at, expired: isExpired("ontrack") });
 
-const server = createPassServer({
+const server = await createPassServer({
   db,
   env: {},
   credentials: new D1SourceCredentialStore(db, "eval-admin-token-eval-admin-0001"),
