@@ -82,7 +82,7 @@ async function onTrackDue(window: DueWindow, upstream: Upstream): Promise<Found>
       if (!due || due > last || isDoneOnOnTrack(task.status)) continue;
       const target = task.target_grade_label && task.target_grade_label !== "-" ? ` ${task.target_grade_label} task.` : "";
       // OnTrack gives a day, which ends at midnight in Melbourne.
-      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${unit} ${task.abbreviation} ${task.name}. ${task.status_label ?? task.status}.${target} /${unit}/ontrack/${task.abbreviation}` });
+      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${unit} ${task.abbreviation} ${task.name}. ${(task.status_label ?? task.status).replaceAll("_", " ").toLowerCase()}.${target} /${unit}/ontrack/${task.abbreviation}` });
     }
     return lines;
   });

@@ -190,11 +190,13 @@ describe("campus pass as one tree", () => {
   });
 
   it("lists what is under a path, so the agent can walk down", () => {
-    const unit = childrenOf("/FIT2004", { unit: "FIT2004" });
+    const unit = childrenOf("/:unit", { unit: "FIT2004" });
     expect(unit.some((line) => line.startsWith("/FIT2004/grades"))).toBe(true);
     expect(unit.some((line) => line.startsWith("/FIT2004/ontrack "))).toBe(true);
-    const task = childrenOf("/FIT2004/ontrack/5.1P", { unit: "FIT2004", task: "5.1P" });
+    const task = childrenOf("/:unit/ontrack/:task", { unit: "FIT2004", task: "5.1P" });
     expect(task.map((line) => line.split(" ")[0])).toEqual(["/FIT2004/ontrack/5.1P/sheet", "/FIT2004/ontrack/5.1P/files", "/FIT2004/ontrack/5.1P/chat"]);
+    // The unread chats of a unit are not a task, though a task's path has the same shape.
+    expect(childrenOf("/:unit/ontrack/chats", { unit: "FIT2004" })).toEqual([]);
   });
 
   it("answers a path on a site that is not signed in with where to sign in, and a wrong path with what exists", async () => {
