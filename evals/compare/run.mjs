@@ -16,7 +16,11 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22",
-  alias: { "cloudflare:workers": path.join(root, "server/stubs/cloudflare-workers.ts") },
+  alias: {
+    "cloudflare:workers": path.join(root, "server/stubs/cloudflare-workers.ts"),
+    // An Ed client that is not on npm yet, for fixtures that need a field it adds.
+    ...(process.env.COMPARE_ED_CORE ? { "edstem-cli/core": path.resolve(process.env.COMPARE_ED_CORE) } : {}),
+  },
   external: ["node:*", "esbuild"],
   banner: { js: "import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);" },
   logLevel: "warning",

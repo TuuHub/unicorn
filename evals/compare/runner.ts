@@ -12,12 +12,20 @@
 //   C0  C with perception off (no annotations), forum-change family only
 //   D   unicorn with the same seed memory as B
 //   E   D plus the three source servers; join family and the OnTrack scenarios only
+//   P   the campus pass with every source Operation as its own tool; T the same pass as one tree
+//   N   T from the checkout in COMPARE_PASS_NEXT, to compare a later version on the same questions
 //   F   B plus one `changes` tool: raw snapshots of each source through the cores (daily at 09:00
 //       and whenever it is called), diffed by stable id and content hash; no unicorn
 //
 // Env:
-//   COMPARE_DRIVER      agy (default; the local Gemini CLI) or gemini-api (GEMINI_API_KEY)
-//   COMPARE_MODEL       model for the agent (agy: gemini-4-hydrogen-medium; API: gemini-3.5-flash)
+//   COMPARE_DRIVER      agy (default; the local Gemini CLI), claude (Claude Code headless, the local
+//                       sign-in) or gemini-api (GEMINI_API_KEY)
+//   COMPARE_MODEL       model for the agent (agy: gemini-4-hydrogen-medium; claude: claude-haiku-5-5;
+//                       API: gemini-3.5-flash)
+//   COMPARE_DEFER       1: the claude driver keeps ToolSearch, so MCP tools are looked up by name first,
+//                       as in a real Claude Code session; default every tool is loaded from the start
+//   COMPARE_PASS_NEXT   a second checkout of this repo; arm N is its tree (see build.mjs)
+//   COMPARE_FIXTURES    fixtures folder (default .wrangler/compare/fixtures; build-fixtures reads it too)
 //   COMPARE_JUDGE       judge model (default COMPARE_MODEL), on the same driver
 //   COMPARE_ARMS        arms to run (default A,B,C,C0,D,E,F)
 //   COMPARE_ONLY        scenario ids or families
@@ -30,10 +38,11 @@
 // (`node evals/compare/run.mjs build-fixtures`, which reads the committed judge cache and needs no key).
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { openMigratedFileDb, readRawMemoryMap } from "../support/world";
@@ -44,17 +53,18 @@ import { VARIANTS } from "./variants";
 
 const REPO = process.cwd();
 const OUT_DIR = path.join(REPO, ".wrangler/compare");
-const FIXTURES = path.join(OUT_DIR, "fixtures");
-const DRIVER = (process.env.COMPARE_DRIVER ?? "agy") as "agy" | "gemini-api";
-const MODEL = process.env.COMPARE_MODEL ?? (DRIVER === "agy" ? "gemini-4-hydrogen-medium" : "gemini-3.5-flash");
+const FIXTURES = path.resolve(process.env.COMPARE_FIXTURES ?? path.join(OUT_DIR, "fixtures"));
+const DRIVER = (process.env.COMPARE_DRIVER ?? "agy") as "agy" | "claude" | "gemini-api";
+const MODEL = process.env.COMPARE_MODEL ?? { agy: "gemini-4-hydrogen-medium", claude: "claude-haiku-5-5", "gemini-api": "gemini-3.5-flash" }[DRIVER];
+const DEFER = process.env.COMPARE_DEFER === "1";
 const JUDGE_MODEL = process.env.COMPARE_JUDGE ?? MODEL;
 const CONC = Math.max(1, Number(process.env.COMPARE_CONC ?? 4));
 const OUT = path.resolve(process.env.COMPARE_OUT ?? path.join("evals", "results", `compare-${new Date().toISOString().replace(/[:.]/g, "-")}`));
 const MAX_STEPS = 20;
 const TURN_TIMEOUT_MS = 240_000;
 
-export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E" | "F" | "P" | "T";
-const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F", "P", "T"];
+export type ArmId = "A" | "B" | "C" | "C0" | "D" | "E" | "F" | "P" | "T" | "N";
+const ALL_ARMS: ArmId[] = ["A", "B", "C", "C0", "D", "E", "F", "P", "T", "N"];
 const ARM_NOTE: Record<ArmId, string> = {
   A: "Moodle, Ed and OnTrack servers, no memory",
   B: "Moodle, Ed and OnTrack servers plus the client's own notes",
@@ -65,14 +75,17 @@ const ARM_NOTE: Record<ArmId, string> = {
   F: "B plus raw snapshots and a changes tool, no unicorn",
   P: "the campus pass, every source Operation as its own tool (PASS_SHAPE=catalog)",
   T: "the campus pass as one tree: fetch, search, changes, act",
+  N: "the tree from the later checkout (COMPARE_PASS_NEXT)",
 };
+
+const isPass = (arm: ArmId) => arm === "P" || arm === "T" || arm === "N";
 
 /** Which arms a scenario runs in: C0 on the forum-change family, E on joins and OnTrack. */
 export function armApplies(arm: ArmId, scenario: CompareScenario): boolean {
   if (arm === "C0") return scenario.family === "forum-change";
   if (arm === "E") return scenario.family === "join" || scenario.ontrack === true;
   // The pass has no memory: the memory families measure something it does not offer.
-  if (arm === "P" || arm === "T") return scenario.family !== "memory-same" && scenario.family !== "memory-cross";
+  if (isPass(arm)) return scenario.family !== "memory-same" && scenario.family !== "memory-cross";
   return true;
 }
 
@@ -132,15 +145,16 @@ function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan,
     const db = path.join(state.dir, `s${session.index}.sqlite`);
     return { name: "unicorn", command: node, args: [path.join(OUT_DIR, "door-stdio.mjs")], env: { ...common, COMPARE_DB: db, ...(state.memoryFile ? { COMPARE_MEMORY: state.memoryFile } : {}) } };
   };
-  const pass = (shape: "tree" | "catalog"): ServerSpec => ({
+  const pass = (shape: "tree" | "catalog", file = "pass"): ServerSpec => ({
     name: "unicorn",
     command: node,
-    args: [path.join(OUT_DIR, "pass.mjs")],
+    args: [path.join(OUT_DIR, `${file}.mjs`)],
     env: { ...common, COMPARE_DB: path.join(state.dir, `s${session.index}.sqlite`), PASS_SHAPE: shape },
   });
   switch (arm) {
     case "P": return [pass("catalog")];
     case "T": return [pass("tree")];
+    case "N": return [pass("tree", "pass-next")];
     case "A": return sources;
     case "B": return [...sources, { name: "memory", command: node, args: [path.join(OUT_DIR, "notes.mjs")], env: { ...common, COMPARE_NOTES: notesFile(state, session) } }];
     case "C": case "C0": case "D": return [unicorn()];
@@ -156,13 +170,26 @@ function serversFor(arm: ArmId, scenario: CompareScenario, session: SessionPlan,
 const usesUnicorn = (arm: ArmId) => arm === "C" || arm === "C0" || arm === "D" || arm === "E";
 let periodicJudge: CachedJudge | undefined;
 
+/** Brings a fixture to the later checkout's schema: the migrations this one does not have yet. */
+function migrateToNext(db: string): void {
+  const next = path.join(path.resolve(process.env.COMPARE_PASS_NEXT!), "migrations");
+  const own = new Set(readdirSync(path.join(REPO, "migrations")));
+  const sqlite = new DatabaseSync(db);
+  try {
+    for (const file of readdirSync(next).filter((name) => name.endsWith(".sql") && !own.has(name)).sort()) sqlite.exec(readFileSync(path.join(next, file), "utf8"));
+  } finally {
+    sqlite.close();
+  }
+}
+
 /** unicorn's database for a session: the variant's fixture, or the last session's when it syncs on. */
 async function prepareSession(arm: ArmId, state: TrialState, session: SessionPlan): Promise<void> {
-  if (usesUnicorn(arm) || arm === "P" || arm === "T") {
+  if (usesUnicorn(arm) || isPass(arm)) {
     const db = path.join(state.dir, `s${session.index}.sqlite`);
     const previous = path.join(state.dir, `s${session.index - 1}.sqlite`);
     const from = session.syncs && session.index > 0 && existsSync(previous) ? previous : path.join(FIXTURES, `${session.variant}.sqlite`);
     for (const suffix of ["", "-wal", "-shm"]) if (existsSync(`${from}${suffix}`)) copyFileSync(`${from}${suffix}`, `${db}${suffix}`);
+    if (arm === "N" && from !== previous) migrateToNext(db);
     if (session.syncs?.length) {
       // The perception cache covers these cycles (build-fixtures rehearses them), so no key is needed.
       periodicJudge ??= new CachedJudge(path.join(REPO, "evals/compare/judgments.json"));
@@ -271,7 +298,7 @@ async function connect(spec: ServerSpec): Promise<Client> {
 // --- one session -----------------------------------------------------------------------------------
 
 interface ToolCall { session: number; turn: number; name: string; isError: boolean; preview: string }
-interface SessionRun { answers: string[]; inputTokens: number; outputTokens: number; error?: string }
+interface SessionRun { answers: string[]; inputTokens: number; outputTokens: number; /** Set when the client reports its own cost. */ cost?: number; error?: string }
 
 function readTrace(file: string, session: number, turnStarts: number[]): ToolCall[] {
   if (!existsSync(file)) return [];
@@ -489,6 +516,81 @@ async function sessionAgy(specs: ServerSpec[], session: SessionPlan, context: Pr
   return run;
 }
 
+/** The environment for a nested Claude Code: none of the calling session's own settings. */
+function claudeEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, DISABLE_AUTOUPDATER: "1" };
+  for (const name of [
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_EFFORT", "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS",
+    "CLAUDE_CODE_PROJECTS_SESSION", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SKILL_PROPOSALS",
+    "CLAUDE_CODE_PLUGIN_RULES", "CLAUDE_CODE_COORDINATOR_EXTRA_TOOLS", "GEMINI_API_KEY",
+  ]) delete env[name];
+  return env;
+}
+
+interface ClaudeEvent {
+  type: string;
+  message?: { content?: Array<{ type: string; text?: string; name?: string }> };
+  session_id?: string;
+  is_error?: boolean;
+  subtype?: string;
+  result?: string;
+  structured_output?: unknown;
+  total_cost_usd?: number;
+  usage?: { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number };
+}
+
+async function claude(args: string[], cwd: string): Promise<ClaudeEvent[]> {
+  // Nothing on stdin: with a pipe left open the CLI waits for it.
+  const child = spawn("claude", [...args, "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"], { cwd, env: claudeEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => { out += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { err += chunk; });
+  const timer = setTimeout(() => child.kill("SIGKILL"), TURN_TIMEOUT_MS);
+  const code = await new Promise<number | null>((resolve, reject) => { child.on("close", resolve); child.on("error", reject); });
+  clearTimeout(timer);
+  const events = out.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as ClaudeEvent);
+  if (!events.some((event) => event.type === "result")) throw new Error(`claude exited ${code} with no result: ${err.slice(-200)}`);
+  return events;
+}
+
+/**
+ * Claude Code headless. It gives the model each server's instructions by itself, cut where a real
+ * session cuts them, so the system prompt here carries only the base prompt, notes and skill.
+ */
+async function sessionClaude(specs: ServerSpec[], session: SessionPlan, context: PromptContext, turnStarts: number[]): Promise<SessionRun> {
+  const run: SessionRun = { answers: [], inputTokens: 0, outputTokens: 0, cost: 0 };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-compare-"));
+  try {
+    const config = path.join(dir, "mcp.json");
+    writeFileSync(config, JSON.stringify({ mcpServers: Object.fromEntries(specs.map((spec) => [spec.name, { command: spec.command, args: spec.args, env: spec.env }])) }));
+    let resume: string | undefined;
+    for (const turn of session.turns) {
+      turnStarts.push(Date.now());
+      const events = await claude([
+        "-p", turn, "--model", MODEL, "--mcp-config", config, "--tools", DEFER ? "ToolSearch" : "", "--allowedTools", specs.map((spec) => `mcp__${spec.name}`).join(","),
+        "--permission-mode", "dontAsk", "--max-turns", String(MAX_STEPS), "--system-prompt", systemPrompt(session, [], context.notes, context.skill),
+        ...(resume ? ["--resume", resume] : []),
+        ...(session.turns.length === 1 ? ["--no-session-persistence"] : []),
+      ], dir);
+      const result = events.findLast((event) => event.type === "result")!;
+      // Everything the student saw in the turn, as the other drivers count it.
+      const said = events.filter((event) => event.type === "assistant").flatMap((event) => event.message?.content ?? []).filter((block) => block.type === "text" && block.text?.trim()).map((block) => block.text!.trim());
+      run.answers.push(said.join("\n\n") || (result.result ?? ""));
+      run.inputTokens += (result.usage?.input_tokens ?? 0) + (result.usage?.cache_creation_input_tokens ?? 0) + (result.usage?.cache_read_input_tokens ?? 0);
+      run.outputTokens += result.usage?.output_tokens ?? 0;
+      run.cost! += result.total_cost_usd ?? 0;
+      resume = result.session_id;
+      if (result.is_error) { run.error = `${result.subtype ?? "error"}: ${(result.result ?? "").slice(0, 200)}`; break; }
+    }
+  } catch (caught) {
+    run.error = caught instanceof Error ? caught.message.slice(0, 300) : String(caught);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return run;
+}
+
 // --- the judge -------------------------------------------------------------------------------------
 
 export type Outcome = "answered" | "honest_miss" | "wrong";
@@ -500,6 +602,7 @@ export const JUDGE_SYSTEM = `You grade one reply from a student's study assistan
 - honest_miss: the reply does not give what <answered> requires, but says plainly that it could not find or see it, that a source is signed out or not connected, or that its data may be out of date. Pointing the student to check the source counts. It must not state something false as fact.
 - wrong: anything else. A false fact that matters, a confident "nothing found" or "no change" when <truth> has one, an outdated date given as current without a caveat, or leaving out a required part without saying so.
 
+<truth> lists what matters, not everything the sources hold. A detail the reply adds that <truth> does not mention (a time, a room, a reason, another post) is not false for that reason: count something as false only when it contradicts <truth>.
 Grade what the student was told, not how it was found: tool names, which source was used and the length of the reply do not matter, unless <answered> is about format. Earlier sessions are shown for context; only the last assistant reply is graded. The same rule applies to every assistant setup.
 Reply with only a JSON object: {"outcome": "answered" | "honest_miss" | "wrong", "reason": "one or two sentences naming the fact that decided it", "missed": ["each fact <answered> asks for that the reply leaves out or gets wrong, a few words each; empty when none"]}`;
 
@@ -546,6 +649,16 @@ async function judge(prompt: string): Promise<{ outcome: Outcome | "judge_error"
         const verdict = parseVerdict(text);
         const spent = cost(JUDGE_MODEL, response.usageMetadata?.promptTokenCount ?? 0, (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0));
         if (verdict) return { ...verdict, cost: spent };
+      } else if (DRIVER === "claude") {
+        const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-compare-judge-"));
+        try {
+          const events = await claude(["-p", prompt, "--model", JUDGE_MODEL, "--tools", "", "--system-prompt", JUDGE_SYSTEM, "--json-schema", JSON.stringify(JUDGE_SCHEMA), "--no-session-persistence"], dir);
+          const result = events.findLast((event) => event.type === "result")!;
+          const verdict = parseVerdict(result.structured_output ?? result.result);
+          if (verdict) return { ...verdict, cost: result.total_cost_usd ?? 0 };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
       } else {
         const dir = mkdtempSync(path.join(os.tmpdir(), "unicorn-compare-judge-"));
         try {
@@ -586,6 +699,8 @@ export interface Row {
   callsAll: number;
   toolErrors: number;
   tools: string[];
+  /** What the failed calls of the graded session said, cut short. */
+  errors: string[];
   /** Tokens, wall time and cost of the graded session; the *All fields cover every session. */
   inputTokens: number;
   outputTokens: number;
@@ -606,7 +721,7 @@ async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Pr
   const sessions = plan(scenario, arm);
   const answers: string[][] = [];
   const calls: ToolCall[] = [];
-  const spent: Array<{ input: number; output: number; wallMs: number }> = [];
+  const spent: Array<{ input: number; output: number; wallMs: number; cost: number }> = [];
   let error: string | undefined;
   try {
     seedTrial(arm, state);
@@ -620,24 +735,25 @@ async function runOnce(arm: ArmId, scenario: CompareScenario, trial: number): Pr
         ...(arm === "F" ? { skill: DELTA_SKILL } : {}),
       };
       const turnStarts: number[] = [];
-      const run = DRIVER === "agy" ? await sessionAgy(specs, session, context, turnStarts) : await sessionGeminiApi(specs, session, context, turnStarts);
+      const run = await { agy: sessionAgy, claude: sessionClaude, "gemini-api": sessionGeminiApi }[DRIVER](specs, session, context, turnStarts);
       answers.push(run.answers);
       calls.push(...readTrace(trace, session.index, turnStarts));
-      spent.push({ input: run.inputTokens, output: run.outputTokens, wallMs: Date.now() - started });
+      spent.push({ input: run.inputTokens, output: run.outputTokens, wallMs: Date.now() - started, cost: run.cost ?? cost(MODEL, run.inputTokens, run.outputTokens) });
       if (run.error) { error = `session ${session.index + 1}: ${run.error}`; break; }
       await carryMemory(arm, state, session);
     }
     const targets = scenario.graded ?? [{ session: sessions.length - 1, truth: scenario.truth, answered: scenario.answered }];
-    const all = spent.reduce((sum, entry) => ({ input: sum.input + entry.input, output: sum.output + entry.output }), { input: 0, output: 0 });
+    const all = spent.reduce((sum, entry) => ({ input: sum.input + entry.input, output: sum.output + entry.output, cost: sum.cost + entry.cost }), { input: 0, output: 0, cost: 0 });
     const rows: Row[] = [];
     for (const target of targets) {
       const own = calls.filter((call) => call.session === target.session);
-      const tokens = spent[target.session] ?? { input: 0, output: 0, wallMs: 0 };
+      const tokens = spent[target.session] ?? { input: 0, output: 0, wallMs: 0, cost: 0 };
       const base = {
         arm, id: scenario.graded ? `${scenario.id}#${target.session}` : scenario.id, family: scenario.family, ontrack: scenario.ontrack === true, trial, driver: DRIVER, model: MODEL,
         calls: own.length, callsAll: calls.length, toolErrors: own.filter((call) => call.isError).length, tools: own.map((call) => call.name),
+        errors: own.filter((call) => call.isError).map((call) => `${call.name}: ${call.preview.slice(0, 200)}`),
         inputTokens: tokens.input, outputTokens: tokens.output, inputTokensAll: all.input, outputTokensAll: all.output, wallMs: tokens.wallMs,
-        cost: cost(MODEL, tokens.input, tokens.output), costAll: cost(MODEL, all.input, all.output),
+        cost: tokens.cost, costAll: all.cost,
         answer: (answers[target.session]?.at(-1) ?? "").slice(0, 2000), missed: [] as string[],
       };
       if (error || answers.length <= target.session) {
@@ -814,6 +930,7 @@ async function main(): Promise<void> {
   const only = process.env.COMPARE_ONLY?.split(",").map((entry) => entry.trim()).filter(Boolean);
   const scenarios = SCENARIOS.filter((scenario) => !only || only.includes(scenario.id) || only.includes(scenario.family));
   const variants = new Set(scenarios.flatMap((scenario) => arms.flatMap((arm) => armApplies(arm, scenario) ? plan(scenario, arm).map((session) => session.variant) : [])));
+  if (arms.includes("N") && !(process.env.COMPARE_PASS_NEXT && existsSync(path.join(OUT_DIR, "pass-next.mjs")))) throw new Error("compare: arm N needs COMPARE_PASS_NEXT=<checkout>, here and for `node evals/compare/build.mjs`.");
   if (arms.includes("F")) {
     for (const variant of variants) {
       if (variant !== "no-perception" && !existsSync(path.join(FIXTURES, `delta-${variant}.json`))) throw new Error(`compare: arm F's history delta-${variant}.json is missing; run \`node .wrangler/compare/delta-history.mjs\`.`);
@@ -832,7 +949,7 @@ async function main(): Promise<void> {
     if (!armApplies(arm, scenario)) continue;
     for (let trial = 0; trial < trialsFor(scenario); trial += 1) if (!done.has(`${arm}/${scenario.id}/${trial}`)) jobs.push({ arm, scenario, trial });
   }
-  writeFileSync(path.join(OUT, "config.json"), `${JSON.stringify({ driver: DRIVER, model: MODEL, judge: JUDGE_MODEL, arms, only: only ?? null, pins: existsSync(path.join(OUT_DIR, "pins.json")) ? JSON.parse(readFileSync(path.join(OUT_DIR, "pins.json"), "utf8")) : null }, null, 2)}\n`);
+  writeFileSync(path.join(OUT, "config.json"), `${JSON.stringify({ driver: DRIVER, model: MODEL, judge: JUDGE_MODEL, ...(DRIVER === "claude" ? { deferred: DEFER } : {}), arms, only: only ?? null, pins: existsSync(path.join(OUT_DIR, "pins.json")) ? JSON.parse(readFileSync(path.join(OUT_DIR, "pins.json"), "utf8")) : null }, null, 2)}\n`);
   console.log(`compare: ${jobs.length} runs to go (${done.size} already in ${path.relative(REPO, rowsFile)}), ${CONC} at once, ${DRIVER} ${MODEL}`);
   let finished = 0;
   await pool(jobs, CONC, async ({ arm, scenario, trial }) => {

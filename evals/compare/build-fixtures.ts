@@ -7,7 +7,7 @@ import { generateWorld } from "./semester";
 import { buildUnicornFixture, CachedJudge, VARIANTS } from "./unicorn-world";
 
 const root = process.cwd();
-const out = path.join(root, ".wrangler/compare/fixtures");
+const out = path.resolve(process.env.COMPARE_FIXTURES ?? ".wrangler/compare/fixtures");
 mkdirSync(out, { recursive: true });
 const judge = new CachedJudge(path.join(root, "evals/compare/judgments.json"));
 const world = generateWorld();

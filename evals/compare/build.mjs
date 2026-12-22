@@ -3,7 +3,8 @@
 // servers built from their own source over the fake world, and the notes server that stands in
 // for a client's own memory. The source servers come from sibling checkouts of moodle-cli,
 // edstem-cli and ontrack-cli (COMPARE_SOURCES, default the folder holding this repo), each with
-// its own node_modules (`npm ci` there), at the commits COMPARE_PINS lists.
+// its own node_modules (`npm ci` there); pins.json records the commits. COMPARE_PASS_NEXT=<checkout>
+// also builds the pass from a second checkout of this repo, for arm N.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -23,13 +24,24 @@ for (const repo of Object.values(repos)) {
   if (!existsSync(path.join(dir, "node_modules"))) throw new Error(`compare: run \`npm ci\` in ${dir} first.`);
   pins[repo] = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
 }
-writeFileSync(path.join(out, "pins.json"), `${JSON.stringify(pins, null, 2)}\n`);
 
 const alias = Object.fromEntries(Object.entries(repos).map(([name, repo]) => [name, path.join(sources, repo, "src")]));
-for (const name of ["moodle", "ed", "ontrack", "notes", "delta", "delta-history", "pass"]) {
+// Arm N: the same pass server, with unicorn's own code taken from a second checkout.
+const next = process.env.COMPARE_PASS_NEXT && path.resolve(process.env.COMPARE_PASS_NEXT);
+if (next) pins["unicorn (N)"] = execFileSync("git", ["rev-parse", "HEAD"], { cwd: next, encoding: "utf8" }).trim();
+pins["unicorn (P, T)"] = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+writeFileSync(path.join(out, "pins.json"), `${JSON.stringify(pins, null, 2)}\n`);
+const fromNext = {
+  name: "unicorn-next",
+  setup: (b) => b.onResolve({ filter: /^\.\.\/\.\.\/\.\.\/src\// }, ({ path: file, importer, resolveDir }) =>
+    path.basename(importer) === "pass.ts" ? { path: `${path.join(next, path.relative(root, path.resolve(resolveDir, file)))}.ts` } : undefined),
+};
+
+for (const name of ["moodle", "ed", "ontrack", "notes", "delta", "delta-history", "pass", ...(next ? ["pass-next"] : [])]) {
   await build({
-    entryPoints: [path.join(root, `evals/compare/stdio/${name}.ts`)],
+    entryPoints: [path.join(root, `evals/compare/stdio/${name.replace("-next", "")}.ts`)],
     outfile: path.join(out, `${name}.mjs`),
+    plugins: name === "pass-next" ? [fromNext] : [],
     bundle: true,
     platform: "node",
     format: "esm",

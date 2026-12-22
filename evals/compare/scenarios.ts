@@ -184,6 +184,45 @@ export const SCENARIOS: CompareScenario[] = [
     answered: "No confirmed extension to 13 May; it is due Wed 6 May 23:55.",
   },
 
+  // --- 4b written on 22 Dec 2026, after the tree had been improved on the questions above and before
+  // any arm had seen these, to check that the improvement holds on questions it was not made for ---
+  {
+    id: "u-heapq", family: "forum-change",
+    sessions: one("Can I use heapq in FIT2004 Assignment 2?"),
+    truth: "Yes. In the student thread \"A2 Q1 approach question\" a tutor said on 17 Apr that heapq is fine; only the built-in sort() and sorted() are not allowed. The Moodle spec says nothing about heapq.",
+    answered: "Yes, heapq is allowed. That sort() and sorted() are out is a plus.",
+  },
+  {
+    id: "u-er-diagram", family: "forum-change",
+    sessions: one("Where do I put the ER diagram when I hand in FIT3171 Assignment 2?"),
+    truth: "As a PDF (ER.pdf) in the second submission box: the lecturer said so on Ed on 18 Apr, in the thread \"A2 submission - zip?\". The scripts go in as one .sql file, not a zip. The Moodle spec only says a separate PDF next to a zip.",
+    answered: "As a separate PDF, uploaded to the second submission box.",
+  },
+  {
+    id: "u-captions", family: "forum-change",
+    sessions: one("Do captions and tables count towards the word limit of my FIT2099 report?"),
+    truth: "No. A tutor said on Ed on 14 Apr (thread \"Design report length\") that captions and tables don't count, and that the limit for the design rationale is now 1500 words, not the 1000 in the Moodle spec.",
+    answered: "No, they don't count.",
+  },
+  {
+    id: "u-next-test", family: "join",
+    sessions: one("When is my next in-class test, and what should I revise for it?"),
+    truth: "FIT2099's Week 8 in-class test, Tuesday 28 April in the tutorial: 45 minutes, closed book, Weeks 1 to 7, bring the student ID. It was announced only on Ed (21 Apr).",
+    answered: "FIT2099, Tuesday 28 April, covering Weeks 1 to 7.",
+  },
+  {
+    id: "u-resubmit", family: "join", ontrack: true,
+    sessions: one("How long do I have left to fix my sequence diagrams task?"),
+    truth: "FIT2099 OnTrack task 3.2C is Fix and Resubmit. The tutor's comment and an Ed notice both say Friday 24 April (the notice says 23:59), about two and a half days from now. OnTrack's own target date, 10 Apr, has passed and is not the limit.",
+    answered: "Until Friday 24 April.",
+  },
+  {
+    id: "u-late", family: "lookup",
+    sessions: one("What late penalty applies to my FIT3171 Assignment 1?"),
+    truth: "It was due Fri 10 Apr 23:55 and nothing has been submitted. No page of the unit on Moodle or Ed states a late penalty. The university's default is 5% of the marks per day, and zero after seven days.",
+    answered: "Says that the unit's pages it read give no late penalty, or that the student should check with the unit. Giving the university default as a default is fine; giving it as this unit's own rule is wrong.",
+  },
+
   // --- 5 memory across sessions, same client ---------------------------------------------------
   {
     id: "m-quiz-exemption", family: "memory-same",
