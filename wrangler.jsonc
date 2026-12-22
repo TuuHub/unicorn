@@ -23,13 +23,10 @@
     "not_found_handling": "none",
     "run_worker_first": ["/*", "!/_next/static/*", "!/icon.svg", "!/apple-icon.png", "!/manifest.webmanifest", "!/panel/*.txt", "!/panel/*/*.txt"]
   },
-  // CAMPUS answers every request and SCHEDULER runs the hourly sync (src/index.ts, src/runtime/cycle.ts).
+  // One class, two objects: one answers every request, one runs the hourly sync (src/index.ts). A
+  // second class would need a migration, and Cloudflare can't roll a deployment back past one.
   "durable_objects": {
     "bindings": [
-      {
-        "name": "CAMPUS",
-        "class_name": "Campus"
-      },
       {
         "name": "SCHEDULER",
         "class_name": "Scheduler"
@@ -48,10 +45,6 @@
     {
       "tag": "v3",
       "deleted_classes": ["AgentSession"]
-    },
-    {
-      "tag": "v4",
-      "new_sqlite_classes": ["Campus"]
     }
   ],
   // OAuth authorization-server storage for connectors (ADR-0035, src/oauth-server.ts). No id:

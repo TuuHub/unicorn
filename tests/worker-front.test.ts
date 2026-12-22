@@ -5,11 +5,11 @@ import type { Env } from "../src/runtime/cycle";
 const envWith = (answer: () => Promise<Response>) => {
   const asked: Request[] = [];
   const object = { fetch: async (request: Request) => (asked.push(request), answer()) };
-  return { asked, env: { CAMPUS: { idFromName: (name: string) => name, get: () => object } } as unknown as Env };
+  return { asked, env: { SCHEDULER: { idFromName: (name: string) => name, get: () => object } } as unknown as Env };
 };
 const call = (env: Env, path: string, method = "POST") => worker.fetch(new Request(`https://unicorn.example${path}`, { method, ...(method === "POST" ? { body: "{}" } : {}) }), env);
 
-describe("the Worker in front of the Campus object", () => {
+describe("the Worker in front of its object", () => {
   it("passes a request and its answer through", async () => {
     const { env, asked } = envWith(async () => new Response("event: message\n\n", { headers: { "content-type": "text/event-stream", "mcp-session-id": "x" } }));
     const answer = await call(env, "/mcp");

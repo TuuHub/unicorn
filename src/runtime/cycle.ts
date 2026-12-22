@@ -21,8 +21,6 @@ export interface Env {
   ADMIN_TOKEN: string;
   MCP_TOKEN: string;
   DB: D1Database;
-  /** The object every request is answered in (Campus, src/index.ts). */
-  CAMPUS: DurableObjectNamespace;
   SCHEDULER: DurableObjectNamespace;
   // The OAuth authorization server's token/grant/client store (src/oauth-server.ts), and the
   // short-lived files behind one-time links (src/pass/transfers.ts).
@@ -70,10 +68,10 @@ export interface CycleResult {
   notify?: NotifyOutcome;
 }
 
-export class Scheduler {
+export class HourlySync {
   constructor(
-    private readonly state: DurableObjectState,
-    private readonly env: Env,
+    protected readonly state: DurableObjectState,
+    protected readonly env: Env,
   ) {}
 
   async fetch(request: Request): Promise<Response> {

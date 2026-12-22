@@ -21,13 +21,11 @@ import { passConfiguredSources } from "./pass/sources";
 import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
 import { Upstream, type PassSource } from "./pass/upstream";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
-import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
+import { HourlySync, runCycle, type CycleResult, type Env } from "./runtime/cycle";
 import { type AppSettings, constantTimeEqual, D1SettingsRepository, type LastCycleInfo, parseSettings } from "./settings";
 import { handleSettings } from "./settings-api";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, resolveEdCredentials } from "./sources";
 import { versionInfo } from "./version";
-
-export { Scheduler };
 
 type Background = (promise: Promise<unknown>) => void;
 
@@ -41,6 +39,9 @@ function backgroundOf(context: ExecutionContext | undefined): Background | undef
 
 // --- the scheduler ---------------------------------------------------------------------------
 
+/** Requests to it carry this address, which no request from outside can have. */
+const SCHEDULER_ORIGIN = "https://scheduler";
+
 function schedulerStub(env: Env): DurableObjectStub {
   return env.SCHEDULER.get(env.SCHEDULER.idFromName("primary"));
 }
@@ -48,7 +49,7 @@ function schedulerStub(env: Env): DurableObjectStub {
 /** Is the hourly alarm set? A failure reads as "no" rather than throwing. */
 async function schedulerRunning(env: Env): Promise<boolean> {
   try {
-    const response = await schedulerStub(env).fetch(new Request("https://scheduler/status"));
+    const response = await schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}/status`));
     return ((await response.json()) as { scheduled?: boolean }).scheduled === true;
   } catch {
     return false;
@@ -57,7 +58,7 @@ async function schedulerRunning(env: Env): Promise<boolean> {
 
 async function startScheduler(env: Env): Promise<{ ok: boolean; error?: string }> {
   try {
-    const response = await schedulerStub(env).fetch(new Request("https://scheduler/start", { method: "POST" }));
+    const response = await schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}/start`, { method: "POST" }));
     return response.ok ? { ok: true } : { ok: false, error: `scheduler responded ${response.status}` };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "start_failed" };
@@ -388,7 +389,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   if (url.pathname === "/schedule") {
     if (!bearerOk(request, env.ADMIN_TOKEN)) return json({ error: "unauthorized" }, 401);
     const path = request.method === "POST" ? "/start" : request.method === "DELETE" ? "/stop" : "/status";
-    return schedulerStub(env).fetch(new Request(`https://scheduler${path}`, { method: request.method }));
+    return schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}${path}`, { method: request.method }));
   }
 
   if (request.method === "POST" && url.pathname === "/sync") {
@@ -401,24 +402,23 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
 }
 
 /**
- * Answers every request, in one object. A Worker on Cloudflare's free plan gets 10 ms of processor
- * time a request and a page of Moodle takes several times that; over it, Cloudflare stops the
- * answer halfway and the agent gets an empty page. An object gets 30 seconds. It also lives on
- * between requests, so Moodle's session is opened once and not for every page (pass/upstream.ts).
+ * The object class behind the Worker, with its first name: the hourly sync was all it did. Its
+ * object "primary" still does that. The object "campus" answers every request, because a Worker on
+ * Cloudflare's free plan gets 10 ms of processor time a request and a page of Moodle takes several
+ * times that; over it, Cloudflare stops the answer halfway and the agent gets an empty page. An
+ * object gets 30 seconds. It also lives on between requests, so Moodle's session is opened once and
+ * not for every page (pass/upstream.ts).
  */
-export class Campus {
-  constructor(
-    private readonly state: DurableObjectState,
-    private readonly env: Env,
-  ) {}
-
-  fetch(request: Request): Promise<Response> {
+export class Scheduler extends HourlySync {
+  override async fetch(request: Request): Promise<Response> {
+    const { origin } = new URL(request.url);
+    if (origin === SCHEDULER_ORIGIN) return super.fetch(request);
     noteBuild(this.env.CF_VERSION_METADATA);
     // The provider writes who is asking on the context, so each request gets its own.
     const context = { props: {}, waitUntil: (promise: Promise<unknown>) => this.state.waitUntil(promise), passThroughOnException: () => undefined } as unknown as ExecutionContext;
     // The provider owns `/mcp` (bearer MCP_TOKEN or an OAuth access token), the token,
     // registration and well-known endpoints, and hands everything else to defaultFetch.
-    return createOAuthProvider(this.env, new URL(request.url).origin, handleMcp, defaultFetch).fetch(request, this.env, context);
+    return createOAuthProvider(this.env, origin, handleMcp, defaultFetch).fetch(request, this.env, context);
   }
 }
 
@@ -434,7 +434,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const mcp = new URL(request.url).pathname === DOOR_PATH;
     try {
-      const response = await env.CAMPUS.get(env.CAMPUS.idFromName("primary")).fetch(request);
+      const response = await env.SCHEDULER.get(env.SCHEDULER.idFromName("campus")).fetch(request);
       return mcp ? await complete(response) : response;
     } catch (error) {
       console.error(JSON.stringify({ event: "request_failed", mcp, message: error instanceof Error ? error.message : String(error) }));
