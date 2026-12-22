@@ -41,7 +41,7 @@ export function passInstructions(active: readonly PassSource[], inactive: readon
   const lines = [
     "unicorn is the student's campus: Moodle, Ed and OnTrack in one tree, signed in and kept fresh in the cloud, and watched while you are away.",
     "Start with `changes` (keep its cursor for next time): what changed since you last looked, including new or re-dated assessments, edited specs, staff posts and marks.",
-    "`fetch` reads any path; a path with children lists them. Start at \"/\" or /due, then a unit: /FIT2004, /FIT2004/grades, /FIT2004/ed/threads/12, /FIT2004/ontrack/5.1P/sheet. It also takes a Moodle or Ed link. `search` finds things by words.",
+    "`fetch` reads any path; a path with children lists them. Start at \"/\" or /due, then a unit: /FIT2004, /FIT2004/grades, /FIT2004/ed/threads/12, /FIT2004/ontrack/5.1P/sheet. It also takes a Moodle or Ed link. An assessment's own page has its whole history and what staff said about it on Ed. `search` finds things by words.",
     `Connected: ${active.map((source) => PASS_SOURCE_LABEL[source]).join(", ") || "nothing yet"}. Which site a unit uses for what differs per unit: /<unit> shows it.`,
     "`fetch /` also has one page on how Monash units work and how much help to give. Read it before you help with an assessment, unless the unicorn-campus skill is loaded. Always find what the brief and the unit say about AI first, and tell the student.",
     "A PDF, Word or Excel file comes back as text, with a one-time link to the file itself.",

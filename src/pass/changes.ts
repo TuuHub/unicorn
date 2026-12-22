@@ -104,10 +104,14 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
     out.push(`New threads by students: ${counts.join(", ")}.`);
   }
+  out.push(WHOLE_HISTORY);
   if (lines.some((line) => line.includes("⟪"))) out.push(SOURCE_TEXT_LEGEND);
   out.push("", more ? `There is more. Call changes with cursor "${next}" for the rest.` : `Cursor for next time: "${next}"`);
   return { content: [{ type: "text", text: out.join("\n") }] };
 }
+
+/** Asked whether an assignment changed, an agent stopped at these days and answered no. */
+const WHOLE_HISTORY = "None of this is one assessment's whole history. Its own page has that, and what staff said about it on Ed: open it from a path here, or from /<unit>/due.";
 
 /** "1234"; older cursors carried a reply time after an @, which no longer matters. */
 function readCursor(raw: string): number | null {
