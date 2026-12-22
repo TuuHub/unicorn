@@ -8,7 +8,7 @@ import { TOKEN_URL } from "./access-setup";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { noteBuild } from "./build-info";
 import { createBrowserRunLogin } from "./moodle-browser";
-import { createOAuthProvider, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
+import { createOAuthProvider, DOOR_PATH, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
 import { handlePanel, type PanelRuntime } from "./panel";
 import { servePanelSpa } from "./panel-api";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
@@ -400,11 +400,48 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   return json({ error: "not_found" }, 404);
 }
 
-export default {
-  async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
-    noteBuild(env.CF_VERSION_METADATA);
+/**
+ * Answers every request, in one object. A Worker on Cloudflare's free plan gets 10 ms of processor
+ * time a request and a page of Moodle takes several times that; over it, Cloudflare stops the
+ * answer halfway and the agent gets an empty page. An object gets 30 seconds. It also lives on
+ * between requests, so Moodle's session is opened once and not for every page (pass/upstream.ts).
+ */
+export class Campus {
+  constructor(
+    private readonly state: DurableObjectState,
+    private readonly env: Env,
+  ) {}
+
+  fetch(request: Request): Promise<Response> {
+    noteBuild(this.env.CF_VERSION_METADATA);
+    // The provider writes who is asking on the context, so each request gets its own.
+    const context = { props: {}, waitUntil: (promise: Promise<unknown>) => this.state.waitUntil(promise), passThroughOnException: () => undefined } as unknown as ExecutionContext;
     // The provider owns `/mcp` (bearer MCP_TOKEN or an OAuth access token), the token,
     // registration and well-known endpoints, and hands everything else to defaultFetch.
-    return createOAuthProvider(env, new URL(request.url).origin, handleMcp, defaultFetch).fetch(request, env, context);
+    return createOAuthProvider(this.env, new URL(request.url).origin, handleMcp, defaultFetch).fetch(request, this.env, context);
+  }
+}
+
+/** Reads an MCP answer to its end, so one that broke off is an error and never an empty success. */
+async function complete(response: Response): Promise<Response> {
+  if (!response.body) return response;
+  const text = await response.text();
+  if (response.status === 200 && !text.trim()) throw new Error("empty_answer");
+  return new Response(text, response);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const mcp = new URL(request.url).pathname === DOOR_PATH;
+    try {
+      const response = await env.CAMPUS.get(env.CAMPUS.idFromName("primary")).fetch(request);
+      return mcp ? await complete(response) : response;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "request_failed", mcp, message: error instanceof Error ? error.message : String(error) }));
+      const message = "Unicorn stopped before it finished.";
+      return mcp
+        ? json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: `${message} Read again. If this was an action, open its page first to see whether it went through.` } }, 503)
+        : new Response(`${message} Reload the page.`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
   },
 } satisfies ExportedHandler<Env>;

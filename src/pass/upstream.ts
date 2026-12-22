@@ -12,7 +12,7 @@
 // empty result.
 
 import { EdApiError, EdClient } from "edstem-cli/core";
-import { createMoodleClientCore, createMoodleGateway, MoodleClientCoreApiError, MoodleGatewayError, type MoodleGateway } from "moodle-cli/core";
+import { createMoodleClientCore, createMoodleGateway, MoodleClientCoreApiError, MoodleGatewayError, type MoodleClientCore, type MoodleGateway } from "moodle-cli/core";
 import { OnTrackError, type OnTrackService } from "ontrack/core";
 import { oktaLogin, renewMoodleSession, type OktaEnv } from "../moodle-okta";
 import { parseSesskey } from "../moodle-probe";
@@ -77,6 +77,14 @@ export interface UpstreamDeps {
   };
 }
 
+/**
+ * The Moodle client of the last request. It holds the session key and the units' contents for a
+ * minute, which otherwise cost every page one or two more round trips. Its key has the session, so
+ * a new sign-in gets a new client; its own writes clear what it holds. Sharing one between
+ * requests is safe because they all run in one object (Campus, index.ts).
+ */
+let kept: { key: string; core: MoodleClientCore } | null = null;
+
 /** Builds the context each catalog runs on. One instance per MCP request. */
 export class Upstream {
   private readonly fetcher: typeof fetch;
@@ -120,19 +128,10 @@ export class Upstream {
       cookie = await this.renewMoodle(baseUrl);
       if (!cookie) throw this.fail("moodle", "not_set_up");
     }
-    const core = createMoodleClientCore(baseUrl, {
-      cookie,
-      fetchImpl: this.fetcher,
-      ...(canRenew
-        ? {
-            onLoginRequired: async () => {
-              const renewed = await this.renewMoodle(baseUrl);
-              if (!renewed) throw new MoodleClientCoreApiError("No usable Moodle session could be recovered.", "servicerequireslogin");
-              return { cookie: renewed, pageContext: await moodlePageContext(baseUrl, renewed, this.fetcher) };
-            },
-          }
-        : {}),
-    });
+    const key = JSON.stringify([baseUrl, cookie, canRenew]);
+    // A test's own fetch is not to be mixed up with another's.
+    if (kept?.key !== key || this.deps.fetch) kept = { key, core: this.moodleCore(baseUrl, cookie, canRenew) };
+    const core = kept.core;
     const gateway = createMoodleGateway(core);
     // The Worker has no files of its own: a cloud submit carries them inline, and `files` names them.
     return {
@@ -152,6 +151,22 @@ export class Upstream {
         });
       },
     };
+  }
+
+  private moodleCore(baseUrl: string, cookie: { name: string; value: string }, canRenew: boolean): MoodleClientCore {
+    return createMoodleClientCore(baseUrl, {
+      cookie,
+      fetchImpl: this.fetcher,
+      ...(canRenew
+        ? {
+            onLoginRequired: async () => {
+              const renewed = await this.renewMoodle(baseUrl);
+              if (!renewed) throw new MoodleClientCoreApiError("No usable Moodle session could be recovered.", "servicerequireslogin");
+              return { cookie: renewed, pageContext: await moodlePageContext(baseUrl, renewed, this.fetcher) };
+            },
+          }
+        : {}),
+    });
   }
 
   private async renewMoodle(baseUrl: string): Promise<{ name: string; value: string } | null> {
