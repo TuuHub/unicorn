@@ -59,6 +59,6 @@ done
 url=$(npx wrangler deploy -c "$CONFIG" | tee /dev/stderr | grep -oE 'https://unicorn-next\.[a-z0-9.-]+\.workers\.dev' | tail -1)
 rm -f "$CONFIG"
 
-# The hourly sync, which nothing else starts. The password goes over stdin: arguments are public on this computer.
+# The hourly sync, which nothing else starts. A new version can take some seconds to answer everywhere. The password goes over stdin: arguments are public on this computer.
 password=$(sed -n 's/^ADMIN_TOKEN=//p' "$HOME/.unicorn-next-secrets" | tail -1)
-printf 'Authorization: Bearer %s' "$password" | curl -fsS -X POST "$url/schedule" -H @- >/dev/null && echo "Hourly sync is on."
+printf 'Authorization: Bearer %s' "$password" | curl -fsS --retry 8 --retry-delay 3 --retry-all-errors -X POST "$url/schedule" -H @- >/dev/null && echo "Hourly sync is on."

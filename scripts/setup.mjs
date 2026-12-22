@@ -88,10 +88,10 @@ function storeSecrets() {
   return made;
 }
 
-/** Starts the hourly sync. The password goes over stdin: a process's arguments are public on this computer. */
+/** Starts the hourly sync. A new Worker can take some seconds to answer everywhere, so this tries for a while. The password goes over stdin: a process's arguments are public on this computer. */
 function startSync(url) {
   const password = [...readFileSync(SECRETS_FILE, "utf8").matchAll(/^ADMIN_TOKEN=(.+)$/gm)].at(-1)?.[1];
-  const { status } = spawnSync("curl", ["-fsS", "-X", "POST", `${url}/schedule`, "-H", "@-"], { input: `Authorization: Bearer ${password}`, stdio: ["pipe", "ignore", "inherit"] });
+  const { status } = spawnSync("curl", ["-fsS", "--retry", "8", "--retry-delay", "3", "--retry-all-errors", "-X", "POST", `${url}/schedule`, "-H", "@-"], { input: `Authorization: Bearer ${password}`, stdio: ["pipe", "ignore", "inherit"] });
   return status === 0;
 }
 
