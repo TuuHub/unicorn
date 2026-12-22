@@ -200,6 +200,8 @@ export interface TreeDeps {
   approvalsUrl?: string;
   /** What unicorn saw change on the thing a path opens (changes.ts). */
   history?: (path: string) => Promise<string[]>;
+  /** Threads where staff posted or answered about the assessment a path opens (forum.ts). */
+  staffOn?: (path: string) => Promise<string[]>;
   /** The staff posts of the last days, of every unit or one (changes.ts). */
   staffPosts?: (days: number, unit?: string) => Promise<string[]>;
   /** The student's own page at /me (me-page.ts). */
@@ -337,6 +339,8 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     if (only.isError) return only;
     const seen = await (deps.history?.(path) ?? Promise.resolve([])).catch(() => []);
     if (seen.length) only.content = [...only.content, { type: "text", text: `Changed here since unicorn began watching:\n${seen.join("\n")}` }];
+    const staff = await (deps.staffOn?.(path) ?? Promise.resolve([])).catch(() => []);
+    if (staff.length) only.content = [...only.content, { type: "text", text: `Staff on Ed about this, newest first. A staff answer can change the brief, so open the ones that bear on the question:\n${staff.join("\n")}` }];
     const under = [children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean);
     return under.length ? { ...only, content: [...only.content, { type: "text", text: under.join("\n\n") }] } : only;
   }

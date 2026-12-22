@@ -17,6 +17,7 @@ import { ownTools, type OwnTool } from "./own-tools";
 import { AgentLog, loadPolicies, modeFor, type ActPolicies, type LogStatus } from "./agent-log";
 import { act, ACT_TOOL_DEFINITION, locate, runHeld, type ActInput } from "./act";
 import { answered, holdAction, type Answer, type HeldAction } from "./approvals";
+import { staffOn } from "./forum";
 import { fetchPath, normalizePath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
 import { withoutLinks } from "./transfers";
@@ -103,6 +104,7 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
     approvalsUrl: new URL("/panel/agent/", deps.origin).toString(),
     me: { page: new MePage(deps.db, deps.now), actor: deps.caller.actor ?? "Your agent", url: new URL("/panel/me/", deps.origin).toString() },
     history: (path) => changesTo(path, deps),
+    staffOn: (path) => staffOn(path, deps),
     staffPosts: (days, unit) => staffPosts(days, deps, unit),
     policy: async (action, source, unit) => modeFor(await (policies ??= loadPolicies(deps.db)), action, source, unit),
     hold: (held) => holdAction(log, held, deps.caller),
