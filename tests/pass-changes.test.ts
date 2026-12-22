@@ -133,11 +133,11 @@ describe("changes", () => {
   it("says which site could not be read and where to sign in, and takes an older cursor", async () => {
     await synced([
       { plugin: "campus-moodle", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: "pull:session_expired" },
-      { plugin: "campus-ed", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: "pull:timeout" },
+      { plugin: "campus-ed", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: "pull:timeout", lastGoodAt: "2027-03-09T03:00:00.000Z" },
     ]);
     const { text } = await read("0@2027-03-08T00:00:00.000Z");
     expect(text).toContain("Moodle could not be read at the last check (pull:session_expired): changes there may be missing below. The student can sign in again at https://unicorn.example/panel/connect/#moodle.");
-    expect(text).toMatch(/Ed could not be read at the last check \(pull:timeout\): changes there may be missing below\.\n/);
+    expect(text).toMatch(/Ed was last read Tue 9 Mar 14:00 and could not be read at the last check \(pull:timeout\): changes there may be missing below\.\n/);
     expect(text).toContain("new assessment");
     expect((await read("yesterday")).text).toContain("is not a cursor");
   });

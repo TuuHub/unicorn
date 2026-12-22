@@ -261,6 +261,7 @@ interface SyncedSite {
   plugin: string;
   lastSyncAt?: string | null;
   lastError?: string | null;
+  lastGoodAt?: string | null;
 }
 
 /** When each site was last read, and which could not be: silence from one of those means nothing. */
@@ -272,7 +273,8 @@ async function siteLines(deps: ChangesDeps): Promise<string[]> {
   const read = sites.filter((site) => !site.lastError && site.lastSyncAt).map((site) => `${name(site)} ${moment(site.lastSyncAt!, deps.timeZone)}`);
   const failed = sites.filter((site) => site.lastError).map((site) => {
     const fix = deps.signInUrl && SIGNED_OUT.test(site.lastError!) ? ` The student can sign in again at ${deps.signInUrl(SITES[site.plugin]!)}.` : "";
-    return `${name(site)} could not be read at the last check (${site.lastError}): changes there may be missing below.${fix}`;
+    const since = site.lastGoodAt ? ` was last read ${moment(site.lastGoodAt, deps.timeZone)} and` : "";
+    return `${name(site)}${since} could not be read at the last check (${site.lastError}): changes there may be missing below.${fix}`;
   });
   return [...(read.length ? [`Last read: ${read.join(", ")}.`] : []), ...failed];
 }

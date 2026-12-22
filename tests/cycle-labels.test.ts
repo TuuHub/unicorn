@@ -159,3 +159,24 @@ describe("filing after a sync", () => {
     }
   });
 });
+
+describe("a site that stops answering", () => {
+  it("keeps the time of its last good read until it answers again", async () => {
+    const env = { DB: await createTestDb(), ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const moodle = async () => (await runCycle(env, true)).sources.find((source) => source.plugin === "campus-moodle")!;
+    try {
+      const good = await moodle();
+      expect(good.lastGoodAt).toBeUndefined();
+      pull.mockRejectedValue(new Error("down"));
+      expect(await moodle()).toMatchObject({ lastError: expect.any(String), lastGoodAt: good.lastSyncAt });
+      expect((await moodle()).lastGoodAt).toBe(good.lastSyncAt);
+      pull.mockResolvedValue([]);
+      expect(await moodle()).toMatchObject({ lastError: null });
+    } finally {
+      pull.mockRestore();
+      quiet.mockRestore();
+    }
+  });
+});

@@ -46,8 +46,10 @@ export interface Env {
 
 export interface SourceCycleResult {
   plugin: string;
+  /** When it was tried; when that failed, `lastGoodAt` says how old what unicorn has is. */
   lastSyncAt: string;
   lastError: string | null;
+  lastGoodAt?: string;
   pulled: number;
   created: number;
   updated: number;
@@ -122,6 +124,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   ]);
   const skipped = !forceSync && !settings.syncEnabled;
   const sources = skipped ? [] : await syncSources(env, settings);
+  for (const source of sources) if (source.lastError && previousCycle.good[source.plugin]) source.lastGoodAt = previousCycle.good[source.plugin];
 
   const anyMutated =
     previousCycle.archived > 0 ||
@@ -206,18 +209,19 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
   }
 }
 
-// Each source's error + archived count from the last cycle, so a notification fires when a
-// source starts failing and retention-archived assessments trigger relabeling next cycle.
-async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; archived: number }> {
+// Each source's error, last good read and archived count from the last cycle, so a notification fires
+// when a source starts failing and retention-archived assessments trigger relabeling next cycle.
+async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; good: Record<string, string | undefined>; archived: number }> {
   try {
     const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
     const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
     return {
       errors: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError])),
+      good: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError ? source.lastGoodAt : source.lastSyncAt])),
       archived: typeof previous?.archived === "number" ? previous.archived : 0,
     };
   } catch {
-    return { errors: {}, archived: 0 };
+    return { errors: {}, good: {}, archived: 0 };
   }
 }
 
