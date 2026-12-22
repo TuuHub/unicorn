@@ -355,6 +355,9 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   };
 }
 
+/** Told "nothing found", an agent said that no thread mentions a thing a tutor had answered about. */
+const ED_SEARCH_LIMIT = "Only titles and first posts were searched, not the answers under them. For a question about an assessment, its own page lists the threads staff answered: open the likely ones.";
+
 export async function searchAll(input: { query: string; unit?: string; limit?: number }, deps: TreeDeps): Promise<ToolResult> {
   const unit = input.unit && UNIT.test(input.unit) ? input.unit.toUpperCase() : undefined;
   const limit = input.limit ?? 10;
@@ -367,6 +370,7 @@ export async function searchAll(input: { query: string; unit?: string; limit?: n
   const results = await Promise.all(active.map((call) => readPage(call, deps, unit)));
   const sections = active.map((call, index) => `## ${call.label}\n${results[index]!.isError ? `(${textOf(results[index]!)})` : textOf(results[index]!)}`);
   if (!unit) sections.push("## Ed\n(Ed searches one unit at a time: pass unit.)");
+  else if (deps.active.includes("ed")) sections[sections.length - 1] += `\n${ED_SEARCH_LIMIT}`;
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
     content: [{ type: "text", text: sections.join("\n\n") }],

@@ -4,6 +4,7 @@ import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { Facet, ItemInput } from "../src/kernel/types";
+import { searchAll, type TreeDeps } from "../src/pass/tree";
 import { createTestDb } from "./support/sqlite-d1";
 
 const member = (id: number): Facet => ({ type: "course-membership", data: { course: `course:${id}` }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] });
@@ -57,5 +58,12 @@ describe("what staff said about an assessment", () => {
     expect(await read("/FIT2099/ontrack/3.2C")).toEqual(["- Tue 9 Mar 11:00 ⟪Resubmitting 3.2C⟫, a student asked, staff answered. /ed/threads/6"]);
     expect(await read("/moodle/items/43")).toEqual([]);
     expect(await read("/ed/threads/1")).toEqual([]);
+  });
+
+  it("says that a search did not look inside the answers", async () => {
+    const deps = { active: ["ed"], upstream: { fail: () => ({ message: "Ed is down." }), context: async () => { throw new Error("down"); }, timeZone: "Australia/Melbourne" } } as unknown as TreeDeps;
+    const text = async (unit?: string) => (await searchAll({ query: "heapq", unit }, deps)).content.map((entry) => String(entry.text)).join("\n");
+    expect(await text("FIT2004")).toContain("Only titles and first posts were searched");
+    expect(await text()).not.toContain("Only titles");
   });
 });
