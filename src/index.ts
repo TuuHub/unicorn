@@ -427,7 +427,7 @@ async function complete(response: Response): Promise<Response> {
   if (!response.body) return response;
   const text = await response.text();
   if (response.status === 200 && !text.trim()) throw new Error("empty_answer");
-  return new Response(text, response);
+  return new Response(text || null, response);
 }
 
 export default {
