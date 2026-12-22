@@ -14,6 +14,8 @@ export interface HeldAction {
   unit: string | null;
   op: string;
   args: Fields;
+  /** What the student is asked, a line each. The panel shows them above what would be sent. */
+  terms: string[];
 }
 
 /** Keeps the action, or finds the same one already waiting, and returns its id. */
@@ -30,7 +32,7 @@ export async function holdAction(log: AgentLog, held: HeldAction, caller: { acto
       unit: held.unit,
       args: held.args,
       status: "pending",
-      resultText: null,
+      resultText: held.terms.join("\n"),
       actor: caller.actor,
       via: caller.via,
       payload,

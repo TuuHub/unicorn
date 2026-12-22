@@ -16,6 +16,7 @@ export interface LogEntry {
   unit: string | null;
   args: Record<string, unknown> | null;
   status: LogStatus;
+  /** What came back; while it waits for the student, what they are asked (approvals.ts). */
   resultText: string | null;
   actor: string | null;
   via: string | null;

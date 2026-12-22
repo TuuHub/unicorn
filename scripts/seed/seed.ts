@@ -13,6 +13,7 @@ import type { Facet, ItemInput } from "../../src/kernel/types";
 import { MePage, YOU } from "../../src/me";
 import { localDay, mondayOf } from "../../src/panel-widgets";
 import { AgentLog } from "../../src/pass/agent-log";
+import { moment } from "../../src/pass/dates";
 import { zonedToUtc } from "../../src/timetable";
 import { ASSESSMENTS, DEMO_STAFF, GRADES, ONTRACK_TASKS, THREADS as CORE_THREADS, UNITS, type Assessment, type By, type DemoPost, type Grade, type OnTrackTask, type Thread, type Unit } from "./semester";
 import { MORE_THREADS } from "./semester-forum";
@@ -116,6 +117,7 @@ export async function seedSemester(db: D1Database, now: Date = new Date()): Prom
       actor,
       via: "oauth",
       ...entry,
+      ...(entry.resultText ? { resultText: entry.resultText.replace("{due}", moment(dueAt(1), ZONE, { year: true })) } : {}),
     });
   }
 
@@ -172,8 +174,8 @@ const AGENT_CALLS: Array<[hoursAgo: number, actor: string, entry: Call]> = [
   [31, "ChatGPT", { kind: "read", tool: "search", status: "ok", args: { query: "eExam permitted materials" } }],
   [30.9, "ChatGPT", { kind: "act", tool: "act", action: "post", status: "ok", path: "/me", args: { section: "Notes" }, resultText: "Added to \"Notes\" on the student's page." }],
   [6, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/" }],
-  [5.9, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/FIT3171/moodle/items/lab-10", source: "moodle", unit: "FIT3171" }],
-  [5.8, "Claude", { kind: "act", tool: "act", action: "submit", status: "pending", path: "/FIT3171/moodle/items/lab-10", source: "moodle", unit: "FIT3171", args: { files: ["lab10.sql"] }, payload: { op: "moodle_submit", args: {} } }],
+  [5.9, "Claude", { kind: "read", tool: "fetch", status: "ok", path: "/moodle/items/524", source: "moodle", unit: "FIT3171" }],
+  [5.8, "Claude", { kind: "act", tool: "act", action: "submit", status: "pending", path: "/moodle/items/524", source: "moodle", unit: "FIT3171", args: { files: ["lab10.sql"], uploads: [{ name: "lab10.sql", bytes: 3_410 }] }, resultText: 'Hand in "Lab 10 exercises" on Moodle (FIT3171), for marking. You may not be able to change it afterwards.\nDue {due}.\nYou declare: "This submission is my own work, except where I have said otherwise."', payload: { op: "moodle_submit", args: {} } }],
   [2, "Claude Code", { kind: "read", tool: "fetch", status: "error", path: "/FIT2004/ed/threads/1230", source: "ed", unit: "FIT2004", resultText: "Ed did not answer in time." }],
 ];
 

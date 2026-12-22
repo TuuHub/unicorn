@@ -192,7 +192,8 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   // Nobody is asked about something the site would refuse.
   const plan = route.dryRun ? await runCall(build(true), deps) : null;
   if (plan?.isError) return plan;
-  const words = question(route.says(params, call.args, about), call.args, uploads, plan?.structuredContent);
+  const asked = terms(route.says(params, call.args, about), call.args, plan?.structuredContent);
+  const words = question(asked, call.args, uploads);
   if (preview) {
     return {
       content: [
@@ -214,7 +215,7 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   }
   if (!deps.hold) return errorResult(`The student wants to be asked before you ${input.action} on ${PASS_SOURCE_LABEL[source]}, and there is nowhere to ask them here. Nothing was sent.`);
   if (uploads.length) await deps.upstream.transfers!.hold(uploads);
-  const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args });
+  const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args, terms: asked });
   return {
     content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}` }],
     structuredContent: { held: true, id, question: words, action: input.action, source, unit },
@@ -263,20 +264,29 @@ const SAID = new Set([
 ]);
 
 /**
- * Everything that would be sent, in words. What the student must not miss (extra settings,
- * declarations) comes before the long text, so a cut never hides it.
+ * What the student says yes to, a line each: what happens, by when, what they declare, and every
+ * other setting. Not the words and files that would be sent: the panel shows those in full.
  */
-function question(says: string, args: Fields, uploads: StoredUpload[], dryRun: Record<string, unknown> | undefined): string {
+function terms(says: string, args: Fields, dryRun: Record<string, unknown> | undefined): string[] {
   const parts = [says];
   const plan = (dryRun?.submission ?? dryRun) as Record<string, unknown> | undefined;
   if (typeof plan?.due === "string") parts.push(`Due ${plan.due}.`);
-  const files = uploads.length ? uploads : attachedFiles(args);
-  if (files.length) parts.push(`Files: ${files.map((file) => (file.bytes ? `${file.name} (${sizeLabel(file.bytes)})` : file.name)).join(", ")}.`);
   if (args.accept_statement) parts.push(typeof plan?.statement === "string" ? `You declare: "${plan.statement}"` : "You also accept the submission statement.");
   if (args.accept_tii_eula) parts.push("You also accept Turnitin's licence agreement.");
   for (const [key, value] of Object.entries(args)) {
     if (!SAID.has(key) && value !== undefined && value !== null && value !== false && value !== "") parts.push(`${label(key)}: ${typeof value === "string" ? value : JSON.stringify(value)}.`);
   }
+  return parts;
+}
+
+/**
+ * The whole question for a conversation. The terms and the files come before the long text, so a
+ * cut never hides one of them.
+ */
+function question(terms: string[], args: Fields, uploads: StoredUpload[]): string {
+  const parts = [...terms];
+  const files = uploads.length ? uploads : attachedFiles(args);
+  if (files.length) parts.push(`Files: ${files.map((file) => (file.bytes ? `${file.name} (${sizeLabel(file.bytes)})` : file.name)).join(", ")}.`);
   if (typeof args.title === "string") parts.push(`Title: "${args.title}"`);
   const words = [args.body, args.message, args.text, args.comment].filter((value): value is string => typeof value === "string" && value.trim() !== "").join("\n\n");
   const start = parts.join("\n");
