@@ -14,6 +14,8 @@ export interface PageContext {
   timeZone: string;
   /** The unit code in the path, when it has one. */
   unit?: string;
+  /** Moodle's own address, for a page the student has to open there. */
+  moodleUrl?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -41,6 +43,15 @@ const WRITERS: Record<string, Writer> = {
       return [`## ${str(section.name)}`, ...rows(section.activities).flatMap((activity) => activityLines(activity, page))];
     });
     return [...head, ...sections, ...paging(data)];
+  },
+  "moodle.item": (data, page) => {
+    const { files: attached, ...item } = row(data.item);
+    const lines = [...outline(unwrap({ ...data, item }), page), ...files(attached)];
+    // A video, a link or another company's tool: Moodle's page for it is only the name.
+    if (Object.entries({ ...item, attached }).some(([key, value]) => filled(value) && !BARE.has(key))) return lines;
+    // These stand inside the unit's page and have none of their own.
+    if (item.type === "label" || item.type === "cms") return [...lines, "Unicorn found no text on it. The student can see it on the unit's Moodle page."];
+    return [...lines, `Unicorn found no text, date or file on it. The student can open it${page.moodleUrl ? `: ${page.moodleUrl}/mod/${str(item.type)}/view.php?id=${str(item.id)}` : " on Moodle."}`];
   },
   "moodle.find": (data) => [...rows(data.results).map((hit) => `- ${findLine(hit)}`), ...found(rows(data.results).length, data.total)],
   "moodle.news": (data, page) => [
@@ -153,10 +164,17 @@ function activityLines(activity: Row, page: PageContext): string[] {
   return [`- ${str(activity.name)} (${facts.join(", ")}). /moodle/items/${str(activity.id)}`, ...prose(activity.description), ...files(activity.files)];
 }
 
+/** What Moodle says of an activity it has nothing else about. */
+const BARE = new Set(["id", "name", "type", "section_id", "section", "completion", "available", "url", "unit_id", "unit_code"]);
+
 const sectionPath = (unit: string, id: unknown) => `/${unit}/moodle/sections/${str(id)}`;
 
 function files(value: unknown): string[] {
-  return rows(value).map((file) => `  File: ${str(file.name) || "file"}${file.url ? ` ${str(file.url)}` : ""}`);
+  return rows(value).map((file) => {
+    // A file that is an activity of its own: its address is a page about it, not the file.
+    const own = /\/mod\/resource\/view\.php\?(?:.*&)?id=(\d+)/.exec(str(file.url))?.[1];
+    return `  File: ${str(file.name) || "file"}${file.url ? `. To read it, fetch ${own ? `/moodle/items/${own}/file` : str(file.url)}` : ""}`;
+  });
 }
 
 function links(value: unknown): string[] {

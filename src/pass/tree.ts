@@ -43,6 +43,8 @@ interface ReadRoute {
   calls?(params: Params, options: Fields): Call[];
   /** A page no single Operation answers: it reads what it needs itself. */
   page?(params: Params, options: Fields, deps: TreeDeps): Promise<ToolResult>;
+  /** Named where it applies, not under every page of its kind. */
+  unlisted?: boolean;
 }
 
 export const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
@@ -91,6 +93,7 @@ const READS: ReadRoute[] = [
   { pattern: "/:unit/ontrack/:task/files", what: "Files staff attached to the task.", calls: (p) => [{ source: "ontrack", op: "task_files", args: { unit: p.unit, task: p.task } }] },
   { pattern: "/:unit/ontrack/:task/chat", what: "The task's comments with the tutor (reading marks them read).", calls: (p) => [{ source: "ontrack", op: "chat", args: { unit: p.unit, task: p.task } }] },
   { pattern: "/moodle/items/:ref", what: "One Moodle activity in full: brief, due date, status, grade, feedback, files.", calls: (p, o) => [{ source: "moodle", op: "item", args: { ref: refArg(p.ref), ...o } }] },
+  { pattern: "/moodle/items/:ref/file", what: "The file of an item that is one: its text and a link.", unlisted: true, calls: (p) => [{ source: "moodle", op: "file", args: { ref: refArg(p.ref!) } }] },
   { pattern: "/moodle/attempts/:attempt", what: "A quiz attempt with answers and feedback.", calls: (p) => [{ source: "moodle", op: "attempt", args: { attempt: Number(p.attempt) } }] },
   { pattern: "/moodle/discussions/:discussion", what: "A Moodle forum discussion.", calls: (p, o) => [{ source: "moodle", op: "thread", args: { discussion_id: Number(p.discussion), ...o } }] },
   { pattern: "/ed/threads/:thread", what: "One Ed thread by id, as Markdown.", calls: (p) => [{ source: "ed", op: "read_thread", args: { threadId: Number(p.thread) } }] },
@@ -182,7 +185,7 @@ export function childrenOf(pattern: string, params: Params): string[] {
       .join("/");
   return READS.filter((route) => {
     const segments = route.pattern.split("/").filter(Boolean);
-    return segments.length === parent.length + 1 && parent.every((segment, index) => segment === segments[index]);
+    return !route.unlisted && segments.length === parent.length + 1 && parent.every((segment, index) => segment === segments[index]);
   }).map((route) => `${fill(route.pattern)} — ${route.what}`);
 }
 
@@ -202,6 +205,8 @@ export interface TreeDeps {
   history?: (path: string) => Promise<string[]>;
   /** Threads where staff posted or answered about the assessment a path opens (forum.ts). */
   staffOn?: (path: string) => Promise<string[]>;
+  /** Threads the sync has kept, of all units, with these words (forum.ts). */
+  keptThreads?: (query: string, limit: number) => Promise<string[]>;
   /** The staff posts of the last days, of every unit or one (changes.ts). */
   staffPosts?: (days: number, unit?: string) => Promise<string[]>;
   /** The student's own page at /me (me-page.ts). */
@@ -229,7 +234,7 @@ async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<Tool
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
   try {
     const data = await readData(call.source, call.op, call.args, deps.upstream);
-    return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit }));
+    return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit, ...(deps.upstream.moodleUrl ? { moodleUrl: deps.upstream.moodleUrl } : {}) }));
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);
   }
@@ -357,6 +362,7 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
 
 /** Told "nothing found", an agent said that no thread mentions a thing a tutor had answered about. */
 const ED_SEARCH_LIMIT = "Only titles and first posts were searched, not the answers under them. For a question about an assessment, its own page lists the threads staff answered: open the likely ones.";
+const ED_ALL_UNITS = "Those are each unit's newest threads since it was first read. To search all of a unit's threads, give the unit.";
 
 export async function searchAll(input: { query: string; unit?: string; limit?: number }, deps: TreeDeps): Promise<ToolResult> {
   const unit = input.unit && UNIT.test(input.unit) ? input.unit.toUpperCase() : undefined;
@@ -366,13 +372,14 @@ export async function searchAll(input: { query: string; unit?: string; limit?: n
     ...(unit ? [{ source: "ed" as const, op: "search_threads", args: { query: input.query, courseId: unit, limit }, label: `Ed in ${unit}` }] : []),
   ];
   const active = calls.filter((call) => deps.active.includes(call.source));
-  if (!active.length) return errorResult("No source that can search is connected.");
-  const results = await Promise.all(active.map((call) => readPage(call, deps, unit)));
+  const ed = deps.active.includes("ed");
+  if (!active.length && !ed) return errorResult("No source that can search is connected.");
+  const [results, kept] = await Promise.all([Promise.all(active.map((call) => readPage(call, deps, unit))), unit || !ed ? [] : (deps.keptThreads?.(input.query, limit) ?? Promise.resolve([])).catch(() => [])]);
   const sections = active.map((call, index) => `## ${call.label}\n${results[index]!.isError ? `(${textOf(results[index]!)})` : textOf(results[index]!)}`);
-  if (!unit) sections.push("## Ed\n(Ed searches one unit at a time: pass unit.)");
-  else if (deps.active.includes("ed")) sections[sections.length - 1] += `\n${ED_SEARCH_LIMIT}`;
+  if (ed && !unit) sections.push(["## Ed, the threads Unicorn has kept", ...(kept.length ? kept : ["Nothing found."]), ED_ALL_UNITS, ...(kept.length ? [SOURCE_TEXT_LEGEND] : [])].join("\n"));
+  if (ed) sections[sections.length - 1] += `\n${ED_SEARCH_LIMIT}`;
   return {
-    ...(results.every((result) => result.isError) ? { isError: true } : {}),
+    ...(results.length && results.every((result) => result.isError) && !kept.length ? { isError: true } : {}),
     content: [{ type: "text", text: sections.join("\n\n") }],
   };
 }
@@ -384,7 +391,7 @@ export const TREE_TOOL_DEFINITIONS = {
     name: "fetch",
     title: "Read the student's campus",
     description: [
-      "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link the student pasted. A path that has children lists them, so start at \"/\" and walk down.",
+      "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link: one the student pasted, or a file's from a page. A path that has children lists them, so start at \"/\" and walk down.",
       "Paths start with a unit code, then the site: /FIT2004 (the unit across sites), /FIT2004/grades, /FIT2004/moodle, /FIT2004/ed, /FIT2004/ed/threads/<number>, /FIT2004/ontrack/<task>, /FIT2004/ontrack/<task>/sheet.",
       "A PDF, Word or Excel file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
     ].join(" "),
@@ -402,12 +409,12 @@ export const TREE_TOOL_DEFINITIONS = {
   search: {
     name: "search",
     title: "Search the campus",
-    description: "Search Moodle (activities, sections, forum subjects) and, when you give a unit, that unit's Ed threads. Results carry ids you can fetch.",
+    description: "Search Moodle (activities, sections, forum subjects) and Ed threads. Give the unit when you know it: without one, only each unit's newest Ed threads are searched. Results carry paths you can fetch.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", minLength: 1 },
-        unit: { type: "string", description: "A unit code like FIT2004, to search one unit (and its Ed forum)." },
+        unit: { type: "string", description: "A unit code like FIT2004, to search one unit." },
         limit: { type: "integer", minimum: 1, maximum: 50 },
       },
       required: ["query"],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { namesOf, staffOn } from "../src/pass/forum";
+import { keptThreads, namesOf, staffOn } from "../src/pass/forum";
 import { labelStructure } from "../src/kernel/courses";
 import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
@@ -61,9 +61,29 @@ describe("what staff said about an assessment", () => {
   });
 
   it("says that a search did not look inside the answers", async () => {
-    const deps = { active: ["ed"], upstream: { fail: () => ({ message: "Ed is down." }), context: async () => { throw new Error("down"); }, timeZone: "Australia/Melbourne" } } as unknown as TreeDeps;
+    const deps = { active: ["ed"], upstream: { fail: () => ({ message: "Ed is down." }), ed: async () => { throw new Error("down"); }, timeZone: "Australia/Melbourne" } } as unknown as TreeDeps;
     const text = async (unit?: string) => (await searchAll({ query: "heapq", unit }, deps)).content.map((entry) => String(entry.text)).join("\n");
     expect(await text("FIT2004")).toContain("Only titles and first posts were searched");
-    expect(await text()).not.toContain("Only titles");
+    expect(await text()).toContain("Only titles and first posts were searched");
+    expect(await text()).toContain("To search all of a unit's threads, give the unit.");
+  });
+
+  it("finds words in the kept threads of every unit, newest first", async () => {
+    const db = await createTestDb();
+    await new Kernel(new D1ItemStore(db)).ingest([
+      course("campus-ed", 5, "FIT2004"),
+      course("campus-ed", 6, "FIT2099"),
+      thread(1, "Heap order", { body: "Is heapq allowed in A2?", staffAnswered: true }),
+      thread(2, "Allowed libraries", { role: "admin", body: "heapq is fine.", course: 6, at: "2027-03-10T00:00:00.000Z" }),
+      thread(3, "100% heapq"),
+    ]);
+    await labelStructure(db);
+    const find = (query: string) => keptThreads(query, 10, { db, timeZone: "Australia/Melbourne" });
+    expect(await find("HEAPQ allowed")).toEqual([
+      "- FIT2099 ⟪Allowed libraries⟫ (Wed 10 Mar 11:00, staff post). /ed/threads/2",
+      "- FIT2004 ⟪Heap order⟫ (Tue 9 Mar 11:00, staff answered). /ed/threads/1",
+    ]);
+    expect(await find("100%")).toHaveLength(1);
+    expect(await find("  ")).toEqual([]);
   });
 });

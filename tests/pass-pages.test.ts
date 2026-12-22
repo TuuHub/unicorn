@@ -49,6 +49,17 @@ describe("a source's answer as a page", () => {
     ]);
   });
 
+  it("says how to read an item's file, and that an item has nothing to read", () => {
+    const moodle = { ...page, moodleUrl: "https://learning.example.edu" };
+    const link = "https://learning.example.edu/pluginfile.php/9/mod_resource/content/1/Week%201.pdf";
+    expect(pageText("moodle", "item", { item: { id: 41, name: "Week 1", type: "resource", files: [{ name: "Week 1.pdf", url: link }] } }, moodle)).toBe(`id: 41; name: Week 1; type: resource\n  File: Week 1.pdf. To read it, fetch ${link}`);
+    const listed = [{ name: "Slides.pdf", url: "https://learning.example.edu/mod/resource/view.php?id=77" }];
+    expect(pageText("moodle", "item", { item: { id: 77, name: "Slides", type: "resource", files: listed } }, moodle)).toContain("File: Slides.pdf. To read it, fetch /moodle/items/77/file");
+    expect(pageText("moodle", "item", { item: { id: 44, name: "Banner", type: "cms" } }, moodle)).toContain("The student can see it on the unit's Moodle page.");
+    expect(pageText("moodle", "item", { item: { id: 42, name: "Lecture", type: "lti", completion: 0 } }, moodle)).toMatch(/Unicorn found no text, date or file on it\. The student can open it: https:\/\/learning\.example\.edu\/mod\/lti\/view\.php\?id=42$/);
+    expect(pageText("moodle", "item", { item: { id: 43, name: "A1", type: "assign", due: "2027-03-20T12:55:00Z" } }, moodle)).not.toContain("found no text");
+  });
+
   it("names who wrote each message and when", () => {
     const people = [{ id: 5, name: "Tessa Moore" }];
     const messages = [{ id: 1, sender_id: 5, text: "See you at 2", created_at: 1804618922 }];
@@ -123,6 +134,19 @@ describe("the front page", () => {
       return { result, text: result.content.map((entry) => String(entry.text)).join("\n") };
     };
   }
+
+  it("opens the file an item is, and names that path only where there is a file", async () => {
+    const upstream = {
+      timeZone: "Australia/Melbourne",
+      moodle: async () => ({
+        getFile: async ({ source }: { source: number }) => ({ name: `slides-${source}.txt`, mimeType: "text/plain", bytes: 5, blob: btoa("Hello") }),
+        getActivity: async () => ({ id: 77, name: "Slides", type: "page", description: "Week 1." }),
+      }),
+    };
+    const open = async (path: string) => (await fetchPath({ path }, { active: ["moodle"], upstream } as unknown as TreeDeps)).content.map((entry) => String(entry.text)).join("\n");
+    expect(await open("/moodle/items/77/file")).toMatch(/slides-77\.txt[\s\S]*⟪Hello⟫/);
+    expect(await open("/moodle/items/77")).toMatch(/Week 1\.(?![\s\S]*\/file)/);
+  });
 
   it("lists each unit once with the sites it is on, and counts only what is unread", async () => {
     const { text } = await (await setup(["moodle", "ed", "ontrack"]))("/");

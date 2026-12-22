@@ -81,7 +81,7 @@ export interface UpstreamDeps {
  * The Moodle client of the last request. It holds the session key and the units' contents for a
  * minute, which otherwise cost every page one or two more round trips. Its key has the session, so
  * a new sign-in gets a new client; its own writes clear what it holds. Sharing one between
- * requests is safe because they all run in one object (Campus, index.ts).
+ * requests is safe because they all run in one object (Scheduler, index.ts).
  */
 let kept: { key: string; core: MoodleClientCore } | null = null;
 
@@ -105,6 +105,9 @@ export class Upstream {
     return this.deps.readText;
   }
 
+  /** Moodle's address, once something was read from it. */
+  moodleUrl?: string;
+
   signInUrl(source: PassSource): string {
     return new URL(`/panel/connect/#${source}`, this.deps.origin).toString();
   }
@@ -122,6 +125,7 @@ export class Upstream {
     if (!options) throw this.fail("moodle", "not_set_up");
     const baseUrl = options.baseUrl.replace(/\/$/, "");
     const stored = lookup.status === "ok" ? lookup.fields : undefined;
+    this.moodleUrl = baseUrl;
     const canRenew = Boolean(oktaLogin(this.deps.env, stored));
     let cookie = options.session ? { name: options.cookieName || "MoodleSession", value: options.session } : null;
     if (!cookie) {

@@ -48,6 +48,29 @@ export async function staffOn(path: string, deps: ForumDeps): Promise<string[]> 
 }
 
 /**
+ * Threads the hourly sync has kept, of every unit, that have all the words in the title or first
+ * post. Ed itself searches one unit at a time and reads up to a thousand threads for it, too much
+ * for a question about all units at once.
+ */
+export async function keptThreads(query: string, limit: number, deps: ForumDeps): Promise<string[]> {
+  const words = query.split(/\s+/).filter(Boolean).slice(0, 8);
+  if (!words.length) return [];
+  const { results } = await deps.db
+    .prepare(
+      `SELECT item_id, course, title, timestamp AS at, (is_staff & 1) AS posted, json_extract(raw_json, '$.isStaffAnswered') AS answered FROM items
+       WHERE source = 'campus-ed' AND kind = 'thread' AND archived_at IS NULL
+         ${words.map((_word, index) => `AND instr(lower(title || ' ' || COALESCE(body, '')), ?${index + 2}) > 0`).join(" ")}
+       ORDER BY timestamp DESC LIMIT ?1`,
+    )
+    .bind(limit, ...words.map((word) => word.toLowerCase()))
+    .all<{ item_id: string; course: string | null; title: string; at: string; posted: number; answered: number | null }>();
+  return results.map((row) => {
+    const facts = [moment(row.at, deps.timeZone), row.posted ? "staff post" : row.answered ? "staff answered" : ""].filter(Boolean);
+    return `- ${row.course ? `${row.course} ` : ""}${quoteSourceText(row.title, { singleLine: true })} (${facts.join(", ")}). /ed/threads/${row.item_id.replace("thread:", "")}`;
+  });
+}
+
+/**
  * How people write an assessment's name on a forum: "Assignment 2 (design report)" is also "A2",
  * "Asgn 2" and "the design report". Anything else goes by its whole name.
  */
