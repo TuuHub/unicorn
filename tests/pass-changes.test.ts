@@ -101,12 +101,12 @@ describe("changes", () => {
     ]);
     const next = await read(first.cursor);
     expect(next.lines).toEqual([
+      // A post keeps the time it was posted, an hour before the check that found it.
+      "- Tue 9 Mar 11:00 FIT2004 staff post ⟪Assignment 1 clarified⟫. /ed/threads/71 ⟪Use Python 3.⟫",
       "- Tue 9 Mar 12:00 FIT2004 due date moved ⟪Assignment 1⟫: Sat 20 Mar 2027 23:55 to Sat 27 Mar 2027 23:55. /moodle/items/42",
       "- Tue 9 Mar 12:00 FIT2004 brief edited ⟪Assignment 1⟫. /moodle/items/42 Was ⟪Write 500 words about graphs.⟫, now ⟪Write 800 words about graphs.⟫",
       "- Tue 9 Mar 12:00 FIT2004 new mark ⟪Quiz 1⟫: 8.00 of 10. /moodle/items/77",
       "- Tue 9 Mar 12:00 FIT2004 reply to the student's thread ⟪My question⟫. /ed/threads/70",
-      // A post keeps the time it was posted, an hour before the check that found it.
-      "- Tue 9 Mar 11:00 FIT2004 staff post ⟪Assignment 1 clarified⟫. /ed/threads/71 ⟪Use Python 3.⟫",
     ]);
     // The same changes stand on the thing's own page.
     expect(await changesTo("/moodle/items/42", { db, timeZone: "Australia/Melbourne" })).toEqual([
@@ -140,6 +140,24 @@ describe("changes", () => {
     expect(text).toMatch(/Ed was last read Tue 9 Mar 14:00 and could not be read at the last check \(pull:timeout\): changes there may be missing below\.\n/);
     expect(text).toContain("new assessment");
     expect((await read("yesterday")).text).toContain("is not a cursor");
+  });
+
+  it("leaves out what was already old when unicorn first saw it", async () => {
+    const { cursor } = await read();
+    // A unit joined late brings last semester's work and posts with it.
+    await ingest("2027-03-09T01:00:00.000Z", [
+      { ...assignment("2026-11-02T12:55:00.000Z"), id: "assessment:901", title: "Old report is due" },
+      { ...thread(80, "Exam rooms", { role: "admin" }), timestamp: "2026-11-01T00:00:00.000Z" },
+      thread(81, "Week 2 quiz", { role: "admin" }),
+    ]);
+    expect((await read(cursor)).lines).toEqual(["- Tue 9 Mar 11:00 FIT2004 staff post ⟪Week 2 quiz⟫. /ed/threads/81 ⟪Hello⟫"]);
+  });
+
+  it("says since when it knows a site that was signed in to days ago", async () => {
+    await synced([{ plugin: "campus-ed", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: null, since: "2027-03-08T00:00:00.000Z" }]);
+    expect((await read()).text).toContain("First read: Ed Mon 8 Mar 11:00. What changed before that is not known.");
+    await synced([{ plugin: "campus-ed", lastSyncAt: "2027-03-09T23:00:00.000Z", lastError: null, since: "2027-02-08T00:00:00.000Z" }]);
+    expect((await read()).text).not.toContain("First read");
   });
 
   it("does not call it quiet when no site has been read yet", async () => {

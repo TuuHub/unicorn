@@ -21,6 +21,8 @@ export interface Env {
   ADMIN_TOKEN: string;
   MCP_TOKEN: string;
   DB: D1Database;
+  /** The object every request is answered in (Campus, src/index.ts). */
+  CAMPUS: DurableObjectNamespace;
   SCHEDULER: DurableObjectNamespace;
   // The OAuth authorization server's token/grant/client store (src/oauth-server.ts), and the
   // short-lived files behind one-time links (src/pass/transfers.ts).
@@ -50,6 +52,8 @@ export interface SourceCycleResult {
   lastSyncAt: string;
   lastError: string | null;
   lastGoodAt?: string;
+  /** When the site was read for the first time: changes are known from then on. */
+  since?: string;
   pulled: number;
   created: number;
   updated: number;
@@ -125,6 +129,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   const skipped = !forceSync && !settings.syncEnabled;
   const sources = skipped ? [] : await syncSources(env, settings);
   for (const source of sources) if (source.lastError && previousCycle.good[source.plugin]) source.lastGoodAt = previousCycle.good[source.plugin];
+  for (const source of sources) source.since ??= previousCycle.since[source.plugin];
 
   const anyMutated =
     previousCycle.archived > 0 ||
@@ -209,19 +214,20 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
   }
 }
 
-// Each source's error, last good read and archived count from the last cycle, so a notification fires
+// Each source's error, last good and first read, and archived count from the last cycle, so a notification fires
 // when a source starts failing and retention-archived assessments trigger relabeling next cycle.
-async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; good: Record<string, string | undefined>; archived: number }> {
+async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; good: Record<string, string | undefined>; since: Record<string, string | undefined>; archived: number }> {
   try {
     const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
     const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
     return {
       errors: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError])),
       good: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError ? source.lastGoodAt : source.lastSyncAt])),
+      since: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.since])),
       archived: typeof previous?.archived === "number" ? previous.archived : 0,
     };
   } catch {
-    return { errors: {}, good: {}, archived: 0 };
+    return { errors: {}, good: {}, since: {}, archived: 0 };
   }
 }
 
@@ -263,10 +269,11 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
 
     const { lastSyncAt, items } = outcome.value;
     try {
-      const result = await kernel.ingest(items);
+      const baseline = (await env.DB.prepare("SELECT 1 FROM items WHERE source = ? LIMIT 1").bind(plugin.id).first()) === null;
+      const result = await kernel.ingest(items, { baseline });
       const pulledFiles = plugin.files?.() ?? [];
       if (pulledFiles.length > 0) {
-        await ingestFiles(env.DB, pulledFiles, lastSyncAt).catch((error) => {
+        await ingestFiles(env.DB, pulledFiles, lastSyncAt, { baseline }).catch((error) => {
           console.error(JSON.stringify({ event: "ingest_files_failed", plugin: plugin.id, message: errorMessage(error) }));
         });
       }
@@ -282,6 +289,7 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
         plugin: plugin.id,
         lastSyncAt,
         lastError: null,
+        ...(baseline && items.length > 0 ? { since: lastSyncAt } : {}),
         pulled: items.length,
         created: result.created,
         updated: result.updated,

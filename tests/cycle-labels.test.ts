@@ -160,6 +160,35 @@ describe("filing after a sync", () => {
   });
 });
 
+describe("a site's first read", () => {
+  it("is not a list of changes, and what comes after it is", async () => {
+    const db = await createTestDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const item = (id: string): ItemInput => ({ source: "campus-moodle", id: `assessment:${id}`, kind: "assessment", title: id, timestamp: "2026-08-05T00:00:00.000Z", raw: {}, facets: [] });
+    const file = (id: string) => ({ fileId: id, source: "campus-moodle", itemId: "assessment:one", name: `${id}.pdf`, url: `https://learning.example/${id}.pdf`, mimeType: "application/pdf", bytes: new TextEncoder().encode(id), contentText: null });
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([item("one")]);
+    const files = vi.spyOn(MoodlePlugin.prototype, "files").mockReturnValue([file("brief")]);
+    const moodle = async () => (await runCycle(env, true)).sources.find((source) => source.plugin === "campus-moodle")!;
+    const ledger = async () => (await db.prepare("SELECT item_id, kind FROM changes ORDER BY seq").all<{ item_id: string; kind: string }>()).results;
+    try {
+      const first = await moodle();
+      expect(first).toMatchObject({ created: 1, events: 0, since: first.lastSyncAt });
+      expect(await ledger()).toEqual([]);
+
+      pull.mockResolvedValue([item("one"), item("two")]);
+      files.mockReturnValue([file("brief"), file("rubric")]);
+      expect(await moodle()).toMatchObject({ created: 1, events: 1, since: first.since });
+      expect(await ledger()).toEqual([
+        { item_id: "assessment:two", kind: "assessment" },
+        { item_id: "assessment:one", kind: "file" },
+      ]);
+    } finally {
+      pull.mockRestore();
+      files.mockRestore();
+    }
+  });
+});
+
 describe("a site that stops answering", () => {
   it("keeps the time of its last good read until it answers again", async () => {
     const env = { DB: await createTestDb(), ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;

@@ -27,7 +27,8 @@ export class Kernel {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async ingest(items: ItemInput[]): Promise<IngestResult> {
+  /** `baseline`: the first read of a site. What it finds was there before unicorn, so none of it is a change. */
+  async ingest(items: ItemInput[], options: { baseline?: boolean } = {}): Promise<IngestResult> {
     validateBatch(items);
     const result: IngestResult = { created: 0, updated: 0, unchanged: 0, events: [] };
     if (items.length === 0) {
@@ -147,10 +148,10 @@ export class Kernel {
 
       const createdAt = this.now().toISOString();
       const item: StoredItem = { ...input, createdAt, updatedAt: createdAt };
-      const event = creationEvent(input, createdAt);
-      mutations.push({ item, events: [event], contentHash: hash, isNew: true });
+      const events = options.baseline ? [] : [creationEvent(input, createdAt)];
+      mutations.push({ item, events, contentHash: hash, isNew: true });
       result.created += 1;
-      result.events.push(event);
+      result.events.push(...events);
     }
 
     if (mutations.length > 0) {

@@ -76,10 +76,10 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
       .bind(from ?? since)
       .all<Row>(),
     deps.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM changes").first<{ seq: number }>(),
-    siteLines(deps),
+    siteLines(deps, from === null ? since : null),
   ]);
 
-  const lines: string[] = [];
+  const lines: Array<{ at: string; text: string }> = [];
   const told = new Set<string>();
   const posts = new Map<string, number>();
   let next = head?.seq ?? 0;
@@ -92,23 +92,25 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
     next = row.seq;
     const line = lineOf(row, deps.timeZone);
     // Two sites can report the same thing, such as a new unit.
-    if (line && !told.has(line)) lines.push(`- ${line}`);
-    if (line) told.add(line);
+    if (line && !told.has(line.text)) lines.push(line);
+    if (line) told.add(line.text);
     else if (row.kind === "thread" && row.type === "item.added") posts.set(row.course ?? "", (posts.get(row.course ?? "") ?? 0) + 1);
   }
   if (!more) next = Math.max(next, head?.seq ?? 0);
+  // The ledger has them as each check found them, and a site lists its newest first.
+  lines.sort((a, b) => a.at.localeCompare(b.at));
 
   const out = [`Now: ${moment(now.toISOString(), deps.timeZone, { year: true })} (${deps.timeZone}).`, ...sites];
   const range = from === null ? `in the last ${days} days` : "since your last look";
   // Nothing was looked at, so "nothing new" would be a claim nobody checked.
   const unread = sites[0] === NEVER_READ && !lines.length;
-  if (!unread) out.push("", lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
+  if (!unread) out.push("", lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines.map((line) => `- ${line.text}`));
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
     out.push(`New threads by students: ${counts.join(", ")}.`);
   }
   if (!unread) out.push(WHOLE_HISTORY);
-  if (lines.some((line) => line.includes("⟪"))) out.push(SOURCE_TEXT_LEGEND);
+  if (lines.some((line) => line.text.includes("⟪"))) out.push(SOURCE_TEXT_LEGEND);
   out.push("", more ? `There is more. Call changes with cursor "${next}" for the rest.` : `Cursor for next time: "${next}"`);
   return { content: [{ type: "text", text: out.join("\n") }] };
 }
@@ -159,14 +161,21 @@ export async function changesTo(path: string, deps: Pick<ChangesDeps, "db" | "ti
   return [...new Set(lines)];
 }
 
+/** Already old when unicorn first saw it: a site or unit read for the first time, not something that happened. */
+function wasThere(row: Row): boolean {
+  if (row.type === "notice.posted") return row.made_at !== null && Date.parse(row.created_at) - Date.parse(row.made_at) > RECENT_DAYS * 86_400_000;
+  return row.type === "item.added" && ASSESSMENT_KINDS.has(row.kind) && row.due_at !== null && row.due_at < row.created_at;
+}
+
 /** A change on its own: when, which unit, what, and the path that opens it. */
-function lineOf(row: Row, timeZone: string): string | null {
+function lineOf(row: Row, timeZone: string): { at: string; text: string } | null {
+  if (wasThere(row)) return null;
   const told = describe(row, timeZone);
   if (!told) return null;
   const title = quoteSourceText(row.title.replace(/\s+(?:is due|closes)$/i, ""), { singleLine: true });
   const path = pathOf(row);
   const at = (row.type === "notice.posted" && row.made_at) || row.created_at;
-  return `${moment(at, timeZone)} ${row.course ? `${row.course} ` : ""}${told.what} ${title}${told.detail ?? ""}.${path ? ` ${path}` : ""}${told.more ?? ""}`;
+  return { at, text: `${moment(at, timeZone)} ${row.course ? `${row.course} ` : ""}${told.what} ${title}${told.detail ?? ""}.${path ? ` ${path}` : ""}${told.more ?? ""}` };
 }
 
 interface Told {
@@ -265,10 +274,11 @@ interface SyncedSite {
   lastSyncAt?: string | null;
   lastError?: string | null;
   lastGoodAt?: string | null;
+  since?: string | null;
 }
 
 /** When each site was last read, and which could not be: silence from one of those means nothing. */
-async function siteLines(deps: ChangesDeps): Promise<string[]> {
+async function siteLines(deps: ChangesDeps, from: string | null): Promise<string[]> {
   const row = await deps.db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
   const sites = ((parse(row?.value_json ?? null) as { sources?: SyncedSite[] } | null)?.sources ?? []).filter((site) => SITES[site.plugin]);
   if (!sites.length) return [NEVER_READ];
@@ -279,7 +289,13 @@ async function siteLines(deps: ChangesDeps): Promise<string[]> {
     const since = site.lastGoodAt ? ` was last read ${moment(site.lastGoodAt, deps.timeZone)} and` : "";
     return `${name(site)}${since} could not be read at the last check (${site.lastError}): changes there may be missing below.${fix}`;
   });
-  return [...(read.length ? [`Last read: ${read.join(", ")}.`] : []), ...failed];
+  // A site signed in to a day ago has no week of changes to tell about.
+  const young = from === null ? [] : sites.filter((site) => site.since && site.since > from).map((site) => `${name(site)} ${moment(site.since!, deps.timeZone)}`);
+  return [
+    ...(read.length ? [`Last read: ${read.join(", ")}.`] : []),
+    ...failed,
+    ...(young.length ? [`First read: ${young.join(", ")}. What changed before that is not known.`] : []),
+  ];
 }
 
 function date(raw: unknown, timeZone: string): string {
