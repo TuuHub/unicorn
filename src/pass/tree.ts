@@ -200,6 +200,8 @@ export interface TreeDeps {
   approvalsUrl?: string;
   /** What unicorn saw change on the thing a path opens (changes.ts). */
   history?: (path: string) => Promise<string[]>;
+  /** The staff posts of the last days, of every unit or one (changes.ts). */
+  staffPosts?: (days: number, unit?: string) => Promise<string[]>;
   /** The student's own page at /me (me-page.ts). */
   me?: MeDeps;
   now?: () => Date;

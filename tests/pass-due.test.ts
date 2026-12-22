@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { EdClient } from "edstem-cli/core";
 import type { MoodleGateway } from "moodle-cli/core";
 import type { OnTrackService } from "ontrack/core";
+import { labelStructure } from "../src/kernel/courses";
+import { D1ItemStore } from "../src/kernel/d1-item-store";
+import { Kernel } from "../src/kernel/kernel";
+import type { ItemInput } from "../src/kernel/types";
 import { passTreeDeps, type PassDeps } from "../src/pass/server";
 import { fetchPath } from "../src/pass/tree";
 import { Upstream } from "../src/pass/upstream";
@@ -25,6 +29,7 @@ const TASKS: Record<number, unknown[]> = {
     task("2.2C", "2027-03-09", "complete", "Credit"),
     task("9.9H", "2027-06-01"),
     task("3.1P", null),
+    task("0.9P", "2027-02-26", "fix_and_resubmit"),
   ],
   2: [task("P1", "2027-03-05")],
 };
@@ -105,7 +110,7 @@ async function setup(options: { broken?: number[]; moodle?: unknown[] } = {}) {
     const result = await fetchPath({ path, ...(days ? { options: { days } } : {}) }, tree);
     return { result, text: result.content.map((entry) => String(entry.text)).join("\n") };
   };
-  return { fetch: readPath, read };
+  return { fetch: readPath, read, db };
 }
 
 describe("what is due", () => {
@@ -114,6 +119,8 @@ describe("what is due", () => {
     const { text } = await fetch("/due");
     const lines = text.split("\n").filter((line) => /^- [A-Z][a-z]{2} \d/.test(line));
     expect(lines).toEqual([
+      // The tutor has seen it and wants changes, so it is not late.
+      "- Fri 26 Feb 2027 (was due) FIT2004 0.9P Task 0.9P. fix and resubmit. Pass task. /FIT2004/ontrack/0.9P",
       "- Sat 27 Feb 2027 23:55 (overdue) FIT2004 Week 1 quiz. unattempted. /ed/lessons/502",
       "- Mon 1 Mar 2027 (overdue) FIT2004 1.1P Task 1.1P. not started. Pass task. /FIT2004/ontrack/1.1P",
       "- Fri 5 Mar 2027 FIT2099 P1 Task P1. not started. Pass task. /FIT2099/ontrack/P1",
@@ -142,6 +149,35 @@ describe("what is due", () => {
     const { text } = await (await setup()).fetch("/FIT3171/due");
     expect(text).toContain("FIT3171 is not on OnTrack. The student's units there: FIT2004, FIT2099, FIT1008.");
     expect(text).not.toContain("--include-inactive");
+  });
+
+  it("names the staff posts of the last days, where a date may be that no list has", async () => {
+    const { fetch, db } = await setup();
+    const post = (id: number, title: string, at: string, course = 70, role = "admin"): ItemInput => ({
+      id: `thread:${id}`, source: "campus-ed", kind: "thread", title, timestamp: at, url: `https://edstem.org/au/courses/${course}/discussion/${id}`, body: "Hello", raw: {},
+      facets: [
+        { type: "course-membership", data: { course: `course:${course}` }, capabilities: [{ name: "belongs-to-course", primitive: "relation", field: "course" }] },
+        { type: "author", data: { actor: "ed-user:9", authorRole: role }, capabilities: [{ name: "has-author", primitive: "actor", field: "actor" }] },
+      ],
+    });
+    const unit = (id: number, code: string): ItemInput => ({ id: `course:${id}`, source: "campus-ed", kind: "course", title: code, timestamp: "2027-02-20T00:00:00.000Z", raw: {}, facets: [{ type: "course-identity", data: { platform: "ed", platformId: String(id), code, status: "active" }, capabilities: [] }] });
+    const units = [unit(70, "FIT2004"), unit(71, "FIT2099")];
+    await new Kernel(new D1ItemStore(db), () => new Date("2027-02-20T00:00:00Z")).ingest(units);
+    await new Kernel(new D1ItemStore(db), () => new Date("2027-03-02T00:00:00Z")).ingest([
+      ...units,
+      post(1, "Welcome", "2027-02-10T00:00:00.000Z"),
+      post(2, "Test in week 2", "2027-02-22T00:00:00.000Z"),
+      post(3, "Lab moved", "2027-03-01T00:00:00.000Z", 71),
+      post(4, "help", "2027-03-01T00:00:00.000Z", 70, "student"),
+    ]);
+    await labelStructure(db);
+    const posts = async (path: string) => (await fetch(path)).text.split("\n").filter((line) => line.includes("/ed/threads/"));
+    const [lab, test] = ["- Mon 1 Mar 11:00 FIT2099 ⟪Lab moved⟫. /ed/threads/3", "- Mon 22 Feb 11:00 FIT2004 ⟪Test in week 2⟫. /ed/threads/2"];
+    expect(await posts("/due")).toEqual([lab, test]);
+    expect((await fetch("/due")).text).toContain("A date that staff gave only in a post, such as an extension or a test in class, is not in the list above.");
+    expect(await posts("/FIT2004/due")).toEqual([test]);
+    // The front page looks back a week.
+    expect(await posts("/")).toEqual([lab]);
   });
 
   it("looks further when asked, and at one unit on its own page", async () => {

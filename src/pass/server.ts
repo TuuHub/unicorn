@@ -12,7 +12,7 @@ import { z } from "zod";
 import { MePage } from "../me";
 import { VERSION } from "../version";
 import { catalogTools, errorResult, runCatalogTool, type ToolResult } from "./catalog-tools";
-import { changesTo } from "./changes";
+import { changesTo, staffPosts } from "./changes";
 import { ownTools, type OwnTool } from "./own-tools";
 import { AgentLog, loadPolicies, modeFor, type ActPolicies, type LogStatus } from "./agent-log";
 import { act, ACT_TOOL_DEFINITION, locate, runHeld, type ActInput } from "./act";
@@ -103,6 +103,7 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
     approvalsUrl: new URL("/panel/agent/", deps.origin).toString(),
     me: { page: new MePage(deps.db, deps.now), actor: deps.caller.actor ?? "Your agent", url: new URL("/panel/me/", deps.origin).toString() },
     history: (path) => changesTo(path, deps),
+    staffPosts: (days, unit) => staffPosts(days, deps, unit),
     policy: async (action, source, unit) => modeFor(await (policies ??= loadPolicies(deps.db)), action, source, unit),
     hold: (held) => holdAction(log, held, deps.caller),
   };

@@ -59,7 +59,7 @@ const grade = (mark: string): ItemInput => ({
   timestamp: "2027-03-01T00:00:00.000Z",
   url: `${MOODLE}/mod/quiz/view.php?id=77`,
   raw: {},
-  facets: [member(1), { type: "grade", data: { grade: mark }, capabilities: [{ name: "has-grade", primitive: "state", field: "grade" }] }],
+  facets: [member(1), { type: "grade", data: { grade: mark, range: "0–10" }, capabilities: [{ name: "has-grade", primitive: "state", field: "grade" }] }],
 });
 
 let db: D1Database;
@@ -103,14 +103,15 @@ describe("changes", () => {
     expect(next.lines).toEqual([
       "- Tue 9 Mar 12:00 FIT2004 due date moved ⟪Assignment 1⟫: Sat 20 Mar 2027 23:55 to Sat 27 Mar 2027 23:55. /moodle/items/42",
       "- Tue 9 Mar 12:00 FIT2004 brief edited ⟪Assignment 1⟫. /moodle/items/42 Was ⟪Write 500 words about graphs.⟫, now ⟪Write 800 words about graphs.⟫",
-      "- Tue 9 Mar 12:00 FIT2004 mark ⟪Quiz 1⟫: none to 8.00. /moodle/items/77",
+      "- Tue 9 Mar 12:00 FIT2004 new mark ⟪Quiz 1⟫: 8.00 of 10. /moodle/items/77",
       "- Tue 9 Mar 12:00 FIT2004 reply to the student's thread ⟪My question⟫. /ed/threads/70",
-      "- Tue 9 Mar 12:00 FIT2004 staff post ⟪Assignment 1 clarified⟫. /ed/threads/71 ⟪Use Python 3.⟫",
+      // A post keeps the time it was posted, an hour before the check that found it.
+      "- Tue 9 Mar 11:00 FIT2004 staff post ⟪Assignment 1 clarified⟫. /ed/threads/71 ⟪Use Python 3.⟫",
     ]);
     // The same changes stand on the thing's own page.
     expect(await changesTo("/moodle/items/42", { db, timeZone: "Australia/Melbourne" })).toEqual([
-      "- Tue 9 Mar 12:00 due date moved: Sat 20 Mar 2027 23:55 to Sat 27 Mar 2027 23:55",
-      "- Tue 9 Mar 12:00 brief edited. Was ⟪Write 500 words about graphs.⟫, now ⟪Write 800 words about graphs.⟫",
+      "- seen Tue 9 Mar 12:00: due date moved: Sat 20 Mar 2027 23:55 to Sat 27 Mar 2027 23:55",
+      "- seen Tue 9 Mar 12:00: brief edited. Was ⟪Write 500 words about graphs.⟫, now ⟪Write 800 words about graphs.⟫",
     ]);
     expect(await changesTo("/ed/threads/71", { db, timeZone: "Australia/Melbourne" })).toEqual([]);
     // Other students' threads are counted, not listed.
