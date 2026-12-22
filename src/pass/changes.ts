@@ -27,6 +27,7 @@ const MAX_LINES = 60;
 /** Without a cursor: this far back. */
 const RECENT_DAYS = 7;
 const EXCERPT = 240;
+const NEVER_READ = "No site has been read yet, so whether anything changed is not known. This list fills from the first hourly check on.";
 /** Staff posts named under a list of what is due. */
 const MAX_POSTS = 15;
 
@@ -97,14 +98,16 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
   }
   if (!more) next = Math.max(next, head?.seq ?? 0);
 
-  const out = [`Now: ${moment(now.toISOString(), deps.timeZone, { year: true })} (${deps.timeZone}).`, ...sites, ""];
+  const out = [`Now: ${moment(now.toISOString(), deps.timeZone, { year: true })} (${deps.timeZone}).`, ...sites];
   const range = from === null ? `in the last ${days} days` : "since your last look";
-  out.push(lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
+  // Nothing was looked at, so "nothing new" would be a claim nobody checked.
+  const unread = sites[0] === NEVER_READ && !lines.length;
+  if (!unread) out.push("", lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
     out.push(`New threads by students: ${counts.join(", ")}.`);
   }
-  out.push(WHOLE_HISTORY);
+  if (!unread) out.push(WHOLE_HISTORY);
   if (lines.some((line) => line.includes("⟪"))) out.push(SOURCE_TEXT_LEGEND);
   out.push("", more ? `There is more. Call changes with cursor "${next}" for the rest.` : `Cursor for next time: "${next}"`);
   return { content: [{ type: "text", text: out.join("\n") }] };
@@ -268,7 +271,7 @@ interface SyncedSite {
 async function siteLines(deps: ChangesDeps): Promise<string[]> {
   const row = await deps.db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
   const sites = ((parse(row?.value_json ?? null) as { sources?: SyncedSite[] } | null)?.sources ?? []).filter((site) => SITES[site.plugin]);
-  if (!sites.length) return ["No site has been read yet: this list stays empty until the first hourly check."];
+  if (!sites.length) return [NEVER_READ];
   const name = (site: SyncedSite) => PASS_SOURCE_LABEL[SITES[site.plugin]!];
   const read = sites.filter((site) => !site.lastError && site.lastSyncAt).map((site) => `${name(site)} ${moment(site.lastSyncAt!, deps.timeZone)}`);
   const failed = sites.filter((site) => site.lastError).map((site) => {

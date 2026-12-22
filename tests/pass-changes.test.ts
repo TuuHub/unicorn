@@ -142,6 +142,14 @@ describe("changes", () => {
     expect((await read("yesterday")).text).toContain("is not a cursor");
   });
 
+  it("does not call it quiet when no site has been read yet", async () => {
+    db = await createTestDb();
+    const { text } = await read();
+    expect(text).toContain("No site has been read yet, so whether anything changed is not known.");
+    expect(text).not.toContain("Nothing new");
+    expect(text).toContain('Cursor for next time: "0"');
+  });
+
   it("goes on from a cursor when there is more than one page", async () => {
     await ingest("2027-03-09T02:00:00.000Z", Array.from({ length: 130 }, (_, index) => thread(1000 + index, `Notice ${index}`, { role: "admin" })));
     const seen: string[] = [];
