@@ -39,9 +39,10 @@ describe("a source's answer as a page", () => {
 
   it("puts one task's dates, files and brief first, then whatever else OnTrack said", () => {
     const text = pageText("ontrack", "task", { id: 9, abbreviation: "5.1P", name: "Exceptions", status: "fix_and_resubmit", status_label: "Resubmit", target_grade_label: "Pass", due_date: "2027-03-10", deadline: "2027-03-15", target_date: "2027-03-15", is_overdue: false, extensions: 1, upload_requirements: [{ key: "file0", name: "Code", type: "code" }, { key: "file1", name: "Report", type: "document" }], description: "Do it.", times_assessed: 2 }, page);
-    expect(text.split("\n").slice(0, 5)).toEqual([
+    expect(text.split("\n").slice(0, 6)).toEqual([
       "5.1P Exceptions: resubmit, Pass task.",
       "Due Mon 15 Mar 2027, the unit's due date Wed 10 Mar 2027, not handed in yet, 1 extension used.",
+      "The tutor sent it back to fix. Their comment says what to change, and often until when: add /chat to this path.",
       "To hand in, in this order: Code (code), Report (document).",
       "  ⟪Do it.⟫",
       "times assessed: 2",
@@ -53,6 +54,9 @@ describe("a source's answer as a page", () => {
     const messages = [{ id: 1, sender_id: 5, text: "See you at 2", created_at: 1804618922 }];
     expect(pageText("moodle", "messages", { conversations: [{ id: 77, name: "Tessa Moore", type: "direct", unread_count: 2, members: people, messages }], returned: 1, offset: 0 }, page)).toContain("- Tessa Moore (direct, 2 unread). /messages/77 Last, ");
     expect(pageText("moodle", "conversation", { conversation: { id: 77, members: people, messages, offset: 0 } }, page)).toMatch(/^- Tessa Moore, \w{3} \d+ Mar 2027 \d\d:\d\d: ⟪See you at 2⟫/);
+    const late = { abbreviation: "5.1P", name: "Exceptions", due_date: "2027-03-01", is_overdue: true };
+    expect(pageText("ontrack", "task", { ...late, status: "fix_and_resubmit" }, page)).toMatch(/Was due Mon 1 Mar 2027,.*\nThe tutor sent it back to fix\./);
+    expect(pageText("ontrack", "task", { ...late, status: "working_on_it" }, page)).toContain("Due Mon 1 Mar 2027 (overdue)");
     expect(pageText("ontrack", "chat", [{ id: 1, comment: "Add the return arrows.", type: "text", is_new: true, has_attachment: false, author: { first_name: "Tessa", last_name: "Moore" }, created_at: "2027-03-09T21:02:02Z" }], page)).toContain("- Tessa Moore, Wed 10 Mar 2027 08:02 (new): ⟪Add the return arrows.⟫");
   });
 

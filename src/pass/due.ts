@@ -6,7 +6,7 @@
 import { isDoneOnOnTrack } from "../plugins/campus/ontrack-plugin";
 import { failedRead, readData } from "./catalog-tools";
 import { civilDate, dayLabel, moment } from "./dates";
-import { unitLabel } from "./pages";
+import { SENT_BACK, unitLabel } from "./pages";
 import { PASS_SOURCES, type PassSource, type Upstream } from "./upstream";
 
 export interface DueWindow {
@@ -25,6 +25,8 @@ interface DueLine {
 
 interface Found {
   found: DueLine[];
+  /** Handed in and sent back to fix, with the due date behind it: no date on the site says until when. */
+  sentBack?: string[];
   /** What could not be read, in words for the reader. */
   failed: string[];
 }
@@ -32,8 +34,6 @@ interface Found {
 const MAX_LINES = 40;
 /** Ed keeps lessons from the whole semester: older ones that were never opened are not news. */
 const ED_OVERDUE_DAYS = 14;
-/** Handed in and sent back by the tutor: the day has passed, but the student was not late with it. */
-const HANDED_BACK = new Set(["fix_and_resubmit", "redo"]);
 
 interface MoodleDue {
   id: number;
@@ -77,17 +77,21 @@ async function onTrackDue(window: DueWindow, upstream: Upstream): Promise<Found>
     : ((await readData("ontrack", "units", {}, upstream)) as OnTrackUnit[]).filter((project) => project.unit.active !== false).map((project) => project.unit.code);
   const today = civilDate(window.now, window.timeZone);
   const last = civilDate(new Date(window.now.getTime() + window.days * 86_400_000), window.timeZone);
-  return perUnit(units, async (unit) => {
+  const sentBack: string[] = [];
+  const read = await perUnit(units, async (unit) => {
     const lines: DueLine[] = [];
     for (const task of (await readData("ontrack", "tasks", { unit }, upstream)) as OnTrackTask[]) {
       const due = (task.deadline ?? task.due_date)?.slice(0, 10);
       if (!due || due > last || isDoneOnOnTrack(task.status)) continue;
       const target = task.target_grade_label && task.target_grade_label !== "-" ? ` ${task.target_grade_label} task.` : "";
+      const text = `${unit} ${task.abbreviation} ${task.name}. ${(task.status_label ?? task.status).replaceAll("_", " ").toLowerCase()}.${target} /${unit}/ontrack/${task.abbreviation}`;
+      if (due < today && SENT_BACK.has(task.status)) sentBack.push(text);
       // OnTrack gives a day, which ends at midnight in Melbourne.
-      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due >= today ? "" : HANDED_BACK.has(task.status) ? " (was due)" : " (overdue)"} ${unit} ${task.abbreviation} ${task.name}. ${(task.status_label ?? task.status).replaceAll("_", " ").toLowerCase()}.${target} /${unit}/ontrack/${task.abbreviation}` });
+      else lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${text}` });
     }
     return lines;
   });
+  return { ...read, sentBack };
 }
 
 interface EdCourse {
@@ -130,6 +134,8 @@ async function perUnit<T extends string | number>(units: T[], read: (unit: T) =>
   };
 }
 
+const SENT_BACK_NOTE = "Sent back by the tutor to fix. The due day has passed and OnTrack doesn't say until when it can be fixed; the tutor's comment on the task or a staff post often does:";
+
 const READERS: Record<PassSource, (window: DueWindow, upstream: Upstream) => Promise<Found>> = { moodle: moodleDue, ontrack: onTrackDue, ed: edDue };
 
 /** The open work on every site as one list. A site that could not be read is named under it. */
@@ -143,8 +149,9 @@ export async function dueList(window: DueWindow, sources: readonly PassSource[],
   const sorted = read.flatMap((site) => site.found).sort((a, b) => a.at.localeCompare(b.at));
   const shown = sorted.slice(0, MAX_LINES).map((line) => `- ${line.text.replace(/\s+/g, " ")}`);
   if (sorted.length > MAX_LINES) shown.push(`- and ${sorted.length - MAX_LINES} more, later.`);
+  const sentBack = read.flatMap((site) => site.sentBack ?? []).map((text) => `- ${text.replace(/\s+/g, " ")}`);
   const failed = read.every((site) => site.broken);
   // "Nothing is due" is only true of the sites that answered.
   if (!shown.length && !failed) shown.push(`Nothing open is due in the next ${window.days} days${read.some((site) => site.broken) ? " on the sites that could be read" : ""}.`);
-  return { text: [...shown, ...read.flatMap((site) => site.failed)].join("\n"), failed };
+  return { text: [...shown, ...read.flatMap((site) => site.failed), ...(sentBack.length ? ["", SENT_BACK_NOTE, ...sentBack] : [])].join("\n"), failed };
 }

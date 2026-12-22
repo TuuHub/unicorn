@@ -93,8 +93,9 @@ const WRITERS: Record<string, Writer> = {
   "ontrack.task": (task, page) => {
     const { abbreviation, name, status, status_label, target_grade, target_grade_label, start_date, due_date, deadline, target_date, target_start_date, target_due_date, submission_date, is_overdue, extensions, upload_requirements, description, id, has_task_sheet, has_task_resources, ...rest } = task;
     const due = deadline ?? due_date;
+    const sentBack = SENT_BACK.has(str(status));
     const facts = [
-      said(due) ? `Due ${day(due)}${is_overdue === true ? " (overdue)" : ""}` : "No due date",
+      said(due) ? `${sentBack && is_overdue === true ? "Was due" : "Due"} ${day(due)}${is_overdue === true && !sentBack ? " (overdue)" : ""}` : "No due date",
       ...([["the student's target date", target_due_date], ["the unit's target date", target_date], ["the unit's due date", due_date], ["starts", target_start_date ?? start_date]] as const).filter(([, at]) => said(at) && at !== due).filter(([, at], index, all) => all.findIndex((other) => other[1] === at) === index).map(([what, at]) => `${what} ${day(at)}`),
       said(submission_date) ? `last handed in ${day(submission_date)}` : "not handed in yet",
       count(extensions, "extension used", "extensions used"),
@@ -103,6 +104,7 @@ const WRITERS: Record<string, Writer> = {
     return [
       `${str(abbreviation)} ${str(name)}: ${words(status_label ?? status)}${said(target_grade_label) ? `, ${str(target_grade_label)} task` : ""}.`,
       `${facts.join(", ")}.`,
+      ...(sentBack ? ["The tutor sent it back to fix. Their comment says what to change, and often until when: add /chat to this path."] : []),
       uploads.length ? `To hand in, in this order: ${uploads.join(", ")}.` : "Nothing to upload.",
       ...(has_task_sheet === false ? ["No task sheet on OnTrack."] : []),
       ...(has_task_resources === false ? ["No files from staff."] : []),
@@ -256,6 +258,9 @@ export function codeOf(value: unknown): string {
 }
 
 /** The unit as paths spell it when the site's name for it has a unit code, else the site's name. */
+/** Statuses of an OnTrack task the tutor has seen and wants changed: its due day is not the limit any more. */
+export const SENT_BACK = new Set(["fix_and_resubmit", "redo"]);
+
 export function unitLabel(value: unknown): string {
   const code = codeOf(value);
   return /^[A-Z]{3,4}\d{4}$/.test(code) ? code : str(value);
