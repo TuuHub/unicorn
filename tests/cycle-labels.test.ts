@@ -4,6 +4,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
 import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
+import { KeptLists } from "../src/pass/lists";
 import { runCycle, type Env } from "../src/runtime/cycle";
 import { createTestDb } from "./support/sqlite-d1";
 
@@ -185,6 +186,29 @@ describe("a site's first read", () => {
     } finally {
       pull.mockRestore();
       files.mockRestore();
+    }
+  });
+});
+
+describe("the lists agents opened", () => {
+  it("are out of date once the sync has read their site, and not when it couldn't", async () => {
+    const db = await createTestDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockRejectedValueOnce(new Error("down")).mockResolvedValue([]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const site = vi.fn(async () => ({ units: [] }));
+    const read = () => new KeptLists(db).read("moodle", "units", {}, site, String);
+    try {
+      await read();
+      await runCycle(env, true);
+      await read();
+      expect(site).toHaveBeenCalledTimes(1);
+      await runCycle(env, true);
+      await read();
+      expect(site).toHaveBeenCalledTimes(2);
+    } finally {
+      pull.mockRestore();
+      quiet.mockRestore();
     }
   });
 });

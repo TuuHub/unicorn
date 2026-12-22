@@ -14,12 +14,13 @@ import { servePanelSpa } from "./panel-api";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { runHeld } from "./pass/act";
 import { actorFromUserAgent } from "./pass/agent-log";
-import { readCatalogFile } from "./pass/catalog-tools";
+import { readCatalogFile, readData } from "./pass/catalog-tools";
 import { workersAiText } from "./pass/file-text";
+import { KeptLists } from "./pass/lists";
 import { handlePassRequest, passTreeDeps } from "./pass/server";
 import { passConfiguredSources } from "./pass/sources";
 import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
-import { Upstream, type PassSource } from "./pass/upstream";
+import { PASS_SOURCES, Upstream, type PassSource } from "./pass/upstream";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
 import { HourlySync, runCycle, type CycleResult, type Env } from "./runtime/cycle";
 import { type AppSettings, constantTimeEqual, D1SettingsRepository, type LastCycleInfo, parseSettings } from "./settings";
@@ -148,6 +149,7 @@ async function passDepsFor(env: Env, origin: string, caller: { actor: string | n
     disabledSources: settings.disabledSources,
     configuredSources,
     transfers: new Transfers({ db: env.DB, files: env.OAUTH_KV, origin }),
+    lists: new KeptLists(env.DB),
     caller,
   };
 }
@@ -198,6 +200,13 @@ function passActionRunner(env: Env, origin: string) {
     const tree = passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true }));
     return runHeld({ source: payload.source as PassSource, op: String(payload.op ?? ""), args: (payload.args ?? {}) as Record<string, unknown> }, tree);
   };
+}
+
+/** Reads a site's lists that are in use again, each from the site itself. */
+async function refreshLists(env: Env, source: PassSource): Promise<Response> {
+  const { lists, ...deps } = await passDepsFor(env, SCHEDULER_ORIGIN, { actor: null, via: null });
+  const upstream = new Upstream(deps);
+  return json(await lists.refresh(source, (op, args) => readData(source, op, args, upstream)));
 }
 
 // --- the panel -------------------------------------------------------------------------------
@@ -410,9 +419,21 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
  * not for every page (pass/upstream.ts).
  */
 export class Scheduler extends HourlySync {
+  /** Each site in a request of its own, which has its own limits on time and on calls out. */
+  protected override async afterSync(sources: PassSource[]): Promise<void> {
+    const campus = this.env.SCHEDULER.get(this.env.SCHEDULER.idFromName("campus"));
+    for (const source of sources) {
+      const answer = await campus.fetch(new Request(`${SCHEDULER_ORIGIN}/lists/${source}`, { method: "POST" })).then((response) => response.json(), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+      console.log(JSON.stringify({ event: "lists_refreshed", source, ...(answer as object) }));
+    }
+  }
+
   override async fetch(request: Request): Promise<Response> {
-    const { origin } = new URL(request.url);
-    if (origin === SCHEDULER_ORIGIN) return super.fetch(request);
+    const { origin, pathname } = new URL(request.url);
+    if (origin === SCHEDULER_ORIGIN) {
+      const source = PASS_SOURCES.find((id) => pathname === `/lists/${id}`);
+      return source ? refreshLists(this.env, source) : super.fetch(request);
+    }
     noteBuild(this.env.CF_VERSION_METADATA);
     // The provider writes who is asking on the context, so each request gets its own.
     const context = { props: {}, waitUntil: (promise: Promise<unknown>) => this.state.waitUntil(promise), passThroughOnException: () => undefined } as unknown as ExecutionContext;

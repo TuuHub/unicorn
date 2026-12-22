@@ -53,7 +53,7 @@ async function moodleDue(window: DueWindow, upstream: Upstream): Promise<Found> 
     const unit = item.unit_code ? ` ${unitLabel(item.unit_code)}` : "";
     const event = item.event === "open" || item.event === "close" ? ` (${item.event}s)` : "";
     const path = item.activity_id ? ` /moodle/items/${item.activity_id}` : "";
-    return { at: new Date(at).toISOString(), text: `${moment(at, window.timeZone, { year: true })}${item.status === "overdue" ? " (overdue)" : ""}${unit} ${item.name ?? "Untitled"}${event}.${path}` };
+    return { at: new Date(at).toISOString(), text: `${moment(at, window.timeZone, { year: true })}${item.status === "overdue" || (at < window.now.getTime() && item.event !== "open") ? " (overdue)" : ""}${unit} ${item.name ?? "Untitled"}${event}.${path}` };
   });
   return { found: lines, failed: [] };
 }

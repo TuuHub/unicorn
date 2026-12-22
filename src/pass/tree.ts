@@ -312,9 +312,17 @@ export function clock(iso: string, deps: TreeDeps): string {
 }
 
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
-  const path = normalizePath(input.path);
+  const { fresh, ...options } = input.options && typeof input.options === "object" ? input.options : {};
+  const lists = deps.upstream.lists;
+  lists?.open(fresh === true || fresh === "true");
+  const result = await openPath(input.path, options, deps);
+  const notes = lists?.notes(deps.upstream.timeZone) ?? [];
+  return notes.length ? { ...result, content: [{ type: "text", text: notes.join("\n") }, ...result.content] } : result;
+}
+
+async function openPath(asked: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const path = normalizePath(asked);
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
-  const options = input.options && typeof input.options === "object" ? input.options : {};
   if (path.startsWith("/moodle/file?")) {
     const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
     return withFileLink(await readPage(call, deps), call, path, options, deps);
@@ -399,7 +407,7 @@ export const TREE_TOOL_DEFINITIONS = {
       type: "object",
       properties: {
         path: { type: "string", minLength: 1, description: "A path like /FIT2004/ontrack/5.1P, or a Moodle or Ed URL." },
-        options: { type: "object", description: "Passed to the site: e.g. {limit, offset, days, section, since}. Rarely needed.", additionalProperties: true },
+        options: { type: "object", description: "Rarely needed. fresh: true reads the lists on the page from the site now; without it they can be an hour old, and the page says so. The rest goes to the site: e.g. {limit, offset, days, section, since}.", additionalProperties: true },
       },
       required: ["path"],
       additionalProperties: false,

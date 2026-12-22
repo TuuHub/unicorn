@@ -10,7 +10,7 @@ export const VERSION: string = pkg.version;
 /** The D1 schema: the number of the newest file in migrations/. tests/version.test.ts keeps it in
  * step, so a PR that adds a migration bumps it. A Worker newer than its database needs
  * `npm run db:migrate`, which `npm run upgrade` does. */
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 export interface VersionInfo {
   version: string;

@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { LoginBrowser } from "../src/moodle-browser";
+import { KeptLists } from "../src/pass/lists";
 import { computeCsrfToken, D1SettingsRepository } from "../src/settings";
 import { buildSettingsPayload, handleSettings, type SettingsRuntime } from "../src/settings-api";
 import type { CredentialLookup, SourceCredentialStore, SourceId } from "../src/sources";
@@ -179,7 +180,9 @@ describe("signing in to a site", () => {
   });
 
   it("pauses, resumes and signs out", async () => {
-    const { runtime, saved } = await setup({}, { ed: { token: "t", region: "au" } });
+    const { runtime, saved, db } = await setup({}, { ed: { token: "t", region: "au" } });
+    const lists = new KeptLists(db);
+    for (const source of ["ed", "ontrack"] as const) await lists.read(source, source === "ed" ? "list_courses" : "units", {}, async () => [], String);
     await post("/settings/sources/ed/enabled", { enabled: "0" }, runtime);
     expect((await runtime.repository.get()).disabledSources).toEqual(["ed"]);
     expect((await card(runtime, "ed")).state.text).toBe("Paused");
@@ -187,6 +190,8 @@ describe("signing in to a site", () => {
     expect((await runtime.repository.get()).disabledSources).toEqual([]);
     await post("/settings/sources/ed/disconnect", {}, runtime);
     expect(saved.has("ed")).toBe(false);
+    // What was read as them goes too: the next sign-in can be another account.
+    expect((await db.prepare("SELECT source FROM kept_lists").all()).results).toEqual([{ source: "ontrack" }]);
   });
 
   it("tests a sign-in and says what came back", async () => {

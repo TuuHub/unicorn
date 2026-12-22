@@ -355,6 +355,8 @@ function unitCode(text: string | undefined): string | null {
 /** Does it, then drops the uploaded files and adds them to the result as the receipt. */
 async function sendCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
   const result = await runCall(call, deps);
+  // Also when it failed: part of it may have gone through.
+  await deps.upstream.lists?.outdate([call.source]).catch(() => undefined);
   const uploads = Array.isArray(call.args.uploads) ? (call.args.uploads as StoredUpload[]) : [];
   if (result.isError || !uploads.length) return result;
   await deps.upstream.transfers?.discard(uploads).catch(() => undefined);

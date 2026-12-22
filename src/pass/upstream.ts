@@ -19,6 +19,7 @@ import { parseSesskey } from "../moodle-probe";
 import { createOnTrackService, OnTrackNotSetUp } from "./ontrack-session";
 import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
 import type { ReadText } from "./file-text";
+import type { KeptLists } from "./lists";
 import type { Transfers } from "./transfers";
 
 export type PassSource = "moodle" | "ed" | "ontrack";
@@ -31,18 +32,23 @@ export type SignInProblem = "not_set_up" | "expired" | "blocked";
 
 /** A source cannot be reached until the student signs in again on the panel. */
 export class SourceSignInError extends Error {
+  /** What is wrong and what the student can do about it. */
+  readonly remedy: string;
+
   constructor(
     readonly source: PassSource,
     readonly problem: SignInProblem,
     readonly signInUrl: string,
     detail?: string,
   ) {
-    super(signInMessage(source, problem, signInUrl, detail));
+    const remedy = signInRemedy(source, problem, signInUrl, detail);
+    super(`${remedy} Nothing was read from ${PASS_SOURCE_LABEL[source]}.`);
     this.name = "SourceSignInError";
+    this.remedy = remedy;
   }
 }
 
-function signInMessage(source: PassSource, problem: SignInProblem, url: string, detail?: string): string {
+function signInRemedy(source: PassSource, problem: SignInProblem, url: string, detail?: string): string {
   const label = PASS_SOURCE_LABEL[source];
   const what =
     problem === "not_set_up"
@@ -50,7 +56,7 @@ function signInMessage(source: PassSource, problem: SignInProblem, url: string, 
       : problem === "expired"
         ? `${label}'s sign-in has expired and unicorn could not renew it.`
         : `${label}'s sign-in is stopped${detail ? `: ${detail}` : "."}`;
-  return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}. Nothing was read from ${label}.`;
+  return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}.`;
 }
 
 /** The files of a cloud submit, by name: fetched from their upload links, or carried inline. */
@@ -67,6 +73,8 @@ export interface UpstreamDeps {
   fetch?: typeof fetch;
   /** One-time file links (transfers.ts); absent in the offline evals. */
   transfers?: Transfers;
+  /** Lists read from the sites in the last hour (lists.ts); absent where every read must be live. */
+  lists?: KeptLists;
   /** Reads the text out of a PDF, Word or Excel file (file-text.ts); absent without the AI binding. */
   readText?: ReadText;
   /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
@@ -99,6 +107,10 @@ export class Upstream {
 
   get transfers(): Transfers | undefined {
     return this.deps.transfers;
+  }
+
+  get lists(): KeptLists | undefined {
+    return this.deps.lists;
   }
 
   get readText(): ReadText | undefined {

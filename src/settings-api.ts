@@ -6,6 +6,7 @@ import type { LoginBrowser } from "./moodle-browser";
 import { moodleUsesOkta, oktaStatus, renewMoodleSession, type OktaStatus } from "./moodle-okta";
 import { cancelMoodleSignIn, checkMoodleSignIn, startMoodleSignIn, type MoodleSignIn } from "./moodle-sign-in";
 import { relative } from "./panel-kit";
+import { KeptLists } from "./pass/lists";
 import { computeCsrfToken, constantTimeEqual, isAskClient, isValidTimeZone, type AskClient, type LastCycleInfo, type SettingsRepository } from "./settings";
 import {
   buildSourceStatuses,
@@ -159,6 +160,7 @@ async function saveSource(form: FormData, runtime: SettingsRuntime, id: SourceId
     merged.region = region;
   }
   await runtime.credentials.save(id, merged);
+  await new KeptLists(runtime.db).forget(id);
   return saved(runtime, `${preset.label} saved.`);
 }
 
@@ -172,6 +174,7 @@ async function testSignIn(runtime: SettingsRuntime, id: SourceId): Promise<Respo
 
 async function disconnect(runtime: SettingsRuntime, id: SourceId): Promise<Response> {
   await runtime.credentials.delete(id);
+  await new KeptLists(runtime.db).forget(id);
   const settings = await runtime.repository.get();
   await runtime.repository.save({ ...settings, disabledSources: settings.disabledSources.filter((entry) => entry !== id) });
   return saved(runtime, `Signed out of ${presetFor(id).label}.`);
@@ -201,6 +204,7 @@ async function saveOkta(form: FormData, runtime: SettingsRuntime): Promise<Respo
   };
   if (!next.oktaUsername || !next.oktaPassword || !next.oktaTotpSecret) return fail("Okta needs all three: username, password and the authenticator setup key.");
   await runtime.credentials.save("moodle", next);
+  await new KeptLists(runtime.db).forget("moodle");
   try {
     const cookie = await renewMoodleSession({ baseUrl, env: runtime.sourceEnv, credentials: runtime.credentials, fetch: runtime.fetch, manual: true });
     if (!cookie) return fail("Okta login wasn't saved. Try again.");

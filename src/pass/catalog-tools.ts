@@ -116,10 +116,18 @@ async function runCatalogOperation(tool: CatalogTool, input: Record<string, unkn
   return runOperation(tool.operation, context, input);
 }
 
-/** Runs a read and gives back the source's own data, for a page that joins several reads. */
+/** Runs a read and gives back the source's own data. A list may be one from the last hour (lists.ts). */
 export async function readData(source: PassSource, op: string, args: Record<string, unknown>, upstream: Upstream): Promise<unknown> {
   const tool = catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === op)!;
-  return runCatalogOperation(tool, args, upstream);
+  const live = () => runCatalogOperation(tool, args, upstream);
+  if (!upstream.lists) return live();
+  return upstream.lists.read(source, op, args, live, (error) => asSignInError(source, error, upstream)?.remedy ?? sentence(source, failedRead(source, error, upstream)));
+}
+
+/** A failure's words without the site's name in front, for a line that has it already. */
+function sentence(source: PassSource, failure: ToolResult): string {
+  const text = String(failure.content[0]!.text).replace(`${PASS_SOURCE_LABEL[source]}: `, "").trim();
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 /** What the agent is told when a source can't be read. */

@@ -7,6 +7,7 @@
 
 import type { LoginBrowser } from "./moodle-browser";
 import { parseSesskey } from "./moodle-probe";
+import { KeptLists } from "./pass/lists";
 import type { SourceCredentialStore } from "./sources";
 
 const KEY = "moodle_sign_in";
@@ -81,6 +82,7 @@ export async function checkMoodleSignIn(input: MoodleSignIn): Promise<SignInStat
     const previous = await input.credentials.get("moodle");
     const kept = previous.status === "ok" ? previous.fields : {};
     await input.credentials.save("moodle", { ...kept, baseUrl: attempt.baseUrl, session: cookie.value, cookieName: cookie.name });
+    await new KeptLists(input.db).forget("moodle");
     await end(input, attempt);
     return { state: "done" };
   }
