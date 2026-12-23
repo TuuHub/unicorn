@@ -32,13 +32,13 @@ describe("a source's answer as a page", () => {
       { id: 41, name: "Assignment 1", type: "assign", grade: "8.50", range: "0–10", percentage: "85.00 %", feedback: "Good proof." },
       { id: 42, name: "Assignment 2", type: "assign", grade: "-" },
     ] }] }, page);
-    expect(text).toContain("FIT2004: 1 of 2 items marked.");
+    expect(text).toContain("FIT2004: 1 of 2 items have a mark.");
     expect(text).toContain("- Assignment 1 (assign): 8.50 of 10, 85.00%. /moodle/items/41\n  ⟪Good proof.⟫");
-    expect(text).toContain("- Assignment 2 (assign): not marked yet. /moodle/items/42");
-    expect(text).toContain("not the unit's final result");
-    expect(text).not.toContain("left out");
-    const markedOnly = pageText("moodle", "grades", { grades: [{ code: "FIT2004_S1_2027", graded: 1, total: 3, items: [{ id: 41, name: "Assignment 1", type: "assign", grade: "8.50" }] }] }, page);
-    expect(markedOnly).toContain('The 2 not marked yet are left out: fetch /FIT2004/moodle/grades with options {"mode": "all"}.');
+    expect(text).toContain("- Assignment 2 (assign): no mark. /moodle/items/42");
+    expect(text).toContain("The unit's final result is not on Moodle");
+    expect(text).not.toContain("There is more");
+    const cut = pageText("moodle", "grades", { grades: [{ code: "FIT2004_S1_2027", graded: 1, total: 3, items: [{ id: 41, name: "Assignment 1", type: "assign", grade: "8.50" }] }], returned: 1, offset: 1, has_more: true }, page);
+    expect(cut).toContain('There is more: fetch /<unit>/moodle/grades with options {"offset": 2}.');
     expect(pageText("moodle", "grades", { grades: [] }, page)).toBe("Nothing here.");
   });
 

@@ -76,18 +76,17 @@ const WRITERS: Record<string, Writer> = {
   "moodle.grades": (data) => {
     const units = rows(data.grades).flatMap((unit) => {
       const total = mark(unit.total_grade, unit.total_range, unit.total_percentage);
-      const unmarked = Number(unit.total) - Number(unit.graded);
-      const hidden = unmarked > 0 && !rows(unit.items).some((item) => !said(item.grade));
       return [
-        `${codeOf(unit.code)}: ${str(unit.graded)} of ${str(unit.total)} items marked${total ? `, total so far ${total}` : ""}.`,
+        `${codeOf(unit.code)}: ${str(unit.graded)} of ${str(unit.total)} items have a mark${total ? `, total so far ${total}` : ""}.`,
         ...rows(unit.items).flatMap((item) => [
-          `- ${str(item.name)}${item.type ? ` (${str(item.type)})` : ""}: ${mark(item.grade, item.range, item.percentage) || "not marked yet"}${said(item.weight) ? `, weight ${str(item.weight)}` : ""}.${item.id ? ` /moodle/items/${str(item.id)}` : ""}`,
+          `- ${str(item.name)}${item.type ? ` (${str(item.type)})` : ""}: ${mark(item.grade, item.range, item.percentage) || "no mark"}${said(item.weight) ? `, weight ${str(item.weight)}` : ""}.${item.id ? ` /moodle/items/${str(item.id)}` : ""}`,
           ...prose(item.feedback),
         ]),
-        ...(hidden ? [`${unmarked === 1 ? "The one not marked yet is" : `The ${unmarked} not marked yet are`} left out: fetch /${codeOf(unit.code)}/moodle/grades with options {"mode": "all"}.`] : []),
       ];
     });
-    return units.length ? [...units, NOT_ON_MOODLE] : units;
+    if (!units.length) return units;
+    const more = data.has_more === true ? [`There is more: fetch /<unit>/moodle/grades with options {"offset": ${Number(data.offset ?? 0) + Number(data.returned ?? 0)}}.`] : [];
+    return [...units, ...more, ...ABOUT_MARKS];
   },
   "moodle.calendar": (data, page) => [
     ...rows(data.events).flatMap((event) => {
@@ -177,8 +176,15 @@ function activityLines(activity: Row, page: PageContext): string[] {
   return [`- ${str(activity.name)} (${facts.join(", ")}). /moodle/items/${str(activity.id)}`, ...prose(activity.description), ...files(activity.files)];
 }
 
-/** Asked how a unit went, an agent took an exam missing here for one not marked yet, and guessed its weight. */
-const NOT_ON_MOODLE = "Moodle has marks for single items, not the unit's final result: the university publishes that in its own student system. An exam is often not listed at all. What each assessment counts for, and any hurdle, is in the unit's handbook page and briefs: read it there before you work out a total.";
+/**
+ * What agents made up when a page of marks left it open: that the final result is not out, that an
+ * item without a mark is the exam, what the exam counts for, and why the marker took marks off.
+ */
+const ABOUT_MARKS = [
+  "No mark can mean not marked yet, not handed in or not attempted. The item's page says which.",
+  "The unit's final result is not on Moodle, and an exam is often not listed at all. The university publishes both in its own student system (at Monash, WES), so they may be out already. What each assessment counts for, and any hurdle, is in the unit's handbook page and briefs: read it there before you work out a total.",
+  "Text under a mark is the marker's comment. A file or a rubric is on the item's page, which also says when there is none: open it before you say why marks were lost.",
+];
 
 /** Asked to open the marker's file, an agent has to know that there is none. */
 function withoutFeedback(feedback: Row): string[] {
