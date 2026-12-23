@@ -73,14 +73,14 @@ const WRITERS: Record<string, Writer> = {
     const thread = row(data.thread);
     return [`${quote(thread.name)}, ${str(thread.posts_total) || rows(thread.posts).length} posts.`, ...rows(thread.posts).flatMap((post) => [`- ${str(row(post.author).name) || "Someone"}, ${date(post.created ?? post.time_created, page)}${post.parent_id ? `, answering post ${str(post.parent_id)}` : ""} (post ${str(post.id)})`, ...prose(post.message_text), ...files(post.attachments), ...links(post.links)])];
   },
-  "moodle.grades": (data) => {
+  "moodle.grades": (data, page) => {
     const units = rows(data.grades).flatMap((unit) => {
       const total = mark(unit.total_grade, unit.total_range, unit.total_percentage);
       return [
         `${codeOf(unit.code)}: ${str(unit.graded)} of ${str(unit.total)} items have a mark${total ? `, total so far ${total}` : ""}.`,
         ...rows(unit.items).flatMap((item) => [
           `- ${str(item.name)}${item.type ? ` (${str(item.type)})` : ""}: ${mark(item.grade, item.range, item.percentage) || "no mark"}${said(item.weight) ? `, weight ${str(item.weight)}` : ""}.${item.id ? ` /moodle/items/${str(item.id)}` : ""}`,
-          ...prose(item.feedback),
+          ...(said(item.grade) ? fromMarker(item, page) : []),
         ]),
       ];
     });
@@ -182,9 +182,21 @@ function activityLines(activity: Row, page: PageContext): string[] {
  */
 const ABOUT_MARKS = [
   "No mark can mean not marked yet, not handed in or not attempted. The item's page says which.",
-  "The unit's final result is not on Moodle, and an exam is often not listed at all. The university publishes both in its own student system (at Monash, WES), so they may be out already. What each assessment counts for, and any hurdle, is in the unit's handbook page and briefs: read it there before you work out a total.",
-  "Text under a mark is the marker's comment. A file or a rubric is on the item's page, which also says when there is none: open it before you say why marks were lost.",
+  "The unit's final result is not on Moodle, and an exam is often not listed at all. The university publishes both in its own student system (at Monash, WES), so they may be out already. What each assessment counts for, and any hurdle, is at /<unit>/handbook and in the briefs: read it there before you work out a total.",
+  "What is under a mark is all the marker left. Where that gives no reason for lost marks, say that there is none, and don't put one in the marker's mouth.",
 ];
+
+/** What stands under one mark: the comment, the file, the rubric, and which of them there isn't. */
+function fromMarker(item: Row, page: PageContext): string[] {
+  // Looked up on the assignment's page (marks.ts); the gradebook itself has the comment only.
+  const marker = item.marker ? { ...row(item.marker), comments: said(item.feedback) ? item.feedback : row(item.marker).comments } : null;
+  if (marker) {
+    const { comments, files: returned, criteria } = marker as Row;
+    return [...prose(comments), ...files(returned, "From the marker"), ...(said(criteria) ? ["  Rubric:", ...outline(criteria, page, 1)] : []), ...withoutFeedback(marker).map((line) => `  ${line}`)];
+  }
+  if (item.type !== "assign") return said(item.feedback) || item.type === "quiz" ? prose(item.feedback) : ["  No comment from the marker."];
+  return [...prose(item.feedback), `  Whether the marker left ${said(item.feedback) ? "" : "a comment, "}a file or a rubric is on its page.`];
+}
 
 /** Asked to open the marker's file, an agent has to know that there is none. */
 function withoutFeedback(feedback: Row): string[] {

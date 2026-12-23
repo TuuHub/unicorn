@@ -115,7 +115,7 @@ describe("changes", () => {
     ]);
     expect(await changesTo("/ed/threads/71", { db, timeZone: "Australia/Melbourne" })).toEqual([]);
     // Other students' threads are counted, not listed.
-    expect(next.text).toContain("New threads by students, only counted here, answered or not: FIT2004 2 (/FIT2004/ed).");
+    expect(next.text).toContain("Students started threads too: FIT2004 2 (/FIT2004/ed). That is only a count, and it doesn't say whether staff have answered.");
     expect((await read(next.cursor)).text).toContain("Nothing new since your last look");
   });
 

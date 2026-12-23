@@ -18,6 +18,7 @@ import { AgentLog, loadPolicies, modeFor, type ActPolicies, type LogStatus } fro
 import { act, ACT_TOOL_DEFINITION, locate, runHeld, type ActInput } from "./act";
 import { answered, holdAction, type Answer, type HeldAction } from "./approvals";
 import { keptThreads, staffOn } from "./forum";
+import { readHandbook, unitYear } from "./handbook";
 import { fetchPath, normalizePath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
 import { withoutLinks } from "./transfers";
@@ -103,6 +104,10 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
     ...(deps.now ? { now: deps.now } : {}),
     approvalsUrl: new URL("/panel/agent/", deps.origin).toString(),
     me: { page: new MePage(deps.db, deps.now), actor: deps.caller.actor ?? "Your agent", url: new URL("/panel/me/", deps.origin).toString() },
+    handbook: async (unit, asked) => {
+      const year = asked ?? (await unitYear(unit, deps));
+      return { year, book: await readHandbook(unit, year, deps) };
+    },
     history: (path) => changesTo(path, deps),
     staffOn: (path) => staffOn(path, deps),
     keptThreads: (query, limit) => keptThreads(query, limit, deps),

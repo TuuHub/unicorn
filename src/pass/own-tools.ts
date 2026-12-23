@@ -2,7 +2,7 @@
 // an agent can't do for itself, because it needs unicorn's watch while the agent was away:
 // - changes: what changed since the agent last looked, by cursor (the first call after waking);
 // - file: a version of a spec file unicorn kept when it changed, or the live file from Moodle.
-// Everything else (reading a unit, the handbook, remembering) is the agent's own work.
+// Everything else (reading a unit, planning, remembering) is the agent's own work.
 
 import { z } from "zod";
 import { loadFileById, type FileLookupResult } from "../kernel/item-files";

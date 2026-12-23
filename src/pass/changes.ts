@@ -111,7 +111,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
   if (!unread) out.push("", lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines.map((line) => `- ${line.text}`));
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
-    out.push(`New threads by students, only counted here, answered or not: ${counts.join(", ")}.`);
+    out.push(`Students started threads too: ${counts.join(", ")}. That is only a count, and it doesn't say whether staff have answered.`);
   }
   if (posted.length > MAX_STAFF_LINES) out.push("There are older staff posts in these days. Each unit's forum lists them: /<unit>/ed.");
   if (!unread) out.push(WHOLE_HISTORY);
