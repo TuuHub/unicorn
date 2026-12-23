@@ -3,6 +3,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
 import { handbookText, parseHandbook, readHandbook, unitYear } from "../src/pass/handbook";
+import { readData } from "../src/pass/catalog-tools";
 import { passTreeDeps, type PassDeps } from "../src/pass/server";
 import { fetchPath } from "../src/pass/tree";
 import { Upstream } from "../src/pass/upstream";
@@ -148,6 +149,10 @@ describe("the marks page", () => {
       now: () => NOW,
     };
     const result = await fetchPath({ path, options: options.fields ?? {} }, passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true })));
+    // The hourly sync reads the same list this way: nineteen lists share fifty calls out.
+    const before = opened.length;
+    await readData("moodle", "grades", { unit: "FIT2004", mode: "all", include_feedback: true }, new Upstream(deps));
+    expect(opened).toHaveLength(before);
     return { result, opened, text: result.content.map((entry) => String(entry.text)).join("\n") };
   }
 
@@ -155,7 +160,7 @@ describe("the marks page", () => {
     const { text, opened } = await open("/FIT2004/grades");
     expect(text).toContain("Assignment 1 (assign): 8.00 of 10. /moodle/items/41\n  ⟪Cite more.⟫\n  Moodle shows no file or rubric from the marker.");
     expect(text).toContain("  From the marker: marked.pdf. To read it, fetch https://learning.example.edu/pluginfile.php/1/marked.pdf\n  Rubric:\n  - name: Proof; level: Good; score: 4\n  Moodle shows no comment from the marker.");
-    expect(text).toContain("Assignment 3 (assign): 7.00 of 10. /moodle/items/43\n  Whether the marker left a comment, a file or a rubric is on its page.");
+    expect(text).toContain("Assignment 3 (assign): 7.00 of 10. /moodle/items/43\n  Whether the marker left a comment, a file or a rubric is on its page, not checked yet.");
     expect(text).toContain("Interview (manual): 5.00 of 10.\n  No comment from the marker.");
     expect(text).toContain("Assignment 4 (assign): no mark. /moodle/items/45\n");
     expect(opened.sort()).toEqual([41, 42, 43]);

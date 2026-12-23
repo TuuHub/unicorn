@@ -8,6 +8,7 @@
 
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
 import { dayLabel, moment } from "./dates";
+import { lost } from "./marks";
 import type { PassSource } from "./upstream";
 
 export interface PageContext {
@@ -183,7 +184,7 @@ function activityLines(activity: Row, page: PageContext): string[] {
 const ABOUT_MARKS = [
   "No mark can mean not marked yet, not handed in or not attempted. The item's page says which.",
   "The unit's final result is not on Moodle, and an exam is often not listed at all. The university publishes both in its own student system (at Monash, WES), so they may be out already. What each assessment counts for, and any hurdle, is at /<unit>/handbook and in the briefs: read it there before you work out a total.",
-  "What is under a mark is all the marker left. Where that gives no reason for lost marks, say that there is none, and don't put one in the marker's mouth.",
+  "A line that says what Moodle doesn't show was checked on the assignment's page. One that sends you to the page was not checked yet. Where the marker gave no reason for lost marks, say so, and don't put one in their mouth.",
 ];
 
 /** What stands under one mark: the comment, the file, the rubric, and which of them there isn't. */
@@ -194,8 +195,9 @@ function fromMarker(item: Row, page: PageContext): string[] {
     const { comments, files: returned, criteria } = marker as Row;
     return [...prose(comments), ...files(returned, "From the marker"), ...(said(criteria) ? ["  Rubric:", ...outline(criteria, page, 1)] : []), ...withoutFeedback(marker).map((line) => `  ${line}`)];
   }
+  if (lost(item) === 0) return prose(item.feedback);
   if (item.type !== "assign") return said(item.feedback) || item.type === "quiz" ? prose(item.feedback) : ["  No comment from the marker."];
-  return [...prose(item.feedback), `  Whether the marker left ${said(item.feedback) ? "" : "a comment, "}a file or a rubric is on its page.`];
+  return [...prose(item.feedback), `  Whether the marker left ${said(item.feedback) ? "" : "a comment, "}a file or a rubric is on its page, not checked yet.`];
 }
 
 /** Asked to open the marker's file, an agent has to know that there is none. */

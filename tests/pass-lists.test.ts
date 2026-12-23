@@ -145,7 +145,9 @@ describe("lists kept in D1", () => {
 
     // A failure leaves the copy for the page to fall back on.
     t.site.edSignedOut = true;
-    expect(await refresh("ed")).toEqual({ read: 0, failed: 1 });
+    expect(await refresh("ed")).toEqual({ read: 0, failed: 1, reasons: ["list_threads: Unauthorized"] });
+    // The log gets the reason without the address: Moodle's have the session key in them.
+    expect((await t.lists.refresh("ed", () => Promise.reject(new Error("Too many subrequests at https://learning.example.edu/x?sesskey=abc"))))).toEqual({ read: 0, failed: 1, reasons: ["list_threads: Too many subrequests at <address>"] });
     t.pass(8 * 24 * 60);
     expect([await refresh("ontrack"), await refresh("ed")]).toEqual([{ read: 0, failed: 0 }, { read: 0, failed: 0 }]);
     t.pass(31 * 24 * 60);

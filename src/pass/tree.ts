@@ -216,6 +216,8 @@ export interface TreeDeps {
   staffPosts?: (days: number, unit?: string) => Promise<string[]>;
   /** A unit in the university's handbook, in the year the student takes it unless one is given (handbook.ts). */
   handbook?: (unit: string, year?: string) => Promise<{ year: string; book: Handbook | null }>;
+  /** Marks with what the marker left on each assignment (marks.ts). */
+  markers?: (grades: unknown) => Promise<unknown>;
   /** The student's own page at /me (me-page.ts). */
   me?: MeDeps;
   now?: () => Date;
@@ -240,7 +242,8 @@ export async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
 async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<ToolResult> {
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
   try {
-    const data = await readData(call.source, call.op, call.args, deps.upstream);
+    const read = await readData(call.source, call.op, call.args, deps.upstream);
+    const data = call.source === "moodle" && call.op === "grades" && deps.markers ? await deps.markers(read).catch(() => read) : read;
     return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit, ...(deps.upstream.moodleUrl ? { moodleUrl: deps.upstream.moodleUrl } : {}) }));
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);

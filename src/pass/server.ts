@@ -19,6 +19,7 @@ import { act, ACT_TOOL_DEFINITION, locate, runHeld, type ActInput } from "./act"
 import { answered, holdAction, type Answer, type HeldAction } from "./approvals";
 import { keptThreads, staffOn } from "./forum";
 import { readHandbook, unitYear } from "./handbook";
+import { withMarkers } from "./marks";
 import { fetchPath, normalizePath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
 import { withoutLinks } from "./transfers";
@@ -108,6 +109,16 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
       const year = asked ?? (await unitYear(unit, deps));
       return { year, book: await readHandbook(unit, year, deps) };
     },
+    markers: (grades) =>
+      withMarkers(grades, {
+        db: deps.db,
+        read: async (id) => {
+          const page = (await (await upstream.moodle()).getActivity({ activityId: id })) as { type?: string; feedback?: unknown };
+          return page.type === "assign" ? page.feedback : undefined;
+        },
+        live: upstream.lists?.asked ?? false,
+        ...(deps.now ? { now: deps.now } : {}),
+      }),
     history: (path) => changesTo(path, deps),
     staffOn: (path) => staffOn(path, deps),
     keptThreads: (query, limit) => keptThreads(query, limit, deps),

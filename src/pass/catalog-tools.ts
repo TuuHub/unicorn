@@ -15,7 +15,6 @@ import { edCatalog } from "edstem-cli/core";
 import { moodleCatalog } from "moodle-cli/core";
 import { ontrackCatalog } from "ontrack/core";
 import { quoteSourceText, SOURCE_TEXT_LEGEND } from "../provenance";
-import { withMarkers } from "./marks";
 import type { StoredUpload, TransferFile } from "./transfers";
 import { asSignInError, PASS_SOURCE_LABEL, type InlineFiles, type PassSource, type Upstream } from "./upstream";
 
@@ -119,11 +118,8 @@ async function runCatalogOperation(tool: CatalogTool, input: Record<string, unkn
 
 /** Runs a read and gives back the source's own data. A list may be one from the last hour (lists.ts). */
 export async function readData(source: PassSource, op: string, args: Record<string, unknown>, upstream: Upstream): Promise<unknown> {
-  const find = (name: string) => catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === name)!;
-  const live = async () => {
-    const data = await runCatalogOperation(find(op), args, upstream);
-    return source === "moodle" && op === "grades" && args.include_feedback === true ? withMarkers(data, (id) => runCatalogOperation(find("item"), { ref: id }, upstream)) : data;
-  };
+  const tool = catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === op)!;
+  const live = () => runCatalogOperation(tool, args, upstream);
   if (!upstream.lists) return live();
   return upstream.lists.read(source, op, args, live, (error) => asSignInError(source, error, upstream)?.remedy ?? sentence(source, failedRead(source, error, upstream)));
 }

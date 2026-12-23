@@ -65,6 +65,11 @@ export class KeptLists {
     this.failed.clear();
   }
 
+  /** The page asked for its lists as the sites have them now. */
+  get asked(): boolean {
+    return this.live;
+  }
+
   /** `why` puts a failure into words for the page. */
   async read(source: PassSource, op: string, args: Args, read: Read, why: (error: unknown) => string): Promise<unknown> {
     if (!LISTS.has(`${source}:${op}`)) return read();
@@ -108,17 +113,19 @@ export class KeptLists {
 
   /** The student signed out, or signed in, perhaps as somebody else. */
   async forget(source: string): Promise<void> {
-    await this.db.prepare("DELETE FROM kept_lists WHERE source = ?").bind(source).run();
+    // "moodle:marks" is what marks.ts keeps next to the lists.
+    await this.db.prepare("DELETE FROM kept_lists WHERE source = ?1 OR source LIKE ?1 || ':%'").bind(source).run();
   }
 
   /** Reads again the lists of a site that were opened in the last days. */
-  async refresh(source: PassSource, read: (op: string, args: Args) => Promise<unknown>): Promise<{ read: number; failed: number }> {
+  async refresh(source: PassSource, read: (op: string, args: Args) => Promise<unknown>): Promise<{ read: number; failed: number; reasons?: string[] }> {
     const { results } = await this.db
       .prepare("SELECT op, args FROM kept_lists WHERE source = ? AND used_at >= ? ORDER BY used_at DESC LIMIT ?")
       .bind(source, daysBefore(this.now(), IN_USE_DAYS), REFRESH_AT_MOST)
       .all<{ op: string; args: string }>();
     const waiting = results.filter((row) => LISTS.has(`${source}:${row.op}`));
     const count = { read: 0, failed: 0 };
+    const reasons = new Set<string>();
     await Promise.all(
       Array.from({ length: REFRESH_AT_ONCE }, async () => {
         for (let next = waiting.shift(); next; next = waiting.shift()) {
@@ -127,14 +134,15 @@ export class KeptLists {
           try {
             await this.keep(source, next.op, args, await read(next.op, args), now, false);
             count.read += 1;
-          } catch {
+          } catch (error) {
             // The copy stays, out of date. The next page that needs it reads the site and says why not.
             count.failed += 1;
+            reasons.add(`${next.op}: ${reasonOf(error)}`);
           }
         }
       }),
     );
-    return count;
+    return reasons.size ? { ...count, reasons: [...reasons].slice(0, 5) } : count;
   }
 
   async prune(): Promise<void> {
@@ -172,6 +180,11 @@ export class KeptLists {
       .bind(source, op, keyOf(args), json, asked.toISOString(), new Date(asked.getTime() + FRESH_MINUTES * 60_000).toISOString(), now.toISOString(), used ? 1 : 0)
       .run();
   }
+}
+
+/** A failure for the log: no addresses, because those can carry a session key. */
+function reasonOf(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).replace(/https?:\S+/g, "<address>").replace(/\b(sesskey|token|key)=\S+/gi, "$1=…").slice(0, 160);
 }
 
 /** The same arguments in any order are the same list. */

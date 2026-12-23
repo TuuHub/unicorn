@@ -91,7 +91,7 @@ export function assessedLines(book: Handbook): string[] {
     // Two campuses can assess the same unit in two ways, on one page.
     ...(total > 100 ? [`These add up to ${total}%, usually because the unit is not assessed the same way everywhere it is taught. The unit's Moodle page says which ones apply.`] : []),
     book.rules ? `Rules: ${quoteSourceText(book.rules)}` : book.assessments.some((one) => one.hurdle) ? "" : "No hurdle is listed.",
-    "The unit's own pages come first where they differ: details can change after the handbook is published.",
+    "Moodle can have other weights, in an item's name or in a brief, because details change after the handbook is published. Then the unit's own weight counts: say that the two differ.",
   ].filter(Boolean);
 }
 
