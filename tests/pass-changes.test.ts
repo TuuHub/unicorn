@@ -69,8 +69,8 @@ const ingest = async (at: string, items: ItemInput[]) => {
   await new Kernel(new D1ItemStore(db), () => new Date(clock)).ingest(items);
   await labelStructure(db);
 };
-const read = async (cursor?: string) => {
-  const result = await listChanges(cursor, { db, timeZone: "Australia/Melbourne", now: () => new Date(NOW), signInUrl: (source) => `https://unicorn.example/panel/connect/#${source}` });
+const read = async (cursor?: string, days?: number) => {
+  const result = await listChanges(cursor, { db, timeZone: "Australia/Melbourne", now: () => new Date(NOW), signInUrl: (source) => `https://unicorn.example/panel/connect/#${source}` }, days);
   const text = String(result.content[0]!.text);
   return { text, lines: text.split("\n").filter((line) => line.startsWith("- ")), cursor: /cursor[^"]*"(\d+)"/i.exec(text)?.[1] };
 };
@@ -115,7 +115,7 @@ describe("changes", () => {
     ]);
     expect(await changesTo("/ed/threads/71", { db, timeZone: "Australia/Melbourne" })).toEqual([]);
     // Other students' threads are counted, not listed.
-    expect(next.text).toContain("New threads by students: FIT2004 2 (/FIT2004/ed).");
+    expect(next.text).toContain("New threads by students, only counted here, answered or not: FIT2004 2 (/FIT2004/ed).");
     expect((await read(next.cursor)).text).toContain("Nothing new since your last look");
   });
 
@@ -168,10 +168,31 @@ describe("changes", () => {
     expect(text).toContain('Cursor for next time: "0"');
   });
 
+  it("lists staff posts by the day they were posted, also those from before Ed was first read", async () => {
+    await ingest("2027-03-09T01:00:00.000Z", [
+      { ...thread(80, "Results are out", { role: "admin" }), timestamp: "2027-02-20T00:00:00.000Z" },
+      { ...thread(82, "Older", { role: "admin" }), timestamp: "2027-01-20T00:00:00.000Z" },
+    ]);
+    const month = (await read(undefined, 30)).text;
+    expect(month).toContain("- Sat 20 Feb 11:00 FIT2004 staff post ⟪Results are out⟫. /ed/threads/80");
+    expect(month).not.toContain("Older");
+    expect((await read()).text).not.toContain("Results are out");
+  });
+
+  it("shows the newest staff posts of a busy week and says where the rest are", async () => {
+    await ingest("2027-03-09T02:00:00.000Z", Array.from({ length: 40 }, (_, index) => ({ ...thread(1000 + index, `Notice ${index}.`, { role: "admin" }), timestamp: `2027-03-09T00:${String(index).padStart(2, "0")}:00.000Z` })));
+    const { lines, text } = await read();
+    expect(lines.filter((line) => line.includes("Notice"))).toHaveLength(30);
+    expect(text).toContain("Notice 39.");
+    expect(text).not.toContain("Notice 9.");
+    expect(text).toContain("There are older staff posts in these days. Each unit's forum lists them: /<unit>/ed.");
+  });
+
   it("goes on from a cursor when there is more than one page", async () => {
+    const start = (await read()).cursor;
     await ingest("2027-03-09T02:00:00.000Z", Array.from({ length: 130 }, (_, index) => thread(1000 + index, `Notice ${index}`, { role: "admin" })));
     const seen: string[] = [];
-    let cursor: string | undefined;
+    let cursor: string | undefined = start;
     for (let page = 0; page < 3; page += 1) {
       const next = await read(cursor);
       seen.push(...next.lines);

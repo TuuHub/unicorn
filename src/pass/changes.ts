@@ -24,6 +24,8 @@ export interface ChangesDeps {
 /** Changes read in one call. An agent that was away longer gets a cursor to go on from. */
 const PAGE = 400;
 const MAX_LINES = 60;
+/** Staff posts in a list of days; the units' own forums have the older ones. */
+const MAX_STAFF_LINES = 30;
 /** Without a cursor: this far back. */
 const RECENT_DAYS = 7;
 const EXCERPT = 240;
@@ -60,7 +62,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
   const now = deps.now?.() ?? new Date();
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
 
-  const [rows, head, sites] = await Promise.all([
+  const [rows, head, sites, posted] = await Promise.all([
     deps.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.created_at,
@@ -69,7 +71,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          LEFT JOIN facets g ON g.source = c.source AND g.item_id = c.item_id AND g.type = 'grade'
-         WHERE ${from === null ? "c.created_at >= ?" : "c.seq > ?"}
+         WHERE ${from === null ? "c.created_at >= ? AND c.type != 'notice.posted'" : "c.seq > ?"}
          ORDER BY c.seq
          LIMIT ${PAGE + 1}`,
       )
@@ -77,6 +79,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
       .all<Row>(),
     deps.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM changes").first<{ seq: number }>(),
     siteLines(deps, from === null ? since : null),
+    from === null ? postedSince(since, deps) : [],
   ]);
 
   const lines: Array<{ at: string; text: string }> = [];
@@ -97,6 +100,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
     else if (row.kind === "thread" && row.type === "item.added") posts.set(row.course ?? "", (posts.get(row.course ?? "") ?? 0) + 1);
   }
   if (!more) next = Math.max(next, head?.seq ?? 0);
+  lines.push(...posted.slice(0, MAX_STAFF_LINES).flatMap((row) => lineOf(row, deps.timeZone) ?? []));
   // The ledger has them as each check found them, and a site lists its newest first.
   lines.sort((a, b) => a.at.localeCompare(b.at));
 
@@ -107,12 +111,30 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
   if (!unread) out.push("", lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines.map((line) => `- ${line.text}`));
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
-    out.push(`New threads by students: ${counts.join(", ")}.`);
+    out.push(`New threads by students, only counted here, answered or not: ${counts.join(", ")}.`);
   }
+  if (posted.length > MAX_STAFF_LINES) out.push("There are older staff posts in these days. Each unit's forum lists them: /<unit>/ed.");
   if (!unread) out.push(WHOLE_HISTORY);
   if (lines.some((line) => line.text.includes("⟪"))) out.push(SOURCE_TEXT_LEGEND);
   out.push("", more ? `There is more. Call changes with cursor "${next}" for the rest.` : `Cursor for next time: "${next}"`);
   return { content: [{ type: "text", text: out.join("\n") }] };
+}
+
+/**
+ * Staff posts by the day they were posted, newest first. Not from the ledger: that has when a check
+ * first saw them, and a site read for the first time last week has posts from before.
+ */
+async function postedSince(since: string, deps: ChangesDeps): Promise<Row[]> {
+  const { results } = await deps.db
+    .prepare(
+      `SELECT 0 AS seq, 'notice.posted' AS type, source, item_id, kind, title, url, NULL AS field, NULL AS before_json, NULL AS after_json, timestamp AS created_at,
+              course, NULL AS due_at, is_staff, snippet, NULL AS grade, NULL AS range, timestamp AS made_at
+       FROM items WHERE source = 'campus-ed' AND kind = 'thread' AND (is_staff & 1) = 1 AND archived_at IS NULL AND timestamp >= ?1
+       ORDER BY timestamp DESC LIMIT ${MAX_STAFF_LINES + 1}`,
+    )
+    .bind(since)
+    .all<Row>();
+  return results;
 }
 
 /** Asked whether an assignment changed, an agent stopped at these days and answered no. */

@@ -45,10 +45,18 @@ const WRITERS: Record<string, Writer> = {
     return [...head, ...sections, ...paging(data)];
   },
   "moodle.item": (data, page) => {
-    const { files: attached, ...item } = row(data.item);
-    const lines = [...outline(unwrap({ ...data, item }), page), ...files(attached)];
+    const { files: attached, submission, feedback, ...item } = row(data.item);
+    const { files: handedIn, ...submitted } = row(submission);
+    const { files: marked, ...feedbackText } = row(feedback);
+    const lines = [
+      ...outline(unwrap({ ...data, item: { ...item, submission: submitted, feedback: feedbackText } }), page),
+      ...files(attached),
+      ...files(handedIn, "Handed in"),
+      ...files(marked, "From the marker"),
+      ...(item.type === "assign" && said(item.grade) ? withoutFeedback(row(feedback)) : []),
+    ];
     // A video, a link or another company's tool: Moodle's page for it is only the name.
-    if (Object.entries({ ...item, attached }).some(([key, value]) => filled(value) && !BARE.has(key))) return lines;
+    if (Object.entries({ ...item, attached, submission, feedback }).some(([key, value]) => filled(value) && !BARE.has(key))) return lines;
     // These stand inside the unit's page and have none of their own.
     if (item.type === "label" || item.type === "cms") return [...lines, "Unicorn found no text on it. The student can see it on the unit's Moodle page."];
     return [...lines, `Unicorn found no text, date or file on it. The student can open it${page.moodleUrl ? `: ${page.moodleUrl}/mod/${str(item.type)}/view.php?id=${str(item.id)}` : " on Moodle."}`];
@@ -65,17 +73,22 @@ const WRITERS: Record<string, Writer> = {
     const thread = row(data.thread);
     return [`${quote(thread.name)}, ${str(thread.posts_total) || rows(thread.posts).length} posts.`, ...rows(thread.posts).flatMap((post) => [`- ${str(row(post.author).name) || "Someone"}, ${date(post.created ?? post.time_created, page)}${post.parent_id ? `, answering post ${str(post.parent_id)}` : ""} (post ${str(post.id)})`, ...prose(post.message_text), ...files(post.attachments), ...links(post.links)])];
   },
-  "moodle.grades": (data) =>
-    rows(data.grades).flatMap((unit) => {
+  "moodle.grades": (data) => {
+    const units = rows(data.grades).flatMap((unit) => {
       const total = mark(unit.total_grade, unit.total_range, unit.total_percentage);
+      const unmarked = Number(unit.total) - Number(unit.graded);
+      const hidden = unmarked > 0 && !rows(unit.items).some((item) => !said(item.grade));
       return [
         `${codeOf(unit.code)}: ${str(unit.graded)} of ${str(unit.total)} items marked${total ? `, total so far ${total}` : ""}.`,
         ...rows(unit.items).flatMap((item) => [
           `- ${str(item.name)}${item.type ? ` (${str(item.type)})` : ""}: ${mark(item.grade, item.range, item.percentage) || "not marked yet"}${said(item.weight) ? `, weight ${str(item.weight)}` : ""}.${item.id ? ` /moodle/items/${str(item.id)}` : ""}`,
           ...prose(item.feedback),
         ]),
+        ...(hidden ? [`${unmarked === 1 ? "The one not marked yet is" : `The ${unmarked} not marked yet are`} left out: fetch /${codeOf(unit.code)}/moodle/grades with options {"mode": "all"}.`] : []),
       ];
-    }),
+    });
+    return units.length ? [...units, NOT_ON_MOODLE] : units;
+  },
   "moodle.calendar": (data, page) => [
     ...rows(data.events).flatMap((event) => {
       const id = /[?&]id=(\d+)/.exec(str(event.url))?.[1];
@@ -164,16 +177,26 @@ function activityLines(activity: Row, page: PageContext): string[] {
   return [`- ${str(activity.name)} (${facts.join(", ")}). /moodle/items/${str(activity.id)}`, ...prose(activity.description), ...files(activity.files)];
 }
 
+/** Asked how a unit went, an agent took an exam missing here for one not marked yet, and guessed its weight. */
+const NOT_ON_MOODLE = "Moodle has marks for single items, not the unit's final result: the university publishes that in its own student system. An exam is often not listed at all. What each assessment counts for, and any hurdle, is in the unit's handbook page and briefs: read it there before you work out a total.";
+
+/** Asked to open the marker's file, an agent has to know that there is none. */
+function withoutFeedback(feedback: Row): string[] {
+  const missing = [said(feedback.comments) ? "" : "comment", said(feedback.files) ? "" : "file", said(feedback.criteria) ? "" : "rubric"].filter(Boolean);
+  if (!missing.length) return [];
+  return [`Moodle shows no ${missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} or ${missing.at(-1)}`} from the marker.${missing.includes("comment") && missing.includes("rubric") ? " Why marks were lost is not said there." : ""}`];
+}
+
 /** What Moodle says of an activity it has nothing else about. */
 const BARE = new Set(["id", "name", "type", "section_id", "section", "completion", "available", "url", "unit_id", "unit_code"]);
 
 const sectionPath = (unit: string, id: unknown) => `/${unit}/moodle/sections/${str(id)}`;
 
-function files(value: unknown): string[] {
+function files(value: unknown, label = "File"): string[] {
   return rows(value).map((file) => {
     // A file that is an activity of its own: its address is a page about it, not the file.
     const own = /\/mod\/resource\/view\.php\?(?:.*&)?id=(\d+)/.exec(str(file.url))?.[1];
-    return `  File: ${str(file.name) || "file"}${file.url ? `. To read it, fetch ${own ? `/moodle/items/${own}/file` : str(file.url)}` : ""}`;
+    return `  ${label}: ${str(file.name) || "file"}${file.url ? `. To read it, fetch ${own ? `/moodle/items/${own}/file` : str(file.url)}` : ""}`;
   });
 }
 

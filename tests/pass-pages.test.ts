@@ -35,6 +35,26 @@ describe("a source's answer as a page", () => {
     expect(text).toContain("FIT2004: 1 of 2 items marked.");
     expect(text).toContain("- Assignment 1 (assign): 8.50 of 10, 85.00%. /moodle/items/41\n  ⟪Good proof.⟫");
     expect(text).toContain("- Assignment 2 (assign): not marked yet. /moodle/items/42");
+    expect(text).toContain("not the unit's final result");
+    expect(text).not.toContain("left out");
+    const markedOnly = pageText("moodle", "grades", { grades: [{ code: "FIT2004_S1_2027", graded: 1, total: 3, items: [{ id: 41, name: "Assignment 1", type: "assign", grade: "8.50" }] }] }, page);
+    expect(markedOnly).toContain('The 2 not marked yet are left out: fetch /FIT2004/moodle/grades with options {"mode": "all"}.');
+    expect(pageText("moodle", "grades", { grades: [] }, page)).toBe("Nothing here.");
+  });
+
+  it("says what the marker left on an assignment, and what they didn't", () => {
+    const site = "https://learning.example.edu/pluginfile.php/9";
+    const item = { id: 41, name: "Assignment 1", type: "assign", grade: "8.50 / 10.00", submission: { files: [{ name: "report.pdf", url: `${site}/report.pdf` }] } };
+    const comment = pageText("moodle", "item", { item: { ...item, feedback: { comments: "Good proof." } } }, page);
+    expect(comment).toContain("comments: ⟪Good proof.⟫");
+    expect(comment).toContain(`Handed in: report.pdf. To read it, fetch ${site}/report.pdf`);
+    expect(comment).toContain("Moodle shows no file or rubric from the marker.");
+    const all = pageText("moodle", "item", { item: { ...item, feedback: { comments: "Good proof.", files: [{ name: "marked.pdf", url: `${site}/marked.pdf` }], criteria: [{ name: "Proof", level: "Full", score: "5" }] } } }, page);
+    expect(all).toContain(`From the marker: marked.pdf. To read it, fetch ${site}/marked.pdf`);
+    expect(all).toContain("name: Proof; level: Full; score: 5");
+    expect(all).not.toContain("Moodle shows no");
+    expect(pageText("moodle", "item", { item }, page)).toContain("Moodle shows no comment, file or rubric from the marker. Why marks were lost is not said there.");
+    expect(pageText("moodle", "item", { item: { ...item, grade: "" } }, page)).not.toContain("Moodle shows no");
   });
 
   it("puts one task's dates, files and brief first, then whatever else OnTrack said", () => {

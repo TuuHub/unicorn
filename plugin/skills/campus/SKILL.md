@@ -25,6 +25,7 @@ Find what the brief and the unit's pages say about AI, and tell the student in t
 - Units have codes like FIT2004. The public handbook page, handbook.monash.edu/<year>/units/<code>, gives the assessments with weights and hurdles, the learning outcomes and the workload. Read it yourself.
 - A hurdle is a minimum the student must reach whatever their total, such as 45% in the exam. Miss it and the unit is failed.
 - The default late penalty (2026 rules) is 5% of the available marks per day or part of a day. After seven days the work gets zero. Extensions and special consideration go through the university's form, not the tutor. Check the brief, because a unit can differ.
+- Final results come out in the Web Enrolment System (WES), which unicorn does not read. Moodle and Ed only have marks for single pieces of work, so an exam or a final grade missing there says nothing about whether it is out.
 - Which site holds what differs per unit. `/<unit>` shows all of them.
   - **Moodle**: unit pages, briefs and files, quizzes, submission, often grades.
   - **Ed**: the forum, where staff clarify things, and sometimes marked lessons.
