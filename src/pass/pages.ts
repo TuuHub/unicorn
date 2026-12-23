@@ -79,6 +79,7 @@ const WRITERS: Record<string, Writer> = {
       const total = mark(unit.total_grade, unit.total_range, unit.total_percentage);
       return [
         `${codeOf(unit.code)}: ${str(unit.graded)} of ${str(unit.total)} items have a mark${total ? `, total so far ${total}` : ""}.`,
+        ...returnedFiles(rows(unit.items)),
         ...rows(unit.items).flatMap((item) => [
           `- ${str(item.name)}${item.type ? ` (${str(item.type)})` : ""}: ${mark(item.grade, item.range, item.percentage) || "no mark"}${said(item.weight) ? `, weight ${str(item.weight)}` : ""}.${item.id ? ` /moodle/items/${str(item.id)}` : ""}`,
           ...(said(item.grade) ? fromMarker(item, page) : []),
@@ -186,6 +187,15 @@ const ABOUT_MARKS = [
   "The unit's final result is not on Moodle, and an exam is often not listed at all. The university publishes both in its own student system (at Monash, WES), so they may be out already. What each assessment counts for, and any hurdle, is at /<unit>/handbook and in the briefs: read it there before you work out a total.",
   "A line that says what Moodle doesn't show was checked on the assignment's page. One that sends you to the page was not checked yet. Where the marker gave no reason for lost marks, say so, and don't put one in their mouth.",
 ];
+
+/** On top, because it was missed under each mark: asked to open the feedback file, agents didn't say that there is none. */
+function returnedFiles(items: Row[]): string[] {
+  const checked = items.filter((item) => item.marker);
+  if (!checked.length) return [];
+  const withFile = checked.filter((item) => said(row(item.marker).files)).length;
+  const open = items.filter((item) => item.type === "assign" && !item.marker && lost(item) > 0).length;
+  return [`Feedback files from markers: ${withFile ? `on ${withFile} of the ${count(checked.length, "assignment", "assignments")} checked, below` : `none. ${count(checked.length, "assignment was", "assignments were")} checked`}${open ? `, ${open} not yet` : ""}.`];
+}
 
 /** What stands under one mark: the comment, the file, the rubric, and which of them there isn't. */
 function fromMarker(item: Row, page: PageContext): string[] {

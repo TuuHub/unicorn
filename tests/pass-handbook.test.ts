@@ -158,6 +158,7 @@ describe("the marks page", () => {
 
   it("says what the marker left under each mark, and what each assessment counts for", async () => {
     const { text, opened } = await open("/FIT2004/grades");
+    expect(text).toContain("items have a mark.\nFeedback files from markers: on 1 of the 2 assignments checked, below, 1 not yet.\n- Assignment 1");
     expect(text).toContain("Assignment 1 (assign): 8.00 of 10. /moodle/items/41\n  ⟪Cite more.⟫\n  Moodle shows no file or rubric from the marker.");
     expect(text).toContain("  From the marker: marked.pdf. To read it, fetch https://learning.example.edu/pluginfile.php/1/marked.pdf\n  Rubric:\n  - name: Proof; level: Good; score: 4\n  Moodle shows no comment from the marker.");
     expect(text).toContain("Assignment 3 (assign): 7.00 of 10. /moodle/items/43\n  Whether the marker left a comment, a file or a rubric is on its page, not checked yet.");
