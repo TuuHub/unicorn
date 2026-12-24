@@ -20,6 +20,7 @@ import { answered, holdAction, type Answer, type HeldAction } from "./approvals"
 import { keptThreads, staffOn } from "./forum";
 import { readHandbook, unitYear } from "./handbook";
 import { withMarkers } from "./marks";
+import { forTerminal } from "./terminal";
 import { fetchPath, normalizePath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
 import { withoutLinks } from "./transfers";
@@ -36,6 +37,8 @@ export interface PassDeps extends UpstreamDeps {
   /** "tree" (default): fetch, search, changes, act over one path tree. "catalog": every source
    * Operation as its own prefixed tool, kept for comparison (PASS_SHAPE=catalog). */
   shape?: "tree" | "catalog";
+  /** "terminal": the `unicorn` command is asking (src/cli), which moves files and waits by itself. */
+  surface?: "terminal";
 }
 
 // Claude Code keeps the first 2,048 characters of a server's instructions: the essentials first.
@@ -119,6 +122,8 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
         live: upstream.lists?.asked ?? false,
         ...(deps.now ? { now: deps.now } : {}),
       }),
+    waiting: (id) => log.get(id),
+    ...(deps.surface === "terminal" ? { terminal: true } : {}),
     history: (path) => changesTo(path, deps),
     staffOn: (path) => staffOn(path, deps),
     keptThreads: (query, limit) => keptThreads(query, limit, deps),
@@ -163,7 +168,7 @@ export const RESULT_META = "com.tuuhub.unicorn/result";
 function forModel(result: ToolResult, tool: ListedTool): ToolResult {
   const { structuredContent, ...rest } = result;
   if (!structuredContent) return rest;
-  if (tool.name !== "act" && !structuredContent.error) return rest;
+  if (tool.name !== "act" && !structuredContent.error && !structuredContent.file && !structuredContent.decision) return rest;
   return { ...rest, _meta: { [RESULT_META]: structuredContent } };
 }
 
@@ -202,6 +207,12 @@ export async function createPassServer(deps: PassDeps): Promise<McpServer> {
     );
     const code = (result.structuredContent?.error as { code?: string } | undefined)?.code ?? null;
     await logCall(deps, tool, args, result, code).catch(() => undefined);
+    // `unicorn status` asks this way. Silence about a site that isn't signed in would read as no news.
+    const missing = inactive.filter((source) => !deps.disabledSources.includes(source));
+    if (deps.surface === "terminal" && tool.name === "changes" && missing.length) {
+      result.content = [...result.content, { type: "text", text: `Not connected: ${missing.map((source) => PASS_SOURCE_LABEL[source]).join(", ")}. Sign in at ${new URL("/panel/connect/", deps.origin)}.` }];
+    }
+    if (deps.surface === "terminal" && !(tool.name === "fetch" && normalizePath(String(args.path)) === "/guide")) result.content = result.content.map((part) => (part.type === "text" ? { ...part, text: forTerminal(String(part.text)) } : part));
     const { held, id, question } = result.structuredContent ?? {};
     if (held && typeof question === "string" && canAsk(ctx)) {
       // The same call comes back with the student's answer and this id. The kept action is what gets

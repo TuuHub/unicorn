@@ -71,6 +71,9 @@ export interface CycleResult {
 }
 
 export class HourlySync {
+  /** While its handler runs, Cloudflare says there is no alarm. */
+  private checking = false;
+
   constructor(
     protected readonly state: DurableObjectState,
     protected readonly env: Env,
@@ -88,7 +91,7 @@ export class HourlySync {
     }
     if (request.method === "GET" && url.pathname === "/status") {
       const nextAlarm = await this.state.storage.getAlarm();
-      return Response.json({ scheduled: nextAlarm !== null, nextAlarm });
+      return Response.json({ scheduled: nextAlarm !== null || this.checking, nextAlarm });
     }
     return Response.json({ error: "not_found" }, { status: 404 });
   }
@@ -98,6 +101,7 @@ export class HourlySync {
 
   async alarm(): Promise<void> {
     const nextCycle = Date.now() + 60 * 60 * 1000;
+    this.checking = true;
     try {
       const cycle = await runCycle(this.env, false);
       // Counts only, never item titles: observability logs are long-lived and this is personal
@@ -121,6 +125,7 @@ export class HourlySync {
       console.error(JSON.stringify({ event: "scheduler_cycle_failed", code: "cycle_failed", message: errorMessage(error) }));
     } finally {
       await this.state.storage.setAlarm(nextCycle);
+      this.checking = false;
     }
   }
 }

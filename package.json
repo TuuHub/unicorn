@@ -1,40 +1,57 @@
 {
-  "name": "unicorn",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@tuuhub/unicorn",
+  "version": "0.2.0",
+  "description": "Moodle, Ed and OnTrack for the AI you already use, on your own Cloudflare account. This is its command: it sets Unicorn up, updates it, and opens your units in a terminal.",
+  "license": "Apache-2.0",
+  "homepage": "https://unicorn.tuuhub.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TuuHub/unicorn.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
   },
-  "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.1.0",
-    "@modelcontextprotocol/server": "^2.6.0",
-    "edstem-cli": "^0.9.1",
-    "moodle-cli": "^0.14.1",
-    "okta-auth-cli": "^0.4.0",
-    "ontrack": "^0.7.1",
-    "zod": "^4.4.3"
+  "bin": {
+    "unicorn": "dist/unicorn.mjs"
+  },
+  "files": [
+    "dist/unicorn.mjs",
+    "dist/worker",
+    "dist/web",
+    "migrations"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "check": "tsc --noEmit && vitest run",
-    "setup": "node scripts/setup.mjs",
+    "setup": "npm ci && npm run build && node dist/unicorn.mjs setup",
     "web:build": "npm --prefix web ci && npm --prefix web run build",
     "dev": "wrangler dev --local",
-    "deploy": "npm run web:build && wrangler deploy",
-    "db:migrate": "wrangler d1 migrations apply unicorn --remote",
-    "upgrade": "npm ci && npm run db:migrate && npm run deploy",
+    "upgrade": "npm ci && npm run build && node dist/unicorn.mjs upgrade",
+    "cli:build": "node scripts/build-cli.mjs",
+    "build": "npm run web:build && node scripts/build-worker.mjs && npm run cli:build",
+    "prepack": "npm run build",
     "skill:build": "node scripts/build-skill.mjs",
     "seed:local": "esbuild scripts/seed-local.ts --bundle --platform=node --format=esm --packages=external --log-level=warning --outfile=.wrangler/seed-local.mjs && TZ=Australia/Melbourne node .wrangler/seed-local.mjs",
     "try:tree": "node scripts/build-try-tree.mjs && node .wrangler/try/try-tree.mjs"
   },
   "devDependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.1.0",
     "@cloudflare/workers-types": "^5.20261021.1",
     "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@types/node": "^24.0.0",
+    "edstem-cli": "^0.9.1",
     "esbuild": "^0.28.2",
+    "moodle-cli": "^0.14.1",
+    "okta-auth-cli": "^0.4.0",
+    "ontrack": "^0.7.1",
     "typescript": "^5.8.3",
     "unpdf": "^1.9.1",
     "vitest": "^5.0.5",
-    "wrangler": "^4.151.3"
+    "wrangler": "^4.151.3",
+    "zod": "^4.4.3"
   }
 }

@@ -1,0 +1,50 @@
+name: release
+
+# Publishes the version in package.json to npm as @tuuhub/unicorn, then tags it. By hand only, from
+# main. It deploys nothing: a student's unicorn moves when they run `unicorn upgrade`.
+#
+# npm lets a workflow publish without a token once the package exists and names this file as its
+# trusted publisher. Until then the repository secret NPM_TOKEN does it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run check
+      # Built here and not by npm on the way: where npm is told to ignore scripts, it would publish a
+      # package without the command and the Worker, and say nothing.
+      - run: npm run build
+      - name: Pack it and try what was packed
+        run: |
+          npm pack --ignore-scripts
+          package=$(ls tuuhub-unicorn-*.tgz)
+          npm exec --yes --package="./$package" -- unicorn --version
+          tar -tzf "$package" | grep -x -e package/dist/worker/index.js -e package/dist/web/panel/index.html | wc -l | grep -qx 2
+      - run: npm publish ./tuuhub-unicorn-*.tgz --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: |
+          version=$(node -p 'require("./package.json").version')
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Unicorn $version" --notes-file ".github/release-notes/$version.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

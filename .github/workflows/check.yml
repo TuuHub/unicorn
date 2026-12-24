@@ -1,6 +1,6 @@
 name: check
 
-# Types, tests, and that both halves of a deployment build: the panel and the Worker.
+# Types, tests, and that the npm package builds: the panel, the Worker and the command.
 
 on:
   pull_request:
@@ -29,5 +29,9 @@ jobs:
             web/package-lock.json
       - run: npm ci
       - run: npm run check
-      - run: npm run web:build
-      - run: npx wrangler deploy --dry-run
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run -c dist/worker/wrangler.json
+      # What npx runs: the command out of the package npm would carry.
+      - run: |
+          npm pack --ignore-scripts
+          npm exec --yes --package=./tuuhub-unicorn-$(node -p 'require("./package.json").version').tgz -- unicorn --version

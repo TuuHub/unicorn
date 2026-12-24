@@ -75,12 +75,14 @@ describe("a source's answer as a page", () => {
   it("says how to read an item's file, and that an item has nothing to read", () => {
     const moodle = { ...page, moodleUrl: "https://learning.example.edu" };
     const link = "https://learning.example.edu/pluginfile.php/9/mod_resource/content/1/Week%201.pdf";
-    expect(pageText("moodle", "item", { item: { id: 41, name: "Week 1", type: "resource", files: [{ name: "Week 1.pdf", url: link }] } }, moodle)).toBe(`id: 41; name: Week 1; type: resource\n  File: Week 1.pdf. To read it, fetch ${link}`);
+    expect(pageText("moodle", "item", { item: { id: 41, name: "Week 1", type: "resource", files: [{ name: "Week 1.pdf", url: link }] } }, moodle)).toBe(`Week 1 (resource).\n  File: Week 1.pdf. To read it, fetch ${link}`);
     const listed = [{ name: "Slides.pdf", url: "https://learning.example.edu/mod/resource/view.php?id=77" }];
     expect(pageText("moodle", "item", { item: { id: 77, name: "Slides", type: "resource", files: listed } }, moodle)).toContain("File: Slides.pdf. To read it, fetch /moodle/items/77/file");
     expect(pageText("moodle", "item", { item: { id: 44, name: "Banner", type: "cms" } }, moodle)).toContain("The student can see it on the unit's Moodle page.");
     expect(pageText("moodle", "item", { item: { id: 42, name: "Lecture", type: "lti", completion: 0 } }, moodle)).toMatch(/Unicorn found no text, date or file on it\. The student can open it: https:\/\/learning\.example\.edu\/mod\/lti\/view\.php\?id=42$/);
     expect(pageText("moodle", "item", { item: { id: 43, name: "A1", type: "assign", due: "2027-03-20T12:55:00Z" } }, moodle)).not.toContain("found no text");
+    const url = "https://learning.example.edu/mod/assign/view.php?id=43";
+    expect(pageText("moodle", "item", { item: { id: 43, name: "A1", type: "assign", unit_id: 9, completion: 1, due: "2027-03-20T12:55:00Z", url } }, moodle)).toBe(`A1 (assignment).\ndue: Sat 20 Mar 2027 23:55\nOn Moodle: ${url}`);
   });
 
   it("names who wrote each message and when", () => {

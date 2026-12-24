@@ -183,6 +183,7 @@ async function handleMcp(request: Request, env: Env, context: ExecutionContext):
   return handlePassRequest(forwarded, parsedBody, {
     ...deps,
     shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
+    ...(/^unicorn-cli\//.test(request.headers.get("user-agent") ?? "") ? { surface: "terminal" as const } : {}),
     ...(env.AI ? { readText: workersAiText(env.AI) } : {}),
   });
 }
@@ -293,7 +294,7 @@ async function handlePanelRequest(request: Request, env: Env, url: URL, oauthHel
   const runtime = await buildPanelRuntime(env, oauthHelpers, url.origin, path, request.method);
   if (request.method === "GET" && !api) {
     const page = env.ASSETS ? await servePanelSpa(env.ASSETS, runtime, url) : null;
-    return page ?? new Response("The panel's files are missing from this deployment. Run `npm run deploy`, which builds them first.", { status: 503 });
+    return page ?? new Response("The panel's files are missing from this deployment. Run `npx @tuuhub/unicorn setup` again, which brings them.", { status: 503 });
   }
   return handlePanel(request, runtime);
 }

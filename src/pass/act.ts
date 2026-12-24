@@ -8,9 +8,12 @@
 import type { Operation } from "@bunizao/cli-kit/operations";
 import type { HeldAction } from "./approvals";
 import { waitingLine } from "./approvals";
-import { errorResult, failedRead, readData, type ToolResult } from "./catalog-tools";
+import { errorResult, failedRead, fitInput, readData, type ToolResult } from "./catalog-tools";
+import { moment } from "./dates";
 import { actMe, ME_ACTS } from "./me-page";
+import { pageText } from "./pages";
 import { clock, match, normalizePath, refArg, runCall, textOf, tool, UNIT, type Call, type Fields, type Params, type TreeDeps } from "./tree";
+import { fieldsInTerminal, placeInTerminal } from "./terminal";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
@@ -138,21 +141,24 @@ export interface ActInput {
 }
 
 export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> {
+  if (!input.action || !input.path) return { content: [{ type: "text", text: everyAction(deps) }] };
   const path = normalizePath(input.path);
   const preview = input.preview === true;
-  const { reupload, ...given } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
+  const { reupload, ...fields } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
   if (path && deps.me) {
-    const own = await actMe({ action: input.action, path, fields: given, preview }, deps.me);
+    const own = await actMe({ action: input.action, path, fields, preview }, deps.me);
     if (own) return own;
   }
   const candidates = ACTS.filter((route) => route.action === input.action);
   const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
   if (!hit || !hit.params) {
-    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
+    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${placeOf(route.pattern, deps)} — ${route.what}${fieldsOf(route, deps)}`).join("\n");
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
   const { route, params } = hit;
-  const source = route.call(params, {}, true).source;
+  const { source, op } = route.call(params, {}, true);
+  const operation = tool(source, op)?.operation;
+  const given = operation ? fitInput(operation, fields) : fields;
   if (!deps.active.includes(source)) return errorResult(deps.upstream.fail(source, "not_set_up").message);
 
   let about: About = { title: null, unit: params.unit ?? null };
@@ -186,11 +192,11 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   const problem = await invalid(found.operation, call.args);
-  if (problem) return errorResult(`${route.what} ${problem}. Fields: ${route.fields}.`);
+  if (problem) return errorResult(`${route.what} ${problem}.${fieldsOf(route, deps)}`);
   if (!preview && !asks) return withUnit(await sendCall(call, deps), unit);
 
   // Nobody is asked about something the site would refuse.
-  const plan = route.dryRun ? await runCall(build(true), deps) : null;
+  const plan = route.dryRun ? inWords(await runCall(build(true), deps), call, deps) : null;
   if (plan?.isError) return plan;
   const asked = terms(route.says(params, call.args, about), call.args, plan?.structuredContent);
   const words = question(asked, call.args, uploads);
@@ -202,7 +208,7 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
           text: [
             "Preview only: nothing was sent.",
             words,
-            uploads.length ? `Files:\n${uploads.map(fileLine).join("\n")}` : "",
+            uploads.length ? `Files:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}` : "",
             plan ? `What ${PASS_SOURCE_LABEL[source]} says about it:\n${textOf(plan)}` : "",
             asks ? "Call act again without preview and the student is asked." : "Call act again without preview to do it. The student's rules let you do this without asking.",
           ]
@@ -215,11 +221,28 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   }
   if (!deps.hold) return errorResult(`The student wants to be asked before you ${input.action} on ${PASS_SOURCE_LABEL[source]}, and there is nowhere to ask them here. Nothing was sent.`);
   if (uploads.length) await deps.upstream.transfers!.hold(uploads);
+  // Without this, an agent that names report.pdf again after a change hands in the older one.
+  const which = uploads.length && !deps.terminal ? `\n\nThe files as they arrived here:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}\nIf one has changed since, call act again with fields.reupload: true.` : "";
   const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args, terms: asked });
   return {
-    content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}` }],
+    content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}${which}` }],
     structuredContent: { held: true, id, question: words, action: input.action, source, unit },
   };
+}
+
+function everyAction(deps: TreeDeps): string {
+  const lines = [...ACTS, ...ME_ACTS].map((route) => `${route.action} ${placeOf(route.pattern, deps)}\n  ${route.what}${fieldsOf(route, deps)}`);
+  return `What act can do, and on which pages:\n${lines.join("\n")}`;
+}
+
+const placeOf = (pattern: string, deps: TreeDeps) => (deps.terminal ? placeInTerminal(pattern) : pattern);
+
+/** What an action takes: fields for a tool call, or what to type after the page. */
+function fieldsOf(route: { fields: string; call?: ActRoute["call"] }, deps: TreeDeps): string {
+  if (!deps.terminal) return ` Fields: ${route.fields}.`;
+  const call = route.call?.({}, {}, true);
+  const takes = fieldsInTerminal(route.fields, call && tool(call.source, call.op)?.operation);
+  return takes ? ` Takes ${takes}.` : "";
 }
 
 function blocked(action: string, source: PassSource, unit: string | null): ToolResult {
@@ -352,23 +375,29 @@ function unitCode(text: string | undefined): string | null {
 
 // --- sending -------------------------------------------------------------------------------------
 
+/** The site's answer written out like a page: the student reads it, on the panel and in a terminal. */
+function inWords(result: ToolResult, call: Call, deps: TreeDeps): ToolResult {
+  if (result.isError || !result.structuredContent) return result;
+  return { ...result, content: [{ type: "text", text: pageText(call.source, call.op, result.structuredContent, { timeZone: deps.upstream.timeZone }) }] };
+}
+
 /** Does it, then drops the uploaded files and adds them to the result as the receipt. */
 async function sendCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
-  const result = await runCall(call, deps);
+  const result = inWords(await runCall(call, deps), call, deps);
   // Also when it failed: part of it may have gone through.
   await deps.upstream.lists?.outdate([call.source]).catch(() => undefined);
   const uploads = Array.isArray(call.args.uploads) ? (call.args.uploads as StoredUpload[]) : [];
   if (result.isError || !uploads.length) return result;
   await deps.upstream.transfers?.discard(uploads).catch(() => undefined);
-  return { ...result, content: [...result.content, { type: "text", text: `Files sent:\n${uploads.map(fileLine).join("\n")}` }] };
+  return { ...result, content: [...result.content, { type: "text", text: `Files sent:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}` }] };
 }
 
 function withUnit(result: ToolResult, unit: string | null): ToolResult {
   return unit ? { ...result, structuredContent: { ...result.structuredContent, unit } } : result;
 }
 
-function fileLine(upload: StoredUpload): string {
-  return `- ${upload.name}, ${sizeLabel(upload.bytes)}, SHA-256 ${upload.sha256}`;
+function fileLine(upload: StoredUpload, deps: TreeDeps): string {
+  return `- ${upload.name}, ${sizeLabel(upload.bytes)}, arrived ${moment(upload.arrivedAt, deps.upstream.timeZone)}, SHA-256 ${upload.sha256}`;
 }
 
 /** The uploads for these names, or, while any is missing, the answer that asks for them. */
@@ -395,7 +424,7 @@ async function gatherUploads(path: string, files: unknown, reupload: boolean, de
         ].join("\n\n"),
       },
     ],
-    structuredContent: { needsFiles: missing },
+    structuredContent: { needsFiles: missing, ...(deps.terminal ? { links: links.map(({ name, url }) => ({ name, url })) } : {}) },
   };
 }
 

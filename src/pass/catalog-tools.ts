@@ -10,7 +10,7 @@
 // from an agent that can't open a link, inline (`attachments`, base64). The rest of their input
 // stays as it is.
 
-import { runOperation, toolDefinition, type Catalog, type Operation, type ToolDefinition } from "@bunizao/cli-kit/operations";
+import { jsonSchema, runOperation, toolDefinition, type Catalog, type Operation, type ToolDefinition } from "@bunizao/cli-kit/operations";
 import { edCatalog } from "edstem-cli/core";
 import { moodleCatalog } from "moodle-cli/core";
 import { ontrackCatalog } from "ontrack/core";
@@ -116,12 +116,40 @@ async function runCatalogOperation(tool: CatalogTool, input: Record<string, unkn
   return runOperation(tool.operation, context, input);
 }
 
+/**
+ * The same input as the Operation spells it. A command line has only strings and writes words with
+ * dashes: `--limit 50 --to-comment-id 7` is {limit: 50, toCommentId: 7}. Anything that doesn't fit
+ * is left as it came, so the Operation's own check still names it.
+ */
+export function fitInput(operation: Operation, input: Record<string, unknown>): Record<string, unknown> {
+  const properties = (jsonSchema(operation.input, "input").properties ?? {}) as Record<string, Record<string, unknown>>;
+  const plain = (key: string) => key.replace(/[-_]/g, "").toLowerCase();
+  const byPlain = new Map(Object.keys(properties).map((key) => [plain(key), key]));
+  return Object.fromEntries(
+    Object.entries(input).map(([given, value]) => {
+      const key = given in properties ? given : (byPlain.get(plain(given)) ?? given);
+      return [key, fitValue(value, properties[key])];
+    }),
+  );
+}
+
+function fitValue(value: unknown, schema: Record<string, unknown> | undefined): unknown {
+  const kinds = new Set([schema, ...((schema?.anyOf ?? []) as Array<Record<string, unknown>>)].flatMap((part) => part?.type ?? []) as string[]);
+  if (kinds.has("array") && value !== undefined && !Array.isArray(value)) return [fitValue(value, schema?.items as Record<string, unknown>)];
+  if (Array.isArray(value)) return value.map((entry) => fitValue(entry, schema?.items as Record<string, unknown>));
+  if (typeof value !== "string" || kinds.has("string")) return value;
+  if ((kinds.has("integer") || kinds.has("number")) && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
+  if (kinds.has("boolean") && (value === "true" || value === "false")) return value === "true";
+  return value;
+}
+
 /** Runs a read and gives back the source's own data. A list may be one from the last hour (lists.ts). */
 export async function readData(source: PassSource, op: string, args: Record<string, unknown>, upstream: Upstream): Promise<unknown> {
   const tool = catalogTools().find((candidate) => candidate.source === source && candidate.operation.name === op)!;
-  const live = () => runCatalogOperation(tool, args, upstream);
+  const input = fitInput(tool.operation, args);
+  const live = () => runCatalogOperation(tool, input, upstream);
   if (!upstream.lists) return live();
-  return upstream.lists.read(source, op, args, live, (error) => asSignInError(source, error, upstream)?.remedy ?? sentence(source, failedRead(source, error, upstream)));
+  return upstream.lists.read(source, op, input, live, (error) => asSignInError(source, error, upstream)?.remedy ?? sentence(source, failedRead(source, error, upstream)));
 }
 
 /** A failure's words without the site's name in front, for a line that has it already. */

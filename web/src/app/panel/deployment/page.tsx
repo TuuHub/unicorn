@@ -41,7 +41,7 @@ export default function DeploymentPage() {
               <div {...stylex.props(ui.cardHead)}>
                 <h2 {...stylex.props(ui.cardTitle)}>Missing parts</h2>
                 <p {...stylex.props(ui.cardSub)}>
-                  Running <code>npm run setup</code> again adds them.
+                  Running <code>npx @tuuhub/unicorn setup</code> again adds them.
                 </p>
               </div>
               {info.missing.map((name, index) => (

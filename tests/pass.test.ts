@@ -214,7 +214,7 @@ describe("campus pass as one tree", () => {
     const post = (id: number, createdAt: string, comments: unknown[] = []) => ({ id, userId: 2, document: `Post ${id}`, content: "", createdAt, comments, author });
     const thread = {
       id: 555, number: 12, title: "A2", type: "question", category: "Assessments", subcategory: "", courseId: 70, userId: 1, document: "Is it?", author, metrics: {},
-      createdAt: "2027-03-09T21:02:02Z", updatedAt: "2027-03-09T21:02:02Z", answers: [post(1, "2027-03-09T21:10:00Z", [post(2, "2027-03-09T21:20:00Z", [post(3, "2027-03-09T21:30:00Z")])])], comments: [],
+      createdAt: "2027-03-09T21:02:02Z", updatedAt: "2027-03-09T21:02:02Z", answers: [post(1, "2027-03-10T08:10:00.123456+11:00", [post(2, "2027-03-09T21:20:00Z", [post(3, "2027-03-09T21:30:00Z")])])], comments: [],
     };
     const ed = async () => ({ fetchThread: async () => thread, fetchUser: async () => ({ user: {}, courses: [] }) }) as never;
     const { result } = await rpc(await deps(db, { shape: "tree", contexts: { ed } }), "tools/call", { name: "fetch", arguments: { path: "/ed/threads/555" } });
