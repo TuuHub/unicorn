@@ -1,15 +1,21 @@
 {
   "name": "unicorn",
   "displayName": "unicorn",
-  "version": "0.1.0",
-  "description": "The memory layer of your own campus AI agent: door MCP tools, the four playbooks as skills, SessionStart hooks that load the memory snapshot and unread briefs, and a prompt hook that adds matching memory.",
+  "version": "0.2.0",
+  "description": "Connects Claude Code to your unicorn Worker: Moodle, Ed and OnTrack tools in one MCP server, a watch for changes, and one skill on studying at Monash.",
   "author": {
     "name": "bunizao"
   },
   "homepage": "https://github.com/TuuHub/unicorn",
   "repository": "https://github.com/TuuHub/unicorn",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "campus", "moodle", "ed-discussion", "canvas"],
+  "keywords": [
+    "mcp",
+    "campus",
+    "moodle",
+    "ed-discussion",
+    "canvas"
+  ],
   "userConfig": {
     "url": {
       "type": "string",

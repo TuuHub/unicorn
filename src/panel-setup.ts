@@ -98,6 +98,7 @@ const BINDINGS: Array<{ name: string; purpose: string; required: boolean }> = [
   { name: "SCHEDULER", purpose: "Runs the hourly sync", required: true },
   { name: "OAUTH_KV", purpose: "Keeps connector sign-ins", required: true },
   { name: "BROWSER", purpose: "Sign in to Moodle from Sources", required: false },
+  { name: "AI", purpose: "Lets your agent read PDFs without downloading them", required: false },
   { name: "PLUGIN_SECRET_GOOGLE_CLIENT_ID", purpose: "Gmail, with its client secret", required: false },
   { name: "ED_API_TOKEN", purpose: "Ed, instead of Sources", required: false },
   { name: "MOODLE_SESSION", purpose: "Moodle, instead of Sources", required: false },

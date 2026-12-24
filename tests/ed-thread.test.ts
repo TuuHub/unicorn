@@ -40,7 +40,7 @@ describe("EdPlugin.thread", () => {
     expect(String(fetcher.mock.calls[0]![0])).toBe("https://edstem.org/api/threads/5001");
     expect(view).toMatchObject({
       title: "Is Q3 graded on style?",
-      url: "https://edstem.org/au/courses/100/discussion/12",
+      url: "https://edstem.org/au/courses/100/discussion/5001",
       post: { author: "Sam Student", role: "student", body: "Asking for a friend." },
       answers: [{ author: "Tara Tutor", role: "tutor", endorsed: true, votes: 3, replies: [{ author: "Sam Student", body: "Thanks!" }] }],
       comments: [{ author: "Anonymous", role: null }],

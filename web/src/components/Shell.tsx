@@ -24,9 +24,12 @@ import {
   Settings,
   Sparkles,
   StickyNote,
+  KeyRound,
+  Bot,
+  ShieldCheck,
 } from "lucide-react";
 import { shortAgo } from "@/lib/date";
-import { prefetchJson } from "@/lib/query-cache";
+import { prefetchJson, useCachedJson } from "@/lib/query-cache";
 import { usePanelActions, usePanelData, usePanelSelector, usePanelSync, usePanelTheme } from "@/store/PanelProvider";
 import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
@@ -49,6 +52,8 @@ const ROUTE_TITLES: Record<string, string> = {
   "/panel/activity": "Activity",
   "/panel/playbooks": "Playbooks",
   "/panel/connect": "Connect",
+  "/panel/agent": "Activity",
+  "/panel/agent/rules": "Permissions",
   "/panel/settings": "Settings",
   "/panel/notifications": "Notifications",
   "/panel/deployment": "Deployment",
@@ -735,9 +740,13 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
   const { theme } = usePanelTheme();
   const { setCmdOpen } = usePanelActions();
   const overdueCount = usePanelSelector((st) => st.data?.meta.overdueCount ?? 0);
-  const unreadBriefCount = usePanelSelector((st) => st.data?.meta.unreadBriefCount ?? 0);
-  const openForAgent = usePanelSelector((st) => st.data?.overview.notebook?.openForAgent ?? 0);
   const hasData = usePanelSelector((st) => st.data !== null);
+  // Re-read on every route change, so the badge drops as soon as an action is decided.
+  const { data: agentPendingData, reload: reloadAgentPending } = useCachedJson<{ count: number }>("/panel/api/agent/pending", { staleMs: 15_000 });
+  const agentPending = agentPendingData?.count ?? 0;
+  useEffect(() => {
+    void reloadAgentPending(false);
+  }, [normalizedPath, reloadAgentPending]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const themeClass = theme === "dark" ? darkTheme : theme === "light" ? lightTheme : null;
@@ -762,6 +771,8 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     return () => document.removeEventListener("keydown", onKey);
   }, [mobileMenuOpen]);
 
+  // Two halves: what the sources say (read-only, from the sync) and what the student's agent does
+  // with them (its log, the actions waiting for approval, the rules, connecting it, the sign-ins).
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
       label: "",
@@ -775,15 +786,6 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           badge: overdueCount ? overdueCount : undefined,
           alert: Boolean(overdueCount),
           badgeLabel: "overdue",
-        },
-        { href: "/panel/plans/", match: "/panel/plans", label: "Plans", icon: <ListTodo size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        {
-          href: "/panel/notes/",
-          match: "/panel/notes",
-          label: "Notes",
-          icon: <StickyNote size={15} strokeWidth={1.6} aria-hidden="true" />,
-          badge: openForAgent ? openForAgent : undefined,
-          badgeLabel: "waiting for your agent",
         },
       ],
     },
@@ -799,28 +801,17 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
       label: "Your agent",
       links: [
         {
-          href: "/panel/briefs/",
-          match: "/panel/briefs",
-          label: "Briefs",
-          icon: <FileText size={15} strokeWidth={1.6} aria-hidden="true" />,
-          badge: unreadBriefCount ? unreadBriefCount : undefined,
-          badgeLabel: "unread",
+          href: "/panel/agent/",
+          match: "/panel/agent",
+          label: "Activity",
+          icon: <Bot size={15} strokeWidth={1.6} aria-hidden="true" />,
+          badge: agentPending ? agentPending : undefined,
+          alert: Boolean(agentPending),
+          badgeLabel: "waiting for your approval",
         },
-        {
-          href: "/panel/memory/",
-          match: "/panel/memory",
-          label: "Memory",
-          icon: <Brain size={15} strokeWidth={1.6} aria-hidden="true" />,
-          prefetch: "/panel/api/memory-import",
-        },
-        { href: "/panel/activity/", match: "/panel/activity", label: "Activity", icon: <Activity size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/playbooks/", match: "/panel/playbooks", label: "Playbooks", icon: <BookOpen size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        {
-          href: "/panel/connect/",
-          match: "/panel/connect",
-          label: "Connect",
-          icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" />,
-        },
+        { href: "/panel/agent/rules/", match: "/panel/agent/rules", label: "Permissions", icon: <ShieldCheck size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/settings/", match: "/panel/settings", label: "Sign-ins", icon: <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" /> },
       ],
     },
   ];

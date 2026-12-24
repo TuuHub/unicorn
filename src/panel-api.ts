@@ -363,7 +363,7 @@ function buildOverviewAsks(overdue: ItemSummary[], ahead: ItemSummary[], hasPlan
     asks.push({ label: `Break ${label} into daily tasks.`, prompt: decomposePrompt({ course: focus.course, title: focus.title, dueAt: focus.dueAt, ref: `${focus.source}:${focus.itemId}` }, ctx) });
   }
   if (!hasPlan) asks.push(library["weekly-plan"]!);
-  if (!hasProfile) asks.push(library.onboard!);
+  if (!hasProfile && library.onboard) asks.push(library.onboard);
   asks.push(library["forum-brief"]!);
   return asks.filter((ask, i) => asks.findIndex((other) => other.label === ask.label) === i).slice(0, 3);
 }
@@ -630,7 +630,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
   const memory = buildStructuredMemory(memoryViews, memoryChanges, now, focus, zone);
   const unreadBriefCount = briefs.filter((b) => !b.readAt).length;
   const serializedGrades = grades.map((g) => serializeGrade(g, runtime.gradeScale));
-  const askContext: AskContext = { today: localDay(now, zone), courses: courses.map((c) => c.code) };
+  const askContext: AskContext = { today: localDay(now, zone), courses: courses.map((c) => c.code), pass: Boolean(runtime.pass) };
 
   return {
     meta: {
@@ -641,6 +641,7 @@ export async function buildPanelBootstrap(runtime: PanelRuntime, url: URL) {
       gradeScale: runtime.gradeScale,
       gradeScaleName: GRADE_SCALES[runtime.gradeScale]?.name ?? runtime.gradeScale,
       demo: Boolean(runtime.demo),
+      pass: Boolean(runtime.pass),
       demoExpiresAt: runtime.demoExpiresAt ?? null,
       demoSessionId: runtime.demoSessionId ?? null,
       hosted: Boolean(runtime.hosted),

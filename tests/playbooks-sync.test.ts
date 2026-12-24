@@ -11,7 +11,7 @@ import { SOUL } from "../src/soul.generated";
 // generated file, without regenerating.
 
 const PLAYBOOKS_DIR = path.resolve(__dirname, "../playbooks");
-const SKILLS_DIR = path.resolve(__dirname, "../plugin/skills");
+const SKILLS_DIR = path.resolve(__dirname, "../playbooks/skills");
 const FILES = readdirSync(PLAYBOOKS_DIR)
   .filter((file) => file.endsWith(".md"))
   .sort();
@@ -187,5 +187,13 @@ describe("playbooks.ts sync with playbooks/*.md", () => {
   it("weekly-plan and triage take no arguments", () => {
     expect(PLAYBOOKS.find((p) => p.id === "weekly-plan")!.arguments).toEqual([]);
     expect(PLAYBOOKS.find((p) => p.id === "triage")!.arguments).toEqual([]);
+  });
+});
+
+describe("campus skill", () => {
+  it("src/pass/skill.generated.ts matches plugin/skills/campus/SKILL.md", async () => {
+    const { CAMPUS_SKILL } = await import("../src/pass/skill.generated");
+    const raw = readFileSync(path.resolve(__dirname, "../plugin/skills/campus/SKILL.md"), "utf8");
+    expect(CAMPUS_SKILL).toEqual(raw.replace(/^---\n[\s\S]*?\n---\n/, "").trim());
   });
 });

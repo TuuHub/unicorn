@@ -69,7 +69,7 @@ export class EdPlugin implements Plugin {
     const threadGroups = await Promise.all(
       courses.map(async (course) => {
         const threads = await edCall(() => this.client.fetchThreads(course.id, { limit: this.threadLimit, sort: "new" }));
-        return threads.map((thread) => this.mapThread(thread, course.id));
+        return threads.map((thread) => this.mapThread(thread, course.id, thread.userId === identity.user.id));
       }),
     );
     return [...courses.map((course) => this.mapCourse(course)), ...threadGroups.flat()];
@@ -93,7 +93,7 @@ export class EdPlugin implements Plugin {
     return {
       title: thread.title || `Ed thread ${threadId}`,
       category: thread.category || null,
-      url: `https://edstem.org/${this.region}/courses/${thread.courseId}/discussion/${thread.number || threadId}`,
+      url: `https://edstem.org/${this.region}/courses/${thread.courseId}/discussion/${threadId}`,
       post: post(thread),
       answers: thread.answers.map(post),
       comments: thread.comments.map(post),
@@ -129,7 +129,7 @@ export class EdPlugin implements Plugin {
     };
   }
 
-  private mapThread(thread: Thread, fallbackCourseId: number): ItemInput {
+  private mapThread(thread: Thread, fallbackCourseId: number, mine: boolean): ItemInput {
     const courseId = thread.courseId || fallbackCourseId;
     // ADR-0031: authorRole feeds the forum-brief playbook's staff detection
     // (list_staff_posts). Ed gives the poster's course role (student/tutor/admin)
@@ -173,6 +173,14 @@ export class EdPlugin implements Plugin {
         ],
       },
     ];
+    // A reply to the student's own thread is news; on anyone else's, a reply count is not.
+    if (mine) {
+      facets.push({
+        type: "own-thread",
+        data: { replies: thread.metrics.replyCount },
+        capabilities: [{ name: "has-replies-to-student", primitive: "state", field: "replies" }],
+      });
+    }
     // ADR-0036: Ed's thread category (e.g. "Assignments") feeds structural
     // bucket labelling by matching it against a course's assessment titles.
     // No capabilities — this is structure, not a behavior primitive.
@@ -190,7 +198,7 @@ export class EdPlugin implements Plugin {
       kind: "thread",
       title: thread.title || `Ed thread ${thread.number || thread.id}`,
       timestamp: new Date(createdAt).toISOString(),
-      url: `https://edstem.org/${this.region}/courses/${courseId}/discussion/${thread.number}`,
+      url: `https://edstem.org/${this.region}/courses/${courseId}/discussion/${thread.id}`,
       ...(thread.document ? { body: thread.document } : {}),
       raw: toJson(stableThread(thread)),
       facets,
