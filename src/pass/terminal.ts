@@ -24,6 +24,7 @@ const WORDS: Array<[RegExp, string | ((...found: string[]) => string)]> = [
   [/The student can sign in/g, "Sign in"],
   [/The student is ([^\n]+?)\.(?=\n|$)/g, "Signed in as $1."],
   [/They see and edit it at/g, "You can edit it at"],
+  [/Where the marker gave no reason for lost marks, say so, and don't put one in their mouth\./g, "Where no reason stands next to lost marks, the marker gave none."],
   [/Nothing on it yet\. When the student [^\n]*/g, "Nothing on it yet."],
   [/^# The student's own page$/gm, "# Your own page"],
   [/The student's rules let you do this without asking\./g, "Your rules let it go without asking."],

@@ -18,6 +18,7 @@ describe("a page in a terminal", () => {
     expect(forTerminal("Now: Wed. The student is Sam Rivera.")).toBe("Now: Wed. Signed in as Sam Rivera.");
     expect(forTerminal("OnTrack is not signed in on unicorn yet. Ask the student to sign in at https://u.example/panel/connect/#ontrack.")).toBe("OnTrack is not signed in on unicorn yet. Sign in at https://u.example/panel/connect/#ontrack.");
     expect(forTerminal("submit /x: still waiting for the student's yes.")).toBe("submit /x: still waiting for your yes.");
+    expect(forTerminal("Where the marker gave no reason for lost marks, say so, and don't put one in their mouth.")).toBe("Where no reason stands next to lost marks, the marker gave none.");
     expect(forTerminal("The student said no. Nothing was sent.")).toBe("You said no. Nothing was sent.");
   });
 
