@@ -288,6 +288,12 @@ describe("unicorn upgrade", () => {
     for (const { cloud } of [tables, objects]) expect(cloud.calls.some((call) => /apply|^deploy /.test(call))).toBe(false);
   });
 
+  it("doesn't mind a migration of the student's own from before", async () => {
+    const { cloud, tools, io, version } = old();
+    cloud.databases[0]!.applied = ["0001_a.sql", "0001_my_own.sql"];
+    expect(await upgrade(io, version, {}, tools)).toMatchObject({ url: URL_ });
+  });
+
   it("leaves what is running alone when the database can't be updated", async () => {
     const { cloud, tools, io, version } = old();
     cloud.breaks = "d1 migrations apply";

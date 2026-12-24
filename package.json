@@ -1,6 +1,6 @@
 {
   "name": "@tuuhub/unicorn",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Moodle, Ed and OnTrack for the AI you already use, on your own Cloudflare account. This is its command: it sets Unicorn up, updates it, and opens your units in a terminal.",
   "license": "Apache-2.0",
   "homepage": "https://unicorn.tuuhub.com",

@@ -43,6 +43,8 @@ jobs:
       - run: npm publish ./tuuhub-unicorn-*.tgz --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: gh release create "v$(node -p 'require("./package.json").version')" --target "$GITHUB_SHA" --generate-notes
+      - run: |
+          version=$(node -p 'require("./package.json").version')
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Unicorn $version" --notes-file ".github/release-notes/$version.md"
         env:
           GH_TOKEN: ${{ github.token }}

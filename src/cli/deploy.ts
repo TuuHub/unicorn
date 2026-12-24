@@ -140,7 +140,8 @@ async function install(io: Io, tools: Tools, version: string, name: string, { ac
   const applied = await attempt(["d1", "execute", "DB", "--remote", "--json", "--command", "SELECT name FROM d1_migrations", "-c", configFile]);
   if (!applied.ok && !/no such table/i.test(applied.out + applied.problems)) throw failed("Couldn't read the database", applied);
   const done = applied.ok ? (json<Array<{ results?: Array<{ name: string }> }>>(applied.out)[0]?.results ?? []).map((row) => row.name) : [];
-  if (done.some((file) => !files.includes(file))) throw tooOld(version);
+  // Later than ours, not only unknown: a database can carry an extra one from somebody's own change.
+  if (done.some((file) => !files.includes(file) && file > files.at(-1)!)) throw tooOld(version);
   say("Setting up the database");
   const migrating = files.some((file) => !done.includes(file));
   // Where the database was, in case the update turns out badly. Cloudflare keeps this for days.
