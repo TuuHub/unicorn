@@ -119,14 +119,14 @@ describe("what is due", () => {
     const { text } = await fetch("/due");
     const lines = text.split("\n").filter((line) => /^- [A-Z][a-z]{2} \d/.test(line));
     expect(lines).toEqual([
-      // The tutor has seen it and wants changes, so it is not late.
-      "- Fri 26 Feb 2027 (was due) FIT2004 0.9P Task 0.9P. fix and resubmit. Pass task. /FIT2004/ontrack/0.9P",
       "- Sat 27 Feb 2027 23:55 (overdue) FIT2004 Week 1 quiz. unattempted. /ed/lessons/502",
       "- Mon 1 Mar 2027 (overdue) FIT2004 1.1P Task 1.1P. not started. Pass task. /FIT2004/ontrack/1.1P",
       "- Fri 5 Mar 2027 FIT2099 P1 Task P1. not started. Pass task. /FIT2099/ontrack/P1",
       "- Sun 7 Mar 2027 23:55 FIT2004 Week 2 quiz. attempted. /ed/lessons/501",
       "- Wed 10 Mar 2027 FIT2004 2.1P Task 2.1P. working on it. Pass task. /FIT2004/ontrack/2.1P",
     ]);
+    // The tutor has seen it and wants changes: listed apart, because the old day is not the limit.
+    expect(text).toMatch(/Sent back by the tutor to fix\..*\n- FIT2004 0\.9P Task 0\.9P\. fix and resubmit\. Pass task\. \/FIT2004\/ontrack\/0\.9P/);
     // A unit from a past semester is not read at all.
     expect(read.sort()).toEqual([1, 2]);
     // Moodle isn't signed in: the answer says so rather than leaving it out.

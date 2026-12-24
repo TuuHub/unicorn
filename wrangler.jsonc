@@ -23,6 +23,8 @@
     "not_found_handling": "none",
     "run_worker_first": ["/*", "!/_next/static/*", "!/icon.svg", "!/apple-icon.png", "!/manifest.webmanifest", "!/panel/*.txt", "!/panel/*/*.txt"]
   },
+  // One class, two objects: one answers every request, one runs the hourly sync (src/index.ts). A
+  // second class would need a migration, and Cloudflare can't roll a deployment back past one.
   "durable_objects": {
     "bindings": [
       {

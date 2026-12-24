@@ -9,8 +9,8 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.1.0",
     "@modelcontextprotocol/server": "^2.6.0",
-    "edstem-cli": "^0.9.0",
-    "moodle-cli": "^0.14.0",
+    "edstem-cli": "^0.9.1",
+    "moodle-cli": "^0.14.1",
     "okta-auth-cli": "^0.4.0",
     "ontrack": "^0.7.1",
     "zod": "^4.4.3"

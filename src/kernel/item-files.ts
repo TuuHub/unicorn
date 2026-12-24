@@ -93,9 +93,10 @@ function isMissingItemFiles(error: unknown): boolean {
 
 /**
  * Persists pulled files, creating a new version row and change-ledger entry whenever a file is
- * new or its SHA-256 content hash differs from the latest stored version.
+ * new or its SHA-256 content hash differs from the latest stored version. On a site's first read
+ * (`baseline`) nothing is new, so only the files are kept.
  */
-export async function ingestFiles(db: D1Database, files: PulledFile[], at: string): Promise<IngestFilesResult> {
+export async function ingestFiles(db: D1Database, files: PulledFile[], at: string, options: { baseline?: boolean } = {}): Promise<IngestFilesResult> {
   const result: IngestFilesResult = { added: 0, updated: 0, unchanged: 0 };
   if (files.length === 0) return result;
 
@@ -163,7 +164,7 @@ export async function ingestFiles(db: D1Database, files: PulledFile[], at: strin
         at,
       ),
     );
-    statements.push(
+    if (!options.baseline) statements.push(
       insertChange.bind(
         previous ? "content.changed" : "item.added",
         file.source,

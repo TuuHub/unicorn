@@ -32,20 +32,55 @@ describe("a source's answer as a page", () => {
       { id: 41, name: "Assignment 1", type: "assign", grade: "8.50", range: "0–10", percentage: "85.00 %", feedback: "Good proof." },
       { id: 42, name: "Assignment 2", type: "assign", grade: "-" },
     ] }] }, page);
-    expect(text).toContain("FIT2004: 1 of 2 items marked.");
+    expect(text).toContain("FIT2004: 1 of 2 items have a mark.");
     expect(text).toContain("- Assignment 1 (assign): 8.50 of 10, 85.00%. /moodle/items/41\n  ⟪Good proof.⟫");
-    expect(text).toContain("- Assignment 2 (assign): not marked yet. /moodle/items/42");
+    expect(text).toContain("- Assignment 2 (assign): no mark. /moodle/items/42");
+    expect(text).toContain("The unit's final result is not on Moodle");
+    expect(text).not.toContain("There is more");
+    expect(text).not.toContain("Feedback files");
+    const looked = { id: 41, name: "Assignment 1", type: "assign", grade: "8.50", range: "0–10", marker: { comments: "Good proof.", files: [], criteria: [] } };
+    expect(pageText("moodle", "grades", { grades: [{ code: "FIT2004", graded: 1, total: 1, items: [looked] }] }, page)).toContain("1 of 1 items have a mark.\nFeedback files from markers: none. 1 assignment was checked.\n- Assignment 1");
+    const cut = pageText("moodle", "grades", { grades: [{ code: "FIT2004_S1_2027", graded: 1, total: 3, items: [{ id: 41, name: "Assignment 1", type: "assign", grade: "8.50" }] }], returned: 1, offset: 1, has_more: true }, page);
+    expect(cut).toContain('There is more: fetch /<unit>/moodle/grades with options {"offset": 2}.');
+    expect(pageText("moodle", "grades", { grades: [] }, page)).toBe("Nothing here.");
+  });
+
+  it("says what the marker left on an assignment, and what they didn't", () => {
+    const site = "https://learning.example.edu/pluginfile.php/9";
+    const item = { id: 41, name: "Assignment 1", type: "assign", grade: "8.50 / 10.00", submission: { files: [{ name: "report.pdf", url: `${site}/report.pdf` }] } };
+    const comment = pageText("moodle", "item", { item: { ...item, feedback: { comments: "Good proof." } } }, page);
+    expect(comment).toContain("comments: ⟪Good proof.⟫");
+    expect(comment).toContain(`Handed in: report.pdf. To read it, fetch ${site}/report.pdf`);
+    expect(comment).toContain("Moodle shows no file or rubric from the marker.");
+    const all = pageText("moodle", "item", { item: { ...item, feedback: { comments: "Good proof.", files: [{ name: "marked.pdf", url: `${site}/marked.pdf` }], criteria: [{ name: "Proof", level: "Full", score: "5" }] } } }, page);
+    expect(all).toContain(`From the marker: marked.pdf. To read it, fetch ${site}/marked.pdf`);
+    expect(all).toContain("name: Proof; level: Full; score: 5");
+    expect(all).not.toContain("Moodle shows no");
+    expect(pageText("moodle", "item", { item }, page)).toContain("Moodle shows no comment, file or rubric from the marker. Why marks were lost is not said there.");
+    expect(pageText("moodle", "item", { item: { ...item, grade: "" } }, page)).not.toContain("Moodle shows no");
   });
 
   it("puts one task's dates, files and brief first, then whatever else OnTrack said", () => {
     const text = pageText("ontrack", "task", { id: 9, abbreviation: "5.1P", name: "Exceptions", status: "fix_and_resubmit", status_label: "Resubmit", target_grade_label: "Pass", due_date: "2027-03-10", deadline: "2027-03-15", target_date: "2027-03-15", is_overdue: false, extensions: 1, upload_requirements: [{ key: "file0", name: "Code", type: "code" }, { key: "file1", name: "Report", type: "document" }], description: "Do it.", times_assessed: 2 }, page);
-    expect(text.split("\n").slice(0, 5)).toEqual([
+    expect(text.split("\n").slice(0, 6)).toEqual([
       "5.1P Exceptions: resubmit, Pass task.",
       "Due Mon 15 Mar 2027, the unit's due date Wed 10 Mar 2027, not handed in yet, 1 extension used.",
+      "The tutor sent it back to fix. Their comment says what to change, and often until when: add /chat to this path.",
       "To hand in, in this order: Code (code), Report (document).",
       "  ⟪Do it.⟫",
       "times assessed: 2",
     ]);
+  });
+
+  it("says how to read an item's file, and that an item has nothing to read", () => {
+    const moodle = { ...page, moodleUrl: "https://learning.example.edu" };
+    const link = "https://learning.example.edu/pluginfile.php/9/mod_resource/content/1/Week%201.pdf";
+    expect(pageText("moodle", "item", { item: { id: 41, name: "Week 1", type: "resource", files: [{ name: "Week 1.pdf", url: link }] } }, moodle)).toBe(`id: 41; name: Week 1; type: resource\n  File: Week 1.pdf. To read it, fetch ${link}`);
+    const listed = [{ name: "Slides.pdf", url: "https://learning.example.edu/mod/resource/view.php?id=77" }];
+    expect(pageText("moodle", "item", { item: { id: 77, name: "Slides", type: "resource", files: listed } }, moodle)).toContain("File: Slides.pdf. To read it, fetch /moodle/items/77/file");
+    expect(pageText("moodle", "item", { item: { id: 44, name: "Banner", type: "cms" } }, moodle)).toContain("The student can see it on the unit's Moodle page.");
+    expect(pageText("moodle", "item", { item: { id: 42, name: "Lecture", type: "lti", completion: 0 } }, moodle)).toMatch(/Unicorn found no text, date or file on it\. The student can open it: https:\/\/learning\.example\.edu\/mod\/lti\/view\.php\?id=42$/);
+    expect(pageText("moodle", "item", { item: { id: 43, name: "A1", type: "assign", due: "2027-03-20T12:55:00Z" } }, moodle)).not.toContain("found no text");
   });
 
   it("names who wrote each message and when", () => {
@@ -53,6 +88,9 @@ describe("a source's answer as a page", () => {
     const messages = [{ id: 1, sender_id: 5, text: "See you at 2", created_at: 1804618922 }];
     expect(pageText("moodle", "messages", { conversations: [{ id: 77, name: "Tessa Moore", type: "direct", unread_count: 2, members: people, messages }], returned: 1, offset: 0 }, page)).toContain("- Tessa Moore (direct, 2 unread). /messages/77 Last, ");
     expect(pageText("moodle", "conversation", { conversation: { id: 77, members: people, messages, offset: 0 } }, page)).toMatch(/^- Tessa Moore, \w{3} \d+ Mar 2027 \d\d:\d\d: ⟪See you at 2⟫/);
+    const late = { abbreviation: "5.1P", name: "Exceptions", due_date: "2027-03-01", is_overdue: true };
+    expect(pageText("ontrack", "task", { ...late, status: "fix_and_resubmit" }, page)).toMatch(/Was due Mon 1 Mar 2027,.*\nThe tutor sent it back to fix\./);
+    expect(pageText("ontrack", "task", { ...late, status: "working_on_it" }, page)).toContain("Due Mon 1 Mar 2027 (overdue)");
     expect(pageText("ontrack", "chat", [{ id: 1, comment: "Add the return arrows.", type: "text", is_new: true, has_attachment: false, author: { first_name: "Tessa", last_name: "Moore" }, created_at: "2027-03-09T21:02:02Z" }], page)).toContain("- Tessa Moore, Wed 10 Mar 2027 08:02 (new): ⟪Add the return arrows.⟫");
   });
 
@@ -119,6 +157,19 @@ describe("the front page", () => {
       return { result, text: result.content.map((entry) => String(entry.text)).join("\n") };
     };
   }
+
+  it("opens the file an item is, and names that path only where there is a file", async () => {
+    const upstream = {
+      timeZone: "Australia/Melbourne",
+      moodle: async () => ({
+        getFile: async ({ source }: { source: number }) => ({ name: `slides-${source}.txt`, mimeType: "text/plain", bytes: 5, blob: btoa("Hello") }),
+        getActivity: async () => ({ id: 77, name: "Slides", type: "page", description: "Week 1." }),
+      }),
+    };
+    const open = async (path: string) => (await fetchPath({ path }, { active: ["moodle"], upstream } as unknown as TreeDeps)).content.map((entry) => String(entry.text)).join("\n");
+    expect(await open("/moodle/items/77/file")).toMatch(/slides-77\.txt[\s\S]*⟪Hello⟫/);
+    expect(await open("/moodle/items/77")).toMatch(/Week 1\.(?![\s\S]*\/file)/);
+  });
 
   it("lists each unit once with the sites it is on, and counts only what is unread", async () => {
     const { text } = await (await setup(["moodle", "ed", "ontrack"]))("/");

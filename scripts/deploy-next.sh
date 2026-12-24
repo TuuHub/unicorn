@@ -24,6 +24,17 @@ sed -E "
   s/\"database_id\": \"[^\"]*\"/\"database_id\": \"$d1_id\"/
   s/\"binding\": \"OAUTH_KV\"/\"binding\": \"OAUTH_KV\", \"id\": \"$kv_id\"/
 " wrangler.jsonc > "$CONFIG"
+# A trial Worker can have run a version whose object classes never reached the main one. Cloudflare
+# keeps that history and refuses a deployment that doesn't name it, so it is kept here, on the
+# computer that did it: `{ "tag": ... }` entries, separated by commas.
+if [ -f "$HOME/.unicorn-next-migrations" ]; then
+  node -e '
+    const fs = require("fs"), [file, extra] = process.argv.slice(1);
+    const text = fs.readFileSync(file, "utf8"), start = text.indexOf("\"migrations\": ["), end = text.indexOf("\n  ]", start);
+    if (start < 0 || end < 0) throw new Error("no migrations in wrangler.jsonc");
+    fs.writeFileSync(file, `${text.slice(0, end)},\n    ${fs.readFileSync(extra, "utf8").trim()}${text.slice(end)}`);
+  ' "$CONFIG" "$HOME/.unicorn-next-migrations"
+fi
 # Never the main Worker, whatever wrangler.jsonc turns into.
 grep -q '"name": "unicorn-next"' "$CONFIG" && grep -q "$d1_id" "$CONFIG" && grep -q "$kv_id" "$CONFIG" || { echo "wrangler.jsonc has changed shape; fix the edits above." >&2; exit 1; }
 
@@ -45,5 +56,9 @@ for name in ADMIN_TOKEN MCP_TOKEN; do
   fi
 done
 
-npx wrangler deploy -c "$CONFIG"
+url=$(npx wrangler deploy -c "$CONFIG" | tee /dev/stderr | grep -oE 'https://unicorn-next\.[a-z0-9.-]+\.workers\.dev' | tail -1)
 rm -f "$CONFIG"
+
+# The hourly sync, which nothing else starts. A new version can take some seconds to answer everywhere. The password goes over stdin: arguments are public on this computer.
+password=$(sed -n 's/^ADMIN_TOKEN=//p' "$HOME/.unicorn-next-secrets" | tail -1)
+printf 'Authorization: Bearer %s' "$password" | curl -fsS --retry 8 --retry-delay 3 --retry-all-errors -X POST "$url/schedule" -H @- >/dev/null && echo "Hourly sync is on."

@@ -4,6 +4,7 @@ import { D1ItemStore } from "../src/kernel/d1-item-store";
 import { Kernel } from "../src/kernel/kernel";
 import type { ItemInput } from "../src/kernel/types";
 import { MoodlePlugin } from "../src/plugins/campus/moodle-plugin";
+import { KeptLists } from "../src/pass/lists";
 import { runCycle, type Env } from "../src/runtime/cycle";
 import { createTestDb } from "./support/sqlite-d1";
 
@@ -156,6 +157,79 @@ describe("filing after a sync", () => {
     } finally {
       pullSpy.mockRestore();
       completeSpy.mockRestore();
+    }
+  });
+});
+
+describe("a site's first read", () => {
+  it("is not a list of changes, and what comes after it is", async () => {
+    const db = await createTestDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const item = (id: string): ItemInput => ({ source: "campus-moodle", id: `assessment:${id}`, kind: "assessment", title: id, timestamp: "2026-08-05T00:00:00.000Z", raw: {}, facets: [] });
+    const file = (id: string) => ({ fileId: id, source: "campus-moodle", itemId: "assessment:one", name: `${id}.pdf`, url: `https://learning.example/${id}.pdf`, mimeType: "application/pdf", bytes: new TextEncoder().encode(id), contentText: null });
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([item("one")]);
+    const files = vi.spyOn(MoodlePlugin.prototype, "files").mockReturnValue([file("brief")]);
+    const moodle = async () => (await runCycle(env, true)).sources.find((source) => source.plugin === "campus-moodle")!;
+    const ledger = async () => (await db.prepare("SELECT item_id, kind FROM changes ORDER BY seq").all<{ item_id: string; kind: string }>()).results;
+    try {
+      const first = await moodle();
+      expect(first).toMatchObject({ created: 1, events: 0, since: first.lastSyncAt });
+      expect(await ledger()).toEqual([]);
+
+      pull.mockResolvedValue([item("one"), item("two")]);
+      files.mockReturnValue([file("brief"), file("rubric")]);
+      expect(await moodle()).toMatchObject({ created: 1, events: 1, since: first.since });
+      expect(await ledger()).toEqual([
+        { item_id: "assessment:two", kind: "assessment" },
+        { item_id: "assessment:one", kind: "file" },
+      ]);
+    } finally {
+      pull.mockRestore();
+      files.mockRestore();
+    }
+  });
+});
+
+describe("the lists agents opened", () => {
+  it("are out of date once the sync has read their site, and not when it couldn't", async () => {
+    const db = await createTestDb();
+    const env = { DB: db, ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockRejectedValueOnce(new Error("down")).mockResolvedValue([]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const site = vi.fn(async () => ({ units: [] }));
+    const read = () => new KeptLists(db).read("moodle", "units", {}, site, String);
+    try {
+      await read();
+      await runCycle(env, true);
+      await read();
+      expect(site).toHaveBeenCalledTimes(1);
+      await runCycle(env, true);
+      await read();
+      expect(site).toHaveBeenCalledTimes(2);
+    } finally {
+      pull.mockRestore();
+      quiet.mockRestore();
+    }
+  });
+});
+
+describe("a site that stops answering", () => {
+  it("keeps the time of its last good read until it answers again", async () => {
+    const env = { DB: await createTestDb(), ADMIN_TOKEN: "admin-secret", MCP_TOKEN: "mcp-secret", MOODLE_BASE_URL: "https://learning.example", MOODLE_SESSION: "valid-session" } as unknown as Env;
+    const pull = vi.spyOn(MoodlePlugin.prototype, "pull").mockResolvedValue([]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const moodle = async () => (await runCycle(env, true)).sources.find((source) => source.plugin === "campus-moodle")!;
+    try {
+      const good = await moodle();
+      expect(good.lastGoodAt).toBeUndefined();
+      pull.mockRejectedValue(new Error("down"));
+      expect(await moodle()).toMatchObject({ lastError: expect.any(String), lastGoodAt: good.lastSyncAt });
+      expect((await moodle()).lastGoodAt).toBe(good.lastSyncAt);
+      pull.mockResolvedValue([]);
+      expect(await moodle()).toMatchObject({ lastError: null });
+    } finally {
+      pull.mockRestore();
+      quiet.mockRestore();
     }
   });
 });

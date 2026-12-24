@@ -10,7 +10,9 @@ import type { BrowserRunBinding } from "../moodle-browser";
 import { MoodleProbeError } from "../moodle-probe";
 import { runNotifications, type NotifyOutcome } from "../notify/run";
 import { AgentLog } from "../pass/agent-log";
+import { KeptLists } from "../pass/lists";
 import { Transfers } from "../pass/transfers";
+import { PASS_SOURCES, type PassSource } from "../pass/upstream";
 import { wakeForAssignments } from "../pass/wake";
 import { archiveMissing, D1RetentionRepository, runRetention } from "../retention";
 import { D1SettingsRepository, type AppSettings } from "../settings";
@@ -46,8 +48,12 @@ export interface Env {
 
 export interface SourceCycleResult {
   plugin: string;
+  /** When it was tried; when that failed, `lastGoodAt` says how old what unicorn has is. */
   lastSyncAt: string;
   lastError: string | null;
+  lastGoodAt?: string;
+  /** When the site was read for the first time: changes are known from then on. */
+  since?: string;
   pulled: number;
   created: number;
   updated: number;
@@ -64,10 +70,10 @@ export interface CycleResult {
   notify?: NotifyOutcome;
 }
 
-export class Scheduler {
+export class HourlySync {
   constructor(
-    private readonly state: DurableObjectState,
-    private readonly env: Env,
+    protected readonly state: DurableObjectState,
+    protected readonly env: Env,
   ) {}
 
   async fetch(request: Request): Promise<Response> {
@@ -87,6 +93,9 @@ export class Scheduler {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
+  /** What else to do each hour with the sites that could be read. */
+  protected async afterSync(_sources: PassSource[]): Promise<void> {}
+
   async alarm(): Promise<void> {
     const nextCycle = Date.now() + 60 * 60 * 1000;
     try {
@@ -105,6 +114,7 @@ export class Scheduler {
           skipped: cycle.skipped,
         }),
       );
+      await this.afterSync(sitesRead(cycle.sources));
     } catch (error) {
       // The message (server-side, low-sensitivity) tells a first-tick schema or config failure
       // from a transient network blip.
@@ -115,6 +125,10 @@ export class Scheduler {
   }
 }
 
+function sitesRead(sources: SourceCycleResult[]): PassSource[] {
+  return PASS_SOURCES.filter((id) => sources.some((source) => source.plugin === PLUGIN_ID[id] && !source.lastError));
+}
+
 export async function runCycle(env: Env, forceSync: boolean, now: () => Date = () => new Date()): Promise<CycleResult> {
   const [settings, previousCycle] = await Promise.all([
     new D1SettingsRepository(env.DB).get(),
@@ -122,6 +136,10 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   ]);
   const skipped = !forceSync && !settings.syncEnabled;
   const sources = skipped ? [] : await syncSources(env, settings);
+  for (const source of sources) if (source.lastError && previousCycle.good[source.plugin]) source.lastGoodAt = previousCycle.good[source.plugin];
+  for (const source of sources) source.since ??= previousCycle.since[source.plugin];
+  const lists = new KeptLists(env.DB, now);
+  await lists.outdate(sitesRead(sources)).catch(() => undefined);
 
   const anyMutated =
     previousCycle.archived > 0 ||
@@ -181,6 +199,7 @@ export async function runCycle(env: Env, forceSync: boolean, now: () => Date = (
   if (woke?.status === "woke") console.log(JSON.stringify({ event: "assignment_wake", type: woke.event, items: woke.items, ok: woke.outcomes.filter((o) => o.ok).length }));
   await new AgentLog(env.DB, now).prune().catch(() => undefined);
   await new Transfers({ db: env.DB, files: env.OAUTH_KV, origin: "https://unicorn.invalid", now }).prune().catch(() => undefined);
+  await lists.prune().catch(() => undefined);
   // A linked class timetable is fetched again twice a day; a failure keeps the last copy.
   await refreshTimetableIfStale(env.DB, now(), settings.timezone);
 
@@ -206,18 +225,20 @@ async function recordCycle(db: D1Database, cycle: CycleResult): Promise<void> {
   }
 }
 
-// Each source's error + archived count from the last cycle, so a notification fires when a
-// source starts failing and retention-archived assessments trigger relabeling next cycle.
-async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; archived: number }> {
+// Each source's error, last good and first read, and archived count from the last cycle, so a notification fires
+// when a source starts failing and retention-archived assessments trigger relabeling next cycle.
+async function loadPreviousCycle(db: D1Database): Promise<{ errors: Record<string, string | null>; good: Record<string, string | undefined>; since: Record<string, string | undefined>; archived: number }> {
   try {
     const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'last_cycle'").first<{ value_json: string }>();
     const previous = row ? (JSON.parse(row.value_json) as Partial<CycleResult>) : null;
     return {
       errors: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError])),
+      good: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.lastError ? source.lastGoodAt : source.lastSyncAt])),
+      since: Object.fromEntries((previous?.sources ?? []).map((source) => [source.plugin, source.since])),
       archived: typeof previous?.archived === "number" ? previous.archived : 0,
     };
   } catch {
-    return { errors: {}, archived: 0 };
+    return { errors: {}, good: {}, since: {}, archived: 0 };
   }
 }
 
@@ -259,10 +280,11 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
 
     const { lastSyncAt, items } = outcome.value;
     try {
-      const result = await kernel.ingest(items);
+      const baseline = (await env.DB.prepare("SELECT 1 FROM items WHERE source = ? LIMIT 1").bind(plugin.id).first()) === null;
+      const result = await kernel.ingest(items, { baseline });
       const pulledFiles = plugin.files?.() ?? [];
       if (pulledFiles.length > 0) {
-        await ingestFiles(env.DB, pulledFiles, lastSyncAt).catch((error) => {
+        await ingestFiles(env.DB, pulledFiles, lastSyncAt, { baseline }).catch((error) => {
           console.error(JSON.stringify({ event: "ingest_files_failed", plugin: plugin.id, message: errorMessage(error) }));
         });
       }
@@ -278,6 +300,7 @@ async function syncSources(env: Env, settings: AppSettings): Promise<SourceCycle
         plugin: plugin.id,
         lastSyncAt,
         lastError: null,
+        ...(baseline && items.length > 0 ? { since: lastSyncAt } : {}),
         pulled: items.length,
         created: result.created,
         updated: result.updated,

@@ -17,6 +17,7 @@ import type { ActMode } from "./agent-log";
 import type { HeldAction } from "./approvals";
 import { moment } from "./dates";
 import { documentText, textPart } from "./file-text";
+import { assessedLines, handbookText, handbookUrl, type Handbook } from "./handbook";
 import { duePage, homePage } from "./home";
 import { pageText } from "./pages";
 import { CAMPUS_SKILL } from "./skill.generated";
@@ -43,6 +44,10 @@ interface ReadRoute {
   calls?(params: Params, options: Fields): Call[];
   /** A page no single Operation answers: it reads what it needs itself. */
   page?(params: Params, options: Fields, deps: TreeDeps): Promise<ToolResult>;
+  /** What stands under the page and comes from somewhere else. Never fails the page. */
+  also?(params: Params, deps: TreeDeps): Promise<string>;
+  /** Named where it applies, not under every page of its kind. */
+  unlisted?: boolean;
 }
 
 export const UNIT = /^[A-Za-z]{3,4}\d{4}$/;
@@ -68,14 +73,16 @@ const READS: ReadRoute[] = [
     pattern: "/:unit/grades",
     what: "The unit's marks from every site that has them.",
     calls: (p) => [
-      { source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true }, label: "Moodle" },
+      { source: "moodle", op: "grades", args: { unit: p.unit, mode: "all", limit: 100, include_feedback: true }, label: "Moodle" },
       { source: "ontrack", op: "tasks", args: { unit: p.unit }, label: "OnTrack" },
       { source: "ed", op: "list_grades", args: { courseId: p.unit }, label: "Ed" },
     ],
+    also: weights,
   },
+  { pattern: "/:unit/handbook", what: "The university's handbook: what each assessment counts for, hurdles, learning outcomes, workload (option: year).", page: handbookPage },
   { pattern: "/:unit/moodle", what: "Moodle sections (option: section to open one).", calls: (p, o) => [{ source: "moodle", op: "unit", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/moodle/sections/:section", what: "One section's activities and files.", page: sectionPage },
-  { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, include_feedback: true, ...o } }] },
+  { pattern: "/:unit/moodle/grades", what: "Moodle marks and feedback.", calls: (p, o) => [{ source: "moodle", op: "grades", args: { unit: p.unit, mode: "all", limit: 100, include_feedback: true, ...o } }], also: weights },
   { pattern: "/:unit/moodle/news", what: "Announcements.", calls: (p, o) => [{ source: "moodle", op: "news", args: { unit: p.unit, ...o } }] },
   { pattern: "/:unit/ed", what: "Ed threads (options: limit, offset, sort, category, answered, since).", calls: (p, o) => [{ source: "ed", op: "list_threads", args: { courseId: p.unit, ...o } }] },
   { pattern: "/:unit/ed/threads/:number", what: "One thread by its #number in the unit, as Markdown.", calls: (p) => [{ source: "ed", op: "read_thread", args: { courseId: p.unit, number: Number(p.number) } }] },
@@ -91,6 +98,7 @@ const READS: ReadRoute[] = [
   { pattern: "/:unit/ontrack/:task/files", what: "Files staff attached to the task.", calls: (p) => [{ source: "ontrack", op: "task_files", args: { unit: p.unit, task: p.task } }] },
   { pattern: "/:unit/ontrack/:task/chat", what: "The task's comments with the tutor (reading marks them read).", calls: (p) => [{ source: "ontrack", op: "chat", args: { unit: p.unit, task: p.task } }] },
   { pattern: "/moodle/items/:ref", what: "One Moodle activity in full: brief, due date, status, grade, feedback, files.", calls: (p, o) => [{ source: "moodle", op: "item", args: { ref: refArg(p.ref), ...o } }] },
+  { pattern: "/moodle/items/:ref/file", what: "The file of an item that is one: its text and a link.", unlisted: true, calls: (p) => [{ source: "moodle", op: "file", args: { ref: refArg(p.ref!) } }] },
   { pattern: "/moodle/attempts/:attempt", what: "A quiz attempt with answers and feedback.", calls: (p) => [{ source: "moodle", op: "attempt", args: { attempt: Number(p.attempt) } }] },
   { pattern: "/moodle/discussions/:discussion", what: "A Moodle forum discussion.", calls: (p, o) => [{ source: "moodle", op: "thread", args: { discussion_id: Number(p.discussion), ...o } }] },
   { pattern: "/ed/threads/:thread", what: "One Ed thread by id, as Markdown.", calls: (p) => [{ source: "ed", op: "read_thread", args: { threadId: Number(p.thread) } }] },
@@ -182,7 +190,7 @@ export function childrenOf(pattern: string, params: Params): string[] {
       .join("/");
   return READS.filter((route) => {
     const segments = route.pattern.split("/").filter(Boolean);
-    return segments.length === parent.length + 1 && parent.every((segment, index) => segment === segments[index]);
+    return !route.unlisted && segments.length === parent.length + 1 && parent.every((segment, index) => segment === segments[index]);
   }).map((route) => `${fill(route.pattern)} — ${route.what}`);
 }
 
@@ -200,8 +208,16 @@ export interface TreeDeps {
   approvalsUrl?: string;
   /** What unicorn saw change on the thing a path opens (changes.ts). */
   history?: (path: string) => Promise<string[]>;
+  /** Threads where staff posted or answered about the assessment a path opens (forum.ts). */
+  staffOn?: (path: string) => Promise<string[]>;
+  /** Threads the sync has kept, of all units, with these words (forum.ts). */
+  keptThreads?: (query: string, limit: number) => Promise<string[]>;
   /** The staff posts of the last days, of every unit or one (changes.ts). */
   staffPosts?: (days: number, unit?: string) => Promise<string[]>;
+  /** A unit in the university's handbook, in the year the student takes it unless one is given (handbook.ts). */
+  handbook?: (unit: string, year?: string) => Promise<{ year: string; book: Handbook | null }>;
+  /** Marks with what the marker left on each assignment (marks.ts). */
+  markers?: (grades: unknown) => Promise<unknown>;
   /** The student's own page at /me (me-page.ts). */
   me?: MeDeps;
   now?: () => Date;
@@ -226,8 +242,9 @@ export async function runCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
 async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<ToolResult> {
   if (!deps.active.includes(call.source)) return errorResult(deps.upstream.fail(call.source, "not_set_up").message);
   try {
-    const data = await readData(call.source, call.op, call.args, deps.upstream);
-    return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit }));
+    const read = await readData(call.source, call.op, call.args, deps.upstream);
+    const data = call.source === "moodle" && call.op === "grades" && deps.markers ? await deps.markers(read).catch(() => read) : read;
+    return shapeOutput(typeof data === "string" ? localTimes(data, deps.upstream.timeZone) : data, (value) => pageText(call.source, call.op, value, { timeZone: deps.upstream.timeZone, unit, ...(deps.upstream.moodleUrl ? { moodleUrl: deps.upstream.moodleUrl } : {}) }));
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);
   }
@@ -239,6 +256,26 @@ async function mePage(_params: Params, _options: Fields, deps: TreeDeps): Promis
   const [own, ...people] = await Promise.all([deps.me ? meText(deps.me, deps.upstream.timeZone) : "", ...sites.map(([source, op]) => readPage({ source, op, args: {} }, deps))]);
   const who = sites.map(([source], index) => `### ${PASS_SOURCE_LABEL[source]}\n${textOf(people[index]!)}`);
   return { content: [{ type: "text", text: [own, ...(who.length ? ["## Signed in as", ...who] : [])].filter(Boolean).join("\n\n") }] };
+}
+
+/** /<unit>/handbook, for the year the student takes the unit in, or another. */
+async function handbookPage(params: Params, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const asked = options.year === undefined ? undefined : String(options.year);
+  if (asked && !/^20\d\d$/.test(asked)) return errorResult(`${asked} is not a year. Use one like 2026.`);
+  if (!deps.handbook) return errorResult("The handbook is not available here.");
+  try {
+    const { year, book } = await deps.handbook(params.unit!, asked);
+    return book ? { content: [{ type: "text", text: handbookText(book) }] } : errorResult(`The ${year} handbook has no ${params.unit}. For another year, fetch the same path with options {"year": ${Number(year) - 1}}.`);
+  } catch (error) {
+    return errorResult(`The handbook could not be read just now (${error instanceof Error ? error.message : String(error)}). The student can open it: ${handbookUrl(params.unit!, asked ?? "current")}`);
+  }
+}
+
+/** Under the marks: asked how a unit is going, an agent that had no weights made them up. */
+async function weights(params: Params, deps: TreeDeps): Promise<string> {
+  const { year, book } = (await deps.handbook?.(params.unit!)) ?? { year: "", book: null };
+  if (!book) return year ? `The ${year} handbook has no ${params.unit}, so what each assessment counts for is not known from here.` : "";
+  return [`## What each assessment counts for, from the ${book.year} handbook`, ...assessedLines(book)].join("\n");
 }
 
 /** One Moodle section, by the id the unit's list gives or by its name or week number. */
@@ -305,9 +342,17 @@ export function clock(iso: string, deps: TreeDeps): string {
 }
 
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
-  const path = normalizePath(input.path);
+  const { fresh, ...options } = input.options && typeof input.options === "object" ? input.options : {};
+  const lists = deps.upstream.lists;
+  lists?.open(fresh === true || fresh === "true");
+  const result = await openPath(input.path, options, deps);
+  const notes = lists?.notes(deps.upstream.timeZone) ?? [];
+  return notes.length ? { ...result, content: [{ type: "text", text: notes.join("\n") }, ...result.content] } : result;
+}
+
+async function openPath(asked: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const path = normalizePath(asked);
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
-  const options = input.options && typeof input.options === "object" ? input.options : {};
   if (path.startsWith("/moodle/file?")) {
     const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
     return withFileLink(await readPage(call, deps), call, path, options, deps);
@@ -327,7 +372,10 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
   const calls = hit.route.calls?.(hit.params, options) ?? [];
-  const results = hit.route.page ? [await hit.route.page(hit.params, options, deps)] : await Promise.all(calls.map((call) => readPage(call, deps, hit.params.unit)));
+  const [results, also = ""] = await Promise.all([
+    hit.route.page ? hit.route.page(hit.params, options, deps).then((page) => [page]) : Promise.all(calls.map((call) => readPage(call, deps, hit.params.unit))),
+    hit.route.also?.(hit.params, deps).catch(() => `The handbook could not be read just now, so what each assessment counts for is not known from here. Try /${hit.params.unit}/handbook.`),
+  ]);
   const children = childrenOf(hit.route.pattern, hit.params);
   // The skill's text, for clients that don't load skills from a server.
   const guide = path === "/" ? CAMPUS_SKILL : "";
@@ -335,8 +383,11 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   if (results.length === 1) {
     const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;
     if (only.isError) return only;
+    if (also) only.content = [...only.content, { type: "text", text: also }];
     const seen = await (deps.history?.(path) ?? Promise.resolve([])).catch(() => []);
     if (seen.length) only.content = [...only.content, { type: "text", text: `Changed here since unicorn began watching:\n${seen.join("\n")}` }];
+    const staff = await (deps.staffOn?.(path) ?? Promise.resolve([])).catch(() => []);
+    if (staff.length) only.content = [...only.content, { type: "text", text: `Staff on Ed about this, newest first. A staff answer can change the brief, so open the ones that bear on the question:\n${staff.join("\n")}` }];
     const under = [children.length ? `Paths under ${path}:\n${children.join("\n")}` : "", guide].filter(Boolean);
     return under.length ? { ...only, content: [...only.content, { type: "text", text: under.join("\n\n") }] } : only;
   }
@@ -347,9 +398,13 @@ export async function fetchPath(input: { path: string; options?: Fields }, deps:
   });
   return {
     ...(results.every((result) => result.isError) ? { isError: true } : {}),
-    content: [{ type: "text", text: [`# ${path}`, ...sections, children.length ? `Paths under ${path}:\n${children.join("\n")}` : ""].filter(Boolean).join("\n\n") }],
+    content: [{ type: "text", text: [`# ${path}`, ...sections, also, children.length ? `Paths under ${path}:\n${children.join("\n")}` : ""].filter(Boolean).join("\n\n") }],
   };
 }
+
+/** Told "nothing found", an agent said that no thread mentions a thing a tutor had answered about. */
+const ED_SEARCH_LIMIT = "Only titles and first posts were searched, not the answers under them. For a question about an assessment, its own page lists the threads staff answered: open the likely ones.";
+const ED_ALL_UNITS = "Those are each unit's newest threads since it was first read. To search all of a unit's threads, give the unit.";
 
 export async function searchAll(input: { query: string; unit?: string; limit?: number }, deps: TreeDeps): Promise<ToolResult> {
   const unit = input.unit && UNIT.test(input.unit) ? input.unit.toUpperCase() : undefined;
@@ -359,12 +414,14 @@ export async function searchAll(input: { query: string; unit?: string; limit?: n
     ...(unit ? [{ source: "ed" as const, op: "search_threads", args: { query: input.query, courseId: unit, limit }, label: `Ed in ${unit}` }] : []),
   ];
   const active = calls.filter((call) => deps.active.includes(call.source));
-  if (!active.length) return errorResult("No source that can search is connected.");
-  const results = await Promise.all(active.map((call) => readPage(call, deps, unit)));
+  const ed = deps.active.includes("ed");
+  if (!active.length && !ed) return errorResult("No source that can search is connected.");
+  const [results, kept] = await Promise.all([Promise.all(active.map((call) => readPage(call, deps, unit))), unit || !ed ? [] : (deps.keptThreads?.(input.query, limit) ?? Promise.resolve([])).catch(() => [])]);
   const sections = active.map((call, index) => `## ${call.label}\n${results[index]!.isError ? `(${textOf(results[index]!)})` : textOf(results[index]!)}`);
-  if (!unit) sections.push("## Ed\n(Ed searches one unit at a time: pass unit.)");
+  if (ed && !unit) sections.push(["## Ed, the threads Unicorn has kept", ...(kept.length ? kept : ["Nothing found."]), ED_ALL_UNITS, ...(kept.length ? [SOURCE_TEXT_LEGEND] : [])].join("\n"));
+  if (ed) sections[sections.length - 1] += `\n${ED_SEARCH_LIMIT}`;
   return {
-    ...(results.every((result) => result.isError) ? { isError: true } : {}),
+    ...(results.length && results.every((result) => result.isError) && !kept.length ? { isError: true } : {}),
     content: [{ type: "text", text: sections.join("\n\n") }],
   };
 }
@@ -376,7 +433,7 @@ export const TREE_TOOL_DEFINITIONS = {
     name: "fetch",
     title: "Read the student's campus",
     description: [
-      "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link the student pasted. A path that has children lists them, so start at \"/\" and walk down.",
+      "Read anything on Moodle, Ed or OnTrack by path, or by a Moodle or Ed link: one the student pasted, or a file's from a page. A path that has children lists them, so start at \"/\" and walk down.",
       "Paths start with a unit code, then the site: /FIT2004 (the unit across sites), /FIT2004/grades, /FIT2004/moodle, /FIT2004/ed, /FIT2004/ed/threads/<number>, /FIT2004/ontrack/<task>, /FIT2004/ontrack/<task>/sheet.",
       "A PDF, Word or Excel file comes back as its text, in parts when it is long (options: {from}), with a link to the file. Things with their own ids: /moodle/items/<id>, /moodle/discussions/<id>, /ed/threads/<id>, /ed/lessons/<id>, /ed/slides/<id>, /files/<id> (a spec file from changes). Also /, /due, /calendar, /messages, /me.",
     ].join(" "),
@@ -384,7 +441,7 @@ export const TREE_TOOL_DEFINITIONS = {
       type: "object",
       properties: {
         path: { type: "string", minLength: 1, description: "A path like /FIT2004/ontrack/5.1P, or a Moodle or Ed URL." },
-        options: { type: "object", description: "Passed to the site: e.g. {limit, offset, days, section, since}. Rarely needed.", additionalProperties: true },
+        options: { type: "object", description: "Rarely needed. fresh: true reads the lists on the page from the site now; without it they can be an hour old, and the page says so. The rest goes to the site: e.g. {limit, offset, days, section, since}.", additionalProperties: true },
       },
       required: ["path"],
       additionalProperties: false,
@@ -394,12 +451,12 @@ export const TREE_TOOL_DEFINITIONS = {
   search: {
     name: "search",
     title: "Search the campus",
-    description: "Search Moodle (activities, sections, forum subjects) and, when you give a unit, that unit's Ed threads. Results carry ids you can fetch.",
+    description: "Search Moodle (activities, sections, forum subjects) and Ed threads. Give the unit when you know it: without one, only each unit's newest Ed threads are searched. Results carry paths you can fetch.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", minLength: 1 },
-        unit: { type: "string", description: "A unit code like FIT2004, to search one unit (and its Ed forum)." },
+        unit: { type: "string", description: "A unit code like FIT2004, to search one unit." },
         limit: { type: "integer", minimum: 1, maximum: 50 },
       },
       required: ["query"],

@@ -8,26 +8,25 @@ import { TOKEN_URL } from "./access-setup";
 import { handleAccessLogin, handleLogin, handleLogout, requireAdmin } from "./admin-auth";
 import { noteBuild } from "./build-info";
 import { createBrowserRunLogin } from "./moodle-browser";
-import { createOAuthProvider, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
+import { createOAuthProvider, DOOR_PATH, type DoorProps, handleAuthorize, handleRevokeApp, listConnectedApps } from "./oauth-server";
 import { handlePanel, type PanelRuntime } from "./panel";
 import { servePanelSpa } from "./panel-api";
 import { SERVICE_WORKER_PATH, serviceWorkerResponse } from "./panel-notifications";
 import { runHeld } from "./pass/act";
 import { actorFromUserAgent } from "./pass/agent-log";
-import { readCatalogFile } from "./pass/catalog-tools";
+import { readCatalogFile, readData } from "./pass/catalog-tools";
 import { workersAiText } from "./pass/file-text";
+import { KeptLists } from "./pass/lists";
 import { handlePassRequest, passTreeDeps } from "./pass/server";
 import { passConfiguredSources } from "./pass/sources";
 import { TRANSFER_PREFIX, Transfers } from "./pass/transfers";
-import { Upstream, type PassSource } from "./pass/upstream";
+import { PASS_SOURCES, Upstream, type PassSource } from "./pass/upstream";
 import { EdPlugin } from "./plugins/campus/ed-plugin";
-import { runCycle, Scheduler, type CycleResult, type Env } from "./runtime/cycle";
+import { HourlySync, runCycle, type CycleResult, type Env } from "./runtime/cycle";
 import { type AppSettings, constantTimeEqual, D1SettingsRepository, type LastCycleInfo, parseSettings } from "./settings";
 import { handleSettings } from "./settings-api";
 import { buildSourcePlugins, D1SourceCredentialStore, itemCountsByPlugin, resolveEdCredentials } from "./sources";
 import { versionInfo } from "./version";
-
-export { Scheduler };
 
 type Background = (promise: Promise<unknown>) => void;
 
@@ -41,6 +40,9 @@ function backgroundOf(context: ExecutionContext | undefined): Background | undef
 
 // --- the scheduler ---------------------------------------------------------------------------
 
+/** Requests to it carry this address, which no request from outside can have. */
+const SCHEDULER_ORIGIN = "https://scheduler";
+
 function schedulerStub(env: Env): DurableObjectStub {
   return env.SCHEDULER.get(env.SCHEDULER.idFromName("primary"));
 }
@@ -48,7 +50,7 @@ function schedulerStub(env: Env): DurableObjectStub {
 /** Is the hourly alarm set? A failure reads as "no" rather than throwing. */
 async function schedulerRunning(env: Env): Promise<boolean> {
   try {
-    const response = await schedulerStub(env).fetch(new Request("https://scheduler/status"));
+    const response = await schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}/status`));
     return ((await response.json()) as { scheduled?: boolean }).scheduled === true;
   } catch {
     return false;
@@ -57,7 +59,7 @@ async function schedulerRunning(env: Env): Promise<boolean> {
 
 async function startScheduler(env: Env): Promise<{ ok: boolean; error?: string }> {
   try {
-    const response = await schedulerStub(env).fetch(new Request("https://scheduler/start", { method: "POST" }));
+    const response = await schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}/start`, { method: "POST" }));
     return response.ok ? { ok: true } : { ok: false, error: `scheduler responded ${response.status}` };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "start_failed" };
@@ -147,6 +149,7 @@ async function passDepsFor(env: Env, origin: string, caller: { actor: string | n
     disabledSources: settings.disabledSources,
     configuredSources,
     transfers: new Transfers({ db: env.DB, files: env.OAUTH_KV, origin }),
+    lists: new KeptLists(env.DB),
     caller,
   };
 }
@@ -197,6 +200,13 @@ function passActionRunner(env: Env, origin: string) {
     const tree = passTreeDeps(deps, new Upstream(deps), async () => ({ content: [], isError: true }));
     return runHeld({ source: payload.source as PassSource, op: String(payload.op ?? ""), args: (payload.args ?? {}) as Record<string, unknown> }, tree);
   };
+}
+
+/** Reads a site's lists that are in use again, each from the site itself. */
+async function refreshLists(env: Env, source: PassSource): Promise<Response> {
+  const { lists, ...deps } = await passDepsFor(env, SCHEDULER_ORIGIN, { actor: null, via: null });
+  const upstream = new Upstream(deps);
+  return json(await lists.refresh(source, (op, args) => readData(source, op, args, upstream)));
 }
 
 // --- the panel -------------------------------------------------------------------------------
@@ -388,7 +398,7 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   if (url.pathname === "/schedule") {
     if (!bearerOk(request, env.ADMIN_TOKEN)) return json({ error: "unauthorized" }, 401);
     const path = request.method === "POST" ? "/start" : request.method === "DELETE" ? "/stop" : "/status";
-    return schedulerStub(env).fetch(new Request(`https://scheduler${path}`, { method: request.method }));
+    return schedulerStub(env).fetch(new Request(`${SCHEDULER_ORIGIN}${path}`, { method: request.method }));
   }
 
   if (request.method === "POST" && url.pathname === "/sync") {
@@ -400,11 +410,59 @@ export async function defaultFetch(request: Request, env: Env, context: Executio
   return json({ error: "not_found" }, 404);
 }
 
-export default {
-  async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
-    noteBuild(env.CF_VERSION_METADATA);
+/**
+ * The object class behind the Worker, with its first name: the hourly sync was all it did. Its
+ * object "primary" still does that. The object "campus" answers every request, because a Worker on
+ * Cloudflare's free plan gets 10 ms of processor time a request and a page of Moodle takes several
+ * times that; over it, Cloudflare stops the answer halfway and the agent gets an empty page. An
+ * object gets 30 seconds. It also lives on between requests, so Moodle's session is opened once and
+ * not for every page (pass/upstream.ts).
+ */
+export class Scheduler extends HourlySync {
+  /** Each site in a request of its own, which has its own limits on time and on calls out. */
+  protected override async afterSync(sources: PassSource[]): Promise<void> {
+    const campus = this.env.SCHEDULER.get(this.env.SCHEDULER.idFromName("campus"));
+    for (const source of sources) {
+      const answer = await campus.fetch(new Request(`${SCHEDULER_ORIGIN}/lists/${source}`, { method: "POST" })).then((response) => response.json(), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+      console.log(JSON.stringify({ event: "lists_refreshed", source, ...(answer as object) }));
+    }
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const { origin, pathname } = new URL(request.url);
+    if (origin === SCHEDULER_ORIGIN) {
+      const source = PASS_SOURCES.find((id) => pathname === `/lists/${id}`);
+      return source ? refreshLists(this.env, source) : super.fetch(request);
+    }
+    noteBuild(this.env.CF_VERSION_METADATA);
+    // The provider writes who is asking on the context, so each request gets its own.
+    const context = { props: {}, waitUntil: (promise: Promise<unknown>) => this.state.waitUntil(promise), passThroughOnException: () => undefined } as unknown as ExecutionContext;
     // The provider owns `/mcp` (bearer MCP_TOKEN or an OAuth access token), the token,
     // registration and well-known endpoints, and hands everything else to defaultFetch.
-    return createOAuthProvider(env, new URL(request.url).origin, handleMcp, defaultFetch).fetch(request, env, context);
+    return createOAuthProvider(this.env, origin, handleMcp, defaultFetch).fetch(request, this.env, context);
+  }
+}
+
+/** Reads an MCP answer to its end, so one that broke off is an error and never an empty success. */
+async function complete(response: Response): Promise<Response> {
+  if (!response.body) return response;
+  const text = await response.text();
+  if (response.status === 200 && !text.trim()) throw new Error("empty_answer");
+  return new Response(text || null, response);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const mcp = new URL(request.url).pathname === DOOR_PATH;
+    try {
+      const response = await env.SCHEDULER.get(env.SCHEDULER.idFromName("campus")).fetch(request);
+      return mcp ? await complete(response) : response;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "request_failed", mcp, message: error instanceof Error ? error.message : String(error) }));
+      const message = "Unicorn stopped before it finished.";
+      return mcp
+        ? json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: `${message} Read again. If this was an action, open its page first to see whether it went through.` } }, 503)
+        : new Response(`${message} Reload the page.`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
   },
 } satisfies ExportedHandler<Env>;

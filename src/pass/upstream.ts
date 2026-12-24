@@ -12,13 +12,14 @@
 // empty result.
 
 import { EdApiError, EdClient } from "edstem-cli/core";
-import { createMoodleClientCore, createMoodleGateway, MoodleClientCoreApiError, MoodleGatewayError, type MoodleGateway } from "moodle-cli/core";
+import { createMoodleClientCore, createMoodleGateway, MoodleClientCoreApiError, MoodleGatewayError, type MoodleClientCore, type MoodleGateway } from "moodle-cli/core";
 import { OnTrackError, type OnTrackService } from "ontrack/core";
 import { oktaLogin, renewMoodleSession, type OktaEnv } from "../moodle-okta";
 import { parseSesskey } from "../moodle-probe";
 import { createOnTrackService, OnTrackNotSetUp } from "./ontrack-session";
 import { resolveEdCredentials, resolveMoodleCredentials, type SourceCredentialStore, type SourceEnv } from "../sources";
 import type { ReadText } from "./file-text";
+import type { KeptLists } from "./lists";
 import type { Transfers } from "./transfers";
 
 export type PassSource = "moodle" | "ed" | "ontrack";
@@ -31,18 +32,23 @@ export type SignInProblem = "not_set_up" | "expired" | "blocked";
 
 /** A source cannot be reached until the student signs in again on the panel. */
 export class SourceSignInError extends Error {
+  /** What is wrong and what the student can do about it. */
+  readonly remedy: string;
+
   constructor(
     readonly source: PassSource,
     readonly problem: SignInProblem,
     readonly signInUrl: string,
     detail?: string,
   ) {
-    super(signInMessage(source, problem, signInUrl, detail));
+    const remedy = signInRemedy(source, problem, signInUrl, detail);
+    super(`${remedy} Nothing was read from ${PASS_SOURCE_LABEL[source]}.`);
     this.name = "SourceSignInError";
+    this.remedy = remedy;
   }
 }
 
-function signInMessage(source: PassSource, problem: SignInProblem, url: string, detail?: string): string {
+function signInRemedy(source: PassSource, problem: SignInProblem, url: string, detail?: string): string {
   const label = PASS_SOURCE_LABEL[source];
   const what =
     problem === "not_set_up"
@@ -50,7 +56,7 @@ function signInMessage(source: PassSource, problem: SignInProblem, url: string, 
       : problem === "expired"
         ? `${label}'s sign-in has expired and unicorn could not renew it.`
         : `${label}'s sign-in is stopped${detail ? `: ${detail}` : "."}`;
-  return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}. Nothing was read from ${label}.`;
+  return `${what} Ask the student to sign in${problem === "not_set_up" ? "" : " again"} at ${url}.`;
 }
 
 /** The files of a cloud submit, by name: fetched from their upload links, or carried inline. */
@@ -67,6 +73,8 @@ export interface UpstreamDeps {
   fetch?: typeof fetch;
   /** One-time file links (transfers.ts); absent in the offline evals. */
   transfers?: Transfers;
+  /** Lists read from the sites in the last hour (lists.ts); absent where every read must be live. */
+  lists?: KeptLists;
   /** Reads the text out of a PDF, Word or Excel file (file-text.ts); absent without the AI binding. */
   readText?: ReadText;
   /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
@@ -76,6 +84,14 @@ export interface UpstreamDeps {
     ontrack?: (files?: InlineFiles) => Promise<OnTrackService>;
   };
 }
+
+/**
+ * The Moodle client of the last request. It holds the session key and the units' contents for a
+ * minute, which otherwise cost every page one or two more round trips. Its key has the session, so
+ * a new sign-in gets a new client; its own writes clear what it holds. Sharing one between
+ * requests is safe because they all run in one object (Scheduler, index.ts).
+ */
+let kept: { key: string; core: MoodleClientCore } | null = null;
 
 /** Builds the context each catalog runs on. One instance per MCP request. */
 export class Upstream {
@@ -93,9 +109,16 @@ export class Upstream {
     return this.deps.transfers;
   }
 
+  get lists(): KeptLists | undefined {
+    return this.deps.lists;
+  }
+
   get readText(): ReadText | undefined {
     return this.deps.readText;
   }
+
+  /** Moodle's address, once something was read from it. */
+  moodleUrl?: string;
 
   signInUrl(source: PassSource): string {
     return new URL(`/panel/connect/#${source}`, this.deps.origin).toString();
@@ -114,25 +137,17 @@ export class Upstream {
     if (!options) throw this.fail("moodle", "not_set_up");
     const baseUrl = options.baseUrl.replace(/\/$/, "");
     const stored = lookup.status === "ok" ? lookup.fields : undefined;
+    this.moodleUrl = baseUrl;
     const canRenew = Boolean(oktaLogin(this.deps.env, stored));
     let cookie = options.session ? { name: options.cookieName || "MoodleSession", value: options.session } : null;
     if (!cookie) {
       cookie = await this.renewMoodle(baseUrl);
       if (!cookie) throw this.fail("moodle", "not_set_up");
     }
-    const core = createMoodleClientCore(baseUrl, {
-      cookie,
-      fetchImpl: this.fetcher,
-      ...(canRenew
-        ? {
-            onLoginRequired: async () => {
-              const renewed = await this.renewMoodle(baseUrl);
-              if (!renewed) throw new MoodleClientCoreApiError("No usable Moodle session could be recovered.", "servicerequireslogin");
-              return { cookie: renewed, pageContext: await moodlePageContext(baseUrl, renewed, this.fetcher) };
-            },
-          }
-        : {}),
-    });
+    const key = JSON.stringify([baseUrl, cookie, canRenew]);
+    // A test's own fetch is not to be mixed up with another's.
+    if (kept?.key !== key || this.deps.fetch) kept = { key, core: this.moodleCore(baseUrl, cookie, canRenew) };
+    const core = kept.core;
     const gateway = createMoodleGateway(core);
     // The Worker has no files of its own: a cloud submit carries them inline, and `files` names them.
     return {
@@ -152,6 +167,22 @@ export class Upstream {
         });
       },
     };
+  }
+
+  private moodleCore(baseUrl: string, cookie: { name: string; value: string }, canRenew: boolean): MoodleClientCore {
+    return createMoodleClientCore(baseUrl, {
+      cookie,
+      fetchImpl: this.fetcher,
+      ...(canRenew
+        ? {
+            onLoginRequired: async () => {
+              const renewed = await this.renewMoodle(baseUrl);
+              if (!renewed) throw new MoodleClientCoreApiError("No usable Moodle session could be recovered.", "servicerequireslogin");
+              return { cookie: renewed, pageContext: await moodlePageContext(baseUrl, renewed, this.fetcher) };
+            },
+          }
+        : {}),
+    });
   }
 
   private async renewMoodle(baseUrl: string): Promise<{ name: string; value: string } | null> {
