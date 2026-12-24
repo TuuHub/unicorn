@@ -1,0 +1,40 @@
+name: release
+
+# Publishes the version in package.json to npm as @tuuhub/unicorn, then tags it. By hand only, from
+# main. It deploys nothing: a student's unicorn moves when they run `unicorn upgrade`.
+#
+# npm lets a workflow publish without a token once the package exists and names this file as its
+# trusted publisher. Until then the repository secret NPM_TOKEN does it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run check
+      # Builds the package first (prepack).
+      - run: npm publish --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: gh release create "v$(node -p 'require("./package.json").version')" --target "$GITHUB_SHA" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
