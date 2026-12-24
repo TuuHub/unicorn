@@ -113,7 +113,7 @@ describe("handing in files over one-time links", () => {
 
     const sent = await t.submit({ files: ["report.pdf"] });
     expect(sent.isError).toBeFalsy();
-    expect(t.textOf(sent)).toContain(`report.pdf, ${PDF.length} B, SHA-256 ${receipt.sha256}`);
+    expect(t.textOf(sent)).toContain(`report.pdf, ${PDF.length} B, arrived Tue 2 Mar 12:00, SHA-256 ${receipt.sha256}`);
     expect(t.submitted).toHaveLength(1);
     expect(t.submitted[0]![0]!.name).toBe("report.pdf");
     expect(Buffer.from(t.submitted[0]![0]!.bytes).equals(Buffer.from(PDF))).toBe(true);
@@ -163,6 +163,9 @@ describe("handing in files over one-time links", () => {
     const held = await t.submit({ files: ["report.pdf"] });
     expect(held._meta[RESULT_META].held).toBe(true);
     expect(t.submitted).toHaveLength(0);
+    // The agent may have changed its report.pdf since: it is told which one is waiting.
+    expect(t.textOf(held)).toContain("report.pdf, 18 B, arrived Tue 2 Mar 12:00");
+    expect(t.textOf(held)).toContain("If one has changed since, call act again with fields.reupload: true.");
     expect([...t.kv.values.values()][0]!.ttl).toBe(14 * 86_400);
 
     t.clock.now = new Date(t.clock.now.getTime() + 5 * 86_400_000);

@@ -24,6 +24,8 @@ export interface StoredUpload {
   name: string;
   bytes: number;
   sha256: string;
+  /** When it arrived: a file of this name may have changed on the student's computer since. */
+  arrivedAt: string;
 }
 
 export interface OfferedLink {
@@ -97,12 +99,12 @@ export class Transfers {
   async received(path: string, name: string): Promise<StoredUpload | null> {
     const row = await this.deps.db
       .prepare(
-        `SELECT id, name, bytes, sha256 FROM transfers
+        `SELECT id, name, bytes, sha256, used_at AS arrivedAt FROM transfers
          WHERE direction = 'up' AND path = ? AND name = ? AND sha256 IS NOT NULL AND kept_until > ?
          ORDER BY used_at DESC LIMIT 1`,
       )
       .bind(path, name, this.now().toISOString())
-      .first<{ id: string; name: string; bytes: number; sha256: string }>();
+      .first<StoredUpload>();
     return row ?? null;
   }
 

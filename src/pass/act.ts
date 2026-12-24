@@ -9,7 +9,9 @@ import type { Operation } from "@bunizao/cli-kit/operations";
 import type { HeldAction } from "./approvals";
 import { waitingLine } from "./approvals";
 import { errorResult, failedRead, readData, type ToolResult } from "./catalog-tools";
+import { moment } from "./dates";
 import { actMe, ME_ACTS } from "./me-page";
+import { pageText } from "./pages";
 import { clock, match, normalizePath, refArg, runCall, textOf, tool, UNIT, type Call, type Fields, type Params, type TreeDeps } from "./tree";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
@@ -202,7 +204,7 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
           text: [
             "Preview only: nothing was sent.",
             words,
-            uploads.length ? `Files:\n${uploads.map(fileLine).join("\n")}` : "",
+            uploads.length ? `Files:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}` : "",
             plan ? `What ${PASS_SOURCE_LABEL[source]} says about it:\n${textOf(plan)}` : "",
             asks ? "Call act again without preview and the student is asked." : "Call act again without preview to do it. The student's rules let you do this without asking.",
           ]
@@ -215,9 +217,11 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   }
   if (!deps.hold) return errorResult(`The student wants to be asked before you ${input.action} on ${PASS_SOURCE_LABEL[source]}, and there is nowhere to ask them here. Nothing was sent.`);
   if (uploads.length) await deps.upstream.transfers!.hold(uploads);
+  // Without this, an agent that names report.pdf again after a change hands in the older one.
+  const which = uploads.length ? `\n\nThe files as they arrived here:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}\nIf one has changed since, call act again with fields.reupload: true.` : "";
   const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args, terms: asked });
   return {
-    content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}` }],
+    content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}${which}` }],
     structuredContent: { held: true, id, question: words, action: input.action, source, unit },
   };
 }
@@ -352,23 +356,28 @@ function unitCode(text: string | undefined): string | null {
 
 // --- sending -------------------------------------------------------------------------------------
 
-/** Does it, then drops the uploaded files and adds them to the result as the receipt. */
+/**
+ * Does it, then drops the uploaded files and adds them to the result. The student reads this as the
+ * receipt, on the panel and in a terminal, so it is written out like a page and not as JSON.
+ */
 async function sendCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
-  const result = await runCall(call, deps);
+  const sent = await runCall(call, deps);
+  const said = sent.isError || !sent.structuredContent ? null : pageText(call.source, call.op, sent.structuredContent, { timeZone: deps.upstream.timeZone });
+  const result = said === null ? sent : { ...sent, content: [{ type: "text" as const, text: said }] };
   // Also when it failed: part of it may have gone through.
   await deps.upstream.lists?.outdate([call.source]).catch(() => undefined);
   const uploads = Array.isArray(call.args.uploads) ? (call.args.uploads as StoredUpload[]) : [];
   if (result.isError || !uploads.length) return result;
   await deps.upstream.transfers?.discard(uploads).catch(() => undefined);
-  return { ...result, content: [...result.content, { type: "text", text: `Files sent:\n${uploads.map(fileLine).join("\n")}` }] };
+  return { ...result, content: [...result.content, { type: "text", text: `Files sent:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}` }] };
 }
 
 function withUnit(result: ToolResult, unit: string | null): ToolResult {
   return unit ? { ...result, structuredContent: { ...result.structuredContent, unit } } : result;
 }
 
-function fileLine(upload: StoredUpload): string {
-  return `- ${upload.name}, ${sizeLabel(upload.bytes)}, SHA-256 ${upload.sha256}`;
+function fileLine(upload: StoredUpload, deps: TreeDeps): string {
+  return `- ${upload.name}, ${sizeLabel(upload.bytes)}, arrived ${moment(upload.arrivedAt, deps.upstream.timeZone)}, SHA-256 ${upload.sha256}`;
 }
 
 /** The uploads for these names, or, while any is missing, the answer that asks for them. */
