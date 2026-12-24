@@ -20,6 +20,7 @@ import { answered, holdAction, type Answer, type HeldAction } from "./approvals"
 import { keptThreads, staffOn } from "./forum";
 import { readHandbook, unitYear } from "./handbook";
 import { withMarkers } from "./marks";
+import { forTerminal } from "./terminal";
 import { fetchPath, normalizePath, searchAll, TREE_TOOL_DEFINITIONS, type TreeDeps } from "./tree";
 import { CAMPUS_SKILL, CAMPUS_SKILL_FILE, CAMPUS_SKILL_NAME } from "./skill.generated";
 import { withoutLinks } from "./transfers";
@@ -206,6 +207,12 @@ export async function createPassServer(deps: PassDeps): Promise<McpServer> {
     );
     const code = (result.structuredContent?.error as { code?: string } | undefined)?.code ?? null;
     await logCall(deps, tool, args, result, code).catch(() => undefined);
+    // `unicorn status` asks this way. Silence about a site that isn't signed in would read as no news.
+    const missing = inactive.filter((source) => !deps.disabledSources.includes(source));
+    if (deps.surface === "terminal" && tool.name === "changes" && missing.length) {
+      result.content = [...result.content, { type: "text", text: `Not connected: ${missing.map((source) => PASS_SOURCE_LABEL[source]).join(", ")}. Sign in at ${new URL("/panel/connect/", deps.origin)}.` }];
+    }
+    if (deps.surface === "terminal" && !(tool.name === "fetch" && normalizePath(String(args.path)) === "/guide")) result.content = result.content.map((part) => (part.type === "text" ? { ...part, text: forTerminal(String(part.text)) } : part));
     const { held, id, question } = result.structuredContent ?? {};
     if (held && typeof question === "string" && canAsk(ctx)) {
       // The same call comes back with the student's answer and this id. The kept action is what gets

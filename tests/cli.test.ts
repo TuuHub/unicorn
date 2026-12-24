@@ -49,12 +49,13 @@ async function campus(options: { submit?: "allow" | "approve" } = {}) {
     put: async (key: string, value: Uint8Array) => void kept.set(key, value.slice().buffer as ArrayBuffer),
     delete: async (key: string) => void kept.delete(key),
   } as unknown as KVNamespace;
+  const reads = { sheet: 0 };
   const handedIn: Array<{ name: string; text: string }> = [];
   const ontrack = async (sent?: InlineFiles) =>
     ({
       resolveProject: async () => 1,
       taskShow: async () => ({ abbreviation: "5.1P", name: "Exceptions", status: "working_on_it", due_date: "2027-03-12", target_grade: "Pass" }),
-      taskSheet: async () => ({ name: "5.1P.pdf", bytes: new TextEncoder().encode("%PDF the sheet") }),
+      taskSheet: async () => (reads.sheet += 1, { name: "5.1P.pdf", bytes: new TextEncoder().encode("%PDF the sheet") }),
       taskResources: async () => {
         throw new Error("Task 5.1P has no resources.");
       },
@@ -106,7 +107,7 @@ async function campus(options: { submit?: "allow" | "approve" } = {}) {
   const waiting = async () => {
     while (!(await new AgentLog(db).pending()).length) await new Promise((done) => setTimeout(done, 20));
   };
-  return { unicorn, folder, handedIn, opened, calls, decide, waiting, origin, drop: (times: number) => void (drops = times), dropped: () => drops };
+  return { reads, unicorn, folder, handedIn, opened, calls, decide, waiting, origin, drop: (times: number) => void (drops = times), dropped: () => drops };
 }
 
 describe("unicorn, reading", () => {
@@ -143,7 +144,17 @@ describe("unicorn, reading", () => {
     const t = await campus();
     const env = { XDG_CONFIG_HOME: t.folder };
     expect(await t.unicorn(["/due"], { env })).toMatchObject({ code: 3, err: expect.stringContaining("unicorn login") });
-    expect(await t.unicorn(["/due"], { env: { UNICORN_URL: t.origin, UNICORN_TOKEN: "old" } })).toMatchObject({ code: 3 });
+    expect(await t.unicorn(["/due"], { env: { UNICORN_URL: t.origin, UNICORN_TOKEN: "old" } })).toMatchObject({ code: 3, err: expect.stringContaining("the token in UNICORN_TOKEN") });
+  });
+
+  it("takes an address copied with the punctuation after it", async () => {
+    const t = await campus();
+    expect(await t.unicorn(["/FIT2004/ontrack/5.1P;"])).toMatchObject({ code: 0, out: expect.stringContaining("5.1P Exceptions") });
+  });
+
+  it("says which site isn't signed in", async () => {
+    const t = await campus();
+    expect((await t.unicorn(["changes"])).out).toContain(`Not connected: Moodle, Ed. Sign in at ${t.origin}/panel/connect/.`);
   });
 
   it("never passes a control character from a page to the terminal", () => {
@@ -164,7 +175,7 @@ describe("unicorn act", () => {
     const id = asked.out.match(/unicorn (waiting\/\S+)/)![1]!;
     expect((await t.unicorn([id])).out).toContain("still waiting");
     await t.decide(true);
-    expect((await t.unicorn([id])).out).toContain("The student said yes, and it was sent.");
+    expect((await t.unicorn([id])).out).toContain("You said yes, and it was sent.");
     expect(t.handedIn).toEqual([{ name: "report.pdf", text: "%PDF mine" }]);
   });
 
@@ -176,7 +187,7 @@ describe("unicorn act", () => {
     await t.decide(true);
     const receipt = await yes;
     expect(receipt.code).toBe(0);
-    expect(receipt.out).toContain("The student said yes, and it was sent.\naction: submitted; task: 5.1P\nFiles sent:\n- report.pdf, 9 B, arrived");
+    expect(receipt.out).toContain("You said yes, and it was sent.\naction: submitted; task: 5.1P\nFiles sent:\n- report.pdf, 9 B, arrived");
     expect(t.opened).toEqual([`${t.origin}/panel/agent/`]);
 
     const no = t.unicorn(["act", "submit", "FIT2004/ontrack/5.1P", "report.pdf", "--wait"]);
@@ -209,8 +220,9 @@ describe("unicorn act", () => {
   it("lists every action and where it works when it is given none", async () => {
     const t = await campus();
     const all = await t.unicorn(["act"]);
-    expect(all).toMatchObject({ code: 0, out: expect.stringContaining("submit /:unit/ontrack/:task") });
-    expect(all.out).toContain("reply /ed/threads/:thread");
+    expect(all).toMatchObject({ code: 0, out: expect.stringContaining("submit /<unit>/ontrack/<task>") });
+    expect(all.out).toContain("reply /ed/threads/<thread>");
+    expect(all.out).toContain("--to-comment-id");
   });
 
   it("reads a value from a file or from stdin, and says when there is no such file", async () => {
@@ -230,6 +242,7 @@ describe("unicorn pull", () => {
     const t = await campus();
     const first = await t.unicorn(["pull", "FIT2004/ontrack/5.1P", "work"]);
     expect(first).toMatchObject({ code: 0, err: "" });
+    expect(t.reads.sheet).toBe(1);
     const work = join(t.folder, "work");
     expect(readdirSync(work).sort()).toEqual(["5.1P.pdf", "ontrack-5.1P.md"]);
     expect(readFileSync(join(work, "5.1P.pdf"), "utf8")).toBe("%PDF the sheet");
@@ -241,7 +254,8 @@ describe("unicorn pull", () => {
   });
 
   it("finds the files a page names", () => {
-    expect(filesOn("File: brief.pdf. To read it, fetch /moodle/items/12/file\nand https://lms.example/pluginfile.php/1/a.zip, /moodle/items/12/file and /ed/threads/9")).toEqual(["/moodle/items/12/file", "https://lms.example/pluginfile.php/1/a.zip"]);
+    const page = "  File: brief.pdf. To read it: unicorn /moodle/items/12/file\nand https://lms.example/pluginfile.php/1/a.zip, /moodle/items/12/file and /ed/threads/9\n  Handed in: mine.pdf. To read it: unicorn 'https://lms.example/pluginfile.php/2/mine.pdf?forcedownload=1'";
+    expect(filesOn(page)).toEqual({ files: ["/moodle/items/12/file", "https://lms.example/pluginfile.php/1/a.zip"], own: ["https://lms.example/pluginfile.php/2/mine.pdf?forcedownload=1"] });
   });
 });
 

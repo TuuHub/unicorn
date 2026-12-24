@@ -3,7 +3,7 @@
 
 import { RESULT_META, type Env } from "./shared";
 import { CliError } from "./errors";
-import { freshLogin, reach } from "./login";
+import { expired, freshLogin, reach } from "./login";
 
 export interface Answer {
   text: string;
@@ -29,7 +29,7 @@ export async function call(tool: "fetch" | "search" | "changes" | "act", args: R
   };
   let { response, token } = await send();
   if (response.status === 401) ({ response } = await send(token));
-  if (response.status === 401) throw new CliError("auth", "Your unicorn no longer knows this computer.", "Run: unicorn login");
+  if (response.status === 401) throw expired(env);
   if (!response.ok) throw new CliError("failed", `Your unicorn answered ${response.status}.`);
   const body = await response.text();
   // A 2025-era call is answered with one event.

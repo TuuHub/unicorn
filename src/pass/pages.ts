@@ -47,17 +47,22 @@ const WRITERS: Record<string, Writer> = {
   },
   "moodle.item": (data, page) => {
     const { files: attached, submission, feedback, ...item } = row(data.item);
+    // Its name and kind first. The numbers Moodle keeps it under say nothing to a reader, and the
+    // address stands alone so that it can be copied.
+    const { id: _id, unit_id: _unit, section_id: _section, completion: _completion, available, name, type, url, ...facts } = item;
+    const kind = type === "assign" ? "assignment" : str(type);
     const { files: handedIn, ...submitted } = row(submission);
     const { files: marked, ...feedbackText } = row(feedback);
     const lines = [
-      ...outline(unwrap({ ...data, item: { ...item, submission: submitted, feedback: feedbackText } }), page),
+      `${str(name) || "Untitled"}${kind ? ` (${kind})` : ""}.${available === false ? " Not open to the student yet." : ""}`,
+      ...outline(unwrap({ ...data, item: { ...facts, submission: submitted, feedback: feedbackText } }), page),
       ...files(attached),
       ...files(handedIn, "Handed in"),
       ...files(marked, "From the marker"),
       ...(item.type === "assign" && said(item.grade) ? withoutFeedback(row(feedback)) : []),
     ];
     // A video, a link or another company's tool: Moodle's page for it is only the name.
-    if (Object.entries({ ...item, attached, submission, feedback }).some(([key, value]) => filled(value) && !BARE.has(key))) return lines;
+    if (Object.entries({ ...item, attached, submission, feedback }).some(([key, value]) => filled(value) && !BARE.has(key))) return said(url) ? [...lines, `On Moodle: ${str(url)}`] : lines;
     // These stand inside the unit's page and have none of their own.
     if (item.type === "label" || item.type === "cms") return [...lines, "Unicorn found no text on it. The student can see it on the unit's Moodle page."];
     return [...lines, `Unicorn found no text, date or file on it. The student can open it${page.moodleUrl ? `: ${page.moodleUrl}/mod/${str(item.type)}/view.php?id=${str(item.id)}` : " on Moodle."}`];

@@ -119,7 +119,7 @@ export async function freshLogin(env: Env, rejected?: string): Promise<Login> {
   const now = readLogin(env);
   if (!now) throw new CliError("auth", "This computer isn't connected to your unicorn yet.", "Run: unicorn login https://<your unicorn's address>");
   if (usable(now)) return now;
-  if (!now.refresh) throw expired();
+  if (!now.refresh) throw expired(env);
   const release = await lock(`${loginPath(env)}.lock`);
   try {
     const latest = readLogin(env) ?? now;
@@ -132,13 +132,14 @@ export async function freshLogin(env: Env, rejected?: string): Promise<Login> {
   }
 }
 
-function expired(): CliError {
+export function expired(env: Env): CliError {
+  if (env.UNICORN_TOKEN) return new CliError("auth", "Your unicorn doesn't accept the token in UNICORN_TOKEN.", "Correct it, or unset it and run: unicorn login");
   return new CliError("auth", "Your unicorn no longer knows this computer.", "Run: unicorn login");
 }
 
 async function exchange(login: Login, body: Record<string, string>): Promise<Login> {
   const response = await reach(login.tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...body, client_id: login.clientId }).toString() });
-  if (response.status === 400 || response.status === 401) throw expired();
+  if (response.status === 400 || response.status === 401) throw expired({});
   if (!response.ok) throw new CliError("failed", `Your unicorn answered ${response.status} to the sign-in.`);
   const got = (await response.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
   return { ...login, access: got.access_token, ...(got.refresh_token ?? login.refresh ? { refresh: got.refresh_token ?? login.refresh } : {}), ...(got.expires_in ? { expiresAt: Date.now() + got.expires_in * 1000 } : {}) };

@@ -26,7 +26,7 @@ Read
   unicorn FIT2004/grades                  any page, by its address or a Moodle or Ed link
   unicorn search "hash table" FIT2004     find pages; leave out the unit to search them all
   unicorn changes                         what is new in the last 7 days (--days 14, --since <cursor>)
-  unicorn pull <page> [folder]            save a page and its files here
+  unicorn pull <page> [folder]            save a page and its files here (--mine: also what you handed in)
 
 Do
   unicorn act submit <page> report.pdf    hand in a file
@@ -105,12 +105,15 @@ function ask(io: Io, tool: Parameters<typeof call>[0], args: Record<string, unkn
   return call(tool, args, io.env, VERSION);
 }
 
+/** "No path /x.", "Moodle: No item matches '1'." */
+const NOT_THERE = /^(?:(?:Moodle|Ed|OnTrack): )?(?:No path|No [\w ]+ match(?:es)?\b|unicorn doesn't know that link|.*\b(?:404|not found)\b)/i;
+
 function show(io: Io, answer: Answer, hint?: string): number {
   const text = `${plain(answer.text).trimEnd()}\n`;
   if (!answer.failed) return io.out(io.person ? styled(text) : text), 0;
   io.err(`${text}${hint ? `${hint}\n` : ""}`);
   const code = (answer.meta.error as { code?: string } | undefined)?.code;
-  return code === "SOURCE_SIGN_IN" ? EXIT.auth : /^(No path|unicorn doesn't know that link)/.test(answer.text) ? EXIT.not_found : EXIT.site;
+  return code === "SOURCE_SIGN_IN" ? EXIT.auth : NOT_THERE.test(answer.text) ? EXIT.not_found : EXIT.site;
 }
 
 // --- doing ---------------------------------------------------------------------------------------
@@ -177,42 +180,54 @@ function readLocal(io: Io, file: string): Buffer {
 
 // --- files ---------------------------------------------------------------------------------------
 
-/** A page as a .md file, with every file it names next to it; or one file. */
-async function pull(io: Io, [page, into = "."]: string[], flags: Fields): Promise<number> {
+/** A page as a .md file, with the files it names next to it; or one file. */
+async function pull(io: Io, [page, into = "."]: string[], { mine, ...flags }: Fields): Promise<number> {
   if (!page) throw new CliError("usage", "Pull which page?", "unicorn pull FIT2099/ontrack/5.1P");
   const folder = resolve(io.cwd, into);
   const top = await ask(io, "fetch", { path: page, options: { ...flags, pull: "" } });
   if (top.failed) return show(io, top);
   mkdirSync(folder, { recursive: true });
   const saved: string[] = [];
-  const keep = async (answer: Answer): Promise<boolean> => {
-    const file = answer.meta.file as { name: string; url: string } | undefined;
-    if (!file) return false;
+  /** What went wrong, or null once the file is here. */
+  const keep = async (answer: Answer): Promise<string | null> => {
+    const file = answer.meta.file as { url: string } | undefined;
+    if (!file) return plain(answer.text).split("\n")[0]!;
     const response = await reach(file.url);
-    if (!response.ok) throw new CliError("site", `${file.name}: ${plain(await response.text()).trim()}`);
-    saved.push(save(folder, file.name, new Uint8Array(await response.arrayBuffer())));
-    return true;
+    if (!response.ok) return plain(await response.text()).trim();
+    const name = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("content-disposition") ?? "")?.[1];
+    saved.push(save(folder, name ? decodeURIComponent(name) : "file", new Uint8Array(await response.arrayBuffer())));
+    return null;
   };
   const missed: string[] = [];
-  if (!(await keep(top))) {
+  if (top.meta.file) {
+    const problem = await keep(top);
+    if (problem) throw new CliError("site", problem);
+  } else {
     const name = `${page.replace(/^https?:\/\/[^/]+/i, "").split(/[/?#]/).filter(Boolean).slice(-2).join("-") || "campus"}.md`;
     saved.push(save(folder, name, Buffer.from(`${plain(top.text).trimEnd()}\n`)));
-    for (const path of filesOn(top.text)) {
-      const answer = await ask(io, "fetch", { path, options: { pull: "" } });
+    const { files, own } = filesOn(top.text);
+    for (const path of mine ? [...files, ...own] : files) {
+      const problem = await keep(await ask(io, "fetch", { path, options: { pull: "" } }));
       // A task often has no sheet, or no files from staff: its page says so, and that is no failure.
-      if (answer.failed ? !/\bno (task )?(sheet|files|resources)\b/i.test(answer.text) : !(await keep(answer))) missed.push(`${path}: ${plain(answer.text).split("\n")[0]}`);
+      if (problem && !/\bno (task )?(sheet|files|resources)\b/i.test(problem)) missed.push(`${path}: ${problem}`);
     }
+    if (own.length && !mine) io.err(`Left out ${own.length === 1 ? "the file" : `the ${own.length} files`} you handed in. To save ${own.length === 1 ? "it" : "them"} too, add --mine.\n`);
   }
   io.out(`${saved.join("\n")}\n`);
   if (missed.length) io.err(`Not saved:\n${missed.join("\n")}\n`);
   return missed.length ? EXIT.site : 0;
 }
 
-/** The files a page names, as paths. */
-export function filesOn(text: string): string[] {
+/** The files a page names, as paths: those from the unit, and those the student handed in. */
+export function filesOn(text: string): { files: string[]; own: string[] } {
+  const [own, rest] = [/^\s*Handed in: /, /^(?!\s*Handed in: )/].map((side) => text.split("\n").filter((line) => side.test(line)).join("\n"));
+  return { files: paths(rest!), own: paths(own!) };
+}
+
+function paths(text: string): string[] {
   const found = text.match(/\/moodle\/items\/\d+\/file\b|\/files\/[^\s⟫]+|https:\/\/[^\s⟫]+\/(?:pluginfile|webservice\/pluginfile)\.php\/[^\s⟫]+|\/[A-Z]{3,4}\d{4}\/ontrack\/[^\s/]+\/(?:sheet|files)\b/g) ?? [];
   // A path at the end of a clause takes the comma with it.
-  return [...new Set(found.map((path) => path.replace(/[.,;:)]+$/, "")))];
+  return [...new Set(found.map((path) => path.replace(/[.,;:)'"]+$/, "")))];
 }
 
 /** Never writes over a file that is different: the student may have worked in it. */

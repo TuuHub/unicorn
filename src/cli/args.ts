@@ -14,7 +14,7 @@ export interface Typed {
 
 /** Flags that take no value. Any other flag takes the next word, or `--flag=value`. */
 const SWITCHES = new Set([
-  "help", "version", "wait", "preview", "fresh",
+  "help", "version", "wait", "preview", "fresh", "mine",
   "final", "replace", "reupload", "accept-statement", "accept-tii-eula", "private", "anonymous", "amend", "all", "outline", "answered",
 ]);
 

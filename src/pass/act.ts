@@ -13,6 +13,7 @@ import { moment } from "./dates";
 import { actMe, ME_ACTS } from "./me-page";
 import { pageText } from "./pages";
 import { clock, match, normalizePath, refArg, runCall, textOf, tool, UNIT, type Call, type Fields, type Params, type TreeDeps } from "./tree";
+import { fieldsInTerminal, placeInTerminal } from "./terminal";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
 
@@ -140,7 +141,7 @@ export interface ActInput {
 }
 
 export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> {
-  if (!input.action || !input.path) return { content: [{ type: "text", text: everyAction() }] };
+  if (!input.action || !input.path) return { content: [{ type: "text", text: everyAction(deps) }] };
   const path = normalizePath(input.path);
   const preview = input.preview === true;
   const { reupload, ...fields } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
@@ -151,7 +152,7 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   const candidates = ACTS.filter((route) => route.action === input.action);
   const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
   if (!hit || !hit.params) {
-    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
+    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${placeOf(route.pattern, deps)} — ${route.what}${fieldsOf(route, deps)}`).join("\n");
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
   const { route, params } = hit;
@@ -191,11 +192,11 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   const found = tool(call.source, call.op);
   if (!found) return errorResult(`${PASS_SOURCE_LABEL[call.source]} has no ${call.op}.`);
   const problem = await invalid(found.operation, call.args);
-  if (problem) return errorResult(`${route.what} ${problem}. Fields: ${route.fields}.`);
+  if (problem) return errorResult(`${route.what} ${problem}.${fieldsOf(route, deps)}`);
   if (!preview && !asks) return withUnit(await sendCall(call, deps), unit);
 
   // Nobody is asked about something the site would refuse.
-  const plan = route.dryRun ? await runCall(build(true), deps) : null;
+  const plan = route.dryRun ? inWords(await runCall(build(true), deps), call, deps) : null;
   if (plan?.isError) return plan;
   const asked = terms(route.says(params, call.args, about), call.args, plan?.structuredContent);
   const words = question(asked, call.args, uploads);
@@ -229,9 +230,19 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   };
 }
 
-function everyAction(): string {
-  const lines = [...ACTS, ...ME_ACTS].map((route) => `${route.action} ${route.pattern}\n  ${route.what} Fields: ${route.fields}.`);
+function everyAction(deps: TreeDeps): string {
+  const lines = [...ACTS, ...ME_ACTS].map((route) => `${route.action} ${placeOf(route.pattern, deps)}\n  ${route.what}${fieldsOf(route, deps)}`);
   return `What act can do, and on which pages:\n${lines.join("\n")}`;
+}
+
+const placeOf = (pattern: string, deps: TreeDeps) => (deps.terminal ? placeInTerminal(pattern) : pattern);
+
+/** What an action takes: fields for a tool call, or what to type after the page. */
+function fieldsOf(route: { fields: string; call?: ActRoute["call"] }, deps: TreeDeps): string {
+  if (!deps.terminal) return ` Fields: ${route.fields}.`;
+  const call = route.call?.({}, {}, true);
+  const takes = fieldsInTerminal(route.fields, call && tool(call.source, call.op)?.operation);
+  return takes ? ` Takes ${takes}.` : "";
 }
 
 function blocked(action: string, source: PassSource, unit: string | null): ToolResult {
@@ -364,14 +375,15 @@ function unitCode(text: string | undefined): string | null {
 
 // --- sending -------------------------------------------------------------------------------------
 
-/**
- * Does it, then drops the uploaded files and adds them to the result. The student reads this as the
- * receipt, on the panel and in a terminal, so it is written out like a page and not as JSON.
- */
+/** The site's answer written out like a page: the student reads it, on the panel and in a terminal. */
+function inWords(result: ToolResult, call: Call, deps: TreeDeps): ToolResult {
+  if (result.isError || !result.structuredContent) return result;
+  return { ...result, content: [{ type: "text", text: pageText(call.source, call.op, result.structuredContent, { timeZone: deps.upstream.timeZone }) }] };
+}
+
+/** Does it, then drops the uploaded files and adds them to the result as the receipt. */
 async function sendCall(call: Call, deps: TreeDeps): Promise<ToolResult> {
-  const sent = await runCall(call, deps);
-  const said = sent.isError || !sent.structuredContent ? null : pageText(call.source, call.op, sent.structuredContent, { timeZone: deps.upstream.timeZone });
-  const result = said === null ? sent : { ...sent, content: [{ type: "text" as const, text: said }] };
+  const result = inWords(await runCall(call, deps), call, deps);
   // Also when it failed: part of it may have gone through.
   await deps.upstream.lists?.outdate([call.source]).catch(() => undefined);
   const uploads = Array.isArray(call.args.uploads) ? (call.args.uploads as StoredUpload[]) : [];

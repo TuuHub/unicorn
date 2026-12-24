@@ -119,7 +119,8 @@ export function refArg(ref: string): string | number {
 // --- paths ---------------------------------------------------------------------------------------
 
 export function normalizePath(input: string): string | null {
-  const trimmed = input.trim();
+  // Copied out of a sentence or a list, an address brings the comma after it.
+  const trimmed = input.trim().replace(/[;,.]+$/, "");
   if (/^https?:\/\//i.test(trimmed)) return pathFromUrl(trimmed);
   const parts = trimmed.split("/").filter(Boolean);
   if (parts.length && UNIT.test(parts[0]!)) parts[0] = parts[0]!.toUpperCase();
@@ -305,9 +306,9 @@ async function sectionPage(params: Params, options: Fields, deps: TreeDeps): Pro
   return readPage({ source: "moodle", op: "unit", args: { unit: params.unit, section, ...options } }, deps, params.unit);
 }
 
-/** Ed's Markdown gives times in UTC, on its own lines about a post: "**Created:** 2027-03-09T21:02:02Z". */
+/** Ed's Markdown gives times as Ed does, on its own lines about a post: "**Created:** 2027-03-09T21:02:02+11:00". */
 function localTimes(markdown: string, timeZone: string): string {
-  return markdown.replace(/^( *- \*\*[^\n]*?(?:\*\* |\] |\*\* - |\] - ))(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/gm, (_line, before: string, at: string) => `${before}${moment(at, timeZone, { year: true })}`);
+  return markdown.replace(/^( *- \*\*[^\n]*?(?:\*\* |\] |\*\* - |\] - ))(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d))$/gm, (_line, before: string, at: string) => `${before}${moment(at, timeZone, { year: true })}`);
 }
 
 /** Files up to this size also come attached; larger ones only as a link. Claude's apps cut a tool
@@ -348,13 +349,23 @@ async function withFileLink(result: ToolResult, call: Call, path: string, option
   };
 }
 
-/** The file's text to read, or, when `unicorn pull` asks, a link that only the command sees. */
+/** Reads whose answer is a file. */
+const FILE_READS = new Set(["moodle.file", "ontrack.task_sheet", "ontrack.task_files", "ontrack.unit_files"]);
+
+function isFile(call: Call, deps: TreeDeps): boolean {
+  return Boolean(deps.upstream.transfers) && deps.active.includes(call.source) && FILE_READS.has(`${call.source}.${call.op}`);
+}
+
+/** For `unicorn pull`: a link that only the command sees, without reading the file from its site twice. */
+async function offerFile(call: Call, path: string, deps: TreeDeps, name = "the file"): Promise<ToolResult> {
+  const { url } = await deps.upstream.transfers!.offerDownload(path, name, { source: call.source, op: call.op, args: call.args });
+  return { content: [{ type: "text", text: `A file: ${path}` }], structuredContent: { file: { url } } };
+}
+
+/** The file's text to read. Getting the file itself is another command. */
 async function fileInTerminal(result: ToolResult, file: { name: string; mimeType: string; bytes: number }, call: Call, path: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
   const what = `${file.name} (${file.mimeType}, ${sizeLabel(file.bytes)}).`;
-  if (deps.pulling) {
-    const { url } = await deps.upstream.transfers!.offerDownload(path, file.name, { source: call.source, op: call.op, args: call.args });
-    return { content: [{ type: "text", text: what }], structuredContent: { file: { ...file, url } } };
-  }
+  if (deps.pulling) return offerFile(call, path, deps, file.name);
   const save = `To save the file itself: unicorn pull ${path}`;
   const text = await documentText(result, file, deps.upstream.readText);
   if (!text) return { content: [{ type: "text", text: `${what} ${save}` }], structuredContent: { ...file } };
@@ -387,6 +398,7 @@ async function openPath(asked: string, options: Fields, deps: TreeDeps): Promise
   if (!path) return errorResult(`unicorn doesn't know that link. Paths start at /: fetch "/" to see the units.`);
   if (path.startsWith("/moodle/file?")) {
     const call: Call = { source: "moodle", op: "file", args: { ref: decodeURIComponent(path.slice("/moodle/file?".length)) } };
+    if (deps.pulling && isFile(call, deps)) return offerFile(call, path, deps);
     return withFileLink(await readPage(call, deps), call, path, options, deps);
   }
   const stored = path.match(/^\/files\/(.+)$/);
@@ -404,13 +416,14 @@ async function openPath(asked: string, options: Fields, deps: TreeDeps): Promise
     return errorResult(`No path ${path}.${children.length ? ` Under ${parent}:\n${children.join("\n")}` : ' Fetch "/" to start.'}`);
   }
   const calls = hit.route.calls?.(hit.params, options) ?? [];
+  if (deps.pulling && calls.length === 1 && isFile(calls[0]!, deps)) return offerFile(calls[0]!, path, deps);
   const [results, also = ""] = await Promise.all([
     hit.route.page ? hit.route.page(hit.params, options, deps).then((page) => [page]) : Promise.all(calls.map((call) => readPage(call, deps, hit.params.unit))),
     hit.route.also?.(hit.params, deps).catch(() => `The handbook could not be read just now, so what each assessment counts for is not known from here. Try /${hit.params.unit}/handbook.`),
   ]);
   const children = childrenOf(hit.route.pattern, hit.params);
   // The skill's text, for clients that don't load skills from a server.
-  const guide = path !== "/" ? "" : deps.terminal ? "/guide — How the student's units work and how to help them. Read it before you help with an assessment." : CAMPUS_SKILL;
+  const guide = path !== "/" ? "" : deps.terminal ? "/guide — For an agent: how these units work and how much help to give. Read it before you help with an assessment." : CAMPUS_SKILL;
 
   if (results.length === 1) {
     const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;
