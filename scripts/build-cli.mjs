@@ -7,6 +7,6 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outfile = path.join(root, "dist/unicorn.mjs");
-const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
-await build({ entryPoints: [path.join(root, "src/cli/main.ts")], outfile, bundle: true, platform: "node", format: "esm", target: "node22", define: { __VERSION__: JSON.stringify(version) }, logLevel: "warning" });
+const versionOf = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8")).version;
+await build({ entryPoints: [path.join(root, "src/cli/main.ts")], outfile, bundle: true, platform: "node", format: "esm", target: "node22", define: { __VERSION__: JSON.stringify(versionOf("package.json")), __WRANGLER__: JSON.stringify(versionOf("node_modules/wrangler/package.json")) }, logLevel: "warning" });
 chmodSync(outfile, 0o755);

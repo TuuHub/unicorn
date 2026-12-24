@@ -12,6 +12,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parse, readValues, type Fields } from "./args";
 import { call, type Answer } from "./client";
+import { isNewer, newestVersion, PACKAGE, realTools, setup, upgrade } from "./deploy";
 import { CliError, EXIT } from "./errors";
 import { forgetLogin, loginPath, originOf, reach, readLogin, signIn } from "./login";
 import { plain, styled } from "./screen";
@@ -34,15 +35,17 @@ Do
   unicorn act                             everything you can do, and on which pages
   Your rules decide what asks you first. --preview shows what would be sent, and sends nothing.
 
-This computer
-  unicorn login <address>                 connect to your unicorn, in your browser
+Your unicorn
+  unicorn setup                           put one on your own Cloudflare account, which is free
+  unicorn upgrade                         update it
+  unicorn login <address>                 connect this computer to it, in your browser
   unicorn status, unicorn logout
 
 Every page lists the pages under it. A page's options are flags: unicorn FIT2004/ed --limit 50.
 Exit codes: 0 done, 2 wrong usage, 3 sign in, 4 no such page, 5 a site refused, 75 waiting for your yes.
 `;
 
-const COMMANDS = ["fetch", "search", "changes", "act", "pull", "login", "logout", "status", "help"];
+const COMMANDS = ["fetch", "search", "changes", "act", "pull", "setup", "upgrade", "login", "logout", "status", "help"];
 
 export interface Io {
   argv: readonly string[];
@@ -73,6 +76,14 @@ async function dispatch(io: Io): Promise<number> {
   const [first = "", ...rest] = words;
   if (flags.help || first === "help") return io.out(HELP), 0;
   switch (first) {
+    case "setup":
+    case "upgrade":
+      if (rest.length) throw new CliError("usage", `unicorn ${first} takes no words, only flags.`, "--name, --account" + (first === "setup" ? ", --timezone" : ""));
+      if (first === "setup") return install(io, flags);
+      {
+        const ended = await upgrade(io, VERSION, flags, realTools(io));
+        return typeof ended === "number" ? ended : 0;
+      }
     case "login":
       return login(io, rest[0]);
     case "logout":
@@ -248,6 +259,26 @@ function size(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// --- their unicorn -------------------------------------------------------------------------------
+
+/** `setup`, then what only the student can do: their password, the three sites, their AI app. */
+async function install(io: Io, flags: Fields): Promise<number> {
+  const { url, password, secretsFile } = await setup(io, VERSION, flags, realTools(io));
+  if (!password) return 0;
+  io.out(`
+Your Unicorn is running: ${url}/panel
+
+${io.person ? `Your password: ${password}\nIt is also in ${secretsFile}. Keep it.` : `The password is the ADMIN_TOKEN line in ${secretsFile}. Tell the student where it is; don't read it out.`}
+
+1. Sign in on your panel, then to Moodle, Ed and OnTrack on Connect.
+2. Add ${url}/mcp to Claude or ChatGPT as a custom connector.
+3. For a terminal: npm install -g ${PACKAGE}, then unicorn login ${url}
+`);
+  if (!io.person) return 0;
+  io.open(`${url}/panel/connect`);
+  return 0;
+}
+
 // --- this computer -------------------------------------------------------------------------------
 
 async function login(io: Io, address?: string): Promise<number> {
@@ -268,8 +299,10 @@ async function status(io: Io): Promise<number> {
   if (!known) throw new CliError("auth", "This computer isn't connected to your unicorn yet.", "Run: unicorn login https://<your unicorn's address>");
   const health = (await (await reach(`${known.origin}/health`)).json().catch(() => ({}))) as { version?: string; scheduler?: string };
   const changes = await ask(io, "changes", { days: 1 });
+  const newest = await newestVersion();
+  const update = newest && [health.version ?? VERSION, VERSION].some((version) => isNewer(newest, version)) ? `Unicorn ${newest} is out. To update: npx ${PACKAGE}@latest upgrade\n` : "";
   const read = changes.text.split("\n").filter((line) => /^(Last read|Not connected|.*sign in)/i.test(line));
-  io.out(`Your unicorn: ${known.origin}, version ${health.version ?? "unknown"}. This command: ${VERSION}.\n${plain(read.join("\n"))}\nPanel: ${known.origin}/panel\nSign-in: ${io.env.UNICORN_TOKEN ? "UNICORN_TOKEN" : loginPath(io.env)}\n`);
+  io.out(`Your unicorn: ${known.origin}, version ${health.version ?? "unknown"}. This command: ${VERSION}.\n${update}${plain(read.join("\n"))}\nPanel: ${known.origin}/panel\nSign-in: ${io.env.UNICORN_TOKEN ? "UNICORN_TOKEN" : loginPath(io.env)}\n`);
   return 0;
 }
 

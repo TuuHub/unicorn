@@ -44,30 +44,27 @@ It runs on your own free Cloudflare account, so your passwords stay with you. It
 You need a free [Cloudflare account](https://dash.cloudflare.com/sign-up) and Node 22.19 or newer.
 
 ```bash
-git clone https://github.com/TuuHub/unicorn
-cd unicorn
-npm run setup
+npx @tuuhub/unicorn setup
 ```
 
-Or let a coding agent do it: ask Claude Code, Codex or anything else with a terminal to run the same three lines.
+It signs you in to Cloudflare in your browser and puts Unicorn on your account. A coding agent can run it for you.
 
-When it finishes it prints your panel's address and where it saved your password. Then:
+When it finishes it opens your panel and says where it saved your password. Then:
 
 1. On **Connect**, sign in to Moodle, Ed and OnTrack.
 2. Add `https://<your-worker>/mcp` to Claude or ChatGPT and sign in when it asks. **Connect** has the steps, and the line to paste for Claude Code, Gemini CLI, Cursor and others.
 3. Ask what's due.
 
-To update later, run `git pull --autostash && npm run upgrade`.
+To update later, run `npx @tuuhub/unicorn upgrade`. Your sign-ins, settings and connected apps stay.
 
 Unicorn was built and tested at Monash. Other universities' Moodle may work, but nobody has tried one yet.
 
 ## In a terminal
 
-The same pages and the same rules, for you or for an agent that has a shell but isn't connected to Unicorn. In the folder you set up from:
+The same pages and the same rules, for you or for an agent that has a shell but isn't connected to Unicorn.
 
 ```bash
-npm run cli:build
-alias unicorn="node $PWD/dist/unicorn.mjs"
+npm install -g @tuuhub/unicorn
 unicorn login https://<your-worker>
 ```
 
@@ -81,7 +78,7 @@ unicorn login https://<your-worker>
 - [Security](https://unicorn.tuuhub.com/docs/unicorn/security): what is stored, where, and who can read it
 - [Tool reference](https://unicorn.tuuhub.com/docs/unicorn/reference/tools)
 
-Working on Unicorn itself? Run `npm ci && npm run check`; see [AGENTS.md](AGENTS.md).
+Working on Unicorn itself? Run `npm ci && npm run check`; see [AGENTS.md](AGENTS.md). In a clone, `npm run setup` and `npm run upgrade` put your own version on Cloudflare.
 
 ## The command-line tools underneath
 

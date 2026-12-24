@@ -197,7 +197,7 @@ describe("the page itself", () => {
   it("says what is missing when the panel was not built", async () => {
     const response = await open("/panel/", { ASSETS: undefined });
     expect(response.status).toBe(503);
-    expect(await response.text()).toContain("npm run deploy");
+    expect(await response.text()).toContain("npx @tuuhub/unicorn setup");
   });
 
   it("opens with the settings the student saved", async () => {
