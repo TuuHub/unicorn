@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deployment, isNewer, setup, upgrade, type Ran, type Tools } from "../src/cli/deploy";
-import type { Io } from "../src/cli/main";
+import { run, type Io } from "../src/cli/main";
 
 const ME = { id: "a".repeat(32), name: "Sam" };
 const CLUB = { id: "b".repeat(32), name: "Chess club" };
@@ -131,6 +131,7 @@ describe("unicorn setup", () => {
     const order = ["d1 create", "d1 migrations apply", "kv namespace create", "deploy "].map((start) => cloud.calls.findIndex((call) => call.startsWith(start)));
     expect(order.every((at, index) => at > (order[index - 1] ?? -1))).toBe(true);
     expect(cloud.zones).toEqual(["Asia/Tokyo"]);
+    expect(said()).toContain("Times are for Asia/Tokyo.");
     expect(cloud.syncing).toBe(1);
     // The password is on this computer, readable by its owner only, and not in what was printed or passed as an argument.
     expect(secrets()).toContain(`ADMIN_TOKEN=${password}\n`);
@@ -138,6 +139,20 @@ describe("unicorn setup", () => {
     if (process.platform !== "win32") expect(statSync(join(home, ".unicorn-secrets")).mode & 0o777).toBe(0o600);
     expect(said() + cloud.calls.join()).not.toContain(password);
     expect([...cloud.folders].some((folder) => existsSync(folder))).toBe(false);
+  });
+
+  it("shows a person their password and opens the panel, and tells an agent only where the password is", async () => {
+    const person = world({ person: true });
+    const opened: string[] = [];
+    expect(await run({ ...person.io, argv: ["setup"], tools: person.tools, open: (url) => void opened.push(url) })).toBe(0);
+    const password = /ADMIN_TOKEN=(.+)/.exec(person.secrets())![1]!;
+    expect(person.said()).toContain(`Your password: ${password}\n`);
+    expect(opened).toEqual([`${URL_}/panel/connect`]);
+    const agent = world();
+    expect(await run({ ...agent.io, argv: ["setup"], tools: agent.tools, open: (url) => void opened.push(url) })).toBe(0);
+    expect(agent.said()).toContain("The password is the ADMIN_TOKEN line in");
+    expect(agent.said()).not.toContain(/ADMIN_TOKEN=(.+)/.exec(agent.secrets())![1]!);
+    expect(opened).toHaveLength(1);
   });
 
   it("changes nothing that matters when it is run again", async () => {

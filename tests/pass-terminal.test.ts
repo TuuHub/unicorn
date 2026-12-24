@@ -20,6 +20,7 @@ describe("a page in a terminal", () => {
     expect(forTerminal("submit /x: still waiting for the student's yes.")).toBe("submit /x: still waiting for your yes.");
     expect(forTerminal("Where the marker gave no reason for lost marks, say so, and don't put one in their mouth.")).toBe("Where no reason stands next to lost marks, the marker gave none.");
     expect(forTerminal("The student said no. Nothing was sent.")).toBe("You said no. Nothing was sent.");
+    expect(forTerminal('Added to "Notes" on the student\'s page. They see it at https://u.example/panel/me, with your name on the change, and can undo it there.')).toBe('Added to "Notes" on your page. See it or undo it at https://u.example/panel/me');
   });
 
   it("leaves what other people wrote as it is", () => {

@@ -31,8 +31,16 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run check
-      # Builds the package first (prepack).
-      - run: npm publish --provenance
+      # Built here and not by npm on the way: where npm is told to ignore scripts, it would publish a
+      # package without the command and the Worker, and say nothing.
+      - run: npm run build
+      - name: Pack it and try what was packed
+        run: |
+          npm pack --ignore-scripts
+          package=$(ls tuuhub-unicorn-*.tgz)
+          npm exec --yes --package="./$package" -- unicorn --version
+          tar -tzf "$package" | grep -x -e package/dist/worker/index.js -e package/dist/web/panel/index.html | wc -l | grep -qx 2
+      - run: npm publish ./tuuhub-unicorn-*.tgz --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: gh release create "v$(node -p 'require("./package.json").version')" --target "$GITHUB_SHA" --generate-notes

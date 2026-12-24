@@ -137,17 +137,18 @@ async function install(io: Io, tools: Tools, version: string, name: string, { ac
   const save = () => writeFileSync(configFile, JSON.stringify(config, null, 2));
   save();
 
-  say("Setting up the database");
   const applied = await attempt(["d1", "execute", "DB", "--remote", "--json", "--command", "SELECT name FROM d1_migrations", "-c", configFile]);
   if (!applied.ok && !/no such table/i.test(applied.out + applied.problems)) throw failed("Couldn't read the database", applied);
   const done = applied.ok ? (json<Array<{ results?: Array<{ name: string }> }>>(applied.out)[0]?.results ?? []).map((row) => row.name) : [];
   if (done.some((file) => !files.includes(file))) throw tooOld(version);
+  say("Setting up the database");
   const migrating = files.some((file) => !done.includes(file));
   // Where the database was, in case the update turns out badly. Cloudflare keeps this for days.
   const bookmark = running && migrating ? json<{ bookmark?: string }>(await wrangler("Couldn't mark the database's state", ["d1", "time-travel", "info", "DB", "--json", "-c", configFile])).bookmark : undefined;
   // Before the Worker: new code reads the new tables, and old code doesn't mind them.
   if (migrating) await wrangler("Couldn't update the database", ["d1", "migrations", "apply", "DB", "--remote", "-c", configFile]);
   if (zone) {
+    if (!running) say(`Times are for ${zone}. For another place, change it on your panel, in Settings, or add --timezone Australia/Melbourne`);
     // Only fills it in: one chosen on the panel stays. The zone was checked, so it has no quotes in it.
     await wrangler("Couldn't save the time zone", ["d1", "execute", "DB", "--remote", "--command", `INSERT INTO settings (key, value_json, updated_at) VALUES ('app', json_object('timezone', '${zone}'), datetime('now')) ON CONFLICT(key) DO UPDATE SET value_json = json_insert(value_json, '$.timezone', '${zone}')`, "-c", configFile]);
   }

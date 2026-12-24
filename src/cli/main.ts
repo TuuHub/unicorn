@@ -12,7 +12,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parse, readValues, type Fields } from "./args";
 import { call, type Answer } from "./client";
-import { isNewer, newestVersion, PACKAGE, realTools, setup, upgrade } from "./deploy";
+import { isNewer, newestVersion, PACKAGE, realTools, setup, upgrade, type Tools } from "./deploy";
 import { CliError, EXIT } from "./errors";
 import { forgetLogin, loginPath, originOf, reach, readLogin, signIn } from "./login";
 import { plain, styled } from "./screen";
@@ -58,6 +58,8 @@ export interface Io {
   stdin(): string;
   open(url: string): void;
   ask?(question: string): Promise<string>;
+  /** Cloudflare and npm, for setup and upgrade. The real ones unless a test brings its own. */
+  tools?: Tools;
 }
 
 export async function run(io: Io): Promise<number> {
@@ -81,7 +83,7 @@ async function dispatch(io: Io): Promise<number> {
       if (rest.length) throw new CliError("usage", `unicorn ${first} takes no words, only flags.`, "--name, --account" + (first === "setup" ? ", --timezone" : ""));
       if (first === "setup") return install(io, flags);
       {
-        const ended = await upgrade(io, VERSION, flags, realTools(io));
+        const ended = await upgrade(io, VERSION, flags, io.tools ?? realTools(io));
         return typeof ended === "number" ? ended : 0;
       }
     case "login":
@@ -263,7 +265,7 @@ function size(bytes: number): string {
 
 /** `setup`, then what only the student can do: their password, the three sites, their AI app. */
 async function install(io: Io, flags: Fields): Promise<number> {
-  const { url, password, secretsFile } = await setup(io, VERSION, flags, realTools(io));
+  const { url, password, secretsFile } = await setup(io, VERSION, flags, io.tools ?? realTools(io));
   if (!password) return 0;
   io.out(`
 Your Unicorn is running: ${url}/panel
