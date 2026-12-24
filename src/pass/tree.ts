@@ -13,8 +13,8 @@
 // "Writing tools for agents" and the search + fetch pair of ChatGPT connectors and Notion's MCP.
 
 import { catalogTools, errorResult, failedRead, readData, runCatalogTool, shapeOutput, type CatalogTool, type ToolResult } from "./catalog-tools";
-import type { ActMode } from "./agent-log";
-import type { HeldAction } from "./approvals";
+import type { ActMode, LogEntry } from "./agent-log";
+import { decisionLine, type HeldAction } from "./approvals";
 import { moment } from "./dates";
 import { documentText, textPart } from "./file-text";
 import { assessedLines, handbookText, handbookUrl, type Handbook } from "./handbook";
@@ -56,6 +56,8 @@ const READS: ReadRoute[] = [
   { pattern: "/", what: "The student's units with the sites each one uses, and what is due this week.", page: (_p, _o, deps) => homePage(deps) },
   { pattern: "/me", what: "The student's own page: how they like to be helped, goals, teammates, this week's plan, notes. Also who they are on each site.", page: mePage },
   { pattern: "/due", what: "What is due, on every site: open work only (option: days, 14 unless you say).", page: (_p, o, deps) => duePage(deps, o, 14) },
+  { pattern: "/guide", what: "How the student's units work and how to help them. Read it before you help with an assessment.", unlisted: true, page: async () => ({ content: [{ type: "text", text: CAMPUS_SKILL }] }) },
+  { pattern: "/waiting/:id", what: "One action that needed the student's yes: still waiting, sent, or refused.", unlisted: true, page: waitingPage },
   { pattern: "/calendar", what: "Calendar events (options: days, unit).", calls: (_p, o) => [{ source: "moodle", op: "calendar", args: o }] },
   { pattern: "/messages", what: "Moodle direct messages.", calls: (_p, o) => [{ source: "moodle", op: "messages", args: o }] },
   { pattern: "/messages/:conversation", what: "One conversation.", calls: (p, o) => [{ source: "moodle", op: "conversation", args: { conversation_id: Number(p.conversation), ...o } }] },
@@ -206,6 +208,12 @@ export interface TreeDeps {
   hold?: (held: HeldAction) => Promise<string>;
   /** Where the student approves held actions. */
   approvalsUrl?: string;
+  /** One of them, and what became of it. */
+  waiting?: (id: string) => Promise<LogEntry | null>;
+  /** The `unicorn` command is asking: it moves files itself, so pages name the command, not links. */
+  terminal?: boolean;
+  /** `unicorn pull` wants the file, not its text. */
+  pulling?: boolean;
   /** What unicorn saw change on the thing a path opens (changes.ts). */
   history?: (path: string) => Promise<string[]>;
   /** Threads where staff posted or answered about the assessment a path opens (forum.ts). */
@@ -248,6 +256,14 @@ async function readPage(call: Call, deps: TreeDeps, unit?: string): Promise<Tool
   } catch (error) {
     return failedRead(call.source, error, deps.upstream);
   }
+}
+
+async function waitingPage(params: Params, _options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const entry = await deps.waiting?.(params.id!);
+  if (!entry || entry.kind !== "act") return errorResult("Nothing with that id is waiting for the student.");
+  // Whole, unlike the line in `changes`: this is the receipt of what was sent.
+  const said = { approved: "The student said yes, and it was sent.", failed: "The student said yes, but it failed.", rejected: "The student said no. Nothing was sent." }[entry.status as string];
+  return { content: [{ type: "text", text: said ? [said, entry.status === "rejected" ? "" : (entry.resultText ?? "")].filter(Boolean).join("\n") : decisionLine(entry) }], structuredContent: { decision: entry.status } };
 }
 
 /** /me: what the student wrote, and the name each site knows them by. */
@@ -304,6 +320,7 @@ async function withFileLink(result: ToolResult, call: Call, path: string, option
   const file = result.structuredContent as { name?: unknown; mimeType?: unknown; bytes?: unknown; uri?: unknown } | undefined;
   if (result.isError || !transfers || typeof file?.name !== "string" || typeof file.mimeType !== "string" || typeof file.bytes !== "number") return result;
   const { name, mimeType, bytes } = file as { name: string; mimeType: string; bytes: number };
+  if (deps.terminal) return fileInTerminal(result, { name, mimeType, bytes }, call, path, options, deps);
   const [link, text] = await Promise.all([
     transfers.offerDownload(path, name, { source: call.source, op: call.op, args: call.args }),
     documentText(result, { name, mimeType, bytes }, deps.upstream.readText),
@@ -331,6 +348,21 @@ async function withFileLink(result: ToolResult, call: Call, path: string, option
   };
 }
 
+/** The file's text to read, or, when `unicorn pull` asks, a link that only the command sees. */
+async function fileInTerminal(result: ToolResult, file: { name: string; mimeType: string; bytes: number }, call: Call, path: string, options: Fields, deps: TreeDeps): Promise<ToolResult> {
+  const what = `${file.name} (${file.mimeType}, ${sizeLabel(file.bytes)}).`;
+  if (deps.pulling) {
+    const { url } = await deps.upstream.transfers!.offerDownload(path, file.name, { source: call.source, op: call.op, args: call.args });
+    return { content: [{ type: "text", text: what }], structuredContent: { file: { ...file, url } } };
+  }
+  const save = `To save the file itself: unicorn pull ${path}`;
+  const text = await documentText(result, file, deps.upstream.readText);
+  if (!text) return { content: [{ type: "text", text: `${what} ${save}` }], structuredContent: { ...file } };
+  const { part, from, to, total } = textPart(text, Number(options.from ?? 0));
+  const span = from > 0 || to < total ? ` Its text, characters ${from} to ${to} of ${total}.${to < total ? ` For the rest, add --from ${to}.` : ""}` : " Its text:";
+  return { content: [{ type: "text", text: `${what}${span}\n${quoteSourceText(part)}\n${SOURCE_TEXT_LEGEND}` }, { type: "text", text: `Pictures are not in the text, and formulas and tables can come out wrong. ${save}` }], structuredContent: { ...file } };
+}
+
 /** A file name from a site, made safe to paste into a shell. */
 function shellName(name: string): string {
   const safe = name.replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^[-.\s]+/, "");
@@ -342,10 +374,10 @@ export function clock(iso: string, deps: TreeDeps): string {
 }
 
 export async function fetchPath(input: { path: string; options?: Fields }, deps: TreeDeps): Promise<ToolResult> {
-  const { fresh, ...options } = input.options && typeof input.options === "object" ? input.options : {};
+  const { fresh, pull, ...options } = input.options && typeof input.options === "object" ? input.options : {};
   const lists = deps.upstream.lists;
   lists?.open(fresh === true || fresh === "true");
-  const result = await openPath(input.path, options, deps);
+  const result = await openPath(input.path, options, { ...deps, pulling: deps.terminal === true && pull !== undefined });
   const notes = lists?.notes(deps.upstream.timeZone) ?? [];
   return notes.length ? { ...result, content: [{ type: "text", text: notes.join("\n") }, ...result.content] } : result;
 }
@@ -378,7 +410,7 @@ async function openPath(asked: string, options: Fields, deps: TreeDeps): Promise
   ]);
   const children = childrenOf(hit.route.pattern, hit.params);
   // The skill's text, for clients that don't load skills from a server.
-  const guide = path === "/" ? CAMPUS_SKILL : "";
+  const guide = path !== "/" ? "" : deps.terminal ? "/guide — How the student's units work and how to help them. Read it before you help with an assessment." : CAMPUS_SKILL;
 
   if (results.length === 1) {
     const only = calls[0] ? await withFileLink(results[0]!, calls[0], path, options, deps) : results[0]!;

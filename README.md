@@ -61,6 +61,18 @@ To update later, run `git pull --autostash && npm run upgrade`.
 
 Unicorn was built and tested at Monash. Other universities' Moodle may work, but nobody has tried one yet.
 
+## In a terminal
+
+The same pages and the same rules, for you or for an agent that has a shell but isn't connected to Unicorn. In the folder you set up from:
+
+```bash
+npm run cli:build
+alias unicorn="node $PWD/dist/unicorn.mjs"
+unicorn login https://<your-worker>
+```
+
+`unicorn` shows what is due, `unicorn FIT2004/grades` opens any page, `unicorn pull <page>` saves it with its files, and `unicorn act submit <page> report.pdf` hands in. When your rules say to ask, it opens your panel and waits for your yes. `unicorn --help` has the rest.
+
 ## Learn more
 
 - [Set up](https://unicorn.tuuhub.com/docs/unicorn/deploy), [sign in to your sites](https://unicorn.tuuhub.com/docs/unicorn/sources) and [connect an app](https://unicorn.tuuhub.com/docs/unicorn/connect)

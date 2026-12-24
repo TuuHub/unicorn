@@ -8,7 +8,7 @@
 import type { Operation } from "@bunizao/cli-kit/operations";
 import type { HeldAction } from "./approvals";
 import { waitingLine } from "./approvals";
-import { errorResult, failedRead, readData, type ToolResult } from "./catalog-tools";
+import { errorResult, failedRead, fitInput, readData, type ToolResult } from "./catalog-tools";
 import { moment } from "./dates";
 import { actMe, ME_ACTS } from "./me-page";
 import { pageText } from "./pages";
@@ -140,11 +140,12 @@ export interface ActInput {
 }
 
 export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> {
+  if (!input.action || !input.path) return { content: [{ type: "text", text: everyAction() }] };
   const path = normalizePath(input.path);
   const preview = input.preview === true;
-  const { reupload, ...given } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
+  const { reupload, ...fields } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
   if (path && deps.me) {
-    const own = await actMe({ action: input.action, path, fields: given, preview }, deps.me);
+    const own = await actMe({ action: input.action, path, fields, preview }, deps.me);
     if (own) return own;
   }
   const candidates = ACTS.filter((route) => route.action === input.action);
@@ -154,7 +155,9 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
   const { route, params } = hit;
-  const source = route.call(params, {}, true).source;
+  const { source, op } = route.call(params, {}, true);
+  const operation = tool(source, op)?.operation;
+  const given = operation ? fitInput(operation, fields) : fields;
   if (!deps.active.includes(source)) return errorResult(deps.upstream.fail(source, "not_set_up").message);
 
   let about: About = { title: null, unit: params.unit ?? null };
@@ -218,12 +221,17 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   if (!deps.hold) return errorResult(`The student wants to be asked before you ${input.action} on ${PASS_SOURCE_LABEL[source]}, and there is nowhere to ask them here. Nothing was sent.`);
   if (uploads.length) await deps.upstream.transfers!.hold(uploads);
   // Without this, an agent that names report.pdf again after a change hands in the older one.
-  const which = uploads.length ? `\n\nThe files as they arrived here:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}\nIf one has changed since, call act again with fields.reupload: true.` : "";
+  const which = uploads.length && !deps.terminal ? `\n\nThe files as they arrived here:\n${uploads.map((upload) => fileLine(upload, deps)).join("\n")}\nIf one has changed since, call act again with fields.reupload: true.` : "";
   const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args, terms: asked });
   return {
     content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}${which}` }],
     structuredContent: { held: true, id, question: words, action: input.action, source, unit },
   };
+}
+
+function everyAction(): string {
+  const lines = [...ACTS, ...ME_ACTS].map((route) => `${route.action} ${route.pattern}\n  ${route.what} Fields: ${route.fields}.`);
+  return `What act can do, and on which pages:\n${lines.join("\n")}`;
 }
 
 function blocked(action: string, source: PassSource, unit: string | null): ToolResult {
@@ -404,7 +412,7 @@ async function gatherUploads(path: string, files: unknown, reupload: boolean, de
         ].join("\n\n"),
       },
     ],
-    structuredContent: { needsFiles: missing },
+    structuredContent: { needsFiles: missing, ...(deps.terminal ? { links: links.map(({ name, url }) => ({ name, url })) } : {}) },
   };
 }
 

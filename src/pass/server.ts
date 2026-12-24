@@ -36,6 +36,8 @@ export interface PassDeps extends UpstreamDeps {
   /** "tree" (default): fetch, search, changes, act over one path tree. "catalog": every source
    * Operation as its own prefixed tool, kept for comparison (PASS_SHAPE=catalog). */
   shape?: "tree" | "catalog";
+  /** "terminal": the `unicorn` command is asking (src/cli), which moves files and waits by itself. */
+  surface?: "terminal";
 }
 
 // Claude Code keeps the first 2,048 characters of a server's instructions: the essentials first.
@@ -119,6 +121,8 @@ export function passTreeDeps(deps: PassDeps, upstream: Upstream, readStoredFile:
         live: upstream.lists?.asked ?? false,
         ...(deps.now ? { now: deps.now } : {}),
       }),
+    waiting: (id) => log.get(id),
+    ...(deps.surface === "terminal" ? { terminal: true } : {}),
     history: (path) => changesTo(path, deps),
     staffOn: (path) => staffOn(path, deps),
     keptThreads: (query, limit) => keptThreads(query, limit, deps),
@@ -163,7 +167,7 @@ export const RESULT_META = "com.tuuhub.unicorn/result";
 function forModel(result: ToolResult, tool: ListedTool): ToolResult {
   const { structuredContent, ...rest } = result;
   if (!structuredContent) return rest;
-  if (tool.name !== "act" && !structuredContent.error) return rest;
+  if (tool.name !== "act" && !structuredContent.error && !structuredContent.file && !structuredContent.decision) return rest;
   return { ...rest, _meta: { [RESULT_META]: structuredContent } };
 }
 

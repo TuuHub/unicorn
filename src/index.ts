@@ -183,6 +183,7 @@ async function handleMcp(request: Request, env: Env, context: ExecutionContext):
   return handlePassRequest(forwarded, parsedBody, {
     ...deps,
     shape: env.PASS_SHAPE === "catalog" ? "catalog" : "tree",
+    ...(/^unicorn-cli\//.test(request.headers.get("user-agent") ?? "") ? { surface: "terminal" as const } : {}),
     ...(env.AI ? { readText: workersAiText(env.AI) } : {}),
   });
 }
