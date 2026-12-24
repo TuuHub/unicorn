@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { handlePanel, type PanelRuntime } from "../src/panel";
-import { itemTitleLink } from "../src/panel-kit";
 import { EdPlugin } from "../src/plugins/campus/ed-plugin";
-import { HttpStatusError } from "../src/plugins/http-error";
-import { createTestDb } from "./support/sqlite-d1";
 
 const THREAD = {
   thread: {
@@ -45,39 +41,5 @@ describe("EdPlugin.thread", () => {
       answers: [{ author: "Tara Tutor", role: "tutor", endorsed: true, votes: 3, replies: [{ author: "Sam Student", body: "Thanks!" }] }],
       comments: [{ author: "Anonymous", role: null }],
     });
-  });
-});
-
-describe("Ed thread links and reader", () => {
-  it("links an Ed thread to the panel reader and anything else to its source", () => {
-    expect(itemTitleLink({ source: "campus-ed", itemId: "thread:5001", url: "https://edstem.org/x", title: "Q" })).toBe('<a class="plain" href="/panel/ed/5001">Q</a>');
-    expect(itemTitleLink({ source: "campus-moodle", itemId: "event:1", url: "https://m/x", title: "A1" })).toContain('target="_blank"');
-    expect(itemTitleLink({ source: "campus-moodle", itemId: "event:1", url: null, title: "A1" })).toBe("A1");
-  });
-
-  async function page(edThread: PanelRuntime["edThread"]): Promise<string> {
-    const db = await createTestDb();
-    const runtime = { db, adminToken: "a", timezone: "UTC", now: () => new Date("2026-11-06T09:00:00Z"), ...(edThread ? { edThread } : {}) } as unknown as PanelRuntime;
-    const response = await handlePanel(new Request("https://unicorn.example/panel/ed/5001"), runtime);
-    expect(response.status).toBe(200);
-    return response.text();
-  }
-
-  it("renders the thread inside the panel", async () => {
-    const html = await page(async (id) => new EdPlugin({ token: "t", fetch: async () => Response.json(THREAD) }).thread(id));
-    expect(html).toContain("Is Q3 graded on style?");
-    expect(html).toContain("Yes, 10%.");
-    expect(html).toContain("Endorsed");
-    expect(html).toContain("1 answer");
-    expect(html).toContain("Open in Ed");
-  });
-
-  it("says what went wrong when Ed is missing or refuses", async () => {
-    expect(await page(undefined)).toContain("Ed isn't connected");
-    expect(
-      await page(async () => {
-        throw new HttpStatusError(404, "gone");
-      }),
-    ).toContain("deleted or made private");
   });
 });

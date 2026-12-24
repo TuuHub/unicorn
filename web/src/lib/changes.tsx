@@ -47,3 +47,12 @@ export function describeChange(ch: SerializedChange, zone: string): React.ReactN
       return null;
   }
 }
+
+/** The newest change to each item: a thread that was posted and then answered shows once. */
+export function latestPerItem(changes: SerializedChange[]): SerializedChange[] {
+  const seen = new Set<string>();
+  return changes.filter((change) => {
+    const key = `${change.source}:${change.itemId}`;
+    return !seen.has(key) && seen.add(key);
+  });
+}

@@ -2,30 +2,24 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import {
-  Activity,
   AlertCircle,
   BookOpen,
-  Brain,
+  Bot,
   Calendar,
   CheckCircle2,
   ExternalLink,
-  FileText,
   GraduationCap,
   LayoutGrid,
-  ListTodo,
   LogOut,
   MoreHorizontal,
+  NotebookPen,
   Plug,
   RefreshCw,
   Search,
   Settings,
-  Sparkles,
-  StickyNote,
-  KeyRound,
-  Bot,
   ShieldCheck,
 } from "lucide-react";
 import { shortAgo } from "@/lib/date";
@@ -35,30 +29,22 @@ import { darkTheme, lightTheme } from "@/styles/themes";
 import { colors, radii, text, leading, tracking } from "@/styles/tokens.stylex";
 import { ui } from "@/styles/primitives";
 import { BrandBadge, Wordmark } from "./BrandMark";
-import { Menu, MenuItem, MenuNote, MenuPopup, MenuSeparator, MenuTrigger } from "./Menu";
 
 const MOBILE = "@media (max-width: 780px)";
 
 const ROUTE_TITLES: Record<string, string> = {
   "/panel": "Overview",
   "/panel/due": "Deadlines",
-  "/panel/plans": "Plans",
-  "/panel/notes": "Notes",
+  "/panel/me": "Your page",
   "/panel/units": "Units",
-  "/panel/changes": "Changes",
   "/panel/grades": "Grades",
-  "/panel/briefs": "Briefs",
-  "/panel/memory": "Memory",
-  "/panel/activity": "Activity",
-  "/panel/playbooks": "Playbooks",
-  "/panel/connect": "Connect",
   "/panel/agent": "Activity",
   "/panel/agent/rules": "Permissions",
+  "/panel/connect": "Connect",
   "/panel/settings": "Settings",
   "/panel/notifications": "Notifications",
   "/panel/deployment": "Deployment",
-  "/panel/search": "Search",
-  "/panel/ed": "Ed Thread",
+  "/panel/ed": "Ed thread",
 };
 
 const s = stylex.create({
@@ -193,24 +179,6 @@ const s = stylex.create({
     alignItems: "center",
     gap: 0,
     flexShrink: 0,
-  },
-  // Sits 7px after the wordmark's n. Lifted half a pixel so the pill is centred on the wordmark's cap
-  // height rather than hanging below it from the baseline the two words share.
-  brandTag: {
-    flexShrink: 0,
-    transform: "translateY(-0.5px)",
-    borderWidth: 0,
-    cursor: "pointer",
-    fontFamily: "inherit",
-    fontSize: text.caption,
-    fontWeight: 500,
-    color: colors.muted,
-    backgroundColor: colors.control,
-    paddingLeft: 6,
-    paddingRight: 6,
-    height: 17,
-    lineHeight: leading.caption,
-    borderRadius: radii.pill,
   },
   cmdTrigger: {
     display: {
@@ -603,38 +571,22 @@ interface NavDef {
   alert?: boolean;
 }
 
+const SITE_NAMES: Array<[string, string]> = [
+  ["moodle", "Moodle"],
+  ["ontrack", "OnTrack"],
+  ["ed", "Ed"],
+];
+
 const SyncStatus = React.memo(function SyncStatus({ onNavigate }: { onNavigate?: () => void }) {
   const meta = usePanelSelector((st) => st.data?.meta ?? null);
   const { syncing } = usePanelSync();
   if (!meta) return <span aria-hidden {...stylex.props(s.footLink)} style={{ visibility: "hidden" }} />;
-  if (meta.demo) {
-    const exp = meta.demoExpiresAt;
-    const nowMs = Date.parse(meta.now);
-    const diffMs = exp ? Date.parse(exp) - nowMs : null;
-    const label =
-      diffMs === null || Number.isNaN(diffMs)
-        ? "Demo workspace"
-        : diffMs <= 0
-          ? "Demo expired"
-          : diffMs >= 2 * 3_600_000
-            ? `Demo · ${Math.round(diffMs / 3_600_000)}h left`
-            : diffMs >= 2 * 60_000
-              ? `Demo · ${Math.round(diffMs / 60_000)}m left`
-              : "Demo · expires soon";
-    const tone = diffMs !== null && diffMs <= 2 * 3_600_000 ? s.syncIdle : s.syncOk;
-    return (
-      <Link href="/panel/connect/" onClick={onNavigate} title="Isolated demo copy with sample data" {...stylex.props(s.footLink)}>
-        <span aria-hidden="true" {...stylex.props(s.syncDot, tone)} />
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      </Link>
-    );
-  }
   const { lastCycle, schedulerRunning, now } = meta;
   const nowMs = Date.parse(now);
   const failed = Object.entries(lastCycle.byPlugin).find(([, v]) => v.lastError);
   const last = lastCycle.at;
   const ageH = last ? (nowMs - Date.parse(last)) / 3_600_000 : Infinity;
-  const name = failed ? failed[0].charAt(0).toUpperCase() + failed[0].slice(1) : "";
+  const name = failed ? (SITE_NAMES.find(([key]) => failed[0].includes(key))?.[1] ?? "A site") : "";
   const label = syncing
     ? "Syncing…"
     : failed
@@ -645,14 +597,10 @@ const SyncStatus = React.memo(function SyncStatus({ onNavigate }: { onNavigate?:
           : `Synced ${shortAgo(last, nowMs)} ago`
         : "Not synced yet";
   const tone = syncing ? s.syncBusy : failed || !last ? s.syncBad : !schedulerRunning || ageH > 6 ? s.syncIdle : s.syncOk;
-  const detail = failed
-    ? `${name}: ${failed[1].lastError}`
-    : schedulerRunning
-      ? "Hourly sync is on"
-      : "Hourly sync is off. Turn it on in Settings.";
+  const detail = failed ? `See what ${name} said` : schedulerRunning ? "Hourly sync is on" : "Hourly sync is off. Turn it on in Connect.";
   return (
     <Link
-      href="/panel/settings/"
+      href="/panel/connect/"
       onClick={onNavigate}
       onMouseEnter={() => prefetchJson("/settings/api")}
       onFocus={() => prefetchJson("/settings/api")}
@@ -663,41 +611,6 @@ const SyncStatus = React.memo(function SyncStatus({ onNavigate }: { onNavigate?:
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
       {!syncing && !failed && !schedulerRunning ? <span style={{ fontSize: text.caption, opacity: 0.8 }}>Hourly off</span> : null}
     </Link>
-  );
-});
-
-// The demo's one menu, on the "Demo" tag beside the wordmark: what this copy is, how long it
-// lasts, and the one thing worth trying (connecting an agent). Kept out of the page itself so the
-// overview reads exactly as it does for a real student.
-const DemoMenu = React.memo(function DemoMenu() {
-  const demo = usePanelSelector((st) => st.data?.meta.demo ?? false);
-  const exp = usePanelSelector((st) => st.data?.meta.demoExpiresAt ?? null);
-  const now = usePanelSelector((st) => st.data?.meta.now ?? "");
-  const sid = usePanelSelector((st) => st.data?.meta.demoSessionId ?? null);
-  const router = useRouter();
-  if (!demo) return null;
-  const left = exp ? Date.parse(exp) - Date.parse(now) : NaN;
-  const lifetime = Number.isNaN(left)
-    ? "It is deleted after a day."
-    : left <= 0
-      ? "It has expired."
-      : left >= 2 * 3_600_000
-        ? `It is deleted in ${Math.round(left / 3_600_000)} hours.`
-        : `It is deleted in ${Math.max(1, Math.round(left / 60_000))} minutes.`;
-  return (
-    <Menu>
-      <MenuTrigger aria-label="About this demo" {...stylex.props(s.brandTag)}>Demo</MenuTrigger>
-      <MenuPopup align="start">
-        <MenuNote>Your own copy, with made-up data. {lifetime}</MenuNote>
-        <MenuItem onClick={() => router.push("/panel/connect/")}>
-          <Plug size={13} strokeWidth={1.65} aria-hidden="true" />
-          Connect your agent
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem onClick={() => window.open("/privacy", "_blank", "noopener")}>Privacy</MenuItem>
-        {sid ? <MenuItem onClick={() => void navigator.clipboard?.writeText(sid)}>Copy session ID {sid}</MenuItem> : null}
-      </MenuPopup>
-    </Menu>
   );
 });
 
@@ -753,7 +666,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
 
   // Dynamic document title per route for tabs, browser history, and screen readers.
   useEffect(() => {
-    const label = ROUTE_TITLES[normalizedPath] ?? (normalizedPath.startsWith("/panel/units") ? "Units" : normalizedPath.startsWith("/panel/ed") ? "Ed Thread" : null);
+    const label = ROUTE_TITLES[normalizedPath] ?? (normalizedPath.startsWith("/panel/units") ? "Units" : normalizedPath.startsWith("/panel/ed") ? "Ed thread" : null);
     document.title = label ? `${label} — Unicorn` : "Unicorn";
   }, [normalizedPath]);
 
@@ -771,8 +684,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
     return () => document.removeEventListener("keydown", onKey);
   }, [mobileMenuOpen]);
 
-  // Two halves: what the sources say (read-only, from the sync) and what the student's agent does
-  // with them (its log, the actions waiting for approval, the rules, connecting it, the sign-ins).
+  // Two halves: the student's units, and what their agent does with them.
   const groups: Array<{ label: string; links: NavDef[] }> = [
     {
       label: "",
@@ -787,13 +699,13 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           alert: Boolean(overdueCount),
           badgeLabel: "overdue",
         },
+        { href: "/panel/me/", match: "/panel/me", label: "Your page", icon: <NotebookPen size={15} strokeWidth={1.6} aria-hidden="true" />, prefetch: "/panel/api/me" },
       ],
     },
     {
       label: "Your units",
       links: [
         { href: "/panel/units/", match: "/panel/units", label: "Units", icon: <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/changes/", match: "/panel/changes", label: "Changes", icon: <Sparkles size={15} strokeWidth={1.6} aria-hidden="true" /> },
         { href: "/panel/grades/", match: "/panel/grades", label: "Grades", icon: <CheckCircle2 size={15} strokeWidth={1.6} aria-hidden="true" /> },
       ],
     },
@@ -810,8 +722,7 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
           badgeLabel: "waiting for your approval",
         },
         { href: "/panel/agent/rules/", match: "/panel/agent/rules", label: "Permissions", icon: <ShieldCheck size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" /> },
-        { href: "/panel/settings/", match: "/panel/settings", label: "Sign-ins", icon: <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" /> },
+        { href: "/panel/connect/", match: "/panel/connect", label: "Connect", icon: <Plug size={15} strokeWidth={1.6} aria-hidden="true" />, prefetch: "/settings/api" },
       ],
     },
   ];
@@ -865,7 +776,6 @@ export function Shell({ children, overlays }: { children: React.ReactNode; overl
               <Wordmark />
             </span>
           </Link>
-          <DemoMenu />
         </div>
 
         <button type="button" onClick={() => setCmdOpen(true)} {...stylex.props(s.cmdTrigger)} data-open-cmd>

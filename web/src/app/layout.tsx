@@ -24,9 +24,12 @@ const paperMono = localFont({
 export const metadata: Metadata = {
   title: { default: "Unicorn", template: "%s — Unicorn" },
   robots: { index: false, follow: false },
+  // Installed on a Home Screen the panel is an app of its own, which an iPhone needs before it lets
+  // a site send notifications.
+  manifest: "/manifest.webmanifest",
   openGraph: {
     title: "Unicorn",
-    description: "Deadlines, what your agents remember, and every call they made.",
+    description: "Moodle, Ed and OnTrack in one place, for you and your agent.",
     images: [{ url: "https://unicorn.tuuhub.com/brand/unicorn/panel-card.jpg", width: 1800, height: 945 }],
   },
   twitter: { card: "summary_large_image" },

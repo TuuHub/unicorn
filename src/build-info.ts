@@ -14,10 +14,6 @@ export function noteBuild(meta: BuildInfo | undefined | null): void {
   if (meta && typeof meta.id === "string" && meta.id) current = meta;
 }
 
-export function buildInfo(): BuildInfo | null {
-  return current;
-}
-
 /** "Build 8d35681b · 10 Dec 2026", from the version's tag when it has one. */
 export function buildLabel(info: BuildInfo | null = current): string {
   if (!info) return "";

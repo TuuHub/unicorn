@@ -26,9 +26,13 @@ export async function loadAccessConfig(db: D1Database): Promise<AccessConfig | n
     .bind(KEY)
     .first<{ value_json: string }>()
     .catch(() => null);
-  if (!row) return null;
+  return parseAccessConfig(row?.value_json);
+}
+
+export function parseAccessConfig(raw: string | undefined): AccessConfig | null {
+  if (!raw) return null;
   try {
-    const value = JSON.parse(row.value_json) as Partial<AccessConfig>;
+    const value = JSON.parse(raw) as Partial<AccessConfig>;
     return value.teamDomain && value.aud && value.email ? { teamDomain: value.teamDomain, aud: value.aud, email: value.email } : null;
   } catch {
     return null;

@@ -17,12 +17,11 @@ import { darkTheme, lightTheme } from "@/styles/themes";
 import type {
   AskClient,
   BoardSlot,
-  MemoryState,
-  Note,
+  MeView,
   NotificationPrefs,
   PanelBootstrap,
-  PlanTaskStatus,
   SerializedItem,
+  TaskStatus,
   Timetable,
   WidgetState,
 } from "@/types";
@@ -39,6 +38,9 @@ export interface ToastItem {
   onAction?: () => void;
 }
 
+/** How a write to the student's page went; the page itself is already up to date. */
+export type MeResult = { ok: true } | { ok: false; error: string };
+
 export interface PanelActionsValue {
   setTheme: (next: ThemeMode) => void;
   setCmdOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -47,18 +49,14 @@ export interface PanelActionsValue {
   dismissToast: (id: number) => void;
   refreshBootstrap: (force?: boolean) => Promise<void>;
   markDeadline: (source: string, itemId: string, mark: "done" | "ignored" | "clear") => void;
-  decideSuggestion: (id: string, decision: "accept" | "reject" | "reopen") => Promise<boolean>;
-  setPlanTaskStatus: (planKey: string, line: number, text: string, status: PlanTaskStatus) => void;
-  markBriefRead: (id: string, opts?: { silent?: boolean }) => void;
-  markBriefUnread: (id: string) => void;
-  markAllBriefsRead: () => void;
+  /** Sets one task on the student's page. */
+  setTask: (line: number, text: string, status: TaskStatus) => void;
+  /** Replaces a section opened as `was`, adds to one, or goes back to version `id`. */
+  writeMe: (action: "section" | "add" | "restore", fields: Record<string, string>) => Promise<MeResult>;
   saveBoardLayout: (slots: BoardSlot[]) => Promise<void>;
   resetBoardLayout: () => Promise<void>;
   saveWidgets: (fields: Record<string, string>) => Promise<WidgetState | null>;
   saveTimetable: (fields: Record<string, string>) => Promise<{ ok: true } | { ok: false; error: string }>;
-  saveNote: (fields: Record<string, string>) => Promise<{ ok: true; note: Note | null } | { ok: false; error: string }>;
-  mutateMemory: (target: "user" | "notes" | "corrections", formFields: Record<string, string>) => Promise<boolean>;
-  undoMemoryChange: (changeId: number) => Promise<boolean>;
   saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<boolean>;
   postNotificationChannel: (fields: Record<string, string>) => Promise<{ ok: boolean; error?: string }>;
   syncNow: () => Promise<void>;
@@ -75,12 +73,6 @@ export interface PanelDataState {
 export interface PanelOverlayState {
   cmdOpen: boolean;
   shortcutsOpen: boolean;
-}
-
-export interface PanelContextValue extends PanelActionsValue, PanelDataState, PanelOverlayState {
-  syncing: boolean;
-  theme: ThemeMode;
-  toasts: ToastItem[];
 }
 
 interface DataStore {
@@ -329,143 +321,56 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [refreshBootstrap]);
 
-  // Per-plan serialization queue, per-task sequence numbers, and last server-confirmed status
-  // so rapid clicks stay ordered and consecutive failures roll back to the real server status.
-  const planQueues = useRef(new Map<string, Promise<void>>());
-  const planTaskSeq = useRef(new Map<string, number>());
-  const planTaskConfirmed = useRef(new Map<string, PlanTaskStatus>());
+  // Writes to the student's page go one at a time, so each one finds the version the last one left.
+  const meQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const meWaiting = useRef(0);
 
-  // Moves one task between Planned, In progress and Completed.
-  const setPlanTaskStatus = useCallback(
-    (planKey: string, line: number, text: string, status: PlanTaskStatus) => {
-      const cur = dataRef.current;
-      const plan = cur?.plans.items.find((p) => p.key === planKey);
-      if (!cur || !plan) return;
-      let prevStatus: PlanTaskStatus = "todo";
-      for (const b of plan.blocks) {
-        if (b.type !== "tasks") continue;
-        const hit = b.items.find((it) => it.line === line);
-        if (hit) prevStatus = hit.status ?? (hit.checked ? "done" : "todo");
-      }
-      if (prevStatus === status) return;
-      const taskKey = `${planKey}:${line}`;
-      if (!planTaskConfirmed.current.has(taskKey)) {
-        planTaskConfirmed.current.set(taskKey, prevStatus);
-      }
-      const seq = (planTaskSeq.current.get(taskKey) ?? 0) + 1;
-      planTaskSeq.current.set(taskKey, seq);
-
-      const apply = (target: PlanTaskStatus, updatedAt?: string) =>
-        updateData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            plans: {
-              ...prev.plans,
-              items: prev.plans.items.map((p) => {
-                if (p.key !== planKey) return p;
-                let done = 0;
-                let total = 0;
-                const blocks = p.blocks.map((block) => {
-                  if (block.type !== "tasks") return block;
-                  return {
-                    ...block,
-                    items: block.items.map((item) => {
-                      const next = item.line === line ? { ...item, status: target, checked: target === "done" } : item;
-                      total += 1;
-                      if (next.checked) done += 1;
-                      return next;
-                    }),
-                  };
-                });
-                return { ...p, blocks, done, total, ...(updatedAt ? { updatedAt } : {}) };
-              }),
-            },
-          };
-        });
-      apply(status);
-
-      const prevQueue = planQueues.current.get(planKey) ?? Promise.resolve();
-      const nextQueue = prevQueue
-        .catch(() => undefined)
-        .then(async () => {
-          const latestCsrf = dataRef.current?.meta.csrf ?? cur.meta.csrf ?? "";
-          const body = new URLSearchParams({ csrf: latestCsrf, kind: plan.kind, subject: plan.subject, line: String(line), text, status });
-          const res = await fetch("/panel/plans/status", {
-            method: "POST",
-            credentials: "same-origin",
-            keepalive: true,
-            headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-            body: body.toString(),
-          });
-          const json = (await res.json().catch(() => null)) as { ok?: boolean; updatedAt?: string } | null;
-          if (!res.ok || !json?.ok) throw new Error("refused");
-          bootstrapEtag.current = null;
-          planTaskConfirmed.current.set(taskKey, status);
-          if (planTaskSeq.current.get(taskKey) === seq) planTaskConfirmed.current.delete(taskKey);
-          if (json.updatedAt) {
-            updateData((prev) => {
-              if (!prev) return prev;
-              return {
-                ...prev,
-                plans: {
-                  ...prev.plans,
-                  items: prev.plans.items.map((p) => (p.key === planKey ? { ...p, updatedAt: json.updatedAt! } : p)),
-                },
-              };
-            });
-          }
+  const sendMe = useCallback(
+    (action: "section" | "add" | "task" | "restore", fields: Record<string, string>): Promise<MeResult> => {
+      meWaiting.current += 1;
+      const run = meQueue.current.then(async (): Promise<MeResult> => {
+        const body = new URLSearchParams({ csrf: dataRef.current?.meta.csrf ?? "", ...fields });
+        const answer = await fetch(`/panel/me/${action}`, {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
+          body: body.toString(),
         })
-        .catch(() => {
-          // Only roll back if no newer edit for this task superseded us, and always roll back to
-          // the last server-confirmed status (not an earlier unconfirmed optimistic status).
-          if (planTaskSeq.current.get(taskKey) === seq) {
-            const confirmed = planTaskConfirmed.current.get(taskKey) ?? prevStatus;
-            planTaskConfirmed.current.delete(taskKey);
-            apply(confirmed);
-            pushToast("The plan changed since you opened it. Reload to see the latest.", { tone: "error" });
-          }
-        });
-      planQueues.current.set(planKey, nextQueue);
-      void nextQueue.finally(() => {
-        if (planQueues.current.get(planKey) === nextQueue) planQueues.current.delete(planKey);
+          .then((res) => res.json() as Promise<{ ok?: boolean; error?: string; me?: MeView }>)
+          .catch(() => null);
+        meWaiting.current -= 1;
+        bootstrapEtag.current = null;
+        invalidateQuery("/panel/api/me");
+        // With more ticks on their way, this answer is already behind what the page shows.
+        if (meWaiting.current === 0) {
+          const me = answer?.me;
+          if (me) updateData((prev) => (prev ? { ...prev, me } : prev));
+          else void refreshBootstrap(true);
+        }
+        return answer?.ok ? { ok: true } : { ok: false, error: answer?.error ?? "Couldn't reach Unicorn. Check your connection and try again." };
       });
+      meQueue.current = run;
+      return run;
     },
-    [pushToast, updateData],
+    [refreshBootstrap, updateData],
   );
 
-  const markBriefUnread = useCallback(
-    (id: string) => {
-      const csrf = dataRef.current?.meta.csrf ?? "";
-      const prevReadAt = dataRef.current?.briefs.find((b) => b.id === id)?.readAt ?? null;
+  const setTask = useCallback(
+    (line: number, text: string, status: TaskStatus) => {
       updateData((prev) => {
         if (!prev) return prev;
-        const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: null } : b));
-        return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
+        const sections = prev.me.sections.map((section) => ({
+          ...section,
+          blocks: section.blocks.map((block) => (block.type === "tasks" ? { ...block, items: block.items.map((task) => (task.line === line ? { ...task, status } : task)) } : block)),
+        }));
+        return { ...prev, me: { ...prev.me, sections } };
       });
-      pushToast("Marked unread.");
-      const body = new URLSearchParams({ csrf, id });
-      fetch("/panel/briefs/unread", {
-        method: "POST",
-        credentials: "same-origin",
-        keepalive: true,
-        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-        body: body.toString(),
-      })
-        .then((res) => {
-          if (!res.ok) throw new Error("failed");
-          bootstrapEtag.current = null;
-        })
-        .catch(() => {
-          updateData((prev) => {
-            if (!prev) return prev;
-            const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: prevReadAt } : b));
-            return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
-          });
-          pushToast("Couldn't update brief.", { tone: "error" });
-        });
+      void sendMe("task", { line: String(line), text, status }).then((result) => {
+        if (!result.ok) pushToast(result.error, { tone: "error" });
+      });
     },
-    [pushToast, updateData],
+    [pushToast, sendMe, updateData],
   );
 
   const markDeadlineRef = useRef<((source: string, itemId: string, mark: "done" | "ignored" | "clear") => void) | null>(null);
@@ -474,7 +379,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       const cur = dataRef.current;
       if (!cur) return;
       const same = (i: SerializedItem) => i.source === source && i.itemId === itemId;
-      const title = cur.deadlines.find(same)?.title ?? cur.hiddenDeadlines?.find(same)?.title ?? "Deadline";
+      const title = cur.deadlines.find(same)?.title ?? cur.hiddenDeadlines.find(same)?.title ?? "Deadline";
       if (mark !== "clear") {
         updateData((prev) => {
           if (!prev) return prev;
@@ -488,7 +393,7 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
           return {
             ...prev,
             deadlines,
-            hiddenDeadlines: hiding ? [...(prev.hiddenDeadlines ?? []), { ...hiding, hiddenBy: "you" as const }] : prev.hiddenDeadlines,
+            hiddenDeadlines: hiding ? [...prev.hiddenDeadlines, hiding] : prev.hiddenDeadlines,
             overview: { ...prev.overview, overdue, ahead },
             meta: { ...prev.meta, overdueCount: overdue.length },
           };
@@ -501,10 +406,10 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
         // Optimistic clear: restore hidden or marked-done deadline immediately without waiting 2 RTTs.
         updateData((prev) => {
           if (!prev) return prev;
-          const hiddenHit = (prev.hiddenDeadlines ?? []).find(same);
-          const hiddenDeadlines = (prev.hiddenDeadlines ?? []).filter((i) => !same(i));
+          const hiddenHit = prev.hiddenDeadlines.find(same);
+          const hiddenDeadlines = prev.hiddenDeadlines.filter((i) => !same(i));
           const deadlines = hiddenHit
-            ? [...prev.deadlines, { ...hiddenHit, hiddenBy: undefined }]
+            ? [...prev.deadlines, hiddenHit]
             : prev.deadlines.map((i) => (same(i) ? { ...i, handedIn: false, markedBy: undefined, state: "open" } : i));
           return { ...prev, deadlines, hiddenDeadlines };
         });
@@ -532,117 +437,6 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast, refreshBootstrap, updateData],
   );
   markDeadlineRef.current = markDeadline;
-
-  const decideRef = useRef<((id: string, decision: "accept" | "reject" | "reopen") => Promise<boolean>) | null>(null);
-  const decideSuggestion = useCallback(
-    async (id: string, decision: "accept" | "reject" | "reopen") => {
-      const cur = dataRef.current;
-      if (!cur) return false;
-      const suggestion = cur.suggestions?.find((x) => x.id === id);
-      updateData((prev) => (prev ? { ...prev, suggestions: (prev.suggestions ?? []).filter((x) => x.id !== id) } : prev));
-      try {
-        const res = await fetch("/panel/memory/suggestion", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-          body: new URLSearchParams({ csrf: cur.meta.csrf ?? "", id, decision }).toString(),
-        });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(body?.error ?? "Couldn't save that. Try again.");
-        }
-        bootstrapEtag.current = null;
-        if (decision === "accept") {
-          pushToast(suggestion?.kind.startsWith("deadline.") ? "Saved. Deadlines like these follow it from now on." : "Saved to memory.");
-        } else if (decision === "reject") {
-          pushToast("Got it. This will not be suggested again.", { actionLabel: "Undo", onAction: () => void decideRef.current?.(id, "reopen") });
-        }
-        void refreshBootstrap();
-        return true;
-      } catch (error) {
-        bootstrapEtag.current = null;
-        void refreshBootstrap();
-        pushToast(error instanceof Error && error.message !== "Failed to fetch" ? error.message : "Couldn't save that. Check your connection and try again.", {
-          tone: "error",
-        });
-        return false;
-      }
-    },
-    [pushToast, refreshBootstrap, updateData],
-  );
-  decideRef.current = decideSuggestion;
-
-  const markBriefRead = useCallback(
-    (id: string, opts?: { silent?: boolean }) => {
-      const csrf = dataRef.current?.meta.csrf ?? "";
-      const nowIso = new Date().toISOString();
-      updateData((prev) => {
-        if (!prev) return prev;
-        const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: nowIso } : b));
-        return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
-      });
-      if (!opts?.silent) {
-        pushToast("Marked read.", {
-          actionLabel: "Undo",
-          onAction: () => markBriefUnread(id),
-        });
-      }
-      const body = new URLSearchParams({ csrf, id });
-      fetch("/panel/briefs/read", {
-        method: "POST",
-        credentials: "same-origin",
-        keepalive: true,
-        headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-        body: body.toString(),
-      })
-        .then((res) => {
-          if (!res.ok) throw new Error("failed");
-          bootstrapEtag.current = null;
-        })
-        .catch(() => {
-          updateData((prev) => {
-            if (!prev) return prev;
-            const briefs = prev.briefs.map((b) => (b.id === id ? { ...b, readAt: null } : b));
-            return { ...prev, briefs, meta: { ...prev.meta, unreadBriefCount: briefs.filter((b) => !b.readAt).length } };
-          });
-          pushToast("Couldn't mark brief read.", { tone: "error" });
-        });
-    },
-    [markBriefUnread, pushToast, updateData],
-  );
-
-  const markAllBriefsRead = useCallback(() => {
-    const csrf = dataRef.current?.meta.csrf ?? "";
-    const prevBriefs = dataRef.current?.briefs ?? [];
-    const unreadCount = prevBriefs.filter((b) => !b.readAt).length;
-    if (!unreadCount) return;
-    const nowIso = new Date().toISOString();
-    updateData((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        briefs: prev.briefs.map((b) => (b.readAt ? b : { ...b, readAt: nowIso })),
-        meta: { ...prev.meta, unreadBriefCount: 0 },
-      };
-    });
-    pushToast(`Marked ${unreadCount} read.`);
-    const body = new URLSearchParams({ csrf, all: "1" });
-    fetch("/panel/briefs/read", {
-      method: "POST",
-      credentials: "same-origin",
-      keepalive: true,
-      headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-      body: body.toString(),
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        bootstrapEtag.current = null;
-      })
-      .catch(() => {
-        updateData((prev) => (prev ? { ...prev, briefs: prevBriefs, meta: { ...prev.meta, unreadBriefCount: unreadCount } } : prev));
-        pushToast("Couldn't mark briefs read.", { tone: "error" });
-      });
-  }, [pushToast, updateData]);
 
   const saveBoardLayout = useCallback(
     async (slots: BoardSlot[]) => {
@@ -738,78 +532,6 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [saveWidgets, updateData],
   );
 
-  const saveNote = useCallback(
-    async (fields: Record<string, string>): Promise<{ ok: true; note: Note | null } | { ok: false; error: string }> => {
-      const csrf = dataRef.current?.meta.csrf ?? "";
-      try {
-        const res = await fetch("/panel/notes", {
-          method: "POST",
-          credentials: "same-origin",
-          keepalive: true,
-          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-          body: new URLSearchParams({ csrf, ...fields }).toString(),
-        });
-        const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; note?: Omit<Note, "authorId" | "repliedById"> } | null;
-        if (!json?.ok) return { ok: false, error: json?.error ?? "Couldn't save the note. Try again." };
-        bootstrapEtag.current = null;
-        const raw = json.note ?? null;
-        updateData((prev) => {
-          if (!prev) return prev;
-          const book = prev.overview.notebook ?? { notes: [], openForAgent: 0 };
-          let notes = book.notes;
-          if (fields.action === "delete") notes = notes.filter((n) => n.id !== fields.id);
-          else if (raw) {
-            const old = notes.find((n) => n.id === raw.id);
-            const note: Note = { ...raw, authorId: old?.authorId ?? "unicorn", repliedById: raw.repliedBy ? (old?.repliedById ?? null) : null };
-            notes = old ? notes.map((n) => (n.id === raw.id ? note : n)) : [note, ...notes];
-          }
-          notes = [...notes].sort(
-            (a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt),
-          );
-          const privateNote = fields.action === "share-private" || fields.action === "delete-private" ? null : book.privateNote;
-          return {
-            ...prev,
-            overview: { ...prev.overview, notebook: { ...book, notes, privateNote, openForAgent: notes.filter((n) => !n.archivedAt && n.forAgent && !n.reply).length } },
-          };
-        });
-        return { ok: true, note: raw ? ({ ...raw, authorId: "unicorn", repliedById: null } as Note) : null };
-      } catch {
-        return { ok: false, error: "Couldn't reach Unicorn. Check your connection and try again." };
-      }
-    },
-    [updateData],
-  );
-
-  const mutateMemory = useCallback(
-    async (target: "user" | "notes" | "corrections", fields: Record<string, string>): Promise<boolean> => {
-      const csrf = dataRef.current?.meta.csrf ?? "";
-      const body = new URLSearchParams({ csrf, ...fields });
-      try {
-        const res = await fetch(`/panel/memory/${target}`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-          body: body.toString(),
-        });
-        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string; memory?: MemoryState };
-        if (!res.ok || !json.ok) {
-          pushToast(json.error ?? "Memory could not be saved.", { tone: "error" });
-          return false;
-        }
-        bootstrapEtag.current = null;
-        if (json.memory) {
-          updateData((prev) => (prev ? { ...prev, memory: json.memory! } : prev));
-        }
-        pushToast(json.message ?? "Saved.");
-        return true;
-      } catch {
-        pushToast("Memory could not be saved.", { tone: "error" });
-        return false;
-      }
-    },
-    [pushToast, updateData],
-  );
-
   const saveAskClient = useCallback(
     async (client: AskClient | null): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -836,36 +558,6 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
     [pushToast, updateData],
   );
 
-  const undoMemoryChange = useCallback(
-    async (changeId: number): Promise<boolean> => {
-      const csrf = dataRef.current?.meta.csrf ?? "";
-      const body = new URLSearchParams({ csrf, id: String(changeId) });
-      try {
-        const res = await fetch("/panel/memory/undo", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/x-www-form-urlencoded", "x-unicorn-ajax": "1", accept: "application/json" },
-          body: body.toString(),
-        });
-        const json = (await res.json()) as { ok?: boolean; message?: string; error?: string; memory?: MemoryState };
-        if (!res.ok || !json.ok) {
-          pushToast(json.error ?? "Couldn't undo change.", { tone: "error" });
-          return false;
-        }
-        bootstrapEtag.current = null;
-        if (json.memory) {
-          updateData((prev) => (prev ? { ...prev, memory: json.memory! } : prev));
-        }
-        pushToast(json.message ?? "Undone.");
-        return true;
-      } catch {
-        pushToast("Couldn't undo change.", { tone: "error" });
-        return false;
-      }
-    },
-    [pushToast, updateData],
-  );
-
   const saveNotificationPrefs = useCallback(
     async (prefs: NotificationPrefs): Promise<boolean> => {
       const csrf = dataRef.current?.meta.csrf ?? "";
@@ -877,8 +569,6 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       if (prefs.grade) body.set("grade", "1");
       if (prefs.notice) body.set("notice", "1");
       if (prefs.syncProblem) body.set("syncProblem", "1");
-      if (prefs.agentNote) body.set("agentNote", "1");
-      if (prefs.staffChange) body.set("staffChange", "1");
       for (const h of prefs.remindHours) body.append("remindHours", String(h));
       if (prefs.quietStart !== null && prefs.quietEnd !== null) {
         body.set("quiet", "1");
@@ -895,7 +585,6 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
         const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
         if (!res.ok || !json.ok) throw new Error(json.error ?? "Failed");
         bootstrapEtag.current = null;
-        pushToast(json.message ?? "Preferences saved.");
         return true;
       } catch (err) {
         if (prevPrefs) updateData((prev) => (prev ? { ...prev, notifications: { ...prev.notifications, prefs: prevPrefs } } : prev));
@@ -970,19 +659,13 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       markDeadline,
-      decideSuggestion,
-      setPlanTaskStatus,
-      markBriefRead,
-      markBriefUnread,
-      markAllBriefsRead,
+      setTask,
+      writeMe: sendMe,
       saveBoardLayout,
       resetBoardLayout,
       saveWidgets,
       saveTimetable,
-      saveNote,
-      mutateMemory,
       saveAskClient,
-      undoMemoryChange,
       saveNotificationPrefs,
       postNotificationChannel,
       syncNow,
@@ -993,19 +676,13 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       refreshBootstrap,
       markDeadline,
-      decideSuggestion,
-      setPlanTaskStatus,
-      markBriefRead,
-      markBriefUnread,
-      markAllBriefsRead,
+      setTask,
+      sendMe,
       saveBoardLayout,
       resetBoardLayout,
       saveWidgets,
       saveTimetable,
-      saveNote,
-      mutateMemory,
       saveAskClient,
-      undoMemoryChange,
       saveNotificationPrefs,
       postNotificationChannel,
       syncNow,
@@ -1106,23 +783,4 @@ export function usePanelSync(): { syncing: boolean; syncNow: () => Promise<void>
   const { syncNow } = usePanelActions();
   if (syncing === null) throw new Error("usePanelSync must be used inside PanelProvider");
   return { syncing, syncNow };
-}
-
-/**
- * Ergonomic hook returning data + actions + theme + syncing — intentionally does NOT subscribe to
- * toasts or overlays so pages calling usePanel() never re-render when toasts appear/dismiss or
- * when Cmd+K / Shortcuts open!
- */
-export function usePanel() {
-  const dataState = usePanelData();
-  const actions = usePanelActions();
-  const theme = useContext(PanelThemeContext);
-  const syncing = useContext(PanelSyncContext);
-  if (theme === null || syncing === null) throw new Error("usePanel must be used inside PanelProvider");
-  return {
-    ...dataState,
-    ...actions,
-    theme,
-    syncing,
-  };
 }

@@ -13,7 +13,3 @@
 /panel/*.txt
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
   X-Content-Type-Options: nosniff
-
-/panel/*/*.txt
-  Cache-Control: public, max-age=300, stale-while-revalidate=3600
-  X-Content-Type-Options: nosniff

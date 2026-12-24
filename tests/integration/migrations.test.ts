@@ -4,8 +4,9 @@ import {
   createTestDb,
   listMigrationFiles,
   openRawSqlite,
-  wrapSqliteD1,
 } from "../support/sqlite-d1";
+import { wrapSqliteD1 } from "../../scripts/support/sqlite-d1";
+import { ItemReader } from "../../src/items";
 
 describe("migrations", () => {
   it("applies the full chain and produces the expected schema", async () => {
@@ -322,5 +323,49 @@ describe("migrations", () => {
 
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM v_changes").get()).toEqual({ n: 5 });
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'changes_source_item_idx'").get()).toBeTruthy();
+  });
+
+  it("0019 fills the summary columns of rows an older version wrote, and they stay searchable", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const at = files.findIndex((file) => file.includes("0019_perf_indexes_and_fts"));
+    for (const file of files.slice(0, at)) applyMigrationFile(sqlite, file);
+    sqlite.exec(`
+      INSERT INTO items (source, item_id, kind, title, timestamp, url, body, raw_json, created_at, updated_at, course, bucket)
+      VALUES ('campus-ed', 'thread:99', 'thread', 'Exam Preparation Guide', '2026-12-01T00:00:00Z', NULL,
+        'Submitted algorithm notes\r\n\tand 期末考试 instructions.', '{}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'FIT2004', 'course/FIT2004/general');
+      INSERT INTO facets (source, item_id, type, data_json, capabilities_json)
+      VALUES
+        ('campus-ed', 'thread:99', 'a-empty-deadline', '{"dueAt":null}', '[{"name":"deadline","primitive":"temporal","field":"dueAt"}]'),
+        ('campus-ed', 'thread:99', 'deadline', '{"dueAt":"2026-12-20T11:00:00+02:00"}', '[{"name":"deadline","primitive":"temporal","field":"dueAt"}]'),
+        ('campus-ed', 'thread:99', 'submission', '{"status":"submitted"}', '[{"name":"submission","primitive":"state","field":"status"}]'),
+        ('campus-ed', 'thread:99', 'author', '{"authorRole":"instructor"}', '[]');
+    `);
+    for (const file of files.slice(at)) applyMigrationFile(sqlite, file);
+    const db = wrapSqliteD1(sqlite);
+
+    expect(await db.prepare("SELECT due_at, state, is_staff, snippet FROM items").first()).toEqual({
+      due_at: "2026-12-20T09:00:00.000Z",
+      state: "submitted",
+      is_staff: 1,
+      snippet: "Submitted algorithm notes   and 期末考试 instructions.",
+    });
+    const reader = new ItemReader(db);
+    expect((await reader.searchItems({ query: "期末考试", limit: 10 })).map((item) => item.itemId)).toEqual(["thread:99"]);
+    expect((await reader.searchItems({ query: "algor", limit: 10 })).map((item) => item.itemId)).toEqual(["thread:99"]);
+  });
+
+  it("0031 takes items of the removed sources off the panel and keeps their rows", async () => {
+    const sqlite = await openRawSqlite();
+    const files = listMigrationFiles();
+    const at = files.findIndex((file) => file.includes("0031_me_page"));
+    for (const file of files.slice(0, at)) applyMigrationFile(sqlite, file);
+    const insert = sqlite.prepare("INSERT INTO items (source, item_id, kind, title, timestamp, raw_json, created_at, updated_at) VALUES (?, '1', 'thread', 'T', 'now', '{}', 'now', 'now')");
+    for (const source of ["gmail", "campus-canvas", "campus-moodle", "campus-ed", "campus-ontrack"]) insert.run(source);
+    applyMigrationFile(sqlite, files[at]!);
+
+    const left = sqlite.prepare("SELECT source FROM items WHERE archived_at IS NULL ORDER BY source").all().map((row) => row.source);
+    expect(left).toEqual(["campus-ed", "campus-moodle", "campus-ontrack"]);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM items").get()).toEqual({ n: 5 });
   });
 });

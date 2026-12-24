@@ -4,7 +4,6 @@
 // A feed link carries a private token, so it is stored but never sent back to the panel: the
 // panel sees only its host. A linked feed is fetched again by the hourly cycle twice a day.
 
-import { bumpDataEpoch } from "./db-cache";
 
 const DAY = 86_400_000;
 const MAX_BYTES = 2_000_000;
@@ -24,7 +23,7 @@ export interface TimetableClass {
   location: string | null;
 }
 
-export type TimetableSource = { kind: "url"; url: string } | { kind: "file"; name: string } | { kind: "demo" };
+export type TimetableSource = { kind: "url"; url: string } | { kind: "file"; name: string };
 
 export interface TimetableState {
   source: TimetableSource;
@@ -34,7 +33,7 @@ export interface TimetableState {
 
 /** What the panel gets: the classes near now and where they came from, never the feed's token. */
 export interface TimetableView {
-  source: { kind: "url" | "file" | "demo"; label: string };
+  source: { kind: "url" | "file"; label: string };
   importedAt: string;
   classes: TimetableClass[];
 }
@@ -342,7 +341,6 @@ export async function saveTimetable(db: D1Database, state: TimetableState | null
       )
       .bind(JSON.stringify(state), now.toISOString())
       .run();
-  bumpDataEpoch(db);
 }
 
 export function timetableView(state: TimetableState | null, now: Date): TimetableView | null {
@@ -356,8 +354,7 @@ export function timetableView(state: TimetableState | null, now: Date): Timetabl
     } catch {
       label = "a calendar link";
     }
-  } else if (state.source.kind === "file") label = state.source.name;
-  else label = "the demo";
+  } else label = state.source.name;
   return {
     source: { kind: state.source.kind, label },
     importedAt: state.importedAt,

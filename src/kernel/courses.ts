@@ -1,7 +1,6 @@
 // Course resolver + structural labelling (ADR-0036). Pure functions here are
 // heavily unit-tested; labelStructure is the only function that touches D1.
 
-import { bumpDataEpoch } from "../db-cache";
 
 // A unit code: 2-5 letters then 3-5 digits, with an optional trailing letter
 // (e.g. "FIT2004", "COMP1511", "CHEM1011A"), allowing at most one separator
@@ -91,28 +90,6 @@ export function categoryKey(category: string): string {
   return short ? `assignment-${short[1]}` : slug;
 }
 
-// Matches an Ed thread category (or similar) to one of a course's assessment
-// titles: normalised equality first, else a unique word-boundary prefix
-// match, else null (ambiguous means "don't guess" — the ladder never picks
-// between two equally-good candidates).
-export function matchCategoryToAssessment(category: string, assessmentTitles: string[]): string | null {
-  const categorySlug = categoryKey(category);
-  if (!categorySlug) {
-    return null;
-  }
-
-  const exact = assessmentTitles.find((title) => bucketSlug(title) === categorySlug);
-  if (exact) {
-    return exact;
-  }
-
-  const prefixMatches = assessmentTitles.filter((title) => {
-    const titleSlug = bucketSlug(title);
-    return titleSlug.startsWith(`${categorySlug}-`) || categorySlug.startsWith(`${titleSlug}-`);
-  });
-  return prefixMatches.length === 1 ? prefixMatches[0]! : null;
-}
-
 // --- Structural labelling --------------------------------------------------
 
 interface ItemRow {
@@ -138,14 +115,10 @@ function itemKey(source: string, itemId: string): string {
 // Runs after every ingest cycle (ADR-0036): labels every active item whose
 // labeled_by is NULL or 'structure' with a course code and bucket, computed
 // deterministically from facets already on the item — no LLM, no regex over
-// free text. Items with no resolvable course are left unlabeled for the
-// triage routine. Batched: a handful of SELECTs plus one batched UPDATE
-// write, not N+1 per-item round trips.
-// `perceivedLinks` (ADR-0067, perception mode "on"): confident assessment links the judge made,
-// keyed like itemKey. They only fill in for a thread whose category names no assessment; a
-// category match always wins.
-export async function labelStructure(db: D1Database, options: { perceivedLinks?: Map<string, string> } = {}): Promise<{ labeled: number }> {
-  const [identityRows, candidateRows, membershipRows, mentionRows, categoryRows] = await Promise.all([
+// free text. Items with no resolvable course are left unlabeled. Batched: a
+// handful of SELECTs plus one batched UPDATE write, not N+1 per-item round trips.
+export async function labelStructure(db: D1Database): Promise<{ labeled: number }> {
+  const [identityRows, candidateRows, membershipRows, categoryRows] = await Promise.all([
     db
       .prepare(
         `SELECT f.source, f.item_id, json_extract(f.data_json, '$.code') AS data_json
@@ -164,7 +137,6 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
     db
       .prepare(`SELECT source, item_id, json_extract(data_json, '$.course') AS data_json FROM facets WHERE type = 'course-membership'`)
       .all<FacetJoinRow>(),
-    db.prepare(`SELECT source, item_id, data_json FROM facets WHERE type = 'course-mention'`).all<FacetJoinRow>(),
     db
       .prepare(`SELECT source, item_id, json_extract(data_json, '$.category') AS data_json, json_extract(data_json, '$.subcategory') AS subcategory FROM facets WHERE type = 'discussion-category'`)
       .all<{ source: string; item_id: string; data_json: string | null; subcategory: string | null }>(),
@@ -182,17 +154,6 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
   for (const row of membershipRows.results) {
     if (row.data_json) {
       membershipByItem.set(itemKey(row.source, row.item_id), row.data_json);
-    }
-  }
-
-  const mentionCodesByItem = new Map<string, string[]>();
-  for (const row of mentionRows.results) {
-    const codes = (JSON.parse(row.data_json) as { codes?: unknown }).codes;
-    const normalized = Array.isArray(codes)
-      ? [...new Set(codes.filter((code): code is string => typeof code === "string").map(normalizeCourseCode).filter((code): code is string => code !== null))]
-      : [];
-    if (normalized.length > 0) {
-      mentionCodesByItem.set(itemKey(row.source, row.item_id), normalized);
     }
   }
 
@@ -215,12 +176,7 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
         return code;
       }
     }
-    const ownCode = codeByCourseItem.get(key);
-    if (ownCode) {
-      return ownCode;
-    }
-    const mentions = mentionCodesByItem.get(key) ?? [];
-    return mentions.length === 1 ? mentions[0]! : null;
+    return codeByCourseItem.get(key) ?? null;
   }
 
   const courseByKey = new Map<string, string | null>();
@@ -308,7 +264,7 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
     const key = itemKey(row.source, row.item_id);
     const code = courseByKey.get(key);
     if (!code) {
-      continue; // No resolvable course: leave unlabeled for the triage routine.
+      continue; // No resolvable course: leave unlabeled.
     }
 
     let bucket: string;
@@ -321,10 +277,6 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
       for (const category of categories) {
         matched = matchCategory(code, category);
         if (matched) break;
-      }
-      if (!matched) {
-        const perceived = options.perceivedLinks?.get(key);
-        if (perceived && assessmentIndexByCourse.get(code)?.entries.some((entry) => entry.title === perceived)) matched = perceived;
       }
       bucket = matched ? `course/${code}/${cachedSlug(matched)}` : `course/${code}/general`;
     } else {
@@ -350,6 +302,5 @@ export async function labelStructure(db: D1Database, options: { perceivedLinks?:
       chunk.map((update) => updateStmt.bind(update.course, update.bucket, update.source, update.itemId)),
     );
   }
-  bumpDataEpoch(db);
   return { labeled: updates.length };
 }

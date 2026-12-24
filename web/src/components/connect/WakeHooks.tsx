@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Check, Copy, Eye, EyeOff, Send } from "lucide-react";
+import { Send } from "lucide-react";
+import { CopyButton, CopyLine } from "@/components/CopyLine";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { relativeTime } from "@/lib/date";
+import { useNow } from "@/lib/use-now";
 import { ui } from "@/styles/primitives";
 import { colors, fonts, radii, text } from "@/styles/tokens.stylex";
 import type { AgentHook } from "@/types";
@@ -47,19 +49,6 @@ const s = stylex.create({
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
   },
-  secret: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 8,
-    paddingTop: 5,
-    paddingBottom: 5,
-    paddingLeft: 12,
-    paddingRight: 5,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface2,
-  },
-  secretCode: { flex: 1, minWidth: 0, fontFamily: fonts.mono, fontSize: text.caption, overflowX: "auto", whiteSpace: "nowrap", scrollbarWidth: "none" },
   error: { margin: 0, fontSize: text.small, color: colors.dangerText },
   actions: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" },
 });
@@ -68,9 +57,7 @@ const s = stylex.create({
 // Claude Code treats as data unless the routine's own prompt says to act on it, so this one does.
 const ROUTINE_PROMPT = `You are my study agent, connected to Unicorn through its connector.
 
-Unicorn fires this routine in two cases, and the routine-fire-payload block says which:
-- I left you a message on my panel: read it with fetch on the note's path (/panel/notes/<id>), do what it asks with Unicorn's tools, then answer with act reply on that path so I see your answer under the note.
-- An assessment appeared, moved or its spec changed: read it with Unicorn's changes and fetch, and tell me what matters. Never submit or post from this run.
+Unicorn starts this routine when an assessment appeared, moved or its spec changed. The routine-fire-payload block says which. Read it with Unicorn's changes and fetch, then tell me what matters. Never submit or post from this run.
 
 If the payload says it is a test, do nothing.`;
 
@@ -98,42 +85,15 @@ async function post(csrf: string, fields: Record<string, string>): Promise<HookR
   }
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1400);
-        })
-      }
-      {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
-    >
-      {copied ? <Check size={13} /> : <Copy size={13} />}
-      <span>{copied ? "Copied" : label}</span>
-    </button>
-  );
-}
-
 /** Shown once, right after a webhook is added: the receiver needs it to check signatures. */
 function SigningSecret({ secret }: { secret: string }) {
-  const [shown, setShown] = useState(false);
   return (
     <div role="status" style={{ marginTop: 12 }}>
       <div style={{ fontSize: text.small, fontWeight: 500 }}>Signing secret</div>
       <p {...stylex.props(ui.muted, ui.small)} style={{ margin: "2px 0 0" }}>
         For checking the webhook-signature header. Shown only once.
       </p>
-      <div {...stylex.props(s.secret)}>
-        <code {...stylex.props(s.secretCode)}>{shown ? secret : "•".repeat(28)}</code>
-        <button type="button" onClick={() => setShown((v) => !v)} aria-pressed={shown} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-          {shown ? <EyeOff size={13} /> : <Eye size={13} />}
-          <span>{shown ? "Hide" : "Show"}</span>
-        </button>
-        <CopyButton value={secret} label="Copy" />
-      </div>
+      <CopyLine what="signing secret" value={secret} secret />
     </div>
   );
 }
@@ -147,11 +107,12 @@ function hookLine(hook: AgentHook, nowMs: number): string {
   return hook.lastOk ? `${kind} · ${hook.hint} · worked ${when}` : `${kind} · ${hook.hint} · failed ${when}${hook.lastText ? `: ${hook.lastText}` : ""}`;
 }
 
-/** Connect, step 4: what unicorn calls to wake the student's agent (ADR-0063). */
-export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: AgentHook[]; nowMs: number }) {
+/** What Unicorn calls to wake the student's agent (ADR-0063). */
+export function WakeHooks({ csrf, initial }: { csrf: string; initial: AgentHook[] }) {
+  const nowMs = useNow().getTime();
   const [hooks, setHooks] = useState(initial);
   const [kind, setKind] = useState<Kind>("routine");
-  const [adding, setAdding] = useState(initial.length === 0);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -212,6 +173,7 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
                       return;
                     }
                     setArmed(null);
+                    setSecret(null);
                     void act(`rm:${hook.id}`, { action: "remove", id: hook.id });
                   }}
                   {...stylex.props(ui.btn, armed === hook.id ? ui.btnDanger : ui.btnGhost, ui.btnSm)}
@@ -260,7 +222,7 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
                   At claude.ai/code/routines, make a routine with the Unicorn connector and this prompt:
                   <pre {...stylex.props(s.pre)}>{ROUTINE_PROMPT}</pre>
                   <div style={{ marginTop: 6 }}>
-                    <CopyButton value={ROUTINE_PROMPT} label="Copy prompt" />
+                    <CopyButton value={ROUTINE_PROMPT} label="Copy prompt" what="prompt" />
                   </div>
                 </li>
                 <li>Under Select a trigger, add an API trigger and generate a token.</li>
@@ -300,14 +262,12 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
             </p>
           ) : null}
           <div {...stylex.props(s.actions)}>
-            <button type="submit" disabled={busy !== null} {...stylex.props(ui.btn, ui.btnSm)}>
+            <button type="submit" disabled={busy !== null} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
               {busy === "add" ? "Saving…" : kind === "routine" ? "Save routine" : "Save webhook"}
             </button>
-            {hooks.length ? (
-              <button type="button" onClick={() => setAdding(false)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
-                Cancel
-              </button>
-            ) : null}
+            <button type="button" onClick={() => setAdding(false)} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+              Cancel
+            </button>
           </div>
         </form>
       ) : (
@@ -326,7 +286,7 @@ export function WakeHooks({ csrf, initial, nowMs }: { csrf: string; initial: Age
             {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}
             style={{ marginTop: 8 }}
           >
-            Add a hook
+            {hooks.length ? "Add another" : "Set up"}
           </button>
         </>
       )}

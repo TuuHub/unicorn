@@ -29,20 +29,20 @@ function str(value: unknown): string | null {
 }
 
 /** A path in the student's words: "FIT2004's grades", "the 5.1P task sheet in FIT2004". */
-export function describePath(path: string | null): string {
+function describePath(path: string | null): string {
   if (!path || path === "/") return "your units";
   const parts = path.split("/").filter(Boolean);
   const unit = /^[A-Z]{3,4}\d{4}$/.test(parts[0] ?? "") ? parts.shift()! : null;
   const site = parts[0] && SITE_NAMES[parts[0]] ? SITE_NAMES[parts.shift()!] : null;
   const rest = parts.join("/");
   const inUnit = unit ? ` in ${unit}` : "";
-  if (path.startsWith("/panel/notes/")) return "a note on your panel";
-  if (path === "/panel/notes") return "your notes";
-  if (path.startsWith("/panel/plans")) return "your plan";
-  if (path === "/panel") return "your panel";
-  if (path.startsWith("/files/")) return "a stored file";
+  if (path === "/me") return "your page";
+  if (path === "/calendar") return "your calendar";
+  if (path.startsWith("/messages")) return "your Moodle messages";
+  if (path.startsWith("/files/")) return "a file";
   if (!site && !rest) return unit ?? path;
   if (!site && rest === "grades") return `${unit}'s grades`;
+  if (!site && rest === "due") return `what's due${inUnit}`;
   if (!site) return `${rest.replace(/\//g, " ")}${inUnit}`;
   if (site === "OnTrack" && parts.length >= 1) {
     const [task, part] = parts;
@@ -73,11 +73,12 @@ export function says(entry: AgentLogEntry): string {
   }
   if (entry.kind === "act") {
     const action = entry.action ?? entry.tool;
-    const panel = entry.path?.startsWith("/panel");
-    if (panel) {
-      if (entry.path!.startsWith("/panel/plans")) return entry.status === "preview" ? "drafted a plan for your panel" : "wrote your plan on the panel";
-      if (action === "reply") return "answered your note";
-      return entry.status === "preview" ? "drafted a note for your panel" : "put a note on your panel";
+    if (entry.path === "/me") {
+      const section = str(entry.args?.section);
+      const on = `${section ? `${section} on ` : ""}your page`;
+      if (entry.status === "preview") return `drafted a change to ${on}`;
+      if (entry.status !== "ok") return `tried to change ${on}`;
+      return action === "post" ? `added to ${on}` : `changed ${on}`;
     }
     const verb = (VERB[action] ?? [action, action]) as [string, string];
     const what = `${place}`.trim();
@@ -89,7 +90,6 @@ export function says(entry: AgentLogEntry): string {
   }
   if (entry.tool === "search") return `searched for “${str(entry.args?.query) ?? "…"}”${entry.args?.unit ? ` in ${String(entry.args.unit)}` : ""}`;
   if (entry.tool === "changes") return "checked what changed";
-  if (entry.tool === "file") return "opened a file";
   if (entry.tool === "fetch") return `read ${describePath(entry.path)}`;
   return `read ${entry.tool.replace(/^(moodle|ed|ontrack)_/, "").replace(/_/g, " ")} ${place}`.trim();
 }
@@ -108,12 +108,6 @@ const VERB: Record<string, [string, string]> = {
 export function actorName(entry: AgentLogEntry): string {
   if (entry.kind === "wake") return "Unicorn";
   return entry.actor ?? "Your agent";
-}
-
-/** The one line a log row reads as (used where there is no separate name). */
-export function sentence(entry: AgentLogEntry): string {
-  const text = `${actorName(entry)} ${says(entry)}`;
-  return text;
 }
 
 /** The words the agent wrote, if any: what the student most wants to see before approving. */

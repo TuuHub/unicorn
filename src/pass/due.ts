@@ -32,6 +32,8 @@ interface Found {
 const MAX_LINES = 40;
 /** Ed keeps lessons from the whole semester: older ones that were never opened are not news. */
 const ED_OVERDUE_DAYS = 14;
+/** Handed in and sent back by the tutor: the day has passed, but the student was not late with it. */
+const HANDED_BACK = new Set(["fix_and_resubmit", "redo"]);
 
 interface MoodleDue {
   id: number;
@@ -82,7 +84,7 @@ async function onTrackDue(window: DueWindow, upstream: Upstream): Promise<Found>
       if (!due || due > last || isDoneOnOnTrack(task.status)) continue;
       const target = task.target_grade_label && task.target_grade_label !== "-" ? ` ${task.target_grade_label} task.` : "";
       // OnTrack gives a day, which ends at midnight in Melbourne.
-      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due < today ? " (overdue)" : ""} ${unit} ${task.abbreviation} ${task.name}. ${(task.status_label ?? task.status).replaceAll("_", " ").toLowerCase()}.${target} /${unit}/ontrack/${task.abbreviation}` });
+      lines.push({ at: `${due}T13:59:00.000Z`, text: `${dayLabel(due)}${due >= today ? "" : HANDED_BACK.has(task.status) ? " (was due)" : " (overdue)"} ${unit} ${task.abbreviation} ${task.name}. ${(task.status_label ?? task.status).replaceAll("_", " ").toLowerCase()}.${target} /${unit}/ontrack/${task.abbreviation}` });
     }
     return lines;
   });

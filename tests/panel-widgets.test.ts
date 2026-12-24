@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_WIDGETS, NOTES_LIMIT, handleWidgetsPost, inferTermStart, loadWidgetState, mondayOf, parseWidgetState, resolveTerm, type TermView } from "../src/panel-widgets";
+import { EMPTY_WIDGETS, handleWidgetsPost, inferTermStart, loadWidgetState, mondayOf, parseWidgetState, resolveTerm, type TermView } from "../src/panel-widgets";
 import { loadTimetable } from "../src/timetable";
 import { parseBoard } from "../src/panel-board";
 import { createTestDb } from "./support/sqlite-d1";
@@ -15,7 +15,7 @@ function form(fields: Record<string, string>): FormData {
 
 async function post(db: D1Database, fields: Record<string, string>) {
   const res = await handleWidgetsPost(db, form(fields), NOW, async (state) => resolveTerm(db, state, await loadTimetable(db), ZONE, NOW, "S2 2026"));
-  return { status: res.status, body: (await res.json()) as { ok: boolean; error?: string; widgets?: { notes: string; term: TermView } } };
+  return { status: res.status, body: (await res.json()) as { ok: boolean; error?: string; widgets?: { term: TermView } } };
 }
 
 async function addMoodleUnit(db: D1Database, id: string, code: string, startsAt: string) {
@@ -31,7 +31,7 @@ async function addMoodleUnit(db: D1Database, id: string, code: string, startsAt:
 
 describe("parseWidgetState", () => {
   it("keeps valid values and drops the rest", () => {
-    expect(parseWidgetState({ notes: "hi", term: { start: "2026-07-27", weeks: 13, breaks: [{ after: 9, weeks: 2 }, { after: 40, weeks: 1 }], swotWeeks: 1, examWeeks: 3 } }).term).toEqual({
+    expect(parseWidgetState({ term: { start: "2026-07-27", weeks: 13, breaks: [{ after: 9, weeks: 2 }, { after: 40, weeks: 1 }], swotWeeks: 1, examWeeks: 3 } }).term).toEqual({
       start: "2026-07-27",
       weeks: 13,
       breaks: [{ after: 9, weeks: 2 }],
@@ -57,27 +57,6 @@ describe("mondayOf", () => {
 });
 
 describe("handleWidgetsPost", () => {
-  it("saves notes and keeps the term as it was", async () => {
-    const db = await createTestDb();
-    await post(db, { termStart: "2026-07-27" });
-    const { body } = await post(db, { notes: "Room 7.84, bring laptop" });
-
-    expect(body.ok).toBe(true);
-    expect(body.widgets?.notes).toBe("Room 7.84, bring laptop");
-    const saved = await loadWidgetState(db);
-    expect(saved.notes).toBe("Room 7.84, bring laptop");
-    expect(saved.notesUpdatedAt).toBe(NOW.toISOString());
-    expect(saved.term.start).toBe("2026-07-27");
-  });
-
-  it("refuses notes over the limit and saves nothing", async () => {
-    const db = await createTestDb();
-    const { status } = await post(db, { notes: "x".repeat(NOTES_LIMIT + 1) });
-
-    expect(status).toBe(400);
-    expect((await loadWidgetState(db)).notes).toBe("");
-  });
-
   it("snaps the start to its Monday and keeps breaks inside the teaching weeks", async () => {
     const db = await createTestDb();
     const { body } = await post(db, { termStart: "2026-07-29", termWeeks: "12", termBreaks: JSON.stringify([{ after: 9, weeks: 2 }, { after: 6, weeks: 1 }]) });
@@ -168,7 +147,7 @@ describe("resolveTerm", () => {
       const day = new Date(Date.parse("2026-07-28T00:00:00.000Z") + i * 7 * 86_400_000).toISOString();
       classes.push({ id: String(i), title: "FIT2004 Lecture", unit: "FIT2004", kind: "Lecture", start: day, end: day, location: null });
     }
-    const term = await resolveTerm(db, EMPTY_WIDGETS, { source: { kind: "demo" }, importedAt: NOW.toISOString(), classes }, ZONE, new Date("2026-08-20T00:00:00Z"), null);
+    const term = await resolveTerm(db, EMPTY_WIDGETS, { source: { kind: "file", name: "timetable.ics" }, importedAt: NOW.toISOString(), classes }, ZONE, new Date("2026-08-20T00:00:00Z"), null);
 
     expect(term).toMatchObject({ start: "2026-07-27", source: "timetable", weeks: 12, breaks: [{ after: 9, weeks: 1 }] });
   });

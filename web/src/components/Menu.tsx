@@ -57,12 +57,6 @@ const s = stylex.create({
   itemHighlighted: {
     backgroundColor: colors.control,
   },
-  separator: {
-    height: 1,
-    marginBlock: 4,
-    marginInline: 4,
-    backgroundColor: colors.separator,
-  },
 });
 
 export const Menu = BaseMenu.Root;
@@ -105,10 +99,6 @@ export function MenuItem({ children, onClick }: { children: React.ReactNode; onC
       {children}
     </BaseMenu.Item>
   );
-}
-
-export function MenuSeparator() {
-  return <BaseMenu.Separator {...stylex.props(s.separator)} />;
 }
 
 /** A line of context at the top of a menu, such as where its data came from. Not an item. */

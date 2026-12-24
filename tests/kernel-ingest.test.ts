@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Kernel } from "../src/kernel/kernel";
-import { MemoryItemStore } from "../src/kernel/memory-item-store";
+import { MemoryItemStore } from "./support/memory-item-store";
 import type { ItemInput } from "../src/kernel/types";
 
 const deadline: ItemInput = {

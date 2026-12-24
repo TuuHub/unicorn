@@ -3,7 +3,7 @@
 import React, { useMemo } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
-import { CheckCircle2, Sparkles } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { PageFrame } from "@/components/Shell";
 import { usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -82,18 +82,12 @@ export default function GradesPage() {
       title="Grades"
       subtitle={`${data.meta.gradeScaleName} scale`}
       wide
-      actions={
-        <Link href="/panel/changes/?type=grades" {...stylex.props(ui.btn, ui.btnSecondary)}>
-          <Sparkles size={13} strokeWidth={1.7} />
-          <span>Grade changes</span>
-        </Link>
-      }
     >
       {grouped.length === 0 ? (
         <section {...stylex.props(ui.card)}>
           <div {...stylex.props(ui.cardBody, ui.empty)}>
             <CheckCircle2 size={22} strokeWidth={1.6} style={{ opacity: 0.5 }} />
-            <span>No grades yet. Connect Moodle on Sources; they show up after the next sync.</span>
+            <span>No marks yet. They show up here after the first sync that finds one.</span>
           </div>
         </section>
       ) : (
@@ -119,11 +113,7 @@ export default function GradesPage() {
                 {list.map((row, idx) => (
                   <div key={row.itemId} {...stylex.props(s.row, idx === 0 && s.rowFirst, !row.grade && s.unmarked)}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      {row.href ? (
-                        <Link href={row.href} {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
-                          {row.title}
-                        </Link>
-                      ) : row.url ? (
+                      {row.url ? (
                         <a href={row.url} target="_blank" rel="noopener noreferrer" {...stylex.props(ui.truncate)} style={{ display: "block", fontWeight: 500 }}>
                           {row.title}
                         </a>

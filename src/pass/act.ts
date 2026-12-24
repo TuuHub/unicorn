@@ -1,5 +1,5 @@
 // act(action, path, fields): doing something on Moodle, Ed or OnTrack as the student, and writing
-// on their panel (ADR-0069; confirmation by the student's rules since ADR-0071).
+// on their own page, /me (ADR-0069; confirmation by the student's rules since ADR-0071).
 //
 // Whether the student is asked first is their rule, not the agent's argument. An action that needs
 // their yes is kept exactly as it would be sent and put to them in words (question()); see
@@ -9,7 +9,7 @@ import type { Operation } from "@bunizao/cli-kit/operations";
 import type { HeldAction } from "./approvals";
 import { waitingLine } from "./approvals";
 import { errorResult, failedRead, readData, type ToolResult } from "./catalog-tools";
-import { actPanel, PANEL_ACTS } from "./panel-paths";
+import { actMe, ME_ACTS } from "./me-page";
 import { clock, match, normalizePath, refArg, runCall, textOf, tool, UNIT, type Call, type Fields, type Params, type TreeDeps } from "./tree";
 import { MAX_UPLOAD_BYTES, plainFileName, sizeLabel, type OfferedLink, type StoredUpload } from "./transfers";
 import { PASS_SOURCE_LABEL, type PassSource, type Upstream } from "./upstream";
@@ -128,7 +128,7 @@ const ACTS: ActRoute[] = [
   },
 ];
 
-export const ACT_NAMES = [...new Set(ACTS.map((route) => route.action))];
+export const ACT_NAMES = [...new Set([...ACTS, ...ME_ACTS].map((route) => route.action))];
 
 export interface ActInput {
   action: string;
@@ -141,15 +141,14 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   const path = normalizePath(input.path);
   const preview = input.preview === true;
   const { reupload, ...given } = input.fields && typeof input.fields === "object" ? input.fields : ({} as Fields);
-  if (path && deps.panel) {
-    // The student's own panel: no site is touched, so the rules for acting on the sites don't apply.
-    const panel = await actPanel({ action: input.action, path, fields: given, preview }, deps.panel);
-    if (panel) return panel;
+  if (path && deps.me) {
+    const own = await actMe({ action: input.action, path, fields: given, preview }, deps.me);
+    if (own) return own;
   }
   const candidates = ACTS.filter((route) => route.action === input.action);
   const hit = path ? candidates.map((route) => ({ route, params: match(route.pattern, path) })).find((entry) => entry.params) : undefined;
   if (!hit || !hit.params) {
-    const where = [...candidates, ...PANEL_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
+    const where = [...candidates, ...ME_ACTS.filter((route) => route.action === input.action)].map((route) => `${route.pattern} — ${route.what} Fields: ${route.fields}.`).join("\n");
     return errorResult(where ? `${input.action} works on:\n${where}` : `Unknown action ${input.action}. Actions: ${ACT_NAMES.join(", ")}.`);
   }
   const { route, params } = hit;
@@ -193,7 +192,8 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   // Nobody is asked about something the site would refuse.
   const plan = route.dryRun ? await runCall(build(true), deps) : null;
   if (plan?.isError) return plan;
-  const words = question(route.says(params, call.args, about), call.args, uploads, plan?.structuredContent);
+  const asked = terms(route.says(params, call.args, about), call.args, plan?.structuredContent);
+  const words = question(asked, call.args, uploads);
   if (preview) {
     return {
       content: [
@@ -215,7 +215,7 @@ export async function act(input: ActInput, deps: TreeDeps): Promise<ToolResult> 
   }
   if (!deps.hold) return errorResult(`The student wants to be asked before you ${input.action} on ${PASS_SOURCE_LABEL[source]}, and there is nowhere to ask them here. Nothing was sent.`);
   if (uploads.length) await deps.upstream.transfers!.hold(uploads);
-  const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args });
+  const id = await deps.hold({ action: input.action, path: path!, source, unit, op: call.op, args: call.args, terms: asked });
   return {
     content: [{ type: "text", text: `Not sent yet: the student decides this one. ${waitingLine(deps.approvalsUrl ?? "")}\n\n${words}` }],
     structuredContent: { held: true, id, question: words, action: input.action, source, unit },
@@ -264,26 +264,41 @@ const SAID = new Set([
 ]);
 
 /**
- * Everything that would be sent, in words. What the student must not miss (extra settings,
- * declarations) comes before the long text, so a cut never hides it.
+ * What the student says yes to, a line each: what happens, by when, what they declare, and every
+ * other setting. Not the words and files that would be sent: the panel shows those in full.
  */
-function question(says: string, args: Fields, uploads: StoredUpload[], dryRun: Record<string, unknown> | undefined): string {
+function terms(says: string, args: Fields, dryRun: Record<string, unknown> | undefined): string[] {
   const parts = [says];
   const plan = (dryRun?.submission ?? dryRun) as Record<string, unknown> | undefined;
   if (typeof plan?.due === "string") parts.push(`Due ${plan.due}.`);
-  const files = uploads.length ? uploads : attachedFiles(args);
-  if (files.length) parts.push(`Files: ${files.map((file) => (file.bytes ? `${file.name} (${sizeLabel(file.bytes)})` : file.name)).join(", ")}.`);
   if (args.accept_statement) parts.push(typeof plan?.statement === "string" ? `You declare: "${plan.statement}"` : "You also accept the submission statement.");
   if (args.accept_tii_eula) parts.push("You also accept Turnitin's licence agreement.");
   for (const [key, value] of Object.entries(args)) {
-    if (!SAID.has(key) && value !== undefined && value !== null && value !== false && value !== "") parts.push(`${key}: ${typeof value === "string" ? value : JSON.stringify(value)}.`);
+    if (!SAID.has(key) && value !== undefined && value !== null && value !== false && value !== "") parts.push(`${label(key)}: ${typeof value === "string" ? value : JSON.stringify(value)}.`);
   }
+  return parts;
+}
+
+/**
+ * The whole question for a conversation. The terms and the files come before the long text, so a
+ * cut never hides one of them.
+ */
+function question(terms: string[], args: Fields, uploads: StoredUpload[]): string {
+  const parts = [...terms];
+  const files = uploads.length ? uploads : attachedFiles(args);
+  if (files.length) parts.push(`Files: ${files.map((file) => (file.bytes ? `${file.name} (${sizeLabel(file.bytes)})` : file.name)).join(", ")}.`);
   if (typeof args.title === "string") parts.push(`Title: "${args.title}"`);
   const words = [args.body, args.message, args.text, args.comment].filter((value): value is string => typeof value === "string" && value.trim() !== "").join("\n\n");
   const start = parts.join("\n");
   if (!words) return start;
   const room = Math.max(QUESTION_CHARS - start.length, 200);
   return `${start}\nText: "${words.length <= room ? `${words}"` : `${words.slice(0, room)}…" (${words.length} characters in all; the rest is on your panel)`}`;
+}
+
+/** `pinned_until` as the student would read it: "Pinned until". */
+function label(key: string): string {
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function audience(args: Fields): string {
@@ -420,7 +435,7 @@ export const ACT_TOOL_DEFINITION = {
   description: [
     "Do something on the student's behalf: submit (a Moodle item /moodle/items/<id>, an OnTrack task /<unit>/ontrack/<task>, or an Ed quiz slide), answer (an Ed quiz question), post (a new thread on /<unit>/ed), reply (/ed/threads/<id>), comment (to the tutor on an OnTrack task), set_status (an OnTrack task), mark_read (/<unit>/ed/lessons).",
     "Only do what the student asked for. The student's own rules decide what happens next: some actions are done at once, others are put to the student first, in this conversation or on their panel, and are sent when they say yes. You don't need to ask a second time yourself. The answer says which it was. preview: true shows what would be sent and does nothing.",
-    "On the student's panel: post a note (/panel/notes: body, title), post the week's plan (/panel/plans/this: content), reply to a message they left you (/panel/notes/<id>: reply). Ask before you put something there for the first time.",
+    "/me is the student's own page: post adds to a section, edit replaces one. Write there only what the student told you or agreed to, so ask them first.",
   ].join(" "),
   inputSchema: {
     type: "object",
@@ -431,7 +446,7 @@ export const ACT_TOOL_DEFINITION = {
         type: "object",
         additionalProperties: true,
         description:
-          "What to send. On /panel: body, title (note), content (plan), reply. submit: files (file names; the first call returns a one-time upload link for each) and/or text, final (without it Moodle keeps a draft), accept_statement (Moodle) or comment, accept_tii_eula (OnTrack); reupload: true to replace a file. post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
+          "What to send. On /me: section (Preferences, Goals, Teammates, This week or Notes), text. submit: files (file names; the first call returns a one-time upload link for each) and/or text, final (without it Moodle keeps a draft), accept_statement (Moodle) or comment, accept_tii_eula (OnTrack); reupload: true to replace a file. post: title, body, type, category. reply: body. comment: message. set_status: state. answer: questionId, choices.",
       },
       preview: { type: "boolean", description: "true to see what would be sent, without sending it or asking the student." },
     },

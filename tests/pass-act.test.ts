@@ -110,6 +110,20 @@ describe("asking the student in the conversation", () => {
     expect(acts[0]!.resultText).toContain("9001");
   });
 
+  it("keeps the same terms for the panel, without the words and files it shows in full", async () => {
+    const t = await setup();
+    await t.act({ action: "submit", path: "/moodle/items/42", fields: { text: "word ".repeat(2_000), final: true, accept_statement: true } }, "cancel");
+    const [waiting] = await t.log.pending();
+    expect(waiting!.resultText).toBe('Hand in "Assignment 1" on Moodle (FIT1008), for marking. You may not be able to change it afterwards.\nDue Fri 26 Mar 2027, 23:55.\nYou declare: "This is my own work."');
+    expect(waiting!.args!.text).toBe("word ".repeat(2_000));
+  });
+
+  it("names the other settings in words, not as field names", async () => {
+    const t = await setup();
+    await t.act({ action: "post", path: "/FIT2004/ed", fields: { type: "question", title: "Empty input?", body: "Can it be empty?", category: "Assessments" } }, "decline");
+    expect(t.questions[0]).toContain("\nType: question.\nCategory: Assessments.\n");
+  });
+
   it("sends nothing when the student says no", async () => {
     const t = await setup();
     const result = await t.act(REPLY, "decline");

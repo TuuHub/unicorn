@@ -2,7 +2,7 @@
   "name": "unicorn",
   "displayName": "unicorn",
   "version": "0.2.0",
-  "description": "Connects Claude Code to your unicorn Worker: Moodle, Ed and OnTrack tools in one MCP server, a watch for changes, and one skill on studying at Monash.",
+  "description": "Connects Claude Code to your unicorn Worker: Moodle, Ed and OnTrack in one MCP server, and one skill on studying at Monash.",
   "author": {
     "name": "bunizao"
   },
@@ -14,7 +14,7 @@
     "campus",
     "moodle",
     "ed-discussion",
-    "canvas"
+    "ontrack"
   ],
   "userConfig": {
     "url": {

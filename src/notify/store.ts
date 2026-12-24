@@ -2,7 +2,6 @@
 // channel secrets encrypted in `notification_channels`, browser subscriptions in
 // `push_subscriptions`, the cursor over `changes` in `settings` (key 'notify_cursor').
 
-import { bumpDataEpoch } from "../db-cache";
 import { decryptFields, deriveCredentialKey, encryptFields } from "../sources";
 import type { ChannelConfigs, ChannelId, SecretChannelId } from "./channels";
 import { generateVapidKeys, type PushSubscriptionRecord, type VapidKeys } from "./webpush";
@@ -16,10 +15,6 @@ export interface NotificationPrefs {
   grade: boolean; // a grade is released or changes
   notice: boolean; // teaching staff post
   syncProblem: boolean; // a source stops syncing (sign-in expired, token revoked)
-  agentNote: boolean; // an agent replies to a message, adds a note, or adds to one of the student's (ADR-0063)
-  // The forum judge (ADR-0067) read a staff post as changing what the student must do. Off by
-  // default: a model's reading, not a rule, until its recall on new posts has been re-scored.
-  staffChange: boolean;
   remindHours: RemindHour[]; // reminders before an unsubmitted deadline
   // Quiet hours in the user's timezone; messages wait in the outbox until they end. null = off.
   quietStart: number | null;
@@ -34,8 +29,6 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   grade: true,
   notice: true,
   syncProblem: true,
-  agentNote: true,
-  staffChange: false,
   remindHours: [48, 24],
   quietStart: 23,
   quietEnd: 8,
@@ -60,8 +53,6 @@ export function parsePrefs(value: unknown): NotificationPrefs {
     grade: bool("grade"),
     notice: bool("notice"),
     syncProblem: bool("syncProblem"),
-    agentNote: bool("agentNote"),
-    staffChange: bool("staffChange"),
     remindHours: remind,
     // Quiet hours are a pair or nothing.
     quietStart: quietStart !== null && quietEnd !== null && quietStart !== quietEnd ? quietStart : null,
@@ -139,7 +130,6 @@ export class NotificationStore {
       )
       .bind(key, JSON.stringify(value), this.now().toISOString())
       .run();
-    bumpDataEpoch(this.db);
   }
 
   // --- channels -------------------------------------------------------------------------------
@@ -203,7 +193,6 @@ export class NotificationStore {
     await this.db.prepare("DELETE FROM notification_channels WHERE id = ?").bind(id).run();
     this.cachedConfigs = null;
     this.cachedChannelRows = null;
-    bumpDataEpoch(this.db);
   }
 
   private async putEncrypted(id: string, fields: Record<string, string>): Promise<void> {
@@ -216,7 +205,6 @@ export class NotificationStore {
       .bind(id, encrypted.ciphertext, encrypted.iv, this.now().toISOString())
       .run();
     this.cachedChannelRows = null;
-    bumpDataEpoch(this.db);
   }
 
   async summaries(): Promise<ChannelSummary[]> {
@@ -241,18 +229,15 @@ export class NotificationStore {
   // changing it would silently orphan every subscription. Uses INSERT OR IGNORE + re-read so
   // concurrent first-use callers always converge on the single winning key pair in SQLite/D1.
   async vapid(subject: string): Promise<VapidKeys> {
-    const existing = await this.peekVapid();
+    const existing = await this.loadVapid();
     if (existing) return existing;
     const keys = await generateVapidKeys(subject);
     const encrypted = await encryptFields(keys as unknown as Record<string, string>, this.adminToken, await this.getKey());
-    const result = await this.db
+    await this.db
       .prepare(`INSERT OR IGNORE INTO notification_channels (id, ciphertext, iv, updated_at) VALUES (?, ?, ?, ?)`)
       .bind(VAPID_ROW, encrypted.ciphertext, encrypted.iv, this.now().toISOString())
       .run();
     this.cachedChannelRows = null;
-    if (!result.meta || result.meta.changes > 0) {
-      bumpDataEpoch(this.db);
-    }
     const persisted = await this.readVapidRow();
     if (persisted.status === "ok") {
       return persisted.keys;
@@ -265,7 +250,6 @@ export class NotificationStore {
         .bind(encrypted.ciphertext, encrypted.iv, this.now().toISOString(), VAPID_ROW, persisted.ciphertext, persisted.iv)
         .run();
       this.cachedChannelRows = null;
-      bumpDataEpoch(this.db);
       const retried = await this.readVapidRow();
       if (retried.status === "ok") return retried.keys;
     }
@@ -289,21 +273,13 @@ export class NotificationStore {
     return { status: "invalid", ciphertext: row.ciphertext, iv: row.iv };
   }
 
-  /** Read-only VAPID lookup that reuses the cached `notification_channels` read and never writes. */
-  async peekVapid(): Promise<VapidKeys | null> {
+  /** The key pair, if there is one, from the cached `notification_channels` read. Never writes. */
+  async loadVapid(): Promise<VapidKeys | null> {
     const rows = await this.loadChannelRows();
     const row = rows.find((entry) => entry.id === VAPID_ROW);
     if (!row) return null;
     const fields = await decryptFields(row, this.adminToken, await this.getKey());
     return fields?.publicKey && fields.privateKey ? { publicKey: fields.publicKey, privateKey: fields.privateKey, subject: fields.subject ?? "mailto:unicorn@invalid" } : null;
-  }
-
-  async readVapid(): Promise<VapidKeys | null> {
-    return this.peekVapid();
-  }
-
-  async loadVapid(): Promise<VapidKeys | null> {
-    return this.peekVapid();
   }
 
   async subscriptions(): Promise<Array<PushSubscriptionRecord & { label: string | null; createdAt: string }>> {
@@ -333,13 +309,11 @@ export class NotificationStore {
       .bind(subscription.endpoint, subscription.p256dh, subscription.auth, label, this.now().toISOString())
       .run();
     this.cachedSubscriptions = null;
-    bumpDataEpoch(this.db);
   }
 
   async removeSubscription(endpoint: string): Promise<void> {
     await this.db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(endpoint).run();
     this.cachedSubscriptions = null;
-    bumpDataEpoch(this.db);
   }
 
   async touchSubscription(endpoint: string): Promise<void> {

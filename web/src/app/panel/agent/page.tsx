@@ -37,6 +37,8 @@ const s = stylex.create({
   },
   pendingLine: { display: "flex", alignItems: "center", gap: 10, minHeight: 28, fontSize: text.body },
   indent: { paddingLeft: 30 },
+  ask: { margin: 0, fontSize: text.body, lineHeight: leading.prose, fontWeight: 500, color: colors.fg, maxWidth: 680 },
+  term: { margin: 0, fontSize: text.small, lineHeight: leading.prose, color: colors.fg2, maxWidth: 680 },
   quote: {
     marginTop: 8,
     paddingTop: 10,
@@ -155,9 +157,9 @@ function PathLink({ path }: { path: string | null }) {
 }
 
 /** What the agent wrote or wants to send: the words first, then files, then the rest. */
-function Written({ entry }: { entry: AgentLogEntry }) {
+function Written({ entry, wordsOnly = false }: { entry: AgentLogEntry; wordsOnly?: boolean }) {
   const written = writtenText(entry);
-  const fields = otherFields(entry);
+  const fields = wordsOnly ? [] : otherFields(entry);
   return (
     <>
       {written.title || written.body || written.files.length ? (
@@ -231,7 +233,7 @@ function Outcome({ entry }: { entry: AgentLogEntry }) {
   }
 }
 
-function Pending({ entry, first, csrf, demo, nowMs, onDone }: { entry: AgentLogEntry; first: boolean; csrf: string; demo: boolean; nowMs: number; onDone: () => void }) {
+function Pending({ entry, first, csrf, nowMs, onDone }: { entry: AgentLogEntry; first: boolean; csrf: string; nowMs: number; onDone: () => void }) {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   const decide = async (decision: "approve" | "reject") => {
@@ -246,25 +248,42 @@ function Pending({ entry, first, csrf, demo, nowMs, onDone }: { entry: AgentLogE
     setOutcome({ ok: true, text: decision === "approve" ? "Sent." : "Rejected. Nothing was sent." });
     onDone();
   };
+  // What they say yes to, as the question in a chat words it: by when, what they declare, who reads it.
+  const [ask, ...terms] = entry.resultText?.split("\n") ?? [];
+  const href = panelHref(entry.path);
   return (
     <li {...stylex.props(s.pending)}>
       <div {...stylex.props(s.pendingLine)}>
         <ClientBadge actorId={entry.actorId} name={actorName(entry)} size="sm" />
         <span {...stylex.props(s.rowText)}>
-          <span {...stylex.props(s.who)}>{actorName(entry)}</span> {says(entry)}
+          <span {...stylex.props(s.who)}>{actorName(entry)}</span> {ask ? "asks you" : says(entry)}
         </span>
         <span {...stylex.props(s.when)}>{shortAgo(entry.at, nowMs)}</span>
       </div>
       <div {...stylex.props(s.indent)}>
-        <div {...stylex.props(s.meta)}>
-          <PathLink path={entry.path} />
-        </div>
-        <Written entry={entry} />
+        {ask ? <p {...stylex.props(s.ask)}>{ask}</p> : null}
+        {terms.map((term) => (
+          <p key={term} {...stylex.props(s.term)}>
+            {term}
+          </p>
+        ))}
+        {ask && !href ? null : (
+          <div {...stylex.props(s.meta)} style={{ marginTop: ask ? 4 : 0 }}>
+            {ask && href ? (
+              <Link href={href} {...stylex.props(s.link)}>
+                {href.startsWith("/panel/ed/") ? "Open the thread" : `Open ${entry.unit ?? "the unit"}`}
+              </Link>
+            ) : (
+              <PathLink path={entry.path} />
+            )}
+          </div>
+        )}
+        <Written entry={entry} wordsOnly={Boolean(ask)} />
         <div {...stylex.props(s.decide)}>
-          <button type="button" disabled={Boolean(busy) || demo} onClick={() => decide("approve")} {...stylex.props(ui.btn, ui.btnSm, !first && ui.btnSecondary)}>
+          <button type="button" disabled={Boolean(busy)} onClick={() => decide("approve")} {...stylex.props(ui.btn, ui.btnSm, !first && ui.btnSecondary)}>
             {busy === "approve" ? "Sending…" : "Approve and send"}
           </button>
-          <button type="button" disabled={Boolean(busy) || demo} onClick={() => decide("reject")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
+          <button type="button" disabled={Boolean(busy)} onClick={() => decide("reject")} {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}>
             {busy === "reject" ? "Rejecting…" : "Reject"}
           </button>
           {outcome ? (
@@ -449,7 +468,6 @@ export default function AgentPage() {
                 entry={entry}
                 first={index === 0}
                 csrf={payload?.csrf ?? ""}
-                demo={Boolean(payload?.demo)}
                 nowMs={nowMs}
                 onDone={() => {
                   invalidateQuery("/panel/api/agent/pending");

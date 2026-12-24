@@ -27,6 +27,8 @@ const MAX_LINES = 60;
 /** Without a cursor: this far back. */
 const RECENT_DAYS = 7;
 const EXCERPT = 240;
+/** Staff posts named under a list of what is due. */
+const MAX_POSTS = 15;
 
 interface Row {
   seq: number;
@@ -45,6 +47,10 @@ interface Row {
   is_staff: number | null;
   snippet: string | null;
   grade: string | null;
+  /** The marks it is out of, as the site writes them: "0–10". */
+  range: string | null;
+  /** When the thing itself was made: for a post, when it was posted. */
+  made_at: string | null;
 }
 
 export async function listChanges(cursor: string | undefined, deps: ChangesDeps, days = RECENT_DAYS): Promise<ToolResult> {
@@ -57,7 +63,8 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
     deps.db
       .prepare(
         `SELECT c.seq, c.type, c.source, c.item_id, c.kind, c.title, c.url, c.field, c.before_json, c.after_json, c.created_at,
-                i.course, i.due_at, i.is_staff, i.snippet, json_extract(g.data_json, '$.grade') AS grade
+                i.course, i.due_at, i.is_staff, i.snippet, i.timestamp AS made_at,
+                json_extract(g.data_json, '$.grade') AS grade, json_extract(g.data_json, '$.range') AS range
          FROM changes c
          LEFT JOIN items i ON i.source = c.source AND i.item_id = c.item_id
          LEFT JOIN facets g ON g.source = c.source AND g.item_id = c.item_id AND g.type = 'grade'
@@ -92,7 +99,7 @@ export async function listChanges(cursor: string | undefined, deps: ChangesDeps,
 
   const out = [`Now: ${moment(now.toISOString(), deps.timeZone, { year: true })} (${deps.timeZone}).`, ...sites, ""];
   const range = from === null ? `in the last ${days} days` : "since your last look";
-  out.push(lines.length ? `Changed ${range}, oldest first:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
+  out.push(lines.length ? `Changed ${range}, oldest first. A staff post has the time it was posted, the rest the time of the check that saw it:` : `Nothing new ${range} in assessments, staff posts, marks or replies to the student.`, ...lines);
   if (posts.size) {
     const counts = [...posts].sort().map(([unit, count]) => (unit ? `${unit} ${count} (/${unit}/ed)` : `other ${count}`));
     out.push(`New threads by students: ${counts.join(", ")}.`);
@@ -108,6 +115,24 @@ function readCursor(raw: string): number | null {
   return Number.isSafeInteger(seq) ? seq : null;
 }
 
+/**
+ * The staff posts of the last days, newest first, for the pages that list what is due: an extension
+ * or a test in class is often only in one of them, and no site's own list of dates has it.
+ */
+export async function staffPosts(days: number, deps: Pick<ChangesDeps, "db" | "timeZone" | "now">, unit?: string): Promise<string[]> {
+  const since = new Date((deps.now?.() ?? new Date()).getTime() - days * 86_400_000).toISOString();
+  const { results } = await deps.db
+    .prepare(
+      `SELECT item_id, course, title, timestamp AS at FROM items
+       WHERE source = 'campus-ed' AND kind = 'thread' AND (is_staff & 1) = 1 AND archived_at IS NULL AND timestamp >= ?1 AND (?2 IS NULL OR course = ?2)
+       ORDER BY timestamp DESC LIMIT ${MAX_POSTS + 1}`,
+    )
+    .bind(since, unit ?? null)
+    .all<{ item_id: string; course: string | null; title: string; at: string }>();
+  const lines = results.slice(0, MAX_POSTS).map((post) => `- ${moment(post.at, deps.timeZone)} ${post.course ? `${post.course} ` : ""}${quoteSourceText(post.title, { singleLine: true })}. /ed/threads/${post.item_id.replace("thread:", "")}`);
+  return results.length > MAX_POSTS ? [...lines, "- and older ones: see changes."] : lines;
+}
+
 /** What a page's own thing went through: its due date moved, its brief edited, its mark. Oldest first. */
 export async function changesTo(path: string, deps: Pick<ChangesDeps, "db" | "timeZone">): Promise<string[]> {
   const item = /^\/moodle\/items\/(\d+)$/.exec(path);
@@ -115,14 +140,14 @@ export async function changesTo(path: string, deps: Pick<ChangesDeps, "db" | "ti
   if (!item && !task) return [];
   const { results } = await deps.db
     .prepare(
-      `SELECT seq, type, source, item_id, kind, title, url, field, before_json, after_json, created_at, ?3 AS course, NULL AS due_at, NULL AS is_staff, NULL AS snippet, NULL AS grade
+      `SELECT seq, type, source, item_id, kind, title, url, field, before_json, after_json, created_at, ?3 AS course, NULL AS due_at, NULL AS is_staff, NULL AS snippet, NULL AS grade, NULL AS range, NULL AS made_at
        FROM changes WHERE source = ?1 AND url LIKE ?2 AND type IN ('deadline.changed', 'content.changed', 'grade.changed', 'state.changed') ORDER BY seq`,
     )
     .bind(item ? "campus-moodle" : "campus-ontrack", item ? `%id=${item[1]}` : `%/dashboard/${task![2]}`, task?.[1] ?? null)
     .all<Row>();
   const lines = results.flatMap((row) => {
     const told = pathOf(row) === path ? describe(row, deps.timeZone) : null;
-    return told ? [`- ${moment(row.created_at, deps.timeZone)} ${told.what}${told.detail ?? "."}${told.more ?? ""}`] : [];
+    return told ? [`- seen ${moment(row.created_at, deps.timeZone)}: ${told.what}${told.detail ?? "."}${told.more ?? ""}`] : [];
   });
   return [...new Set(lines)];
 }
@@ -133,7 +158,8 @@ function lineOf(row: Row, timeZone: string): string | null {
   if (!told) return null;
   const title = quoteSourceText(row.title.replace(/\s+(?:is due|closes)$/i, ""), { singleLine: true });
   const path = pathOf(row);
-  return `${moment(row.created_at, timeZone)} ${row.course ? `${row.course} ` : ""}${told.what} ${title}${told.detail ?? ""}.${path ? ` ${path}` : ""}${told.more ?? ""}`;
+  const at = (row.type === "notice.posted" && row.made_at) || row.created_at;
+  return `${moment(at, timeZone)} ${row.course ? `${row.course} ` : ""}${told.what} ${title}${told.detail ?? ""}.${path ? ` ${path}` : ""}${told.more ?? ""}`;
 }
 
 interface Told {
@@ -143,11 +169,23 @@ interface Told {
   more?: string;
 }
 
+/** " of 10" for Moodle's "0–10"; any other range as the site writes it. */
+function outOfText(range: string | null): string {
+  if (!range) return "";
+  const top = /^0(?:\.0+)?\s*[–-]\s*([\d.]+)$/.exec(range.trim())?.[1];
+  return top ? ` of ${top}` : ` (${range.trim()})`;
+}
+
 /** What happened, or null when it is not worth telling. */
 function describe(row: Row, timeZone: string): Told | null {
   const before = parse(row.before_json);
   const after = parse(row.after_json);
-  const mark = { what: "mark", detail: `: ${value(before) || "none"} to ${value(after) || "none"}` };
+  const outOf = outOfText(row.range);
+  const mark = !value(after)
+    ? { what: "mark taken back", detail: `: it was ${value(before)}${outOf}` }
+    : value(before)
+      ? { what: "mark changed", detail: `: ${value(before)} to ${value(after)}${outOf}` }
+      : { what: "new mark", detail: `: ${value(after)}${outOf}` };
 
   if (row.kind === "file") {
     const file = after as { version?: number } | null;
@@ -164,7 +202,7 @@ function describe(row: Row, timeZone: string): Told | null {
   if (row.kind === "grade") {
     if (row.type === "grade.changed") return mark;
     // The gradebook lists every item from the start; only one that already has a mark is news.
-    return row.type === "item.added" && row.grade ? { what: "mark", detail: `: ${row.grade}` } : null;
+    return row.type === "item.added" && row.grade ? { what: "new mark", detail: `: ${row.grade}${outOf}` } : null;
   }
   if (row.type === "notice.posted") return { what: "staff post", more: row.snippet ? ` ${quoteSourceText(row.snippet, { singleLine: true })}` : "" };
   if (row.type === "content.changed" && ((row.is_staff ?? 0) & 1) === 1) return { what: "staff post edited", more: edit(before, after) };

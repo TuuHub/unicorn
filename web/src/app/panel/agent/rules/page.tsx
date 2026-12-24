@@ -93,7 +93,6 @@ export default function AgentRulesPage() {
     }
   };
 
-  const demo = Boolean(payload?.demo);
   const statusLine = state ? (
     <span role="status" {...stylex.props(s.status, !state.ok && s.statusError)}>
       {state.text}
@@ -131,7 +130,6 @@ export default function AgentRulesPage() {
                   variant="inline"
                   size="sm"
                   ariaLabel={`${ACTION_COPY[action].label}: when`}
-                  disabled={demo}
                   value={policies.defaults[action]}
                   options={MODE_SELECT}
                   onChange={(mode) => void save({ ...policies, defaults: { ...policies.defaults, [action]: mode } })}
@@ -156,7 +154,6 @@ export default function AgentRulesPage() {
             </div>
             <button
               type="button"
-              disabled={demo}
               aria-label={`Remove: ${ruleLine(rule)}`}
               onClick={() => void save({ ...policies, rules: policies.rules.filter((_, i) => i !== index) })}
               {...stylex.props(ui.btn, ui.btnGhost, ui.btnSm)}
@@ -168,7 +165,7 @@ export default function AgentRulesPage() {
         ))}
         {policies && !adding ? (
           <div style={{ paddingTop: policies.rules.length ? 12 : 4 }}>
-            <button type="button" disabled={demo} onClick={() => setAdding(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
+            <button type="button" onClick={() => setAdding(true)} {...stylex.props(ui.btn, ui.btnSecondary, ui.btnSm)}>
               <Plus size={13} aria-hidden="true" />
               Add an exception
             </button>
@@ -209,7 +206,7 @@ export default function AgentRulesPage() {
             <Select variant="field" size="sm" ariaLabel="When" value={draft.mode} options={MODE_SELECT} onChange={(mode) => setDraft((d) => ({ ...d, mode }))} />
             <button
               type="button"
-              disabled={demo || (draft.unit === "any" && draft.site === "any")}
+              disabled={draft.unit === "any" && draft.site === "any"}
               title={draft.unit === "any" && draft.site === "any" ? "Pick a unit or a site; for everywhere, use the list above." : undefined}
               onClick={() => {
                 setAdding(false);

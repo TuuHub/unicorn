@@ -78,7 +78,7 @@ describe("campus pass tool list", () => {
     expect(instructions.length).toBeLessThanOrEqual(2048);
     expect(instructions.indexOf("`changes`")).toBeLessThan(400);
     expect(instructions).toContain("Not connected: Moodle, OnTrack");
-    expect(instructions).toContain(`${ORIGIN}/panel/settings/`);
+    expect(instructions).toContain(`${ORIGIN}/panel/connect/`);
   });
 });
 
@@ -88,7 +88,7 @@ describe("campus pass calls", () => {
     const fetchStub: typeof fetch = async () => new Response(JSON.stringify({ code: "bad_token", message: "Invalid token" }), { status: 401, headers: { "content-type": "application/json" } });
     const { result } = await rpc(await deps(db, { fetch: fetchStub }), "tools/call", { name: "ed_list_courses", arguments: {} });
     expect(result.isError).toBe(true);
-    expect(result.structuredContent.error).toMatchObject({ code: "SOURCE_SIGN_IN", source: "ed", problem: "expired", signInUrl: `${ORIGIN}/panel/settings/#source-ed` });
+    expect(result.structuredContent.error).toMatchObject({ code: "SOURCE_SIGN_IN", source: "ed", problem: "expired", signInUrl: `${ORIGIN}/panel/connect/#ed` });
     expect(result.content[0].text).toContain("Ed's sign-in has expired");
   });
 
@@ -206,6 +206,21 @@ describe("campus pass as one tree", () => {
     expect(signIn.result.content[0].text).toContain("OnTrack is not signed in on unicorn yet");
     const wrong = await rpc(await tree(db), "tools/call", { name: "fetch", arguments: { path: "/FIT2004/nope" } });
     expect(wrong.result.content[0].text).toContain("/FIT2004/grades");
+  });
+
+  it("gives every time in a thread where the student is, down to replies to replies", async () => {
+    const db = await createTestDb();
+    const author = { id: 2, name: "Tess", role: "tutor" };
+    const post = (id: number, createdAt: string, comments: unknown[] = []) => ({ id, userId: 2, document: `Post ${id}`, content: "", createdAt, comments, author });
+    const thread = {
+      id: 555, number: 12, title: "A2", type: "question", category: "Assessments", subcategory: "", courseId: 70, userId: 1, document: "Is it?", author, metrics: {},
+      createdAt: "2027-03-09T21:02:02Z", updatedAt: "2027-03-09T21:02:02Z", answers: [post(1, "2027-03-09T21:10:00Z", [post(2, "2027-03-09T21:20:00Z", [post(3, "2027-03-09T21:30:00Z")])])], comments: [],
+    };
+    const ed = async () => ({ fetchThread: async () => thread, fetchUser: async () => ({ user: {}, courses: [] }) }) as never;
+    const { result } = await rpc(await deps(db, { shape: "tree", contexts: { ed } }), "tools/call", { name: "fetch", arguments: { path: "/ed/threads/555" } });
+    const text = result.content[0].text as string;
+    for (const at of ["08:02", "08:10", "08:20", "08:30"]) expect(text).toContain(`Wed 10 Mar 2027 ${at}`);
+    expect(text).not.toMatch(/T\d\d:\d\d:\d\dZ/);
   });
 
   it("says where an action works when the path does not fit it", async () => {

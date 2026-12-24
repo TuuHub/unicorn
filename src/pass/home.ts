@@ -4,18 +4,29 @@ import { UNIT } from "./tree";
 import { readData, type ToolResult } from "./catalog-tools";
 import { moment } from "./dates";
 import { dueList } from "./due";
+import { meOnHome } from "./me-page";
 import { codeOf } from "./pages";
 import type { TreeDeps } from "./tree";
 import { PASS_SOURCE_LABEL, type PassSource } from "./upstream";
 
 const HOME_DAYS = 7;
+/** How far back a due list names staff posts. */
+const DUE_POST_DAYS = 14;
 
 /** /due and /<unit>/due. */
 export async function duePage(deps: TreeDeps, options: Record<string, unknown>, usual: number, unit?: string): Promise<ToolResult> {
   const asked = Number(options.days);
   const days = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.trunc(asked), 365) : usual;
-  const due = await dueList({ days, unit, now: now(deps), timeZone: deps.upstream.timeZone }, deps.active, deps.upstream);
-  return { ...(due.failed ? { isError: true } : {}), content: [{ type: "text", text: `Open work${unit ? ` in ${unit}` : ""}, overdue or due in the next ${days} days, soonest first:\n${due.text}` }] };
+  const [due, posts] = await Promise.all([dueList({ days, unit, now: now(deps), timeZone: deps.upstream.timeZone }, deps.active, deps.upstream), recentPosts(deps, DUE_POST_DAYS, unit)]);
+  const text = [`Open work${unit ? ` in ${unit}` : ""}, overdue or due in the next ${days} days, soonest first:`, due.text, ...(posts.length ? ["", `${ONLY_IN_A_POST} Staff posts in the last ${DUE_POST_DAYS} days:`, ...posts] : [])];
+  return { ...(due.failed ? { isError: true } : {}), content: [{ type: "text", text: text.join("\n") }] };
+}
+
+const ONLY_IN_A_POST = "A date that staff gave only in a post, such as an extension or a test in class, is not in the list above.";
+
+/** Never the reason a page fails: without them it still lists what is due. */
+async function recentPosts(deps: TreeDeps, days: number, unit?: string): Promise<string[]> {
+  return deps.active.includes("ed") ? (deps.staffPosts?.(days, unit) ?? Promise.resolve([])).catch(() => []) : [];
 }
 
 interface Unit {
@@ -24,13 +35,15 @@ interface Unit {
   note?: string;
 }
 
-/** /: the student's units now, the sites each one uses, and this week's deadlines. */
+/** /: the student's units now, the sites each one uses, this week's deadlines and their own page. */
 export async function homePage(deps: TreeDeps): Promise<ToolResult> {
-  const [moodle, ontrack, ed, due] = await Promise.all([
+  const [moodle, ontrack, ed, due, me, posts] = await Promise.all([
     read(deps, "moodle", "home", { days: HOME_DAYS }),
     read(deps, "ontrack", "units", {}),
     read(deps, "ed", "list_courses", {}),
     dueList({ days: HOME_DAYS, now: now(deps), timeZone: deps.upstream.timeZone }, deps.active, deps.upstream),
+    deps.me ? meOnHome(deps.me) : null,
+    recentPosts(deps, HOME_DAYS),
   ]);
   const units = new Map<string, Unit>();
   const others: string[] = [];
@@ -65,6 +78,8 @@ export async function homePage(deps: TreeDeps): Promise<ToolResult> {
     `## Open work, overdue or due in the next ${HOME_DAYS} days`,
     due.text,
     ...(home?.errors?.length ? [`Moodle answered only in part: ${home.errors.join("; ")}.`] : []),
+    ...(posts.length ? ["", `## Staff posts in the last ${HOME_DAYS} days`, ONLY_IN_A_POST, ...posts] : []),
+    ...(me ? ["", me] : []),
     ...(unread.length ? ["", `Unread on Moodle: ${unread.join(", ")}. /messages`] : []),
   ];
   // Never an error: with nothing signed in, the page still says so and shows the way around.

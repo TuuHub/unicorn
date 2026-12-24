@@ -16,6 +16,7 @@ export interface LogEntry {
   unit: string | null;
   args: Record<string, unknown> | null;
   status: LogStatus;
+  /** What came back; while it waits for the student, what they are asked (approvals.ts). */
   resultText: string | null;
   actor: string | null;
   via: string | null;
@@ -303,4 +304,16 @@ export function modeFor(policies: ActPolicies, action: string, source: string, u
   const specificity = (rule: ActRule) => (rule.unit ? 2 : 0) + (rule.source ? 1 : 0);
   const top = Math.max(...matching.map(specificity));
   return matching.filter((rule) => specificity(rule) === top).reduce<ActMode>((mode, rule) => (strict[rule.mode] > strict[mode] ? rule.mode : mode), "allow");
+}
+
+/** Best-effort client name from a User-Agent, for calls that arrive without an OAuth client name. */
+export function actorFromUserAgent(userAgent: string | null): string | null {
+  if (!userAgent) return null;
+  const ua = userAgent.toLowerCase();
+  if (ua.includes("claude-code") || ua.includes("claude code")) return "Claude Code";
+  if (ua.includes("claude")) return "Claude";
+  if (ua.includes("openai") || ua.includes("chatgpt")) return "ChatGPT";
+  if (ua.includes("cursor")) return "Cursor";
+  if (ua.includes("codex")) return "Codex";
+  return null;
 }

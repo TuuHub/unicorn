@@ -66,8 +66,7 @@ async function loadDatabaseSync(): Promise<typeof DatabaseSyncType> {
   return databaseSyncCtor;
 }
 
-export { wrapSqliteD1 } from "../../server/sqlite-d1";
-import { wrapSqliteD1 } from "../../server/sqlite-d1";
+import { wrapSqliteD1 } from "../../scripts/support/sqlite-d1";
 
 /**
  * Creates an in-memory D1-compatible database with every migration in

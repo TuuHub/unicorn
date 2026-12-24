@@ -67,7 +67,7 @@ export interface UpstreamDeps {
   fetch?: typeof fetch;
   /** One-time file links (transfers.ts); absent in the offline evals. */
   transfers?: Transfers;
-  /** Reads the text out of a PDF or Office file (file-text.ts); absent without the AI binding. */
+  /** Reads the text out of a PDF, Word or Excel file (file-text.ts); absent without the AI binding. */
   readText?: ReadText;
   /** Ready-made contexts, for the offline evals that run the pass over fake sources. */
   contexts?: {
@@ -98,7 +98,7 @@ export class Upstream {
   }
 
   signInUrl(source: PassSource): string {
-    return new URL(`/panel/settings/#source-${source}`, this.deps.origin).toString();
+    return new URL(`/panel/connect/#${source}`, this.deps.origin).toString();
   }
 
   fail(source: PassSource, problem: SignInProblem, detail?: string): SourceSignInError {

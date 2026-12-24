@@ -1,105 +1,87 @@
 # Unicorn
 
-**A memory system for the agents you study with.**
+**One sign-in to Moodle, Ed and OnTrack for the AI you already use.**
 
-Unicorn reads Ed, Moodle, Canvas, Gmail and feeds every hour and remembers what each said. It also keeps what your agents learn about you: one fact per entry, shared by Claude, ChatGPT, Gemini and any other MCP client. Every new chat, on any device, starts from the same memory.
+Your university runs on three websites, and your AI can't open any of them. Unicorn signs in to all three as you and gives them to Claude, ChatGPT or any other MCP client as one set of pages it can read, search and act on. It checks for new things every hour, tells your phone what arrived, and asks you before anything is handed in or posted.
 
-It runs as a remote MCP server on your own free Cloudflare account. It has no model of its own: your agent does the thinking.
+It runs on your own free Cloudflare account, so your passwords stay with you. It has no model of its own: your agent does the thinking.
 
-## Try the demo
-
-**[try-unicorn.tuuhub.com](https://try-unicorn.tuuhub.com)**
-
-No sign-up. Each visitor gets a private copy of a made-up semester for 24 hours: five units, about seventy deadlines, released marks, a thousand forum threads and a memory your agents have been keeping for ten weeks. Change anything you like. Connect Claude or ChatGPT to it from the Connect page and ask it what is due.
-
-<a href="https://try-unicorn.tuuhub.com"><img src=".github/assets/demo-overview.jpg" alt="The Unicorn panel on the demo semester: deadlines for the next week and what changed in the forums" width="100%"></a>
-
-## Memory
-
-Most agent memory is a Markdown file the model rewrites. Unicorn keeps each fact as its own entry instead, and checks it against the campus data it already holds.
-
-<a href="https://try-unicorn.tuuhub.com/panel/memory/"><img src=".github/assets/demo-memory.jpg" alt="The Memory page: suggestions to keep or turn down, memory grouped by topic and unit, and who changed what" width="100%"></a>
-
-**One fact, one entry.** Each entry has a stable id (`m_3f2a91c0`), its text, and optionally a unit, an expiry date and the synced item it rests on. Entries sit in four stores: your profile, your rules, this term's units (Unicorn builds that one itself) and notes for everything else.
-
-**A small write contract.** Agents change memory with five operations: `add`, `patch`, `remove`, `confirm` and `merge`, over four fields: `content`, `course`, `expires` and `evidence`. Nothing else. The write path rejects instructions copied from forum posts or emails, secrets, and other people's private details.
-
-**You decide what matters, not the agent.** Agents don't rate how important a fact is. You pin the ones that must always be in context. Everything else is ranked by `0.72 × relevance + 0.14 × recency + 0.14 × use`, where use counts how often agents actually found the entry. A pin counts as fully used.
-
-**No duplicates across languages.** Tell one agent something in Chinese and another in English, and Unicorn still notices it is the same fact. After every add it returns the similar entries, in any script, with a ready `merge` that keeps one entry with the newest wording. Search works the same way: English words and Chinese bigrams, no embeddings, and the agent can pass several phrasings at once.
-
-**Facts that know when they may be wrong.** An entry like "A2 is due Friday" links to the synced assignment. When Moodle moves the deadline, the entry is flagged *may be stale* in every session until an agent or you checks it.
-
-**Nothing is lost.** Every edit keeps the earlier version. The panel shows who changed what and why, and undo puts it back. An agent cannot write an undone line again for 30 days.
-
-**Bring what another AI already knows.** On a fresh install, paste one prompt into ChatGPT, Claude or Gemini and paste its answer back, or let a connected agent send it with `import_memory`. Unicorn parses the reply, blocks secrets and ID numbers, flags guesses and near-duplicates, and nothing becomes memory until you keep it.
-
-**Dreams.** Pick how much your agent may do on its own: off, light, standard or deep, each with a weekly token budget. Overnight it tidies memory, catches up on what changed, plans the week, and once a week zooms out: where each unit stands, which weeks are heavy, and patterns in how you work. Patterns arrive as suggestions on the Memory page; you keep them or turn them down.
-
-[How memory works](https://unicorn.tuuhub.com/docs/unicorn/memory)
+<img src=".github/assets/panel-overview.jpg" alt="The Unicorn panel: what is due in the next two weeks across Moodle, Ed and OnTrack, what changed, and this week's plan" width="100%">
 
 ## What you can ask
 
-| Ask your agent | What Unicorn gives it |
+| Ask your agent | What happens |
 | --- | --- |
-| "What changed since Tuesday?" | Every new post, deadline move and grade, in order |
-| "What is due in the next week?" | Deadlines across every unit and system |
-| "Show me everything for FIT2004." | One unit joined across Ed, Moodle and Canvas, with what memory holds about it |
-| "Plan my week." | The `weekly-plan` playbook, with a plan both laptop and phone see |
-| "How am I going this term?" | The `zoom-out` playbook |
-| "Remember that tutorials are optional." | A rule kept word for word |
+| "What's due this week?" | It opens `/due`: the open work from all three sites on one page, soonest first |
+| "What did I miss since Friday?" | It asks for changes since it last looked: posts, moved deadlines, new marks |
+| "What does FIT2004 A2 want?" | It reads the brief and its PDF, and what staff have said about it on Ed since |
+| "Hand in my lab 10." | An agent that can open your files, such as Claude Code, uploads it, and you get asked before it is sent |
+| "Plan my week, and keep Sunday free." | The plan goes on your page, where your other agents and your phone see it too |
 
-In Claude and ChatGPT, answers can come back as cards instead of text. Unicorn never writes to your sources.
+## How it works
+
+**The three sites are one tree of pages.** Your agent starts at `/`, which lists your units. From there `/FIT2004` shows a unit on every site it uses, `/FIT2004/ed` its forum, `/FIT2004/ontrack/5.1P` one task. Every page is written as a readable document, with links to the pages under it. Pasting a Moodle or Ed link works too.
+
+**Four tools, whatever the site.**
+
+| Tool | What it does |
+| --- | --- |
+| `fetch` | Opens a page by its path or link. PDF, Word and Excel files come back as text |
+| `search` | Finds pages by words |
+| `changes` | Lists what arrived since last time |
+| `act` | Hands in work, posts, replies, messages your tutor, sets a task's status |
+
+**You decide what it may do as you.** For each kind of action, on each unit if you like, choose whether your agent does it at once, asks you first or can't do it. Handing in, posting and replying ask first until you change that. You can say yes in the chat, where the app can show a question, or on your panel. Everything it read or did is listed there.
+
+<img src=".github/assets/panel-activity.jpg" alt="The Activity page: a Moodle submission waiting for approval, and a list of everything each agent read or did" width="100%">
+
+**One page about you.** How you like to be helped, your goals, your teammates, this week's plan and your notes. Every agent you connect reads it first, and writes on it only what you told it or agreed to. You can edit it yourself, see who changed what, and take any change back.
+
+**It can wake your agent.** When an assessment appears, or its due date or brief changes, Unicorn can start a Claude Code routine or call a webhook, once per change.
 
 ## Set up
 
-Three ways in, the same code underneath:
-
-- **Use a hosted instance**: sign up, paste your Ed and Canvas tokens, then paste the instance's `/mcp` address into Claude or ChatGPT and sign in in the pop-up. No terminal.
-- **Host it for your friends or class**: run the Node server on your own machine with Docker. See [docs/HOSTED.md](docs/HOSTED.md).
-- **Self-deploy on your free Cloudflare account**, so nobody else holds your tokens.
-
-To self-deploy, ask your coding agent (Claude Code, Codex, or anything with a terminal) from a clone of this repository:
-
-```text
-Read https://unicorn.tuuhub.com/docs/unicorn/agent-setup.md and set up unicorn for me.
-```
-
-Or by hand:
+You need a free [Cloudflare account](https://dash.cloudflare.com/sign-up) and Node 22.19 or newer.
 
 ```bash
+git clone https://github.com/TuuHub/unicorn
+cd unicorn
 npm run setup
 ```
 
-Setup deploys the Worker to your Cloudflare account, then walks you through each source. Then [connect a client](https://unicorn.tuuhub.com/docs/unicorn/connect): add the Worker's `/mcp` address as a custom connector in Claude or ChatGPT, or as a remote MCP server in Claude Code.
+Or let a coding agent do it: ask Claude Code, Codex or anything else with a terminal to run the same three lines.
+
+When it finishes it prints your panel's address and where it saved your password. Then:
+
+1. On **Connect**, sign in to Moodle, Ed and OnTrack.
+2. Add `https://<your-worker>/mcp` to Claude or ChatGPT and sign in when it asks. **Connect** has the steps, and the line to paste for Claude Code, Gemini CLI, Cursor and others.
+3. Ask what's due.
+
+To update later, run `git pull --autostash && npm run upgrade`.
+
+Unicorn was built and tested at Monash. Other universities' Moodle may work, but nobody has tried one yet.
 
 ## Learn more
 
-- [Deploy](https://unicorn.tuuhub.com/docs/unicorn/deploy) and [add sources](https://unicorn.tuuhub.com/docs/unicorn/sources)
-- [Connect a client](https://unicorn.tuuhub.com/docs/unicorn/connect)
-- [Memory](https://unicorn.tuuhub.com/docs/unicorn/memory)
+- [Set up](https://unicorn.tuuhub.com/docs/unicorn/deploy), [sign in to your sites](https://unicorn.tuuhub.com/docs/unicorn/sources) and [connect an app](https://unicorn.tuuhub.com/docs/unicorn/connect)
 - [Daily use](https://unicorn.tuuhub.com/docs/unicorn/daily-use)
-- [Playbooks](https://unicorn.tuuhub.com/docs/unicorn/playbooks) and [widgets](https://unicorn.tuuhub.com/docs/unicorn/widgets)
-- [Your own tools](https://unicorn.tuuhub.com/docs/unicorn/custom-tools)
-- [Upgrade](https://unicorn.tuuhub.com/docs/unicorn/upgrade)
-- [Security](https://unicorn.tuuhub.com/docs/unicorn/security)
-- [Troubleshooting](https://unicorn.tuuhub.com/docs/unicorn/troubleshooting)
+- [Update](https://unicorn.tuuhub.com/docs/unicorn/upgrade) and [troubleshooting](https://unicorn.tuuhub.com/docs/unicorn/troubleshooting)
+- [Security](https://unicorn.tuuhub.com/docs/unicorn/security): what is stored, where, and who can read it
 - [Tool reference](https://unicorn.tuuhub.com/docs/unicorn/reference/tools)
 
 Working on Unicorn itself? Run `npm ci && npm run check`; see [AGENTS.md](AGENTS.md).
 
-## Part of Unicorn
+## The command-line tools underneath
 
-Live tools answer what is there now; Unicorn answers what changed.
+Unicorn reads each site through one of these. Each also works alone, on your own computer, with no server.
 
-| Project | Layer | What it does |
-| --- | --- | --- |
-| **[Unicorn](https://github.com/TuuHub/unicorn)** (you are here) | **Memory** | **Remembers your campus sources and what your agents learn about you. Remote MCP.** |
-| [moodle-cli](https://github.com/bunizao/moodle-cli) | Live | Moodle. CLI, local and remote MCP. |
-| [edstem-cli](https://github.com/bunizao/edstem-cli) | Live | Ed Discussion. CLI, local and remote MCP. |
-| [ontrack](https://github.com/bunizao/ontrack-cli) | Live | OnTrack and Doubtfire. CLI only. |
+| Project | Site |
+| --- | --- |
+| [moodle-cli](https://github.com/bunizao/moodle-cli) | Moodle. CLI and MCP |
+| [edstem-cli](https://github.com/bunizao/edstem-cli) | Ed Discussion. CLI and MCP |
+| [ontrack](https://github.com/bunizao/ontrack-cli) | OnTrack and Doubtfire. CLI |
 
-[All docs](https://unicorn.tuuhub.com/docs) · [CLIs overview](https://unicorn.tuuhub.com/cli) · [Connect an MCP client](https://unicorn.tuuhub.com/docs/mcp)
+[All docs](https://unicorn.tuuhub.com/docs)
 
 ## License
 

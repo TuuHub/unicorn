@@ -2,7 +2,7 @@ name: deploy-prod
 
 # Deploys the production Worker `unicorn` by hand only, never on push. It needs the repository
 # secrets CLOUDFLARE_API_TOKEN (Workers Scripts edit, D1 edit, Workers KV edit) and
-# CLOUDFLARE_ACCOUNT_ID; GEMINI_API_KEY is optional and is copied to the Worker only when asked.
+# CLOUDFLARE_ACCOUNT_ID.
 #
 # Order matters: migrations first (the new code reads the new tables), then the Worker. The KV id
 # is filled into a copy of wrangler.jsonc so wrangler does not provision a new namespace and drop
@@ -20,10 +20,6 @@ on:
         description: Apply D1 migrations before deploying
         type: boolean
         default: true
-      gemini_key:
-        description: Copy GEMINI_API_KEY to the Worker (turns perception on in shadow mode)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -57,6 +53,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm run web:build
       - name: Bookmark the database for rollback
         run: npx wrangler d1 time-travel info unicorn --json | tee d1-bookmark.json
       - if: inputs.migrate
@@ -73,10 +70,3 @@ jobs:
           '
       - name: Deploy
         run: npx wrangler deploy -c wrangler.prod.jsonc
-      - if: inputs.gemini_key
-        name: Copy GEMINI_API_KEY to the Worker
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          if [ -z "$GEMINI_API_KEY" ]; then echo "::error::Add the GEMINI_API_KEY repository secret first."; exit 1; fi
-          printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY -c wrangler.prod.jsonc

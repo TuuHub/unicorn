@@ -10,7 +10,6 @@ import {
   itemCountsByPlugin,
   nonSecretPrefill,
   presetFor,
-  resolveCanvasCredentials,
   resolveEdCredentials,
   resolveMoodleCredentials,
   SOURCE_IDS,
@@ -30,10 +29,10 @@ describe("presetFor / isSourceId", () => {
     expect(() => presetFor("not-a-source" as never)).toThrow(/Unknown source id/);
   });
 
-  it("isSourceId accepts only the four registered ids", () => {
+  it("isSourceId accepts only the three sites", () => {
     expect(isSourceId("ed")).toBe(true);
-    expect(isSourceId("gmail")).toBe(true);
-    expect(isSourceId("dropbox")).toBe(false);
+    expect(isSourceId("ontrack")).toBe(true);
+    expect(isSourceId("gmail")).toBe(false);
     expect(isSourceId("")).toBe(false);
   });
 });
@@ -90,12 +89,12 @@ describe("D1SourceCredentialStore", () => {
     const db = fakeDb();
     const store = new D1SourceCredentialStore(db, "admin-secret");
 
-    await store.save("canvas", { baseUrl: "https://school.instructure.com", token: "t-123" });
-    const lookup = await store.get("canvas");
+    await store.save("ontrack", { baseUrl: "https://ontrack.example.edu", token: "t-123" });
+    const lookup = await store.get("ontrack");
 
-    expect(lookup).toEqual({ status: "ok", fields: { baseUrl: "https://school.instructure.com", token: "t-123" } });
+    expect(lookup).toEqual({ status: "ok", fields: { baseUrl: "https://ontrack.example.edu", token: "t-123" } });
     // Never stored as plaintext.
-    const raw = db.rows.get("canvas");
+    const raw = db.rows.get("ontrack");
     expect(raw?.ciphertext).not.toContain("t-123");
   });
 
@@ -211,29 +210,6 @@ describe("credential resolution precedence", () => {
       expect(resolveMoodleCredentials(sourceEnv(), ok({ baseUrl: "https://x.edu" }))).toBeNull();
     });
   });
-
-  describe("resolveCanvasCredentials", () => {
-    it("prefers env secrets for both token and baseUrl", () => {
-      const options = resolveCanvasCredentials(
-        sourceEnv({ PLUGIN_SECRET_CANVAS_TOKEN: "env-token", CANVAS_BASE_URL: "https://env.instructure.com" }),
-        ok({ token: "stored-token", baseUrl: "https://stored.instructure.com" }),
-      );
-
-      expect(options).toEqual({ token: "env-token", baseUrl: "https://env.instructure.com" });
-    });
-
-    it("falls back to stored fields when no env secrets are set", () => {
-      const options = resolveCanvasCredentials(sourceEnv(), ok({ token: "stored-token", baseUrl: "https://stored.instructure.com" }));
-
-      expect(options).toEqual({ token: "stored-token", baseUrl: "https://stored.instructure.com" });
-    });
-
-    it("returns null unless both a token and a baseUrl are available", () => {
-      expect(resolveCanvasCredentials(sourceEnv(), ok({ token: "only-token" }))).toBeNull();
-      expect(resolveCanvasCredentials(sourceEnv(), ok({ baseUrl: "https://only.instructure.com" }))).toBeNull();
-      expect(resolveCanvasCredentials(sourceEnv(), none())).toBeNull();
-    });
-  });
 });
 
 describe("nonSecretPrefill", () => {
@@ -246,13 +222,9 @@ describe("nonSecretPrefill", () => {
     expect(moodleFields).toEqual({ baseUrl: "https://school.edu" });
     expect(JSON.stringify(moodleFields)).not.toContain("super-secret");
 
-    const canvasFields = nonSecretPrefill("canvas", sourceEnv(), ok({ token: "super-secret", baseUrl: "https://school.instructure.com" }));
-    expect(canvasFields).toEqual({ baseUrl: "https://school.instructure.com" });
-    expect(JSON.stringify(canvasFields)).not.toContain("super-secret");
-  });
-
-  it("returns nothing for gmail (Connect-flow only, no pasted fields)", () => {
-    expect(nonSecretPrefill("gmail", sourceEnv(), none())).toEqual({});
+    const onTrackFields = nonSecretPrefill("ontrack", sourceEnv(), ok({ token: "super-secret", baseUrl: "https://ontrack.example.edu" }));
+    expect(onTrackFields).toEqual({ baseUrl: "https://ontrack.example.edu" });
+    expect(JSON.stringify(onTrackFields)).not.toContain("super-secret");
   });
 });
 
@@ -273,16 +245,16 @@ describe("buildSourcePlugins", () => {
     expect(plugins).toEqual([]);
   });
 
-  it("never includes gmail — it is assembled separately as a declarative manifest", async () => {
+  it("builds all three once each is signed in", async () => {
     const db = fakeDb();
     const store = new D1SourceCredentialStore(db, "admin-secret");
     await store.save("ed", { token: "t" });
     await store.save("moodle", { session: "s" });
-    await store.save("canvas", { token: "t", baseUrl: "https://school.instructure.com" });
+    await store.save("ontrack", { token: "t", baseUrl: "https://ontrack.example.edu" });
 
     const plugins = await buildSourcePlugins(sourceEnv({ MOODLE_SESSION: undefined }), store);
 
-    expect(plugins.map((plugin) => plugin.id).sort()).toEqual(["campus-canvas", "campus-ed", "campus-moodle"]);
+    expect(plugins.map((plugin) => plugin.id).sort()).toEqual(["campus-ed", "campus-moodle", "campus-ontrack"]);
   });
 });
 
@@ -292,38 +264,32 @@ describe("testSource", () => {
   });
 
   it("reports 'not configured' without attempting a network call", async () => {
-    const result = await testSource("canvas", sourceEnv(), new D1SourceCredentialStore(fakeDb(), "admin-secret"));
+    const result = await testSource("ed", sourceEnv(), new D1SourceCredentialStore(fakeDb(), "admin-secret"));
 
     expect(result).toEqual({ ok: false, error: "Not configured yet — save a credential first." });
   });
 
   it("reports success and the pulled item count on a working credential", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, [])));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ courses: [] })));
     const db = fakeDb();
     const store = new D1SourceCredentialStore(db, "admin-secret");
-    await store.save("canvas", { baseUrl: "https://school.instructure.com", token: "t" });
+    await store.save("ed", { token: "t", region: "au" });
 
-    const result = await testSource("canvas", sourceEnv(), store);
+    const result = await testSource("ed", sourceEnv(), store);
 
     expect(result).toEqual({ ok: true, count: 0 });
   });
 
   it("reports the plugin's error message on a failing credential, without ever including the token", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(401, {})));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 401 })));
     const db = fakeDb();
     const store = new D1SourceCredentialStore(db, "admin-secret");
-    await store.save("canvas", { baseUrl: "https://school.instructure.com", token: "super-secret-token" });
+    await store.save("ed", { token: "super-secret-token", region: "au" });
 
-    const result = await testSource("canvas", sourceEnv(), store);
+    const result = await testSource("ed", sourceEnv(), store);
 
-    expect(result).toEqual({ ok: false, error: "Canvas authentication failed." });
+    expect(result).toEqual({ ok: false, error: "Ed authentication failed." });
     expect(JSON.stringify(result)).not.toContain("super-secret-token");
-  });
-
-  it("tells the operator to reconnect instead of pulling for gmail", async () => {
-    const result = await testSource("gmail", sourceEnv(), new D1SourceCredentialStore(fakeDb(), "admin-secret"));
-
-    expect(result.ok).toBe(false);
   });
 });
 
@@ -348,7 +314,7 @@ describe("buildSourceStatuses", () => {
     await new D1SourceCredentialStore(db, "admin-secret").save("ed", { token: "t" });
     const credentials = new D1SourceCredentialStore(db, "admin-secret");
 
-    const statuses = await buildSourceStatuses(sourceEnv(), credentials, {}, {}, false);
+    const statuses = await buildSourceStatuses(sourceEnv(), credentials, {}, {});
 
     const ed = statuses.find((status) => status.id === "ed");
     const moodle = statuses.find((status) => status.id === "moodle");
@@ -356,20 +322,14 @@ describe("buildSourceStatuses", () => {
     expect(moodle?.configured).toBe(false);
   });
 
-  it("uses the gmailConfigured flag directly, since gmail has no pasted credential", async () => {
-    const statuses = await buildSourceStatuses(sourceEnv(), new D1SourceCredentialStore(fakeDb(), "admin-secret"), {}, {}, true);
-
-    expect(statuses.find((status) => status.id === "gmail")?.configured).toBe(true);
-  });
-
   it("surfaces needsReentry when a credential row no longer decrypts", async () => {
     const db = fakeDb();
-    await new D1SourceCredentialStore(db, "old-secret").save("canvas", { token: "t", baseUrl: "https://school.instructure.com" });
+    await new D1SourceCredentialStore(db, "old-secret").save("ontrack", { token: "t", baseUrl: "https://ontrack.example.edu" });
     const credentials = new D1SourceCredentialStore(db, "new-secret");
 
-    const statuses = await buildSourceStatuses(sourceEnv(), credentials, {}, {}, false);
+    const statuses = await buildSourceStatuses(sourceEnv(), credentials, {}, {});
 
-    expect(statuses.find((status) => status.id === "canvas")?.needsReentry).toBe(true);
+    expect(statuses.find((status) => status.id === "ontrack")?.needsReentry).toBe(true);
   });
 
   it("joins last-cycle timing/error and item counts by the source's plugin id", async () => {
@@ -378,7 +338,6 @@ describe("buildSourceStatuses", () => {
       new D1SourceCredentialStore(fakeDb(), "admin-secret"),
       { "campus-ed": { lastSyncAt: "2026-08-01T00:00:00.000Z", lastError: "pull:timeout" } },
       { "campus-ed": 7 },
-      false,
     );
 
     const ed = statuses.find((status) => status.id === "ed");
@@ -402,15 +361,6 @@ function none(): CredentialLookup {
 
 function flipLastByte(base64: string): string {
   return base64.slice(0, -2) + (base64.at(-2) === "A" ? "B" : "A") + base64.slice(-1);
-}
-
-function jsonResponse(status: number, body: unknown): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: { get: () => null } as unknown as Headers,
-    json: async () => body,
-  } as unknown as Response;
 }
 
 interface FakeRow {

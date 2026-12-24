@@ -1,17 +1,16 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import * as stylex from "@stylexjs/stylex";
 import { Accordion } from "@base-ui/react/accordion";
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, Ellipsis } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Ellipsis } from "lucide-react";
 import { SourceDot } from "@/components/BrandMark";
-import { JudgedTag, judgedAbout } from "@/components/units/JudgedTag";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/Menu";
 import { PageFrame } from "@/components/Shell";
 import { StatusRing, dueStatus } from "@/components/StatusIcon";
 import { describeChange } from "@/lib/changes";
-import { formatIn, internalHref, relativeTime } from "@/lib/date";
+import { formatIn, relativeTime } from "@/lib/date";
 import { invalidateQuery, useCachedJson } from "@/lib/query-cache";
 import { usePanelActions, usePanelData } from "@/store/PanelProvider";
 import { ui } from "@/styles/primitives";
@@ -126,7 +125,6 @@ const s = stylex.create({
   },
   linkTitle: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: colors.fg },
   linkKind: { flexShrink: 0, fontSize: text.caption, color: colors.muted },
-  judgedAbout: { flexShrink: 1, minWidth: 0, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: text.caption, color: colors.muted },
   iconBtn: {
     flexShrink: 0,
     display: "grid",
@@ -214,7 +212,7 @@ function MoveMenu({ item, targets, onMove }: { item: SerializedItem; targets: Un
 }
 
 function ItemLink({ item }: { item: SerializedItem }) {
-  const href = internalHref(item.href);
+  const href = item.href;
   if (href && item.external)
     return (
       <a href={href} target="_blank" rel="noopener noreferrer" {...stylex.props(s.linkTitle)}>
@@ -406,7 +404,6 @@ export function UnitDetail({ code }: { code: string }) {
                               <div key={`${item.source}:${item.itemId}`} data-task-card="" {...stylex.props(s.linkRow)}>
                                 <SourceDot hue={item.sourceHue} size={6} />
                                 <ItemLink item={item} />
-                                <JudgedTag judged={item.judged} />
                                 <span {...stylex.props(s.linkKind)}>
                                   {item.sourceName} {item.kind}
                                 </span>
@@ -423,24 +420,6 @@ export function UnitDetail({ code }: { code: string }) {
             )}
           </section>
 
-          {detail.judgedChanges && detail.judgedChanges.length > 0 ? (
-            <section {...stylex.props(ui.card)} aria-label="Staff changes, judged by Gemini">
-              <div {...stylex.props(s.sectionHead)}>
-                <h2 {...stylex.props(ui.cardTitle)}>Staff changes</h2>
-                <span {...stylex.props(ui.muted, ui.small)} title="Gemini reads new forum posts and staff replies and judges whether staff changed what you must do. Shown for the last 30 days. Open a post to check.">
-                  Judged by Gemini · can be wrong
-                </span>
-              </div>
-              {detail.judgedChanges.map((item, i) => (
-                <div key={`${item.source}:${item.itemId}`} data-task-card="" {...stylex.props(s.discRow, i === 0 && s.discFirst)}>
-                  <SourceDot hue={item.sourceHue} size={6} />
-                  <ItemLink item={item} />
-                  <span {...stylex.props(s.judgedAbout)} title={judgedAbout(item.judged) ?? undefined}>{judgedAbout(item.judged) ?? `${item.sourceName} ${item.kind}`}</span>
-                </div>
-              ))}
-            </section>
-          ) : null}
-
           <section {...stylex.props(ui.card)}>
             <div {...stylex.props(s.sectionHead)}>
               <h2 {...stylex.props(ui.cardTitle)}>Threads and pages</h2>
@@ -453,7 +432,6 @@ export function UnitDetail({ code }: { code: string }) {
                 <div key={`${item.source}:${item.itemId}`} data-task-card="" {...stylex.props(s.discRow, i === 0 && s.discFirst)}>
                   <SourceDot hue={item.sourceHue} size={6} />
                   <ItemLink item={item} />
-                  <JudgedTag judged={item.judged} />
                   <span {...stylex.props(s.linkKind)}>
                     {item.sourceName} {item.kind}
                   </span>
@@ -498,9 +476,6 @@ export function UnitDetail({ code }: { code: string }) {
           <section {...stylex.props(ui.card)}>
             <div {...stylex.props(s.sectionHead)}>
               <h2 {...stylex.props(ui.cardTitle)}>Latest changes</h2>
-              <Link href={`/panel/changes/?course=${encodeURIComponent(detail.unit.code)}`} {...stylex.props(ui.moreLink)}>
-                All <ArrowRight size={12} />
-              </Link>
             </div>
             <div {...stylex.props(ui.cardBody, s.sideBody)}>
               {detail.changes.length === 0 ? (

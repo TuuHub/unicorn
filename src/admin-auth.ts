@@ -3,16 +3,26 @@
 // Two ways in: the ADMIN_TOKEN password, or "Continue with email" through Cloudflare Access once
 // the owner has set it up (access.ts). Either one sets the same session cookie: an expiry and an HMAC of it keyed
 // by ADMIN_TOKEN, so rotating the secret signs every browser out and there is no session table.
-// A Basic header carrying the same token is still accepted: the hosted server (server/app.ts)
-// injects one after its own session check, and scripts can keep using curl -u.
+// A Basic header carrying the same token is accepted too, so scripts can use curl -u.
 
 import { ACCESS_LOGIN_PATH, type AccessConfig, verifyAccessJwt } from "./access";
-import { constantTimeEqual, isBasicAuthorized } from "./settings";
+import { constantTimeEqual } from "./settings";
 import { icon } from "./marks";
 import { escapeHtml, htmlResponse, renderPage } from "./ui";
 
 export const SESSION_COOKIE = "unicorn_session";
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+
+function isBasicAuthorized(header: string | null, adminToken: string): boolean {
+  if (!header?.startsWith("Basic ")) return false;
+  try {
+    const decoded = atob(header.slice(6));
+    const separator = decoded.indexOf(":");
+    return decoded.slice(0, separator) === "unicorn" && constantTimeEqual(decoded.slice(separator + 1), adminToken);
+  } catch {
+    return false;
+  }
+}
 
 export async function isAdminRequest(request: Request, adminToken: string): Promise<boolean> {
   if (!adminToken) return false;
@@ -129,11 +139,10 @@ function renderLogin(next: string, access: AccessConfig | null, error?: string):
   return htmlResponse(
     renderPage({
       title: "Unicorn — sign in",
-      active: "",
       heading: "Sign in to Unicorn",
       body,
       layout: "door",
-      actions: "Self-hosted",
+      meta: "Self-hosted",
     }),
     error ? 401 : 200,
     // the footer reads the public /health to show whether this Worker is up

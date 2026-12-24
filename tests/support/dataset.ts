@@ -1,24 +1,17 @@
-// A reusable, realistic mixed dataset for integration tests: one course
-// taught partly on Moodle and partly on Ed (same unit code, two sources —
-// exercising the course resolver's cross-source bucket matching), one
-// Canvas-only course, and two emails with course mentions.
+// A reusable, realistic mixed dataset for integration tests: one unit taught partly on Moodle and
+// partly on Ed (same unit code, two sources, so the course resolver has to join them) and one unit
+// marked on OnTrack.
 //
-// Moodle/Ed/Canvas fixtures are built by calling each plugin's own `pull()`
-// with an injected `fetch` returning fixed API payloads, so the resulting
-// ItemInputs are exactly what the real mapper code produces — never a
-// hand-duplicated guess at their shape. Email has no dedicated plugin class
-// (it's the declarative Gmail preset, see src/plugins/presets/gmail.json),
-// so its ItemInputs are built directly from the same course-mention facet
-// builder the preset's "derive: course-mention" step uses.
+// Each fixture calls the plugin's own `pull()` over fixed payloads, so the ItemInputs are exactly
+// what the real mapper code produces, never a hand-duplicated guess at their shape.
 
-import { CanvasPlugin } from "../../src/plugins/campus/canvas-plugin";
+import type { OnTrackService } from "ontrack/core";
 import { EdPlugin } from "../../src/plugins/campus/ed-plugin";
 import { MoodlePlugin } from "../../src/plugins/campus/moodle-plugin";
-import { courseMentionFacet, extractUnitCodes } from "../../src/plugins/course-mention";
+import { OnTrackPlugin } from "../../src/plugins/campus/ontrack-plugin";
 import type { ItemInput } from "../../src/kernel/types";
 
-// Fixed "now" for every fixture below, so due dates / created dates / digest
-// windows are deterministic across test runs and test files.
+// Fixed "now" for every fixture below, so due dates and created dates are deterministic across test runs and test files.
 export const DATASET_NOW = new Date("2026-03-10T00:00:00.000Z");
 
 function daysFromNow(days: number): string {
@@ -199,120 +192,23 @@ export async function buildEdFixture(): Promise<ItemInput[]> {
   return plugin.pull();
 }
 
-// --- Canvas: a second, unrelated course (COMP1511) with one graded
-// assignment and one staff-authored announcement. ---
+// --- OnTrack: a second, unrelated unit (FIT1045) with one finished task and one under way. ---
 
-export async function buildCanvasFixture(): Promise<ItemInput[]> {
-  const baseUrl = "https://canvas.example.edu";
-  const fetcher = routedFetch([
-    {
-      test: (url) => url.includes("/api/v1/courses?") || url.endsWith("/api/v1/courses"),
-      handle: () =>
-        jsonResponse([
-          {
-            id: 300,
-            course_code: "COMP1511",
-            name: "Programming Fundamentals",
-            workflow_state: "available",
-            start_at: daysFromNow(-40),
-            term: { name: "Semester 2 2026" },
-          },
-        ]),
-    },
-    {
-      test: (url) => url.includes("/api/v1/courses/300/assignments"),
-      handle: () =>
-        jsonResponse([
-          {
-            id: 20,
-            name: "Project 1",
-            due_at: daysFromNow(7),
-            html_url: `${baseUrl}/courses/300/assignments/20`,
-            submission: { score: 91, workflow_state: "graded" },
-          },
-        ]),
-    },
-    {
-      test: (url) => url.includes("/api/v1/announcements"),
-      handle: () =>
-        jsonResponse([
-          {
-            id: 30,
-            title: "Week 5 update",
-            message: "<p>Reminder: quiz moved to next week.</p>",
-            posted_at: daysFromNow(-1),
-            html_url: `${baseUrl}/courses/300/discussion_topics/30`,
-            author: { id: 900 },
-          },
-        ]),
-    },
-    {
-      test: (url) => url.includes("/api/v1/courses/300/discussion_topics"),
-      handle: () => jsonResponse([]),
-    },
-  ]);
-
-  const plugin = new CanvasPlugin({ baseUrl, token: "tok", fetch: fetcher, now: () => DATASET_NOW });
-  return plugin.pull();
+export async function buildOnTrackFixture(): Promise<ItemInput[]> {
+  const unit = { id: 300, code: "FIT1045", name: "Introduction to programming", active: true, start_date: "2026-02-01" };
+  const service = {
+    projects: async () => [{ id: 77, unit }],
+    project: async () => ({
+      tasks: [
+        { task_definition_id: 20, abbreviation: "5.1P", name: "Loops", status: "complete", target_grade_label: "Pass", due_date: daysFromNow(-3) },
+        { task_definition_id: 21, abbreviation: "6.2C", name: "Records", status: "working_on_it", target_grade_label: "Credit", due_date: daysFromNow(7) },
+      ],
+    }),
+  } as unknown as OnTrackService;
+  return new OnTrackPlugin({ baseUrl: "https://ontrack.example.edu", service: async () => service, now: () => DATASET_NOW }).pull();
 }
 
-// --- Email: no dedicated plugin class (declarative Gmail preset) — built
-// directly from the same course-mention facet builder the preset uses. ---
-
-function emailItem(id: string, subject: string, body: string, sentAt: string): ItemInput {
-  const codes = extractUnitCodes(subject, body);
-  const mention = courseMentionFacet(codes);
-  return {
-    id,
-    source: "gmail",
-    kind: "email",
-    title: subject,
-    timestamp: sentAt,
-    body,
-    raw: { subject, body, sentAt },
-    facets: [
-      {
-        type: "author",
-        data: { actor: "email:registrar@example.edu" },
-        capabilities: [{ name: "has-author", primitive: "actor", field: "actor" }],
-      },
-      ...(mention ? [mention] : []),
-    ],
-  };
-}
-
-/** Mentions exactly one course code (FIT2004) — structurally resolvable. */
-export function buildEmailSingleMentionFixture(): ItemInput {
-  return emailItem(
-    "email:1",
-    "FIT2004 assignment extension granted",
-    "Your extension request for FIT2004 has been approved.",
-    daysFromNow(-3),
-  );
-}
-
-/**
- * Mentions two course codes — deliberately ambiguous, left unlabeled.
- * Both codes must match extractUnitCodes' pattern (exactly three letters
- * then four digits — deliberately stricter than courses.ts's own code
- * pattern, see course-mention.ts), so this uses MAT1830 rather than
- * Canvas's four-letter COMP1511.
- */
-export function buildEmailTwoMentionsFixture(): ItemInput {
-  return emailItem(
-    "email:2",
-    "Timetable clash between FIT2004 and MAT1830",
-    "Please note the exam clash between FIT2004 and MAT1830 has been resolved.",
-    daysFromNow(-4),
-  );
-}
-
-/**
- * The full mixed dataset used across the integration test suite: Moodle
- * (FIT2004), Ed (same FIT2004, different source), Canvas (COMP1511), and two
- * emails (one single mention, one ambiguous double mention).
- */
+/** Everything the integration tests use: Moodle and Ed for FIT2004, OnTrack for FIT1045. */
 export async function buildMixedDataset(): Promise<ItemInput[]> {
-  const [moodle, ed, canvas] = await Promise.all([buildMoodleFixture(), buildEdFixture(), buildCanvasFixture()]);
-  return [...moodle, ...ed, ...canvas, buildEmailSingleMentionFixture(), buildEmailTwoMentionsFixture()];
+  return (await Promise.all([buildMoodleFixture(), buildEdFixture(), buildOnTrackFixture()])).flat();
 }

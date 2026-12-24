@@ -3,7 +3,6 @@
 import React from "react";
 
 export type TaskStatusKind = "overdue" | "soon" | "upcoming" | "done";
-export type EventGlyphKind = "deadline.changed" | "grade.changed" | "notice.posted" | "item.added" | "brief" | "default";
 
 /**
  * Linear-inspired crisp 14px vector status rings — gives every row unmistakable structure
@@ -20,7 +19,7 @@ export function dueStatus(dueAt: string | null, handedIn: boolean, nowMs: number
 }
 
 /** What each ring means, said on hover and to screen readers, so no one has to learn the shapes. */
-export const STATUS_LABEL: Record<TaskStatusKind, string> = {
+const STATUS_LABEL: Record<TaskStatusKind, string> = {
   overdue: "Overdue, not handed in",
   soon: "Due within 2 days",
   upcoming: "Not handed in yet",
@@ -31,7 +30,6 @@ const EVENT_LABEL: Record<string, string> = {
   "grade.changed": "Grade released",
   "deadline.changed": "Deadline moved",
   "notice.posted": "Staff post",
-  brief: "Brief from your agent",
 };
 
 export function StatusRing({ status, size = 14 }: { status: TaskStatusKind; size?: number }) {
@@ -99,14 +97,6 @@ export function EventGlyph({ type, size = 14 }: { type: string; size?: number })
         <title>{label}</title>
         <rect x="2.2" y="2.8" width="11.6" height="9" rx="2.4" stroke="currentColor" strokeWidth="1.35" fill="none" />
         <path d="M5.2 6.5h5.6M5.2 9h3.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (type === "brief") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }} role="img" aria-label={label}>
-        <title>{label}</title>
-        <path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" fill="none" />
       </svg>
     );
   }

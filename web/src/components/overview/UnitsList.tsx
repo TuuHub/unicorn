@@ -216,7 +216,7 @@ function dueLabel(dueAt: string, nowMs: number): string {
  * One line per unit: what is due next and how marks stand. Everything else (the next few
  * deadlines, what changed, marks) opens under the row, one unit at a time.
  */
-export const UnitsList = React.memo(function UnitsList({ data, editing = false }: { data: PanelBootstrap; editing?: boolean }) {
+export const UnitsList = React.memo(function UnitsList({ data }: { data: PanelBootstrap }) {
   const nowMs = Date.parse(data.meta.now);
   const zone = data.meta.timezone;
   const fit = useFit();
@@ -282,7 +282,7 @@ export const UnitsList = React.memo(function UnitsList({ data, editing = false }
   }, [data]);
 
   return (
-    <div {...stylex.props(widget.root, editing && widget.dim)}>
+    <div {...stylex.props(widget.root)}>
       <div {...stylex.props(widget.head)}>
         <div {...stylex.props(widget.titleRow)}>
           <h2 {...stylex.props(widget.title)}>Units</h2>

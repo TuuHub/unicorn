@@ -5,9 +5,9 @@
 
 import { studentDeadlines } from "../deadline-marks";
 import { isHandedIn } from "../panel-kit";
-import { D1DoorRepository, JUDGED_CHANGE_THRESHOLD } from "../mcp/door-repository";
+import { ItemReader } from "../items";
 import { sendToChannel, type ChannelConfigs, type ChannelId, type NotificationMessage } from "./channels";
-import { composeNotification, inQuietHours, landingPath, renderNotification, type ChangeInput, type DeadlineInput, type JudgedChangeInput, type SyncInput } from "./rules";
+import { composeNotification, inQuietHours, landingPath, renderNotification, type ChangeInput, type DeadlineInput, type SyncInput } from "./rules";
 import { NotificationStore, type NotificationPrefs } from "./store";
 
 export interface NotifySourceResult {
@@ -38,9 +38,6 @@ export type NotifyOutcome = {
 const BATCH_LIMIT = 500;
 const OUTBOX_RETENTION_DAYS = 30;
 const MARK_RETENTION_DAYS = 60;
-// Judged changes older than this are not news. Well inside MARK_RETENTION_DAYS, so a mark always
-// outlives the judgment it stops from repeating; it also keeps the first judging of a backlog quiet.
-const JUDGED_NEWS_DAYS = 7;
 
 interface ChangeDbRow {
   seq: number;
@@ -109,12 +106,9 @@ export async function runNotifications(input: NotifyInput): Promise<NotifyOutcom
   }));
   const to = changes.length ? changes[changes.length - 1].seq : from;
 
-  const synced = await new D1DoorRepository(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
-  // What the student hid, marked done, or covered with a habit they kept is not reminded about:
-  // the panel and the reminders read the same list.
-  const upcoming = await studentDeadlines(db, synced, now)
-    .then((view) => view.shown)
-    .catch(() => synced);
+  const synced = await new ItemReader(db).upcoming({ days: 30, includeOverdue: false, now }).catch(() => []);
+  // What the student hid or marked done is not reminded about: the panel reads the same list.
+  const upcoming = (await studentDeadlines(db, synced)).shown;
   const deadlines: DeadlineInput[] = upcoming
     .filter((item) => item.dueAt)
     .map((item) => ({ source: item.source, itemId: item.itemId, kind: item.kind, title: item.title, course: item.course, dueAt: item.dueAt!, handedIn: isHandedIn(item.state) }));
@@ -124,15 +118,13 @@ export async function runNotifications(input: NotifyInput): Promise<NotifyOutcom
   const sync: SyncInput[] = input.sources.map((source) => ({ plugin: source.plugin, error: source.lastError, previousError: input.previousErrors[source.plugin] ?? null }));
   const importedSources = new Set(input.sources.filter((source) => source.pulled > 0 && source.created === source.pulled).map((source) => source.plugin));
 
-  const judgedChanges = prefs.staffChange ? await recentJudgedChanges(db, now) : [];
-
-  const composed = composeNotification({ changes, deadlines, sync, prefs, marks, importedSources, judgedChanges, now, timeZone: input.timeZone });
+  const composed = composeNotification({ changes, deadlines, sync, prefs, marks, importedSources, now, timeZone: input.timeZone });
   const statements: D1PreparedStatement[] = [];
   const at = now.toISOString();
   if (composed.lines.length > 0) {
     const rendered = renderNotification(composed.lines);
     const url = prefs.panelUrl ? new URL(landingPath(composed.lines), prefs.panelUrl).toString() : null;
-    // The marks are part of the key: a post judged again says the same words in a cycle with no
+    // The marks are part of the key: a second reminder can say the same words in a cycle with no
     // new changes, and is still a new message.
     const key = await shortHash(`${from}-${to}\n${composed.marks.join("\n")}\n${rendered.title}\n${rendered.body}`);
     for (const channel of channels) {
@@ -161,30 +153,6 @@ export async function runNotifications(input: NotifyInput): Promise<NotifyOutcom
   ]);
 
   return { status: composed.lines.length ? "queued" : "nothing", lines: composed.lines.length, held, ...delivery };
-}
-
-// Perception runs after the cycle (its own alarm step), so a post judged now is told in the next
-// cycle's message. A database without migration 0026 has no judgments.
-async function recentJudgedChanges(db: D1Database, now: Date): Promise<JudgedChangeInput[]> {
-  try {
-    const rows = await db
-      .prepare(
-        `SELECT a.source, a.item_id, a.observed_at, i.title, i.course
-         FROM annotations a JOIN items i ON i.source = a.source AND i.item_id = a.item_id
-         WHERE a.question = 'requirement_change' AND a.answer = 'changed' AND a.judge != 'student'
-           AND a.probability >= ? AND a.observed_at >= ? AND i.archived_at IS NULL
-           -- Already told (judgedChangeKey): skipped here, so the limit never fills with old news.
-           AND NOT EXISTS (SELECT 1 FROM notification_marks m WHERE m.key = 'changed:' || a.source || ':' || a.item_id || ':' || a.observed_at)
-         ORDER BY a.observed_at
-         LIMIT 20`,
-      )
-      .bind(JUDGED_CHANGE_THRESHOLD, daysAgo(now, JUDGED_NEWS_DAYS))
-      .all<{ source: string; item_id: string; observed_at: string; title: string; course: string | null }>();
-    return rows.results.map((row) => ({ source: row.source, itemId: row.item_id, title: row.title, course: row.course, observedAt: row.observed_at }));
-  } catch (error) {
-    if (error instanceof Error && /no such table: annotations/i.test(error.message)) return [];
-    throw error;
-  }
 }
 
 function daysAgo(now: Date, days: number): string {
@@ -275,42 +243,9 @@ export async function sendTest(store: NotificationStore, channel: ChannelId, pan
   const prefs = await store.prefs();
   const context = await sendContext(store, prefs, fetcher);
   const message: NotificationMessage = {
-    title: "unicorn test",
+    title: "Unicorn test",
     body: "Notifications work. You'll hear about new and moved deadlines, grades, staff posts and reminders here.",
     url: panelUrl ? new URL("/panel/notifications", panelUrl).toString() : null,
   };
   await sendToChannel(channel, context.configs, message, context);
-}
-
-// ADR-0063: a message that cannot wait for the next cycle, such as an agent's reply to a note.
-// It goes through the outbox like every other message (one row per channel, the same retries), is
-// held during quiet hours, and is otherwise delivered now. `key` makes a repeat a no-op.
-export async function notifyNow(input: {
-  db: D1Database;
-  adminToken: string;
-  timeZone: string;
-  now: Date;
-  key: string;
-  message: { title: string; body: string; path: string };
-  fetcher?: typeof fetch;
-}): Promise<"off" | "held" | "sent"> {
-  const { db, now } = input;
-  const store = new NotificationStore(db, input.adminToken, () => now);
-  const [prefs, channels] = await Promise.all([store.prefs(), store.enabledChannels()]);
-  if (!prefs.agentNote || channels.length === 0) return "off";
-  const at = now.toISOString();
-  const url = prefs.panelUrl ? new URL(input.message.path, prefs.panelUrl).toString() : null;
-  await db.batch(
-    channels.map((channel) =>
-      db
-        .prepare(
-          `INSERT INTO notification_outbox (id, channel, title, body, url, next_attempt_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-        )
-        .bind(`${input.key}:${channel}`, channel, input.message.title, input.message.body, url, at, at),
-    ),
-  );
-  if (inQuietHours(prefs, now, input.timeZone)) return "held";
-  await deliverOutbox(db, store, prefs, now, input.fetcher);
-  return "sent";
 }

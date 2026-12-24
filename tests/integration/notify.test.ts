@@ -7,11 +7,9 @@ import { Kernel } from "../../src/kernel/kernel";
 import type { ItemInput } from "../../src/kernel/types";
 import { runNotifications, type NotifySourceResult } from "../../src/notify/run";
 import { NotificationStore, DEFAULT_PREFS } from "../../src/notify/store";
-import { handlePanel, type PanelRuntime } from "../../src/panel";
-import { computeCsrfToken } from "../../src/settings";
+import { ADMIN, get, ORIGIN, panelRuntime, post as postToPanel } from "../support/panel";
 import { createTestDb } from "../support/sqlite-d1";
 
-const ADMIN = "admin-secret";
 const ZONE = "Australia/Melbourne";
 const NOON = new Date("2026-12-02T01:00:00Z"); // 12:00 in Melbourne
 
@@ -80,57 +78,13 @@ describe("runNotifications (real schema)", () => {
     expect(outcome).toMatchObject({ status: "queued", lines: 2, delivered: 1 });
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe("https://ntfy.sh/");
-    expect(sent[0].body).toMatchObject({ topic: "unicorn-test-topic-1", title: "2 updates from unicorn", click: "https://unicorn.example/panel/due" });
+    expect(sent[0].body).toMatchObject({ topic: "unicorn-test-topic-1", title: "2 updates from Unicorn", click: "https://unicorn.example/panel/due" });
     expect(String(sent[0].body.message)).toContain("Deadline moved: Assignment 1");
     expect(String(sent[0].body.message)).toContain("New: Assignment 3");
 
     // Same changes, same cycle again: nothing new.
     await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: synced, previousErrors: {}, now: NOON, fetcher });
     expect(sent).toHaveLength(1);
-  });
-
-  it("tells a judged requirement change only when switched on, once per judgment, and says it is Gemini's reading", async () => {
-    await store.saveChannel("ntfy", { server: "https://ntfy.sh", topic: "unicorn-test-topic-1" });
-    await store.savePrefs({ ...DEFAULT_PREFS, quietStart: null, quietEnd: null });
-    const { sent, fetcher } = recorder();
-    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    const judge = async (itemId: string, observedAt: string, probability = 0.8, judgeName = "gemini-decision") =>
-      db
-        .prepare(
-          `INSERT INTO annotations (source, item_id, question, answer, probability, judge, model, question_version, input_key, observed_at, created_at, checked_at)
-           VALUES ('campus-moodle', ?, 'requirement_change', 'changed', ?, ?, 'gemini-decision-1', 'v', 'k', ?, ?, ?)
-           ON CONFLICT (source, item_id, question) DO UPDATE SET observed_at = excluded.observed_at`,
-        )
-        .bind(itemId, probability, judgeName, observedAt, NOON.toISOString(), NOON.toISOString())
-        .run();
-    await judge("1", inHours(-2));
-    await judge("2", inHours(-24 * 10)); // too old to be news
-
-    // Off by default.
-    expect(DEFAULT_PREFS.staffChange).toBe(false);
-    expect((await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher })).status).toBe("nothing");
-
-    await store.savePrefs({ ...(await store.prefs()), staffChange: true });
-    const outcome = await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    expect(outcome).toMatchObject({ status: "queued", lines: 1 });
-    expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatchObject({ title: "Requirement changed, by Gemini's reading" });
-    expect(String(sent[0].body.message)).toContain("Assignment 1");
-
-    // The same judgment is not told twice; a staff reply judged later is.
-    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    expect(sent).toHaveLength(1);
-    await judge("1", inHours(-1));
-    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    expect(sent).toHaveLength(2);
-
-    // More than one batch of judgments: the ones already told never crowd out the rest.
-    await kernel.ingest(Array.from({ length: 25 }, (_, n) => assessment(String(10 + n), inHours(24 * 20))));
-    for (let n = 0; n < 25; n += 1) await judge(String(10 + n), inHours(-3 - n / 100));
-    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    await runNotifications({ db, adminToken: ADMIN, timeZone: ZONE, sources: [], previousErrors: {}, now: NOON, fetcher });
-    const told = await db.prepare("SELECT COUNT(*) AS n FROM notification_marks WHERE key LIKE 'changed:%'").first<{ n: number }>();
-    expect(told?.n).toBe(27);
   });
 
   it("holds messages during quiet hours and sends them after", async () => {
@@ -188,35 +142,37 @@ describe("runNotifications (real schema)", () => {
 });
 
 describe("the Notifications page", () => {
-  const ORIGIN = "https://unicorn.example";
   let db: D1Database;
-  let runtime: PanelRuntime;
+  const post = (path: string, fields: Record<string, string>) => postToPanel(panelRuntime(db), path, fields);
 
   beforeEach(async () => {
     db = await createTestDb();
-    runtime = { db, adminToken: ADMIN, timezone: ZONE } as unknown as PanelRuntime;
   });
 
-  async function post(path: string, fields: Record<string, string>) {
-    const body = new URLSearchParams({ csrf: await computeCsrfToken(ADMIN), ...fields });
-    return handlePanel(new Request(`${ORIGIN}${path}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, body }), runtime);
-  }
+  it("keeps a channel's secret out of what the page gets, and refuses a private address", async () => {
+    expect(await (await post("/panel/notifications/channel", { channel: "discord", action: "save", webhookUrl: "https://discord.com/api/webhooks/123/secret-token-value" })).json()).toEqual({
+      ok: true,
+      saved: "channel",
+      channel: "discord",
+      message: "Discord saved.",
+    });
+    const row = await db.prepare("SELECT ciphertext FROM notification_channels WHERE id = 'discord'").first<{ ciphertext: string }>();
+    expect(row!.ciphertext).not.toContain("secret-token-value");
+    const page = await (await get(panelRuntime(db), "/panel/api/bootstrap")).text();
+    expect(page).toContain("discord");
+    expect(page).not.toContain("secret-token-value");
 
-  it("renders with a VAPID key, saves a channel without echoing its secret, and rejects a private URL", async () => {
-    const page = await handlePanel(new Request(`${ORIGIN}/panel/notifications`), runtime);
-    expect(page.headers.get("content-security-policy")).toContain("worker-src 'self'");
-    const html = await page.text();
-    expect(html).toMatch(/data-key="[A-Za-z0-9_-]{87}"/);
+    const refused = await post("/panel/notifications/channel", { channel: "ntfy", action: "save", server: "https://127.0.0.1:8080", topic: "unicorn-test-topic-1" });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ ok: false, error: expect.stringContaining("must be a public address") });
+  });
 
-    const saved = await post("/panel/notifications/channel", { channel: "discord", action: "save", webhookUrl: "https://discord.com/api/webhooks/123/secret-token-value" });
-    expect(saved.headers.get("location")).toContain("saved=channel");
-    const after = await (await handlePanel(new Request(`${ORIGIN}/panel/notifications`), runtime)).text();
-    expect(after).toContain("webhook saved");
-    expect(after).not.toContain("secret-token-value");
-    expect(await db.prepare("SELECT ciphertext FROM notification_channels WHERE id = 'discord'").first<{ ciphertext: string }>()).not.toBeNull();
-
-    const rejected = await post("/panel/notifications/channel", { channel: "ntfy", action: "save", server: "https://127.0.0.1:8080", topic: "unicorn-test-topic-1" });
-    expect(new URL(rejected.headers.get("location")!).searchParams.get("error")).toContain("must be a public address");
+  it("gives every browser the same push key, also when two ask at once", async () => {
+    const [a, b] = await Promise.all([post("/panel/notifications/push/vapid", {}), post("/panel/notifications/push/vapid", {})]);
+    const { vapidPublicKey } = (await a.json()) as { vapidPublicKey: string };
+    expect(vapidPublicKey).toMatch(/^[A-Za-z0-9_-]{87}$/);
+    expect(await b.json()).toEqual({ ok: true, vapidPublicKey });
+    expect((await new NotificationStore(db, ADMIN).loadVapid())?.publicKey).toBe(vapidPublicKey);
   });
 
   it("accepts a browser subscription only from a known push service", async () => {

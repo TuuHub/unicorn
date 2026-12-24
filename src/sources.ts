@@ -1,15 +1,10 @@
-// Source registry + credentials (ADR-0038 onboarding by source).
+// The three campus sources and their sign-ins (ADR-0038 onboarding by source).
 //
-// A preset is data, not code: id, label, the fields /settings collects, and how
-// to get a token. Deviation from ADR-0038's "stored as PLUGIN_SECRET_*": the
-// Worker cannot mutate its own Worker Secrets (ADR-0022), so a token pasted into
-// /settings has nowhere else to live — it is encrypted application state in D1
-// (`source_credentials`, migration 0014), never plaintext, never rendered back,
-// never logged. A Worker Secret set the ops way (`wrangler secret put`) always
-// wins over anything pasted, so an existing production deploy is untouched.
+// A preset is data: id, label, the fields the panel asks for, and how to get them. A Worker
+// cannot change its own secrets (ADR-0022), so what the student enters is kept in D1
+// (`source_credentials`), encrypted, never shown back and never logged. A Worker secret set with
+// `wrangler secret put` wins over a token entered on the panel.
 
-import { bumpDataEpoch } from "./db-cache";
-import { CanvasPlugin, type CanvasPluginOptions } from "./plugins/campus/canvas-plugin";
 import { EdPlugin, type EdPluginOptions, type EdRegion } from "./plugins/campus/ed-plugin";
 import { MoodlePlugin, type MoodlePluginOptions } from "./plugins/campus/moodle-plugin";
 import type { Plugin } from "./plugins/plugin";
@@ -19,9 +14,9 @@ import { OnTrackPlugin } from "./plugins/campus/ontrack-plugin";
 
 export { ONTRACK_DEFAULT_URL };
 
-export type SourceId = "ed" | "moodle" | "ontrack" | "canvas" | "gmail";
+export type SourceId = "ed" | "moodle" | "ontrack";
 
-export const SOURCE_IDS: SourceId[] = ["ed", "moodle", "ontrack", "canvas", "gmail"];
+export const SOURCE_IDS: SourceId[] = ["moodle", "ed", "ontrack"];
 
 // The plugin id each source registers items under (kernel/items.source), used to
 // join source status against last_cycle results and item counts.
@@ -29,18 +24,13 @@ export const PLUGIN_ID: Record<SourceId, string> = {
   ed: "campus-ed",
   moodle: "campus-moodle",
   ontrack: "campus-ontrack",
-  canvas: "campus-canvas",
-  gmail: "gmail",
 };
-
-export type FieldType = "text" | "password" | "select";
 
 export interface SourceField {
   key: string;
   label: string;
-  type: FieldType;
+  type: "text" | "password";
   placeholder?: string;
-  options?: readonly string[]; // required for type "select"
 }
 
 export interface SourcePreset {
@@ -50,8 +40,6 @@ export interface SourcePreset {
   // One sentence: how to get a credential, plus the official page to get it from.
   instructions: string;
   instructionsUrl: string;
-  // Shown instead of `instructions` on the hosted server (ADR-0046), where there is no wrangler.
-  hostedInstructions?: string;
 }
 
 export const SOURCE_PRESETS: SourcePreset[] = [
@@ -59,45 +47,25 @@ export const SOURCE_PRESETS: SourcePreset[] = [
     id: "ed",
     label: "Ed Discussion",
     fields: [{ key: "token", label: "API token", type: "password" }],
-    instructions: "Paste an Ed API token. unicorn works out the region.",
+    instructions: "Paste an Ed API token. Unicorn works out the region.",
     instructionsUrl: "https://edstem.org/settings/api-tokens",
   },
   {
     id: "moodle",
     label: "Moodle",
     fields: [
-      { key: "baseUrl", label: "Base URL", type: "text", placeholder: "https://moodle.example.edu" },
-      { key: "session", label: "Session cookie (advanced)", type: "password" },
+      { key: "baseUrl", label: "Moodle address", type: "text", placeholder: "https://moodle.example.edu" },
+      { key: "session", label: "Session cookie", type: "password" },
     ],
-    instructions: "Run `npm run moodle:push -- <Moodle URL>` from your clone, or paste a session cookie.",
-    hostedInstructions:
-      "After `okta login`, run `npm run moodle:push -- --hosted <this site> --token <your token from Connect> <Moodle URL>` from a clone of unicorn — or paste your MoodleSession cookie below.",
+    instructions: "Works for every Moodle. Sign in there, then copy the value of the `MoodleSession` cookie from your browser's developer tools. It lasts until Moodle signs you out.",
     instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources#moodle",
   },
   {
     id: "ontrack",
     label: "OnTrack",
     fields: [{ key: "baseUrl", label: "OnTrack address", type: "text", placeholder: ONTRACK_DEFAULT_URL }],
-    instructions: "OnTrack signs in with the same Okta login as Moodle. Save the Okta login on the Moodle card, then save OnTrack's address here.",
+    instructions: "OnTrack signs in with the Okta login you save for Moodle, so sign in to Moodle first.",
     instructionsUrl: "https://unicorn.tuuhub.com/docs/unicorn/sources",
-  },
-  {
-    id: "canvas",
-    label: "Canvas",
-    fields: [
-      { key: "baseUrl", label: "Base URL", type: "text", placeholder: "https://school.instructure.com" },
-      { key: "token", label: "Personal access token", type: "password" },
-    ],
-    instructions: "Make one in Canvas under Account, then Settings.",
-    instructionsUrl: "https://canvas.instructure.com/doc/api/file.oauth.html#manual-token-generation",
-  },
-  {
-    id: "gmail",
-    label: "Gmail",
-    fields: [], // Google OAuth Connect flow (src/oauth.ts) — nothing pasted here.
-    instructions: "Set the Google OAuth client secrets with wrangler, then use Connect Gmail below.",
-    hostedInstructions: "Use Connect Gmail below if this instance's operator has enabled Google sign-in.",
-    instructionsUrl: "https://console.cloud.google.com/apis/credentials",
   },
 ];
 
@@ -312,14 +280,12 @@ export class D1SourceCredentialStore implements SourceCredentialStore {
       .run();
     this.cache.set(sourceId, { status: "ok", fields: { ...fields } });
     this.allLoadedPromise = null;
-    bumpDataEpoch(this.db);
   }
 
   async delete(sourceId: SourceId): Promise<void> {
     await this.db.prepare("DELETE FROM source_credentials WHERE source_id = ?").bind(sourceId).run();
     this.cache.set(sourceId, { status: "none" });
     this.allLoadedPromise = null;
-    bumpDataEpoch(this.db);
   }
 }
 
@@ -335,16 +301,6 @@ export interface SourceEnv extends OktaEnv {
   ED_API_TOKEN?: string;
   MOODLE_BASE_URL?: string;
   MOODLE_SESSION?: string;
-  CANVAS_BASE_URL?: string;
-  PLUGIN_SECRET_CANVAS_TOKEN?: string;
-}
-
-// Secret precedence: a Worker Secret set the ops way always wins over a value
-// pasted into /settings, so an existing deploy that already has ED_API_TOKEN /
-// MOODLE_SESSION / PLUGIN_SECRET_CANVAS_TOKEN / CANVAS_BASE_URL set is completely
-// untouched by this feature.
-function secretWins(envValue: string | undefined, stored: string | undefined): string | undefined {
-  return envValue && envValue.length > 0 ? envValue : stored || undefined;
 }
 
 // A student's saved Moodle address takes precedence over an optional operator default.
@@ -354,7 +310,7 @@ function moodleUrl(stored?: string, envValue?: string): string {
 
 export function resolveEdCredentials(env: SourceEnv, lookup: CredentialLookup): EdPluginOptions | null {
   const stored = fieldsOf(lookup);
-  const token = secretWins(env.ED_API_TOKEN, stored?.token);
+  const token = env.ED_API_TOKEN || stored?.token;
   if (!token) {
     return null;
   }
@@ -408,16 +364,6 @@ export function resolveMoodleCredentials(env: SourceEnv, lookup: CredentialLooku
   };
 }
 
-export function resolveCanvasCredentials(env: SourceEnv, lookup: CredentialLookup): CanvasPluginOptions | null {
-  const stored = fieldsOf(lookup);
-  const token = secretWins(env.PLUGIN_SECRET_CANVAS_TOKEN, stored?.token);
-  const baseUrl = secretWins(env.CANVAS_BASE_URL, stored?.baseUrl);
-  if (!token || !baseUrl) {
-    return null;
-  }
-  return { baseUrl, token };
-}
-
 // Non-secret field values only, for prefilling the /settings form — password
 // fields never round-trip (see resolve*Credentials for the full, secret-including
 // resolution used to actually build a plugin).
@@ -431,9 +377,6 @@ export function nonSecretPrefill(id: SourceId, env: SourceEnv, lookup: Credentia
   }
   if (id === "ontrack") {
     return { baseUrl: stored?.baseUrl || ONTRACK_DEFAULT_URL };
-  }
-  if (id === "canvas") {
-    return { baseUrl: secretWins(env.CANVAS_BASE_URL, stored?.baseUrl) ?? "" };
   }
   return {};
 }
@@ -462,31 +405,18 @@ function buildPluginFromLookup(
     // Sync dates OnTrack's due days in Melbourne time; the panel shows them in the student's zone.
     return new OnTrackPlugin({ baseUrl, service: () => createOnTrackService({ env, credentials, timeZone: "Australia/Melbourne" }) });
   }
-  if (id === "canvas") {
-    const options = resolveCanvasCredentials(env, lookup);
-    return options ? new CanvasPlugin(options) : null;
-  }
-  return null; // gmail is a declarative-plugin manifest, built by runtime/cycle.ts.
+  return null;
 }
 
-async function buildPlugin(id: SourceId, env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin | null> {
-  if (id === "gmail") {
-    return null;
-  }
-  return buildPluginFromLookup(id, env, await credentials.get(id), credentials);
+async function lookupAll(credentials: SourceCredentialStore): Promise<Map<SourceId, CredentialLookup>> {
+  return credentials.getAll ? credentials.getAll() : new Map(await Promise.all(SOURCE_IDS.map(async (id) => [id, await credentials.get(id)] as const)));
 }
 
-// Builds every configured campus plugin (Ed, Moodle, Canvas) from env-or-D1
-// credentials, skipping any source with nothing configured on either side.
-// Gmail is not included: it is a manifest-driven DeclarativePlugin installed by
-// the OAuth connect flow, assembled by runtime/cycle.ts alongside the others.
+/** A plugin for every source that has a sign-in, from the Worker's secrets or the panel. */
 export async function buildSourcePlugins(env: SourceEnv, credentials: SourceCredentialStore): Promise<Plugin[]> {
-  const campusIds = ["ed", "moodle", "ontrack", "canvas"] as const;
-  const lookups = credentials.getAll
-    ? await credentials.getAll()
-    : new Map(await Promise.all(campusIds.map(async (id) => [id, await credentials.get(id)] as const)));
+  const lookups = await lookupAll(credentials);
   const plugins: Plugin[] = [];
-  for (const id of campusIds) {
+  for (const id of SOURCE_IDS) {
     const plugin = buildPluginFromLookup(id, env, lookups.get(id) ?? { status: "none" }, credentials);
     if (plugin) {
       plugins.push(plugin);
@@ -501,10 +431,7 @@ export type SourceTestResult = { ok: true; count: number } | { ok: false; error:
 // writes — purely to answer "does this credential work right now?" for the
 // Test connection button.
 export async function testSource(id: SourceId, env: SourceEnv, credentials: SourceCredentialStore): Promise<SourceTestResult> {
-  if (id === "gmail") {
-    return { ok: false, error: "Gmail is tested by reconnecting — use Connect Gmail." };
-  }
-  const plugin = await buildPlugin(id, env, credentials);
+  const plugin = buildPluginFromLookup(id, env, await credentials.get(id), credentials);
   if (!plugin) {
     return { ok: false, error: "Not configured yet — save a credential first." };
   }
@@ -547,27 +474,18 @@ export async function buildSourceStatuses(
   credentials: SourceCredentialStore,
   lastCycleByPlugin: Record<string, SourceStatusRow>,
   itemCounts: Record<string, number>,
-  gmailConfigured: boolean,
 ): Promise<SourceStatus[]> {
-  const lookups = credentials.getAll
-    ? await credentials.getAll()
-    : new Map(
-        await Promise.all(
-          SOURCE_PRESETS.filter((preset) => preset.id !== "gmail").map(
-            async (preset) => [preset.id, await credentials.get(preset.id)] as const,
-          ),
-        ),
-      );
+  const lookups = await lookupAll(credentials);
   const statuses: SourceStatus[] = [];
   for (const preset of SOURCE_PRESETS) {
-    const lookup = preset.id === "gmail" ? { status: "none" as const } : (lookups.get(preset.id) ?? { status: "none" as const });
-    const plugin = preset.id === "gmail" ? null : buildPluginFromLookup(preset.id, env, lookup, credentials);
+    const lookup = lookups.get(preset.id) ?? { status: "none" as const };
+    const plugin = buildPluginFromLookup(preset.id, env, lookup, credentials);
     const pluginId = PLUGIN_ID[preset.id];
     const cycleRow = lastCycleByPlugin[pluginId];
     statuses.push({
       id: preset.id,
       label: preset.label,
-      configured: preset.id === "gmail" ? gmailConfigured : plugin !== null,
+      configured: plugin !== null,
       needsReentry: lookup.status === "invalid",
       lastSyncAt: cycleRow?.lastSyncAt ?? null,
       lastError: cycleRow?.lastError ?? null,

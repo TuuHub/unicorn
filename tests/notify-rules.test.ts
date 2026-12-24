@@ -79,18 +79,9 @@ describe("composeNotification", () => {
     expect(result.lines).toEqual([]);
   });
 
-  it("passes on a judged requirement change only when switched on, as a model's reading", () => {
-    const judgedChanges = [{ source: "campus-ed", itemId: "thread:13", title: "Assignment 2: clarification", course: "FIT2004", observedAt: "2026-12-01T00:00:00.000Z" }];
-    expect(composeNotification(base({ judgedChanges })).lines).toEqual([]);
-    const on = composeNotification(base({ judgedChanges, prefs: { ...DEFAULT_PREFS, staffChange: true } }));
-    expect(on.lines).toEqual([{ kind: "changed", text: "Requirement changed, by Gemini's reading: FIT2004 Assignment 2: clarification. Check the staff post." }]);
-    expect(on.marks).toEqual(["changed:campus-ed:thread:13:2026-12-01T00:00:00.000Z"]);
-    expect(composeNotification(base({ judgedChanges, prefs: { ...DEFAULT_PREFS, staffChange: true }, marks: new Set(on.marks) })).lines).toEqual([]);
-  });
-
   it("reports a source when it starts failing, not every hour after", () => {
     const failing = composeNotification(base({ sync: [{ plugin: "campus-moodle", error: "pull:unauthorized", previousError: null }] }));
-    expect(failing.lines.map((line) => line.text)).toEqual(["Moodle stopped syncing (sign-in expired). Open Sources to fix it."]);
+    expect(failing.lines.map((line) => line.text)).toEqual(["Moodle stopped syncing (sign-in expired). Open Connect on the panel to fix it."]);
     const still = composeNotification(base({ sync: [{ plugin: "campus-moodle", error: "pull:unauthorized", previousError: "pull:unauthorized" }] }));
     expect(still.lines).toEqual([]);
   });
@@ -107,7 +98,7 @@ describe("renderNotification", () => {
     expect(rendered.title).toBe("15 staff posts");
     expect(rendered.body.split("\n")).toHaveLength(13);
     expect(rendered.body).toContain("…and 3 more in the panel.");
-    expect(landingPath(lines)).toBe("/panel/changes");
+    expect(landingPath(lines)).toBe("/panel");
     expect(landingPath([{ kind: "reminder", text: "x" }])).toBe("/panel/due");
   });
 });
